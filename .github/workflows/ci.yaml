@@ -1,5 +1,6 @@
-# Checks every push to main and every pull request: types, lint, and the API
-# tests against a real Postgres.
+# Checks every push to main and every pull request: types, lint, the API tests
+# against a real Postgres, and that a database from the previous version can be
+# upgraded to this one.
 name: CI
 
 on:
@@ -62,3 +63,88 @@ jobs:
 
       - name: Test the API
         run: pnpm --filter @sprout/api test
+
+  upgrade:
+    name: Upgrade a database from the previous version
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        # Throwaway credentials for a database that only exists during this job.
+        env:
+          POSTGRES_USER: sprout
+          POSTGRES_PASSWORD: sprout
+          POSTGRES_DB: sprout
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U sprout"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://sprout:sprout@localhost:5432/sprout
+      # What this change is built on: the pull request's base, or the commit main was at before the push.
+      BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - name: Check out the repository with its history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Enable pnpm
+        run: corepack enable
+
+      # A first push or a rewritten branch has no previous version to upgrade from.
+      - name: Find the previous version
+        id: previous
+        run: |
+          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No previous version to upgrade from; skipping the upgrade check."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A migration only ever runs once per database, so editing one that has shipped
+      # changes nothing for existing installs and leaves them different from new ones.
+      - name: Refuse changes to migrations that have already shipped
+        if: steps.previous.outputs.found == 'true'
+        run: |
+          changed=$(git diff --name-status "$BASE" HEAD -- 'apps/api/drizzle/*.sql' | grep -v '^A' || true)
+          if [ -n "$changed" ]; then
+            echo "::error::Existing migrations were edited, renamed or removed. Add a new migration instead."
+            echo "$changed"
+            exit 1
+          fi
+
+      - name: Build a database as the previous version leaves it, with data in it
+        if: steps.previous.outputs.found == 'true'
+        run: |
+          git worktree add "$RUNNER_TEMP/previous" "$BASE"
+          cd "$RUNNER_TEMP/previous"
+          pnpm install --frozen-lockfile
+          cd apps/api
+          node --input-type=module -e '
+            const { migrate } = await import("drizzle-orm/node-postgres/migrator")
+            const { db, pool } = await import("./src/db/client.ts")
+            await migrate(db, { migrationsFolder: "./drizzle" })
+            await pool.end()
+          '
+          node src/seed.ts
+
+      - name: Install dependencies
+        if: steps.previous.outputs.found == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Apply this version's migrations to that database
+        if: steps.previous.outputs.found == 'true'
+        run: pnpm --filter @sprout/api db:migrate
+
+      - name: Check the database matches this version's code
+        if: steps.previous.outputs.found == 'true'
+        run: pnpm --filter @sprout/api db:check

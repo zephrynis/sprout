@@ -9,6 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-concurrency=1 \"src/test/*.test.ts\"",
     "db:generate": "drizzle-kit generate",
+    "db:migrate": "node src/db/migrate.ts",
+    "db:check": "node src/db/check.ts",
     "db:seed": "node src/seed.ts"
   },
   "dependencies": {

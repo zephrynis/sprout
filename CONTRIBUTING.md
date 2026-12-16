@@ -10,6 +10,18 @@ Contributions are welcome. For anything larger than a small fix, please open an 
 4. Make sure `pnpm typecheck`, `pnpm lint` and `pnpm test` pass, and add API tests for backend changes. The web app has no automated tests yet, so check interface changes by hand in the running app.
 5. Open a pull request that explains what changed and why.
 
+## Changing the database
+
+Sprout applies its own database migrations when it starts, so people upgrade by running the new version and nothing else. To keep that true, every schema change must follow these rules:
+
+1. **Add a new migration; never edit one that has been merged.** A migration runs once per database. Editing an old one changes nothing for existing installs and leaves them different from new ones.
+2. **Only add.** New tables and new columns are fine. A new column must be nullable or have a default, so rows that already exist stay valid.
+3. **Do not rename or remove in the same release.** During an upgrade the previous version keeps running for a moment against the new schema, and would break. To rename or remove something, add the new shape first and remove the old one in a later release, once no released code uses it.
+4. **Move existing data in the migration** when a change needs it (for example, filling a new column), so no one has to run anything by hand.
+5. **Never make a migration depend on something outside the database**, such as an environment variable or a file.
+
+CI enforces the first rule and tests every change by upgrading a database built by the previous version, with demo data in it. `pnpm --filter @sprout/api db:check` runs the same comparison locally. How to generate a migration is in the [development guide](docs/development.md#changing-the-database).
+
 ## Reporting bugs and requesting features
 
 Open an issue. For a bug, include what you did, what you expected and what happened instead.

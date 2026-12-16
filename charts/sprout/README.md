@@ -78,7 +78,7 @@ The API creates and updates its tables itself when it starts, so the database on
 | `api.image.repository`, `api.image.tag` | `ghcr.io/zephrynis/sprout-api`, chart `appVersion` | API image |
 | `imagePullSecrets` | `[]` | Secrets for a private registry |
 | `web.replicaCount` | `1` | Web pods; safe to raise |
-| `api.replicaCount` | `1` | API pods; see the note below before raising |
+| `api.replicaCount` | `1` | API pods; safe to raise |
 | `api.extraEnv` | `[]` | Extra environment variables for the API |
 | `web.resources`, `api.resources`, `postgresql.resources` | `{}` | CPU and memory requests and limits |
 | `web.service.type`, `web.service.port` | `ClusterIP`, `80` | How the web service is exposed |
@@ -93,7 +93,7 @@ See `values.yaml` for the full list, including node selectors, tolerations and a
 
 ## Things to know
 
-- **API replicas.** The API applies database migrations as it starts. Keep `api.replicaCount` at 1 unless migrations have been moved to a separate step, or pods starting together may try to apply the same migration at once.
+- **Upgrades and migrations.** The API applies database migrations as it starts, taking a database lock so that several API pods starting together take turns. Upgrading is therefore just rolling out the new image. To run migrations as a separate step instead, run `node src/db/migrate.ts` in the API image before the rollout.
 - **Changing the bundled database password** after the first install does not change it inside PostgreSQL, which only reads it when the data directory is created. Change it in the database first, then in the values.
 - **Demo data.** `kubectl -n sprout exec deploy/sprout-api -- node src/seed.ts` adds the demo workspace.
 - **Pods run without root**, with a read-only filesystem and no service account token.

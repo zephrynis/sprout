@@ -17,6 +17,14 @@ If a proxy in front of Sprout terminates TLS, also set `PUBLIC_URL` to the addre
 
 This serves Sprout on port 8080. Put a reverse proxy that terminates TLS in front of it.
 
+## Upgrading
+
+Run the new version. The API applies any database migrations as it starts, before it accepts requests, and several API instances starting together take turns. Migrations only ever add to the database, so the previous version keeps working while the new one rolls out. There is nothing to run by hand.
+
+Take a database backup before upgrading: a migration cannot be undone by starting the old version again.
+
+To apply migrations as their own step, run `node src/db/migrate.ts` in the API image. `node src/db/check.ts` confirms the database matches the code.
+
 ## Container images
 
 Images are published to the GitHub Container Registry by the [Images workflow](../.github/workflows/images.yaml):

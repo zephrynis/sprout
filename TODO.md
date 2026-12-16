@@ -146,6 +146,8 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [x] Helm chart (`charts/sprout`) — linted and schema-checked, and its container settings tested locally, but never installed on a real cluster
 - [x] GitHub Actions workflow that builds and publishes the images to ghcr.io
 - [x] CI workflow: typecheck, lint and API tests on every push and pull request
+- [x] Upgrades without manual steps: migrations are additive, locked against running twice, and CI upgrades a database built by the previous version
+  - Still missing: version tags and release notes; the check compares against the previous commit, not the last release.
 - [ ] Multi-architecture images (only linux/amd64 is built)
 - [x] API tests (`pnpm test`), run against a separate test database
 - [ ] Tests for the web app

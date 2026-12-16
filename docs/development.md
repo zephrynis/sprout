@@ -73,3 +73,14 @@ Edit `apps/api/src/db/schema.ts`, then generate a migration and restart the API 
 corepack pnpm --filter @sprout/api db:generate
 docker compose restart api
 ```
+
+Read the [rules for schema changes](../CONTRIBUTING.md#changing-the-database) first: migrations must be additive, because installs upgrade themselves with them.
+
+Two more commands, run inside the API container (`docker compose exec api ...`):
+
+```sh
+pnpm db:migrate   # apply migrations and exit, without starting the API
+pnpm db:check     # confirm the database has every table and column the code expects
+```
+
+In development the API restarts whenever a file changes, and applies any new migration as it does. If you edit a migration file after generating it, the first version may already have been applied to your local database.
