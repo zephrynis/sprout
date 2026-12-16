@@ -1,4 +1,5 @@
 import { and, desc, eq, gt, ne, sql } from 'drizzle-orm'
+import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { type AppEnv, hashPassword, requireSession, verifyPassword } from '../auth.ts'
@@ -6,6 +7,7 @@ import { db } from '../db/client.ts'
 import { MAX_AVATAR_BYTES, avatarUrl, readAvatarUpload } from '../avatar.ts'
 import { sessions, userAvatars, users } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
+import { LIMITS, countAttempt } from '../rate-limit.ts'
 import { email, isUniqueViolation, sessionBody } from './auth.ts'
 
 const profileBody = z
@@ -51,7 +53,8 @@ const passwordBody = z.object({
   newPassword: z.string().min(8).max(200),
 })
 
-async function requirePassword(userId: string, password: string | undefined) {
+async function requirePassword(c: Context, userId: string, password: string | undefined) {
+  countAttempt(c, LIMITS.passwordCheckPerUser, userId)
   const [user] = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, userId))
   if (!password || !user?.passwordHash || !(await verifyPassword(password, user.passwordHash))) {
     throw new ApiError(400, 'wrong_password', 'Your current password is incorrect.')
@@ -87,7 +90,7 @@ export const accountRoutes = new Hono<AppEnv>()
       if (!auth.hasPassword) {
         throw new ApiError(400, 'no_password', 'Set a password before changing your email.')
       }
-      await requirePassword(auth.user.id, input.currentPassword)
+      await requirePassword(c, auth.user.id, input.currentPassword)
       changes.email = input.email
     }
     if (Object.keys(changes).length === 0) return c.json(sessionBody(auth))
@@ -142,7 +145,7 @@ export const accountRoutes = new Hono<AppEnv>()
     const { user } = c.var.auth
     const sessionId = requireSession(c.var.auth)
     const input = c.req.valid('json')
-    if (c.var.auth.hasPassword) await requirePassword(user.id, input.currentPassword)
+    if (c.var.auth.hasPassword) await requirePassword(c, user.id, input.currentPassword)
     const passwordHash = await hashPassword(input.newPassword)
     await db.transaction(async (tx) => {
       await tx.update(users).set({ passwordHash }).where(eq(users.id, user.id))

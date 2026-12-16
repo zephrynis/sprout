@@ -20,6 +20,7 @@ import { z } from 'zod'
 import { createSession, findInvite, hashToken } from '../auth.ts'
 import { db } from '../db/client.ts'
 import { oidcLogins, oidcProviders, userIdentities, users, workspaceMembers } from '../db/schema.ts'
+import { LIMITS, addressOf, countAttempt } from '../rate-limit.ts'
 import { getSettings } from '../settings.ts'
 import { createWorkspace, firstMembership, isUniqueViolation, noAdminYet } from './auth.ts'
 import { publicOrigin } from './oauth.ts'
@@ -38,6 +39,7 @@ export type OidcErrorCode =
   | 'no_account'
   | 'invite_required'
   | 'no_workspace'
+  | 'too_many_attempts'
 
 class OidcError extends Error {
   readonly code: OidcErrorCode
@@ -274,6 +276,12 @@ const cookieOptions = (c: Context, slug: string) => ({
 
 export const oidcRoutes = new Hono()
   .get('/:slug/start', async (c) => {
+    // Each start stores a row and calls the provider, so it is not free to repeat.
+    try {
+      countAttempt(c, LIMITS.ssoStartPerAddress, addressOf(c))
+    } catch {
+      return fail(c, 'too_many_attempts')
+    }
     const provider = await enabledProvider(c.req.param('slug'))
     if (!provider) return fail(c, 'provider_unavailable')
 

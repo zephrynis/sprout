@@ -11,6 +11,7 @@ import { authRoutes } from './routes/auth.ts'
 import { issueRoutes } from './routes/issues.ts'
 import { notificationRoutes } from './routes/notifications.ts'
 import { oauthPublicRoutes, oauthSessionRoutes, wellKnownRoutes } from './routes/oauth.ts'
+import { projectRoutes } from './routes/projects.ts'
 import { referenceRoutes } from './routes/reference.ts'
 import { teamRoutes } from './routes/teams.ts'
 import { tokenRoutes } from './routes/tokens.ts'
@@ -21,6 +22,7 @@ const signedIn = new Hono<AppEnv>()
   .route('/teams', teamRoutes)
   .route('/issues', issueRoutes)
   .route('/notifications', notificationRoutes)
+  .route('/projects', projectRoutes)
   .route('/tokens', tokenRoutes)
   .route('/account', accountRoutes)
   .route('/users', userRoutes)

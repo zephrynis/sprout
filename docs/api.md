@@ -77,13 +77,15 @@ A token acts as its owner in the workspace it was created in. Requests made with
 | --- | --- |
 | `GET /teams`, `POST /teams`, `POST /teams/:id/join` | List, create and join teams. Creating takes a `name` and a `key`: the team's ID, 2 to 10 letters and digits, unique in the workspace |
 | `GET /labels`, `POST /labels` | List and create labels |
-| `GET /projects`, `POST /projects` | List and create projects |
+| `GET /projects?teamId=` | List projects with their lead, teams and progress (`issueCount`, `doneCount`). With `teamId`: only projects that belong to that team or have issues in it, counting only its issues |
+| `POST /projects` | Create a project: `name`, and optionally `description`, `status`, `leadId`, `targetDate`, `teamIds` |
+| `GET /projects/:id`, `PATCH /projects/:id` | Read and change one project. `status` is `planned`, `in_progress`, `completed` or `cancelled` |
 
 ### Issues
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /issues?teamId=` | List issues, optionally for one team |
+| `GET /issues?teamId=&projectId=` | List issues, optionally for one team or one project |
 | `POST /issues` | Create an issue |
 | `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue |
 | `POST /issues/:key/comments` | Add a comment, or a reply with `parentId` |
@@ -99,5 +101,7 @@ A token acts as its owner in the workspace it was created in. Requests made with
 | `DELETE /notifications?scope=all\|read` | Delete all, or only those already read |
 
 A `POST` with no body must still send `Content-Type: application/json` when it does not come from a browser; otherwise the cross-site request check rejects it.
+
+Sign-in, sign-up, password checks, app registration and token requests are rate limited. Going over a limit answers `429` with a `Retry-After` header.
 
 The endpoints are defined in [`apps/api/src/routes`](../apps/api/src/routes).

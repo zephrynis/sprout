@@ -304,9 +304,32 @@ export const projects = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
     name: text().notNull(),
+    description: text().notNull().default(''),
+    /** One of: planned, in_progress, completed, cancelled. */
+    status: text().notNull().default('planned'),
+    /** Who is responsible for the project; cleared if their account is deleted. */
+    leadId: uuid().references(() => users.id, { onDelete: 'set null' }),
+    targetDate: date(),
     createdAt: createdAt(),
   },
   (table) => [unique().on(table.workspaceId, table.name)],
+)
+
+/**
+ * The teams a project belongs to, so it shows under each of them. A project is also linked
+ * to a team the first time one of that team's issues is added to it.
+ */
+export const projectTeams = pgTable(
+  'project_teams',
+  {
+    projectId: uuid()
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    teamId: uuid()
+      .notNull()
+      .references(() => teams.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.projectId, table.teamId] })],
 )
 
 export const issues = pgTable(

@@ -4,6 +4,7 @@ import {
   IconPlus,
   IconTagFilled,
   IconUserFilled,
+  IconUsersGroup,
 } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
@@ -39,12 +40,16 @@ import { PRIORITY, PRIORITY_ORDER, STATUS_ORDER } from './issue-meta'
  * How a picker's button looks:
  * - `row`: a borderless full-width row, for the properties list in an issue's sidebar.
  * - `chip`: a small outlined button, for the row of properties in the create-issue dialog.
+ * - `icon`: just the value's icon, for changing a property from a row in a list. Its label
+ *   is still read out by screen readers.
  */
-export type PickerVariant = 'row' | 'chip'
+export type PickerVariant = 'row' | 'chip' | 'icon'
 
 const TRIGGER: Record<PickerVariant, string> = {
   row: '-mx-2 flex h-7 min-w-0 items-center gap-2 rounded-md px-2 text-left outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-accent/60',
   chip: 'flex h-7 min-w-0 items-center gap-1.5 rounded-md border px-2 text-xs outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-accent/60',
+  // `relative z-10` lifts it above a list row's full-row link, so it takes its own clicks.
+  icon: 'relative z-10 flex size-6 shrink-0 items-center justify-center rounded-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-accent [&>span]:sr-only',
 }
 
 const ICON = '[&_svg]:size-4 [&_svg]:shrink-0'
@@ -112,7 +117,7 @@ function CreateInline({
   )
 }
 
-function OptionPicker({
+export function OptionPicker({
   label,
   options,
   value,
@@ -197,16 +202,25 @@ function namedOptions(items: Named[], current: Named | null) {
   return current && !items.some((item) => item.id === current.id) ? [current, ...items] : items
 }
 
-export function AssigneePicker(props: PickerProps<Named | null>) {
+export function AssigneePicker({
+  label = 'Assignee',
+  emptyLabel = 'Unassigned',
+  ...props
+}: PickerProps<Named | null> & {
+  /** What the person is, when it is not an issue's assignee, e.g. "Lead". */
+  label?: string
+  /** What to show when nobody is chosen. */
+  emptyLabel?: string
+}) {
   const people = namedOptions(useQuery(membersQuery).data ?? [], props.value)
   return (
     <OptionPicker
       {...props}
-      label="Assignee"
+      label={label}
       value={props.value?.id ?? NONE}
       onChange={(id) => props.onChange(people.find((person) => person.id === id) ?? null)}
       options={[
-        { value: NONE, label: 'Unassigned', icon: <IconUserFilled className="text-muted-foreground" /> },
+        { value: NONE, label: emptyLabel, icon: <IconUserFilled className="text-muted-foreground" /> },
         ...people.map((person) => ({
           value: person.id,
           label: person.name,
@@ -216,13 +230,13 @@ export function AssigneePicker(props: PickerProps<Named | null>) {
     >
       {props.value ? (
         <>
-          <PersonAvatar name={props.value.name} className="size-4" />
+          <PersonAvatar name={props.value.name} className={props.variant === 'icon' ? 'size-5' : 'size-4'} />
           <span className="truncate">{props.value.name}</span>
         </>
       ) : (
         <>
           <IconUserFilled className="text-muted-foreground" />
-          <span className="text-muted-foreground">Unassigned</span>
+          <span className="text-muted-foreground">{emptyLabel}</span>
         </>
       )}
     </OptionPicker>
@@ -252,7 +266,7 @@ export function ProjectPicker(props: PickerProps<Named | null>) {
           pending={createProject.isPending}
           error={createProject.error}
           // A newly created project is selected straight away.
-          onCreate={(name) => createProject.mutate(name, { onSuccess: props.onChange })}
+          onCreate={(name) => createProject.mutate({ name }, { onSuccess: props.onChange })}
         />
       }
     >
@@ -289,6 +303,46 @@ export function TeamPicker(props: PickerProps<string>) {
         <span className="text-muted-foreground">Team</span>
       )}
     </OptionPicker>
+  )
+}
+
+/** Picks any number of the workspace's teams, by id. */
+export function TeamsPicker({ value, onChange, variant = 'row' }: PickerProps<string[]>) {
+  const teams = useQuery(teamsQuery).data ?? []
+  const chosen = teams.filter((team) => value.includes(team.id))
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger aria-label="Teams" className={cn(TRIGGER[variant], ICON)}>
+        {chosen.length === 1 ? (
+          <TeamIcon team={chosen[0]} />
+        ) : (
+          <IconUsersGroup className="text-muted-foreground" />
+        )}
+        {chosen.length > 0 ? (
+          <span className="truncate">{chosen.map((team) => team.name).join(', ')}</span>
+        ) : (
+          <span className="text-muted-foreground">No team</span>
+        )}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-48">
+        <DropdownMenuLabel>Teams</DropdownMenuLabel>
+        {teams.map((team) => (
+          <DropdownMenuCheckboxItem
+            key={team.id}
+            checked={value.includes(team.id)}
+            onCheckedChange={(checked) =>
+              onChange(checked ? [...value, team.id] : value.filter((id) => id !== team.id))
+            }
+            // Keep the menu open so several teams can be toggled in one go.
+            onSelect={(event) => event.preventDefault()}
+          >
+            <TeamIcon team={team} />
+            {team.name}
+          </DropdownMenuCheckboxItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -339,16 +393,22 @@ export function LabelsPicker({ value, onChange, variant = 'row' }: PickerProps<N
   )
 }
 
-/** A native date field styled as a sidebar row. Clearing the field removes the deadline. */
-export function DeadlinePicker({ value, onChange }: PickerProps<string | null>) {
+/** A native date field styled like the other pickers. Clearing the field removes the date. */
+export function DatePicker({
+  value,
+  onChange,
+  variant = 'row',
+  label,
+  emptyLabel,
+}: PickerProps<string | null> & { label: string; emptyLabel: string }) {
   return (
-    <label className={cn(TRIGGER.row, ICON, 'relative cursor-pointer focus-within:ring-2 focus-within:ring-ring')}>
+    <label className={cn(TRIGGER[variant], ICON, 'relative cursor-pointer focus-within:ring-2 focus-within:ring-ring')}>
       <IconCalendarFilled className="text-muted-foreground" />
-      {value ? formatDeadline(value) : <span className="text-muted-foreground">No deadline</span>}
-      {/* Invisible but covering the row, so a click anywhere opens the browser's date picker. */}
+      {value ? formatDeadline(value) : <span className="text-muted-foreground">{emptyLabel}</span>}
+      {/* Invisible but covering the button, so a click anywhere opens the browser's date picker. */}
       <input
         type="date"
-        aria-label="Deadline"
+        aria-label={label}
         value={value ?? ''}
         onChange={(event) => onChange(event.target.value || null)}
         onClick={(event) => event.currentTarget.showPicker?.()}
@@ -356,4 +416,8 @@ export function DeadlinePicker({ value, onChange }: PickerProps<string | null>) 
       />
     </label>
   )
+}
+
+export function DeadlinePicker(props: PickerProps<string | null>) {
+  return <DatePicker {...props} label="Deadline" emptyLabel="No deadline" />
 }

@@ -46,6 +46,29 @@ interface IssueSummary {
   labels: Named[]
 }
 
+interface IssueDetail extends IssueSummary {
+  activity: { id: string; type: string; replies: { id: string }[] }[]
+}
+
+/**
+ * An issue in a few lines, with names in place of ids. Tools that change something answer
+ * with this rather than the whole issue: enough to confirm what happened without filling
+ * the model's context when many issues are filed or moved in a row.
+ */
+function summarise(issue: IssueSummary) {
+  return {
+    key: issue.key,
+    title: issue.title,
+    status: issue.status,
+    priority: issue.priority,
+    assignee: issue.assignee?.name ?? null,
+    labels: issue.labels.map((label) => label.name),
+    project: issue.project?.name ?? null,
+    deadline: issue.deadline,
+    updatedAt: issue.updatedAt,
+  }
+}
+
 /** A problem to report to the model as a tool error, so it can correct itself and retry. */
 class ToolError extends Error {}
 
@@ -202,17 +225,7 @@ function buildServer(auth: Auth, api: CallApi) {
         return {
           total: matching.length,
           truncated: matching.length > LIST_LIMIT,
-          issues: matching.slice(0, LIST_LIMIT).map((issue) => ({
-            key: issue.key,
-            title: issue.title,
-            status: issue.status,
-            priority: issue.priority,
-            assignee: issue.assignee?.name ?? null,
-            labels: issue.labels.map((label) => label.name),
-            project: issue.project?.name ?? null,
-            deadline: issue.deadline,
-            updatedAt: issue.updatedAt,
-          })),
+          issues: matching.slice(0, LIST_LIMIT).map(summarise),
         }
       }),
   )
@@ -232,7 +245,7 @@ function buildServer(auth: Auth, api: CallApi) {
     'create_issue',
     {
       title: 'Create issue',
-      description: 'Creates an issue in a team and returns it, including its new key.',
+      description: 'Creates an issue in a team. Returns a short summary including its new key.',
       inputSchema: {
         team: z.string().describe('Team ID, e.g. ENG'),
         title: z.string().min(1).max(300),
@@ -248,8 +261,8 @@ function buildServer(auth: Auth, api: CallApi) {
     },
     (input) =>
       run(async () => {
-        // Resolve every name first, so a typo does not leave a half-configured issue behind.
-        const body = {
+        // Every name is resolved before anything is created, so a typo creates nothing.
+        const created = await api<IssueSummary>('POST', '/issues', {
           teamId: await teamId(input.team),
           title: input.title,
           description: input.description,
@@ -257,15 +270,10 @@ function buildServer(auth: Auth, api: CallApi) {
           priority: input.priority,
           assigneeId: input.assignee ? await memberId(input.assignee) : undefined,
           labelIds: input.labels ? await labelIds(input.labels) : undefined,
-        }
-        const later = {
           projectId: input.project ? await projectId(input.project) : undefined,
           deadline: input.deadline,
-        }
-        const created = await api<IssueSummary>('POST', '/issues', body)
-        // Creating an issue does not take these two; they are set straight afterwards.
-        if (later.projectId === undefined && later.deadline === undefined) return created
-        return api('PATCH', issuePath(created.key), later)
+        })
+        return summarise(created)
       }),
   )
 
@@ -275,7 +283,7 @@ function buildServer(auth: Auth, api: CallApi) {
       title: 'Update issue',
       description:
         'Changes an issue. Only the fields you pass are changed. `labels` replaces the whole set of labels. ' +
-        'Pass null for assignee, project or deadline to clear it.',
+        'Pass null for assignee, project or deadline to clear it. Returns a short summary of the issue.',
       inputSchema: {
         key: issueKey,
         title: z.string().min(1).max(300).optional(),
@@ -304,7 +312,7 @@ function buildServer(auth: Auth, api: CallApi) {
         if (Object.values(patch).every((value) => value === undefined)) {
           throw new ToolError('Nothing to change: pass at least one field besides the key.')
         }
-        return api('PATCH', issuePath(key), patch)
+        return summarise(await api<IssueSummary>('PATCH', issuePath(key), patch))
       }),
   )
 
@@ -313,7 +321,7 @@ function buildServer(auth: Auth, api: CallApi) {
     {
       title: 'Add comment',
       description:
-        'Adds a comment to an issue, or a reply to an existing comment. Returns the issue with its updated activity.',
+        'Adds a comment to an issue, or a reply to an existing comment. Returns the id of the new comment.',
       inputSchema: {
         key: issueKey,
         body: z.string().min(1).max(20_000),
@@ -325,7 +333,14 @@ function buildServer(auth: Auth, api: CallApi) {
       annotations: writes,
     },
     ({ key, body, replyTo }) =>
-      run(() => api('POST', `${issuePath(key)}/comments`, { body, parentId: replyTo })),
+      run(async () => {
+        const issue = await api<IssueDetail>('POST', `${issuePath(key)}/comments`, { body, parentId: replyTo })
+        // The new comment is the last one in the timeline, or the last reply under its parent.
+        const added = replyTo
+          ? issue.activity.find((event) => event.id === replyTo)?.replies.at(-1)
+          : issue.activity.findLast((event) => event.type === 'commented')
+        return { key: issue.key, commentId: added?.id ?? null, replyTo: replyTo ?? null }
+      }),
   )
 
   server.registerTool(

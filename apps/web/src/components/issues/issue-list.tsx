@@ -1,33 +1,31 @@
 import { IconPlus } from '@tabler/icons-react'
 import { Link } from '@tanstack/react-router'
-import { PersonAvatar } from '@/components/inbox/detail-parts'
 import { ISSUE_STATUS } from '@/components/inbox/subject-state'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import type { IssuePatch } from '@/lib/api/client'
+import { useUpdateListedIssue } from '@/lib/api/queries'
 import type { Issue, IssueStatus } from '@/lib/inbox-data'
 import { formatDeadline } from '@/lib/reference-data'
 import { cn } from '@/lib/utils'
-import { PriorityIcon, STATUS_GROUP_ORDER, compareIssues } from './issue-meta'
+import { STATUS_GROUP_ORDER, compareIssues } from './issue-meta'
+import { AssigneePicker, PriorityPicker, StatusPicker } from './property-pickers'
 
 function IssueRow({ issue }: { issue: Issue }) {
-  const status = ISSUE_STATUS[issue.status]
+  const update = useUpdateListedIssue()
+  const change = (patch: IssuePatch) => update.mutate({ key: issue.key, patch })
   return (
-    <li className="relative flex h-10 items-center gap-2.5 border-b border-border/60 px-4 text-sm hover:bg-accent/40">
-      <PriorityIcon priority={issue.priority} />
+    <li className="relative flex h-10 items-center gap-1.5 border-b border-border/60 px-3 text-sm hover:bg-accent/40">
+      <PriorityPicker variant="icon" value={issue.priority} onChange={(priority) => change({ priority })} />
       <span className="w-16 shrink-0 text-muted-foreground tabular-nums max-sm:hidden">
         {issue.key}
       </span>
-      <status.icon
-        role="img"
-        aria-label={status.label}
-        title={status.label}
-        className={cn('size-4 shrink-0', status.className)}
-      />
-      {/* The link's ::after covers the whole row, so clicking anywhere on it opens the issue. */}
+      <StatusPicker variant="icon" value={issue.status} onChange={(status) => change({ status })} />
+      {/* The link's ::after covers the whole row, so clicking anywhere else on it opens the issue. */}
       <Link
         to="/issues/$issueKey"
         params={{ issueKey: issue.key }}
-        className="min-w-0 flex-1 truncate font-medium outline-none after:absolute after:inset-0 focus-visible:underline"
+        className="ml-1 min-w-0 flex-1 truncate font-medium outline-none after:absolute after:inset-0 focus-visible:underline"
       >
         {issue.title}
       </Link>
@@ -46,12 +44,7 @@ function IssueRow({ issue }: { issue: Issue }) {
           {formatDeadline(issue.deadline)}
         </span>
       )}
-      {issue.assignee ? (
-        <PersonAvatar name={issue.assignee.name} />
-      ) : (
-        // Keeps the columns aligned when nobody is assigned.
-        <span aria-label="Unassigned" className="size-5 shrink-0 rounded-full border border-dashed" />
-      )}
+      <AssigneePicker variant="icon" value={issue.assignee} onChange={(assignee) => change({ assignee })} />
     </li>
   )
 }

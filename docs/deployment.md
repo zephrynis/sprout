@@ -25,6 +25,14 @@ Take a database backup before upgrading: a migration cannot be undone by startin
 
 To apply migrations as their own step, run `node src/db/migrate.ts` in the API image. `node src/db/check.ts` confirms the database matches the code.
 
+## Rate limits and visitor addresses
+
+Sign-in is limited per account and per visitor address, to stop password guessing. For this, and for the sessions list in account settings, the API needs each visitor's real address:
+
+- The bundled web container (Caddy) trusts `X-Forwarded-For` from private network addresses, so an ingress or proxy in front of it must set that header, as most do by default.
+- If every visitor appears to come from the same address, the proxy in front is not passing the header on. Sign-in still works, since the per-address limits are generous, but the sessions list will show the proxy's address.
+- Limits are counted in memory by each API instance, so with several instances the effective limit is that many times higher.
+
 ## Container images
 
 Images are published to the GitHub Container Registry by the [Images workflow](../.github/workflows/images.yaml):

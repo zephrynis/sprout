@@ -45,6 +45,9 @@ export interface Response<T = any> {
 /** A signed-out browser. Cookies set by responses are sent on later requests. */
 export function createClient() {
   const cookies = new Map<string, string>()
+  // Each test browser comes from its own address, so rate limits meant for one visitor
+  // are not shared by every test in the file.
+  const address = `198.51.${Math.floor(Math.random() * 256)}.${Math.floor(Math.random() * 256)}`
 
   async function request<T = any>(
     method: string,
@@ -57,6 +60,7 @@ export function createClient() {
       headers: {
         // Browsers send this on every POST; the CSRF check rejects body-less posts without it.
         Origin: 'http://localhost',
+        'X-Forwarded-For': address,
         ...(cookies.size ? { Cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join('; ') } : {}),
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         ...headers,

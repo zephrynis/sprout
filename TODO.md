@@ -58,13 +58,14 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 
 - [x] Team issues list (`/teams/<team>/issues`) — **REQUIRED**
   - Grouped by status, with search, filters for status, assignee and label, a "+" per group and a New issue button.
-  - Still missing: sorting options, changing properties from the list, keeping filters in the URL.
+  - Priority, status and assignee can be changed from a row.
+  - Still missing: sorting options, keeping filters in the URL.
 - [x] Issue page as a standalone route (`/issues/<key>`) — **REQUIRED**
   - Editable, with a delete action behind a confirmation. Labels and projects can be created from their pickers.
   - Still missing: moving an issue to another team, editing linked PRs, blockers and related issues.
 - [x] Create issue dialog — **REQUIRED**
   - Opened from the inbox button and the issues list. Sets team, title, description, status, priority, assignee and labels, then opens the new issue.
-  - Still missing: deadline and project fields.
+  - Sets the project too. Still missing: a deadline field.
 - [x] Workspace-wide Issues page (`/issues`), with the same search and filters
 - [ ] Board view of issues
 - [ ] Team Triage page
@@ -76,10 +77,12 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 
 ## Projects
 
-- [ ] Workspace Projects page (`Workspace → Projects`)
-- [ ] Team Projects page
-- [ ] Project page (overview and its issues)
-- [ ] Create project dialog
+- [x] Workspace Projects page (`/projects`): every project with its status, progress, target date and lead
+- [x] Team Projects page: the projects that belong to a team, with progress counted over that team's issues
+  - A project belongs to the teams chosen for it, and to any team whose issue is added to it. Creating one from a team's tab starts it in that team.
+- [x] Project page (`/projects/<id>`): editable name, description, status, lead and target date, progress, and its issues
+- [x] Create project dialog
+  - Still missing: renaming is possible but deleting is not; projects are addressed by id rather than a readable name; no project updates or milestones.
 
 ## Docs
 
@@ -98,13 +101,12 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
   - Signed-out visitors are sent here and returned to the page they wanted afterwards.
   - Still missing: forgot password.
 - [x] Sign up / create workspace flow (`/sign-up`) — **REQUIRED**
-  - Two steps: account, then workspace name. Still missing: email verification, and joining an existing workspace by invite.
+  - Two steps: account, then workspace name; with an invite link it joins that workspace instead. Still missing: email verification.
 - [x] Log out
 - [~] Account settings (`/account/...`), opened from the profile menu, with their own sidebar in two groups
   - Account: Profile (picture, full name, username, job title and email) and Security & access (password, sessions, connected apps, API tokens) are built.
   - Sessions lists each browser and device with its last activity and address, and any can be signed out. The address comes from the proxy and is not located on a map; there is no alert for a new sign-in.
   - Placeholders, not built yet: Preferences → General, Appearance and Notifications, and Account → Connected accounts.
-  - Change your name, email and password, and sign out of your other sessions.
   - Profile pictures show in the sidebar, the profile page and the workspace members list. Still missing: showing them on issues, comments and the inbox, which still use initials.
   - Usernames are saved but not used anywhere yet (meant for mentions).
   - Still missing: deleting your account.
@@ -164,13 +166,14 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [x] MCP server at `/api/mcp` with tools for issues, comments and notifications — see [docs/mcp.md](docs/mcp.md)
   - Still missing: tools for teams, labels and projects, and deleting issues.
 - [x] OAuth sign-in for MCP clients: discovery, dynamic client registration, PKCE, refresh tokens
-  - Tested with the MCP SDK's client; not yet tried with Claude Code or other real clients, or behind a TLS proxy.
-  - Still missing: rate limiting on registration, and Client ID Metadata Documents (the newer alternative to registration).
+  - Works with Claude Code and the MCP SDK's client. Not yet tried with other clients.
+  - Still missing: Client ID Metadata Documents (the newer alternative to registration).
 - [x] Administrators and installation-wide settings (sign-up, password sign-in)
 - [x] Single sign-on with OpenID Connect: discovery, PKCE, account linking by verified email, account creation
   - Still missing: mapping provider groups to workspaces and roles, signing out at the provider, SAML, encrypting the client secret at rest.
 - [ ] An account removed from its only workspace cannot sign in again until it is invited elsewhere
-- [ ] Sign-in hardening: rate limiting, email verification, password reset
+- [x] Rate limiting for sign-in, sign-up, password checks and app registration (counted in memory, per API instance)
+- [ ] Sign-in hardening: email verification, password reset
 - [ ] Live updates: a change made in one browser only shows in another after a reload
 - [ ] Pagination for the issues list
 

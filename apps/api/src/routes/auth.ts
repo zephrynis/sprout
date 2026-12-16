@@ -14,6 +14,7 @@ import { type Database, db } from '../db/client.ts'
 import { labels, oidcProviders, users, workspaceMembers, workspaces } from '../db/schema.ts'
 import { getSettings } from '../settings.ts'
 import { ApiError, jsonBody } from '../http.ts'
+import { LIMITS, addressOf, clearAttempts, countAttempt } from '../rate-limit.ts'
 import { oidcRoutes } from './oidc.ts'
 
 const DEFAULT_LABELS = ['Bug', 'Feature', 'Improvement']
@@ -135,6 +136,7 @@ export const authRoutes = new Hono()
 
   .post('/sign-up', jsonBody(signUpBody), async (c) => {
     const input = c.req.valid('json')
+    countAttempt(c, LIMITS.signUpPerAddress, addressOf(c))
 
     const settings = await getSettings()
     if (!settings.allowPasswordSignIn) {
@@ -185,11 +187,21 @@ export const authRoutes = new Hono()
 
   .post('/sign-in', jsonBody(signInBody), async (c) => {
     const input = c.req.valid('json')
+    // Counted before the password is checked, so a correct guess past the limit gets nothing.
+    const address = addressOf(c)
+    const pair = `${input.email}|${address}`
+    countAttempt(c, LIMITS.signInPerAddress, address)
+    countAttempt(c, LIMITS.signInPerAccount, input.email)
+    countAttempt(c, LIMITS.signInPerAccountAndAddress, pair)
+
     const [user] = await db.select().from(users).where(eq(users.email, input.email))
 
     if (!(await verifyPasswordOrDummy(input.password, user?.passwordHash ?? undefined)) || !user) {
       throw new ApiError(401, 'invalid_credentials', 'Email or password is incorrect.')
     }
+    // Signing in clears this browser's strikes; the account-wide count stays, so an
+    // attacker cannot reset it by also knowing a different account's password.
+    clearAttempts(LIMITS.signInPerAccountAndAddress, pair)
     // Checked only once the password is known to be right, so it reveals nothing to a stranger.
     // Administrators are let through, so a broken provider cannot lock everyone out.
     if (!user.isAdmin && !(await getSettings()).allowPasswordSignIn) {

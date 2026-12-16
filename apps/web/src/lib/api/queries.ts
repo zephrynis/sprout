@@ -1,10 +1,12 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
+import type { Issue } from '@/lib/inbox-data'
 import {
   type CommentBody,
   type IssueDraft,
   type IssueNotification,
   type IssuePatch,
   type OidcProviderInput,
+  type ProjectInput,
   api,
 } from './client'
 
@@ -30,7 +32,14 @@ export const profileQuery = queryOptions({ queryKey: ['profile'], queryFn: api.g
 export const sessionsQuery = queryOptions({ queryKey: ['account-sessions'], queryFn: api.listSessions })
 export const tokensQuery = queryOptions({ queryKey: ['tokens'], queryFn: api.listTokens })
 export const labelsQuery = queryOptions({ queryKey: ['labels'], queryFn: api.listLabels })
-export const projectsQuery = queryOptions({ queryKey: ['projects'], queryFn: api.listProjects })
+export const projectsQuery = queryOptions({ queryKey: ['projects', 'list', 'all'], queryFn: () => api.listProjects() })
+
+/** Projects that belong to a team, with progress counted over that team's issues only. */
+export const teamProjectsQuery = (teamId: string) =>
+  queryOptions({ queryKey: ['projects', 'list', teamId], queryFn: () => api.listProjects(teamId) })
+
+export const projectQuery = (id: string) =>
+  queryOptions({ queryKey: ['projects', 'detail', id], queryFn: () => api.getProject(id) })
 
 export const notificationsQuery = queryOptions({
   queryKey: ['notifications'],
@@ -39,11 +48,11 @@ export const notificationsQuery = queryOptions({
   refetchInterval: 30_000,
 })
 
-/** Issues for one team, or for the whole workspace when no team is given. */
-export const issuesQuery = (teamId?: string) =>
+/** Issues for one team or one project, or for the whole workspace when neither is given. */
+export const issuesQuery = (teamId?: string, projectId?: string) =>
   queryOptions({
-    queryKey: ['issues', 'list', teamId ?? 'all'],
-    queryFn: () => api.listIssues(teamId),
+    queryKey: ['issues', 'list', teamId ?? 'all', projectId ?? 'any'],
+    queryFn: () => api.listIssues({ teamId, projectId }),
   })
 
 export const issueQuery = (key: string) =>
@@ -83,7 +92,34 @@ export function useCreateProject() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: api.createProject,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: projectsQuery.queryKey }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
+  })
+}
+
+export function useUpdateProject(id: string) {
+  const queryClient = useQueryClient()
+  const detailKey = projectQuery(id).queryKey
+  return useMutation({
+    mutationFn: (changes: Partial<ProjectInput>) => api.updateProject(id, changes),
+    // Show the change straight away, and put the old value back if saving fails.
+    onMutate: async (changes) => {
+      await queryClient.cancelQueries({ queryKey: detailKey })
+      const previous = queryClient.getQueryData(detailKey)
+      // `teamIds` is not a field of the project itself; its teams arrive with the response.
+      const { teamIds: _teamIds, ...visible } = changes
+      queryClient.setQueryData(detailKey, (project) => (project ? { ...project, ...visible } : project))
+      return { previous }
+    },
+    onError: (_error, _changes, context) => {
+      if (context?.previous) queryClient.setQueryData(detailKey, context.previous)
+    },
+    onSuccess: (project) => queryClient.setQueryData(detailKey, project),
+    // A rename also shows on every issue in the project.
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['projects', 'list'] }),
+        queryClient.invalidateQueries({ queryKey: ['issues'] }),
+      ]),
   })
 }
 
@@ -237,6 +273,7 @@ export function useCreateIssue() {
     mutationFn: (draft: IssueDraft) => api.createIssue(draft),
     onSuccess: (issue) => {
       queryClient.setQueryData(issueQuery(issue.key).queryKey, issue)
+      void queryClient.invalidateQueries({ queryKey: ['projects'] })
       return queryClient.invalidateQueries({ queryKey: ['issues', 'list'] })
     },
   })
@@ -259,7 +296,39 @@ export function useUpdateIssue(key: string) {
     },
     // The response includes the timeline entries the server recorded for the change.
     onSuccess: (issue) => queryClient.setQueryData(detailKey, issue),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['issues', 'list'] }),
+    onSettled: () => {
+      // Moving an issue between statuses or projects changes a project's progress.
+      void queryClient.invalidateQueries({ queryKey: ['projects'] })
+      return queryClient.invalidateQueries({ queryKey: ['issues', 'list'] })
+    },
+  })
+}
+
+/**
+ * Changes an issue from a list, where many issues are on screen at once. The change shows
+ * in every loaded list straight away, and is undone if saving fails.
+ */
+export function useUpdateListedIssue() {
+  const queryClient = useQueryClient()
+  const lists = { queryKey: ['issues', 'list'] }
+  return useMutation({
+    mutationFn: ({ key, patch }: { key: string; patch: IssuePatch }) => api.updateIssue(key, patch),
+    onMutate: async ({ key, patch }) => {
+      await queryClient.cancelQueries(lists)
+      const previous = queryClient.getQueriesData<Issue[]>(lists)
+      queryClient.setQueriesData<Issue[]>(lists, (issues) =>
+        issues?.map((issue) => (issue.key === key ? { ...issue, ...patch } : issue)),
+      )
+      return { previous }
+    },
+    onError: (_error, _input, context) => {
+      for (const [queryKey, issues] of context?.previous ?? []) queryClient.setQueryData(queryKey, issues)
+    },
+    onSuccess: (issue) => queryClient.setQueryData(issueQuery(issue.key).queryKey, issue),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['projects'] })
+      return queryClient.invalidateQueries(lists)
+    },
   })
 }
 

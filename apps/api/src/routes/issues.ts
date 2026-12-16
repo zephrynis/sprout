@@ -15,6 +15,7 @@ import {
 } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
 import { notify } from '../notify.ts'
+import { linkProjectToTeam } from './projects.ts'
 
 const STATUSES = ['backlog', 'todo', 'in_progress', 'done'] as const
 const PRIORITIES = ['none', 'urgent', 'high', 'medium', 'low'] as const
@@ -41,6 +42,8 @@ const createIssueBody = z.object({
   status: z.enum(STATUSES).optional(),
   priority: z.enum(PRIORITIES).optional(),
   assigneeId: uuid.nullable().optional(),
+  projectId: uuid.nullable().optional(),
+  deadline: deadline.nullable().optional(),
   labelIds: z.array(uuid).max(50).optional(),
 })
 
@@ -203,17 +206,22 @@ async function requireProject(database: Database, workspaceId: string, projectId
 // Routes
 
 export const issueRoutes = new Hono<AppEnv>()
-  /** Issues in the workspace, optionally for one team. List items carry no activity. */
+  /** Issues in the workspace, optionally for one team or one project. List items carry no activity. */
   .get('/', async (c) => {
     const teamId = c.req.query('teamId')
+    const projectId = c.req.query('projectId')
     if (teamId !== undefined && !uuid.safeParse(teamId).success) {
       throw new ApiError(400, 'invalid_request', 'teamId: must be a team id.')
+    }
+    if (projectId !== undefined && !uuid.safeParse(projectId).success) {
+      throw new ApiError(400, 'invalid_request', 'projectId: must be a project id.')
     }
     const rows = await loadIssues(
       db,
       and(
         eq(issues.workspaceId, c.var.auth.workspace.id),
         teamId ? eq(issues.teamId, teamId) : undefined,
+        projectId ? eq(issues.projectId, projectId) : undefined,
       ),
     )
     return c.json(rows)
@@ -239,6 +247,11 @@ export const issueRoutes = new Hono<AppEnv>()
         ? await requireMember(tx, auth.workspace.id, input.assigneeId)
         : null
       const chosenLabels = await requireLabels(tx, auth.workspace.id, input.labelIds ?? [])
+      if (input.projectId) {
+        await requireProject(tx, auth.workspace.id, input.projectId)
+        // The project now has work in this team, so it shows under the team too.
+        await linkProjectToTeam(tx, input.projectId, input.teamId)
+      }
 
       const [issue] = await tx
         .insert(issues)
@@ -251,6 +264,8 @@ export const issueRoutes = new Hono<AppEnv>()
           status: input.status ?? 'todo',
           priority: input.priority ?? 'none',
           assigneeId: input.assigneeId ?? null,
+          projectId: input.projectId ?? null,
+          deadline: input.deadline ?? null,
           createdById: auth.user.id,
         })
         .returning({ id: issues.id, key: issues.key })
@@ -291,6 +306,7 @@ export const issueRoutes = new Hono<AppEnv>()
       const [current] = await tx
         .select({
           id: issues.id,
+          teamId: issues.teamId,
           status: issues.status,
           assigneeId: issues.assigneeId,
           createdById: issues.createdById,
@@ -311,7 +327,10 @@ export const issueRoutes = new Hono<AppEnv>()
         const member = await requireMember(tx, auth.workspace.id, input.assigneeId)
         record('assigned', member.name)
       }
-      if (input.projectId) await requireProject(tx, auth.workspace.id, input.projectId)
+      if (input.projectId) {
+        await requireProject(tx, auth.workspace.id, input.projectId)
+        await linkProjectToTeam(tx, input.projectId, current.teamId)
+      }
 
       if (input.labelIds) {
         const chosen = await requireLabels(tx, auth.workspace.id, input.labelIds)

@@ -230,8 +230,42 @@ export interface IssueDraft {
   status?: IssueStatus
   priority?: IssuePriority
   assignee?: Named | null
+  project?: Named | null
   labels?: Named[]
 }
+
+export type ProjectStatus = 'planned' | 'in_progress' | 'completed' | 'cancelled'
+
+/** A named piece of work that issues from any team can belong to. */
+export interface Project extends Named {
+  description: string
+  status: ProjectStatus
+  lead: Named | null
+  /** `YYYY-MM-DD`, or null. */
+  targetDate: string | null
+  createdAt: string
+  /** How many issues it has, and how many of those are done. */
+  issueCount: number
+  doneCount: number
+  /** The teams it belongs to, and so is listed under. */
+  teams: (Named & { key: string })[]
+}
+
+/** Fields of a project that can be set. `lead` is sent as its id. */
+export interface ProjectInput {
+  name: string
+  description?: string
+  status?: ProjectStatus
+  lead?: Named | null
+  targetDate?: string | null
+  /** Ids of the teams it belongs to. When updating, replaces the whole set. */
+  teamIds?: string[]
+}
+
+const toProjectBody = ({ lead, ...rest }: Partial<ProjectInput>) => ({
+  ...rest,
+  ...(lead === undefined ? {} : { leadId: lead?.id ?? null }),
+})
 
 /** Fields of an issue the UI can change. */
 export type IssuePatch = Partial<
@@ -457,12 +491,20 @@ export const api = {
 
   listLabels: () => request<Named[]>('GET', '/labels'),
   createLabel: (name: string) => request<Named>('POST', '/labels', { name }),
-  listProjects: () => request<Named[]>('GET', '/projects'),
-  createProject: (name: string) => request<Named>('POST', '/projects', { name }),
+  /** All projects, or with `teamId` those the team has issues in, counting only its issues. */
+  listProjects: (teamId?: string) =>
+    request<Project[]>('GET', `/projects${teamId ? `?teamId=${segment(teamId)}` : ''}`),
+  getProject: (id: string) => request<Project>('GET', `/projects/${segment(id)}`),
+  createProject: (input: ProjectInput) => request<Project>('POST', '/projects', toProjectBody(input)),
+  updateProject: (id: string, changes: Partial<ProjectInput>) =>
+    request<Project>('PATCH', `/projects/${segment(id)}`, toProjectBody(changes)),
 
-  /** All issues, or one team's when `teamId` is given. List items have no activity. */
-  listIssues: async (teamId?: string) => {
-    const query = teamId ? `?teamId=${segment(teamId)}` : ''
+  /** All issues, or only one team's or one project's. List items have no activity. */
+  listIssues: async (filter: { teamId?: string; projectId?: string } = {}) => {
+    const params = new URLSearchParams()
+    if (filter.teamId) params.set('teamId', filter.teamId)
+    if (filter.projectId) params.set('projectId', filter.projectId)
+    const query = params.size ? `?${params}` : ''
     return (await request<WireIssue[]>('GET', `/issues${query}`)).map(toIssue)
   },
 

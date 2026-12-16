@@ -150,10 +150,13 @@ describe('MCP endpoint', () => {
     })
     assert.equal(created.error, null)
     assert.equal(created.data.key, 'ENG-1')
-    assert.equal(created.data.assignee.name, 'Max Member')
-    assert.equal(created.data.project.name, 'Launch')
+    assert.equal(created.data.assignee, 'Max Member')
+    assert.equal(created.data.project, 'Launch')
     assert.equal(created.data.deadline, '2030-01-31')
-    assert.deepEqual(created.data.labels.map((label: { name: string }) => label.name), ['Bug'])
+    assert.deepEqual(created.data.labels, ['Bug'])
+    // A short summary, not the whole issue with its timeline.
+    assert.equal(created.data.activity, undefined)
+    assert.equal(created.data.description, undefined)
 
     await mcp.call('create_issue', { team: 'ENG', title: 'Write the docs' })
 
@@ -165,12 +168,18 @@ describe('MCP endpoint', () => {
     const updated = await mcp.call('update_issue', { key: 'eng-1', status: 'in_progress', assignee: null })
     assert.equal(updated.data.status, 'in_progress')
     assert.equal(updated.data.assignee, null)
-    assert.equal(updated.data.project.name, 'Launch')
+    assert.equal(updated.data.project, 'Launch')
+    assert.equal(updated.data.activity, undefined)
 
     const commented = await mcp.call('add_comment', { key: 'ENG-1', body: 'On it.' })
-    const comment = commented.data.activity.at(-1)
+    assert.equal(commented.data.key, 'ENG-1')
+    const replied = await mcp.call('add_comment', { key: 'ENG-1', body: 'Thanks.', replyTo: commented.data.commentId })
+    assert.equal(replied.data.replyTo, commented.data.commentId)
+    const comment = (await mcp.call('get_issue', { key: 'ENG-1' })).data.activity.at(-1)
+    assert.equal(comment.id, commented.data.commentId)
     assert.equal(comment.body, 'On it.')
     assert.equal(comment.actor.name, 'Olive Owner')
+    assert.equal(comment.replies[0].id, replied.data.commentId)
 
     // The change made over MCP notified the person it affected, like one made in the app.
     const inbox = await member.get('/notifications')

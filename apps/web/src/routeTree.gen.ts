@@ -17,7 +17,6 @@ import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppInboxRouteImport } from './routes/_app/inbox'
-import { Route as AppProjectsRouteImport } from './routes/_app/projects'
 import { Route as AccountIndexRouteImport } from './routes/account.index'
 import { Route as AccountAppearanceRouteImport } from './routes/account.appearance'
 import { Route as AccountConnectedAccountsRouteImport } from './routes/account.connected-accounts'
@@ -36,6 +35,8 @@ import { Route as SettingsInvitesRouteImport } from './routes/settings.invites'
 import { Route as SettingsMembersRouteImport } from './routes/settings.members'
 import { Route as AppIssuesIndexRouteImport } from './routes/_app/issues.index'
 import { Route as AppIssuesIssueKeyRouteImport } from './routes/_app/issues.$issueKey'
+import { Route as AppProjectsIndexRouteImport } from './routes/_app/projects.index'
+import { Route as AppProjectsProjectIdRouteImport } from './routes/_app/projects.$projectId'
 import { Route as AppTeamsTeamKeyRouteImport } from './routes/_app/teams.$teamKey'
 import { Route as AppTeamsTeamKeyIndexRouteImport } from './routes/_app/teams.$teamKey.index'
 import { Route as AppTeamsTeamKeyDocsRouteImport } from './routes/_app/teams.$teamKey.docs'
@@ -80,11 +81,6 @@ const AppIndexRoute = AppIndexRouteImport.update({
 const AppInboxRoute = AppInboxRouteImport.update({
   id: '/inbox',
   path: '/inbox',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppProjectsRoute = AppProjectsRouteImport.update({
-  id: '/projects',
-  path: '/projects',
   getParentRoute: () => AppRoute,
 } as any)
 const AccountIndexRoute = AccountIndexRouteImport.update({
@@ -178,6 +174,16 @@ const AppIssuesIssueKeyRoute = AppIssuesIssueKeyRouteImport.update({
   path: '/issues/$issueKey',
   getParentRoute: () => AppRoute,
 } as any)
+const AppProjectsIndexRoute = AppProjectsIndexRouteImport.update({
+  id: '/projects/',
+  path: '/projects/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppProjectsProjectIdRoute = AppProjectsProjectIdRouteImport.update({
+  id: '/projects/$projectId',
+  path: '/projects/$projectId',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppTeamsTeamKeyRoute = AppTeamsTeamKeyRouteImport.update({
   id: '/teams/$teamKey',
   path: '/teams/$teamKey',
@@ -217,7 +223,6 @@ export interface FileRoutesByFullPath {
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/inbox': typeof AppInboxRoute
-  '/projects': typeof AppProjectsRoute
   '/account/appearance': typeof AccountAppearanceRoute
   '/account/connected-accounts': typeof AccountConnectedAccountsRoute
   '/account/general': typeof AccountGeneralRoute
@@ -235,8 +240,10 @@ export interface FileRoutesByFullPath {
   '/admin/': typeof AdminIndexRoute
   '/settings/': typeof SettingsIndexRoute
   '/issues/$issueKey': typeof AppIssuesIssueKeyRoute
+  '/projects/$projectId': typeof AppProjectsProjectIdRoute
   '/teams/$teamKey': typeof AppTeamsTeamKeyRouteWithChildren
   '/issues/': typeof AppIssuesIndexRoute
+  '/projects/': typeof AppProjectsIndexRoute
   '/teams/$teamKey/docs': typeof AppTeamsTeamKeyDocsRoute
   '/teams/$teamKey/issues': typeof AppTeamsTeamKeyIssuesRoute
   '/teams/$teamKey/projects': typeof AppTeamsTeamKeyProjectsRoute
@@ -247,7 +254,6 @@ export interface FileRoutesByTo {
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/inbox': typeof AppInboxRoute
-  '/projects': typeof AppProjectsRoute
   '/account/appearance': typeof AccountAppearanceRoute
   '/account/connected-accounts': typeof AccountConnectedAccountsRoute
   '/account/general': typeof AccountGeneralRoute
@@ -266,7 +272,9 @@ export interface FileRoutesByTo {
   '/admin': typeof AdminIndexRoute
   '/settings': typeof SettingsIndexRoute
   '/issues/$issueKey': typeof AppIssuesIssueKeyRoute
+  '/projects/$projectId': typeof AppProjectsProjectIdRoute
   '/issues': typeof AppIssuesIndexRoute
+  '/projects': typeof AppProjectsIndexRoute
   '/teams/$teamKey/docs': typeof AppTeamsTeamKeyDocsRoute
   '/teams/$teamKey/issues': typeof AppTeamsTeamKeyIssuesRoute
   '/teams/$teamKey/projects': typeof AppTeamsTeamKeyProjectsRoute
@@ -282,7 +290,6 @@ export interface FileRoutesById {
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/_app/inbox': typeof AppInboxRoute
-  '/_app/projects': typeof AppProjectsRoute
   '/account/appearance': typeof AccountAppearanceRoute
   '/account/connected-accounts': typeof AccountConnectedAccountsRoute
   '/account/general': typeof AccountGeneralRoute
@@ -301,8 +308,10 @@ export interface FileRoutesById {
   '/admin/': typeof AdminIndexRoute
   '/settings/': typeof SettingsIndexRoute
   '/_app/issues/$issueKey': typeof AppIssuesIssueKeyRoute
+  '/_app/projects/$projectId': typeof AppProjectsProjectIdRoute
   '/_app/teams/$teamKey': typeof AppTeamsTeamKeyRouteWithChildren
   '/_app/issues/': typeof AppIssuesIndexRoute
+  '/_app/projects/': typeof AppProjectsIndexRoute
   '/_app/teams/$teamKey/docs': typeof AppTeamsTeamKeyDocsRoute
   '/_app/teams/$teamKey/issues': typeof AppTeamsTeamKeyIssuesRoute
   '/_app/teams/$teamKey/projects': typeof AppTeamsTeamKeyProjectsRoute
@@ -319,7 +328,6 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-up'
     | '/inbox'
-    | '/projects'
     | '/account/appearance'
     | '/account/connected-accounts'
     | '/account/general'
@@ -337,8 +345,10 @@ export interface FileRouteTypes {
     | '/admin/'
     | '/settings/'
     | '/issues/$issueKey'
+    | '/projects/$projectId'
     | '/teams/$teamKey'
     | '/issues/'
+    | '/projects/'
     | '/teams/$teamKey/docs'
     | '/teams/$teamKey/issues'
     | '/teams/$teamKey/projects'
@@ -349,7 +359,6 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-up'
     | '/inbox'
-    | '/projects'
     | '/account/appearance'
     | '/account/connected-accounts'
     | '/account/general'
@@ -368,7 +377,9 @@ export interface FileRouteTypes {
     | '/admin'
     | '/settings'
     | '/issues/$issueKey'
+    | '/projects/$projectId'
     | '/issues'
+    | '/projects'
     | '/teams/$teamKey/docs'
     | '/teams/$teamKey/issues'
     | '/teams/$teamKey/projects'
@@ -383,7 +394,6 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-up'
     | '/_app/inbox'
-    | '/_app/projects'
     | '/account/appearance'
     | '/account/connected-accounts'
     | '/account/general'
@@ -402,8 +412,10 @@ export interface FileRouteTypes {
     | '/admin/'
     | '/settings/'
     | '/_app/issues/$issueKey'
+    | '/_app/projects/$projectId'
     | '/_app/teams/$teamKey'
     | '/_app/issues/'
+    | '/_app/projects/'
     | '/_app/teams/$teamKey/docs'
     | '/_app/teams/$teamKey/issues'
     | '/_app/teams/$teamKey/projects'
@@ -478,13 +490,6 @@ declare module '@tanstack/react-router' {
       path: '/inbox'
       fullPath: '/inbox'
       preLoaderRoute: typeof AppInboxRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/projects': {
-      id: '/_app/projects'
-      path: '/projects'
-      fullPath: '/projects'
-      preLoaderRoute: typeof AppProjectsRouteImport
       parentRoute: typeof AppRoute
     }
     '/account/': {
@@ -613,6 +618,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIssuesIssueKeyRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/projects/': {
+      id: '/_app/projects/'
+      path: '/projects'
+      fullPath: '/projects/'
+      preLoaderRoute: typeof AppProjectsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/projects/$projectId': {
+      id: '/_app/projects/$projectId'
+      path: '/projects/$projectId'
+      fullPath: '/projects/$projectId'
+      preLoaderRoute: typeof AppProjectsProjectIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/teams/$teamKey': {
       id: '/_app/teams/$teamKey'
       path: '/teams/$teamKey'
@@ -680,20 +699,22 @@ const AppTeamsTeamKeyRouteWithChildren = AppTeamsTeamKeyRoute._addFileChildren(
 
 interface AppRouteChildren {
   AppInboxRoute: typeof AppInboxRoute
-  AppProjectsRoute: typeof AppProjectsRoute
   AppIndexRoute: typeof AppIndexRoute
   AppIssuesIssueKeyRoute: typeof AppIssuesIssueKeyRoute
+  AppProjectsProjectIdRoute: typeof AppProjectsProjectIdRoute
   AppTeamsTeamKeyRoute: typeof AppTeamsTeamKeyRouteWithChildren
   AppIssuesIndexRoute: typeof AppIssuesIndexRoute
+  AppProjectsIndexRoute: typeof AppProjectsIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppInboxRoute: AppInboxRoute,
-  AppProjectsRoute: AppProjectsRoute,
   AppIndexRoute: AppIndexRoute,
   AppIssuesIssueKeyRoute: AppIssuesIssueKeyRoute,
+  AppProjectsProjectIdRoute: AppProjectsProjectIdRoute,
   AppTeamsTeamKeyRoute: AppTeamsTeamKeyRouteWithChildren,
   AppIssuesIndexRoute: AppIssuesIndexRoute,
+  AppProjectsIndexRoute: AppProjectsIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

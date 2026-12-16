@@ -1,3 +1,12 @@
+{
+	# Requests arrive through a proxy or ingress on a private network. Trusting it lets its
+	# X-Forwarded-For header through, so the API sees each visitor's own address (used for
+	# rate limits and the sessions list) rather than the proxy's.
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
 :80 {
 	encode zstd gzip
 

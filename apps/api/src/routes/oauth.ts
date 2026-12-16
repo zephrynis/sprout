@@ -20,6 +20,7 @@ import { type AppEnv, OAUTH_ACCESS_PREFIX, hashToken, requireSession } from '../
 import { db } from '../db/client.ts'
 import { oauthClients, oauthCodes, oauthGrants, workspaceMembers, workspaces } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
+import { LIMITS, type Limit, addressOf, countAttempt } from '../rate-limit.ts'
 
 const REFRESH_PREFIX = 'sprout_ort_'
 const CODE_SECONDS = 5 * 60
@@ -127,6 +128,21 @@ function oauthError(c: Context, error: string, description: string, status: 400 
   return c.json({ error, error_description: description }, status)
 }
 
+/** Counts the request; true if this address has made too many. Sets Retry-After when so. */
+function overLimit(c: Context, rule: Limit) {
+  try {
+    countAttempt(c, rule, addressOf(c))
+    return false
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 429) return true
+    throw error
+  }
+}
+
+/** The rate-limit answer in the shape OAuth clients expect. */
+const tooMany = (c: Context) =>
+  c.json({ error: 'slow_down', error_description: 'Too many requests. Try again shortly.' }, 429)
+
 const registerBody = z.object({
   redirect_uris: z.array(z.string().max(2000)).min(1).max(10),
   client_name: z.string().trim().min(1).max(100).optional(),
@@ -171,6 +187,7 @@ async function formFields(c: Context) {
 export const oauthPublicRoutes = new Hono()
   /** Dynamic client registration (RFC 7591): an app introduces itself and gets a client id. */
   .post('/register', async (c) => {
+    if (overLimit(c, LIMITS.oauthRegisterPerAddress)) return tooMany(c)
     const parsed = registerBody.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) {
       return oauthError(c, 'invalid_client_metadata', 'Send redirect_uris, and optionally client_name.')
@@ -213,6 +230,7 @@ export const oauthPublicRoutes = new Hono()
 
   /** Swaps an authorization code for tokens, or a refresh token for a fresh pair. */
   .post('/token', async (c) => {
+    if (overLimit(c, LIMITS.oauthTokenPerAddress)) return tooMany(c)
     const field = await formFields(c)
 
     if (field('grant_type') === 'authorization_code') {

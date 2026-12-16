@@ -10,6 +10,7 @@ import {
   AssigneePicker,
   LabelsPicker,
   PriorityPicker,
+  ProjectPicker,
   StatusPicker,
   TeamPicker,
 } from './property-pickers'
@@ -24,7 +25,7 @@ export function CreateIssueDialog() {
       <DialogContent className="top-1/4 translate-y-0 gap-0 p-0 sm:max-w-2xl">
         <DialogTitle className="px-4 pt-4 text-sm font-medium">New issue</DialogTitle>
         <DialogDescription className="sr-only">
-          Give the issue a title, then choose its team, status, priority, assignee and labels.
+          Give the issue a title, then choose its team, status, priority, assignee, labels and project.
         </DialogDescription>
         {/* Mounted only while open, so every opening starts from fresh state. */}
         {defaults && <CreateIssueForm defaults={defaults} onDone={close} />}
@@ -49,6 +50,7 @@ function CreateIssueForm({
     status: 'todo',
     priority: 'none',
     assignee: null,
+    project: null,
     labels: [],
     // Drop undefined entries so a caller passing `{ status: undefined }` keeps the default above.
     ...Object.fromEntries(Object.entries(defaults).filter(([, value]) => value !== undefined)),
@@ -114,6 +116,7 @@ function CreateIssueForm({
           onChange={(assignee) => set({ assignee })}
         />
         <LabelsPicker variant="chip" value={draft.labels} onChange={(labels) => set({ labels })} />
+        <ProjectPicker variant="chip" value={draft.project} onChange={(project) => set({ project })} />
       </div>
       <div className="flex items-center justify-end gap-3 border-t px-4 py-3">
         {createIssue.isError && (

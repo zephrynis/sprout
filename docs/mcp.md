@@ -53,6 +53,8 @@ The token is shown once. It can do what you can do in that workspace, so treat i
 | `add_comment` | Comments on an issue, or replies to a comment |
 | `list_notifications` | The inbox of the person the token acts as |
 
+`create_issue`, `update_issue` and `add_comment` answer with a short summary rather than the whole issue, so filing or moving many issues in a row stays cheap. Use `get_issue` to read one in full.
+
 Tools take the names people use: a team's ID (`ENG`), a person's name or email (or `me`), and label and project names. Changes made through MCP show up in the issue's activity and send the same notifications as changes made in the app.
 
 There is deliberately no tool for deleting issues. Use the app, or the [REST API](api.md), for that.

@@ -11,6 +11,12 @@ data:
     {
     	# Caddy's admin API is not used here, so do not expose it inside the pod.
     	admin off
+
+    	# Requests arrive through the ingress. Trusting it lets its X-Forwarded-For header
+    	# through, so the API sees each visitor's own address rather than the ingress's.
+    	servers {
+    		trusted_proxies static private_ranges
+    	}
     }
 
     :8080 {
