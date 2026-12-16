@@ -1,0 +1,8 @@
+apiVersion: v2
+name: sprout
+description: Sprout project management app - web frontend, API and (optionally) a bundled PostgreSQL.
+type: application
+# Version of this chart. Bump it whenever the templates or default values change.
+version: 0.1.0
+# Version of Sprout the chart deploys. Used as the default image tag.
+appVersion: "0.1.0"

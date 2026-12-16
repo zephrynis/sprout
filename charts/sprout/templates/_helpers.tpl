@@ -1,0 +1,105 @@
+{{/* Chart name, optionally overridden. */}}
+{{- define "sprout.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+Base name for every resource. The release name alone when it already contains
+the chart name, so `helm install sprout ...` does not produce "sprout-sprout".
+Kept short enough that the longest suffix (-postgresql) still fits in 63 characters.
+*/}}
+{{- define "sprout.fullname" -}}
+{{- if .Values.fullnameOverride }}
+{{- .Values.fullnameOverride | trunc 50 | trimSuffix "-" }}
+{{- else }}
+{{- $name := default .Chart.Name .Values.nameOverride }}
+{{- if contains $name .Release.Name }}
+{{- .Release.Name | trunc 50 | trimSuffix "-" }}
+{{- else }}
+{{- printf "%s-%s" .Release.Name $name | trunc 50 | trimSuffix "-" }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/* Labels put on every resource. */}}
+{{- define "sprout.labels" -}}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
+app.kubernetes.io/name: {{ include "sprout.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end }}
+
+{{/*
+Labels that identify one component's pods. Used in selectors, so they must never change.
+Call with (dict "root" . "component" "api").
+*/}}
+{{- define "sprout.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "sprout.name" .root }}
+app.kubernetes.io/instance: {{ .root.Release.Name }}
+app.kubernetes.io/component: {{ .component }}
+{{- end }}
+
+{{/* Image reference for a component. Call with (dict "root" . "image" .Values.api.image). */}}
+{{- define "sprout.image" -}}
+{{- printf "%s:%s" .image.repository (default .root.Chart.AppVersion .image.tag) }}
+{{- end }}
+
+{{/* Name of the Secret this chart creates (database password and connection string). */}}
+{{- define "sprout.secretName" -}}
+{{- include "sprout.fullname" . }}
+{{- end }}
+
+{{/* Name and key of the Secret holding the API's DATABASE_URL. */}}
+{{- define "sprout.databaseUrlSecretName" -}}
+{{- if and (not .Values.postgresql.enabled) .Values.externalDatabase.existingSecret }}
+{{- .Values.externalDatabase.existingSecret }}
+{{- else }}
+{{- include "sprout.secretName" . }}
+{{- end }}
+{{- end }}
+
+{{- define "sprout.databaseUrlSecretKey" -}}
+{{- if and (not .Values.postgresql.enabled) .Values.externalDatabase.existingSecret }}
+{{- .Values.externalDatabase.existingSecretKey }}
+{{- else -}}
+database-url
+{{- end }}
+{{- end }}
+
+{{/*
+Password for the bundled PostgreSQL: the value from values.yaml if set, otherwise
+the one already stored in the cluster, otherwise a new random one. Reusing the
+stored one matters: the database only reads the password when it is first created.
+*/}}
+{{- define "sprout.postgresqlPassword" -}}
+{{- if .Values.postgresql.auth.password }}
+{{- .Values.postgresql.auth.password }}
+{{- else }}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace (include "sprout.secretName" .) }}
+{{- if and $existing $existing.data (index $existing.data "postgres-password") }}
+{{- index $existing.data "postgres-password" | b64dec }}
+{{- else }}
+{{- randAlphaNum 32 }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/* Settings shared by every pod. */}}
+{{- define "sprout.podDefaults" -}}
+automountServiceAccountToken: false
+{{- with .Values.imagePullSecrets }}
+imagePullSecrets:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+
+{{/* Container hardening shared by every container; none of them need to write to their image. */}}
+{{- define "sprout.containerSecurityContext" -}}
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities:
+  drop: [ALL]
+seccompProfile:
+  type: RuntimeDefault
+{{- end }}

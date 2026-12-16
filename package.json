@@ -1,0 +1,12 @@
+{
+  "name": "sprout",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "dev": "pnpm --filter @sprout/web dev",
+    "build": "pnpm --filter @sprout/web build",
+    "lint": "pnpm --filter @sprout/web lint",
+    "typecheck": "pnpm -r typecheck"
+  }
+}

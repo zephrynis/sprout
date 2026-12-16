@@ -1,0 +1,39 @@
+# Production stack: set POSTGRES_PASSWORD (for example in a .env file next to this
+# one), then `docker compose -f compose.prod.yaml up --build -d` and open http://localhost:8080
+#
+# Serve it over HTTPS: the session cookie is marked Secure, so sign-in will not
+# work over plain HTTP from anywhere but localhost.
+services:
+  web:
+    build:
+      context: .
+      target: web-prod
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      target: api-prod
+    environment:
+      DATABASE_URL: postgres://sprout:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/sprout
+      PORT: "3000"
+    depends_on:
+      - db
+    restart: unless-stopped
+
+  db:
+    image: docker.io/library/postgres:17-alpine
+    environment:
+      POSTGRES_USER: sprout
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: sprout
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+volumes:
+  db-data:

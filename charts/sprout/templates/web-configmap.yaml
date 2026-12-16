@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sprout.fullname" . }}-web
+  labels:
+    {{- include "sprout.labels" . | nindent 4 }}
+data:
+  # Replaces the Caddyfile baked into the image, which points at Docker Compose's
+  # service name and listens on a port that needs root.
+  Caddyfile: |
+    {
+    	# Caddy's admin API is not used here, so do not expose it inside the pod.
+    	admin off
+    }
+
+    :8080 {
+    	encode zstd gzip
+
+    	handle /healthz {
+    		respond "ok" 200
+    	}
+
+    	# The API runs in its own pods; the browser reaches it through this origin.
+    	handle /api/* {
+    		reverse_proxy {{ include "sprout.fullname" . }}-api:{{ .Values.api.service.port }}
+    	}
+
+    	handle {
+    		root * /srv
+
+    		# Hashed build assets never change, so let browsers keep them.
+    		@assets path /assets/*
+    		header @assets Cache-Control "public, max-age=31536000, immutable"
+
+    		# Client-side routing: unknown paths fall back to the app shell.
+    		try_files {path} /index.html
+    		file_server
+    	}
+    }

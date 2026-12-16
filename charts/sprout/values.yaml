@@ -1,0 +1,96 @@
+# Default values for the Sprout chart.
+# The images are built and published to the GitHub Container Registry by the
+# repository's "Images" workflow. To use your own builds, change the repositories
+# below (see the chart README).
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Secrets for pulling the images from a private registry, e.g. [{ name: regcred }].
+imagePullSecrets: []
+
+# -- Web frontend: Caddy serving the built single-page app and forwarding /api to the API.
+web:
+  image:
+    repository: ghcr.io/zephrynis/sprout-web
+    # Defaults to the chart's appVersion.
+    tag: ""
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  service:
+    type: ClusterIP
+    port: 80
+  resources: {}
+  #  requests: { cpu: 25m, memory: 32Mi }
+  #  limits: { memory: 128Mi }
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# -- HTTP API.
+api:
+  image:
+    repository: ghcr.io/zephrynis/sprout-api
+    # Defaults to the chart's appVersion.
+    tag: ""
+    pullPolicy: IfNotPresent
+  # The API applies database migrations when it starts. Keep this at 1 unless
+  # you have moved migrations to a separate step; pods starting together could
+  # otherwise try to apply the same migration at once.
+  replicaCount: 1
+  service:
+    port: 3000
+  # Extra environment variables, e.g. [{ name: LOG_LEVEL, value: debug }].
+  extraEnv: []
+  resources: {}
+  #  requests: { cpu: 50m, memory: 128Mi }
+  #  limits: { memory: 512Mi }
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# -- Expose the web service outside the cluster.
+# Sprout's session cookie is marked Secure, so sign-in only works over HTTPS:
+# configure `tls` (or terminate TLS in front of the ingress).
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  #  cert-manager.io/cluster-issuer: letsencrypt
+  host: sprout.example.com
+  tls: []
+  #  - secretName: sprout-tls
+  #    hosts: [sprout.example.com]
+
+# -- Bundled PostgreSQL: a single instance with a persistent volume. Fine for
+# small installs; for anything you cannot afford to lose, run a managed or
+# operator-run database and use `externalDatabase` instead.
+postgresql:
+  enabled: true
+  image:
+    repository: docker.io/library/postgres
+    tag: 17-alpine
+    pullPolicy: IfNotPresent
+  auth:
+    username: sprout
+    database: sprout
+    # Leave empty to have a password generated on first install and kept across upgrades.
+    password: ""
+  persistence:
+    size: 8Gi
+    # Empty uses the cluster's default storage class.
+    storageClass: ""
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# -- Use an existing database instead of the bundled one (set postgresql.enabled=false).
+externalDatabase:
+  # Full connection string: postgres://user:password@host:5432/database
+  url: ""
+  # Or read it from a Secret you manage, which keeps the password out of values files.
+  existingSecret: ""
+  existingSecretKey: database-url

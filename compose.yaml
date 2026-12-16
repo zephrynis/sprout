@@ -1,0 +1,48 @@
+# Development stack: `docker compose up --build`, then open http://localhost:5173
+# First run only: `docker compose exec api pnpm db:seed` adds a demo workspace.
+services:
+  web:
+    build:
+      context: .
+      target: web-dev
+    ports:
+      - "5173:5173"
+    environment:
+      # Vite forwards /api requests here, so the browser only ever talks to one origin.
+      API_PROXY_TARGET: http://api:3000
+    volumes:
+      - .:/repo
+      # Keep the container's own installs instead of the host's node_modules.
+      - /repo/node_modules
+      - /repo/apps/web/node_modules
+      - /repo/apps/api/node_modules
+    depends_on:
+      - api
+
+  api:
+    build:
+      context: .
+      target: api-dev
+    environment:
+      DATABASE_URL: postgres://sprout:sprout@db:5432/sprout
+      PORT: "3000"
+    volumes:
+      - .:/repo
+      - /repo/node_modules
+      - /repo/apps/web/node_modules
+      - /repo/apps/api/node_modules
+    depends_on:
+      - db
+
+  db:
+    image: docker.io/library/postgres:17-alpine
+    environment:
+      # Development-only credentials; the database is not reachable from outside the stack.
+      POSTGRES_USER: sprout
+      POSTGRES_PASSWORD: sprout
+      POSTGRES_DB: sprout
+    volumes:
+      - db-data:/var/lib/postgresql/data
+
+volumes:
+  db-data:

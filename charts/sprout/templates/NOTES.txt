@@ -1,0 +1,32 @@
+Sprout has been installed as "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+{{- if .Values.ingress.enabled }}
+
+Open it at http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.host }}
+{{- if not .Values.ingress.tls }}
+
+WARNING: ingress.tls is empty. Sprout's session cookie is marked Secure, so
+sign-in will not work unless HTTPS is terminated somewhere in front of it.
+{{- end }}
+{{- else }}
+
+No ingress was created. To try it from your machine:
+
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "sprout.fullname" . }}-web 8080:{{ .Values.web.service.port }}
+
+then open http://localhost:8080 (sign-in works on localhost without HTTPS).
+{{- end }}
+
+Create the first account from the sign-up page. To add demo data instead:
+
+  kubectl --namespace {{ .Release.Namespace }} exec deploy/{{ include "sprout.fullname" . }}-api -- node src/seed.ts
+{{- if and .Values.postgresql.enabled (not .Values.postgresql.auth.password) }}
+
+The database password was generated and is stored in the Secret "{{ include "sprout.secretName" . }}".
+{{- end }}
+{{- if .Values.postgresql.enabled }}
+
+Uninstalling the release keeps the database volume. Delete it yourself if you want the data gone:
+
+  kubectl --namespace {{ .Release.Namespace }} delete pvc data-{{ include "sprout.fullname" . }}-postgresql-0
+{{- end }}
