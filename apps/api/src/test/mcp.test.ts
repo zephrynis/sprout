@@ -1,0 +1,202 @@
+import assert from 'node:assert/strict'
+import { after, describe, test } from 'node:test'
+import { type Client, closeDatabase, createClient, createTeam, signUpInvited, signUpOwner } from './helpers.ts'
+
+after(closeDatabase)
+
+async function createToken(client: Client, name = 'Test client') {
+  const response = await client.post('/tokens', { name })
+  assert.equal(response.status, 201)
+  return response.body.token as string
+}
+
+/** An MCP client holding an API token. Speaks JSON-RPC to the endpoint like a real one would. */
+function mcpClient(token: string | null) {
+  let nextId = 1
+  const rpc = (method: string, params?: unknown) =>
+    createClient().request(
+      'POST',
+      '/mcp',
+      { jsonrpc: '2.0', id: nextId++, method, params },
+      {
+        Accept: 'application/json, text/event-stream',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    )
+
+  return {
+    rpc,
+    /** Calls a tool and returns its parsed result, or its error text. */
+    async call(name: string, args: Record<string, unknown> = {}) {
+      const response = await rpc('tools/call', { name, arguments: args })
+      assert.equal(response.status, 200)
+      const { isError, content } = response.body.result
+      const text = content[0].text as string
+      return isError ? { error: text, data: null } : { error: null, data: JSON.parse(text) }
+    },
+  }
+}
+
+describe('API tokens', () => {
+  test('a token is shown once, works as its owner on the REST API, and stops working when revoked', async () => {
+    const { client } = await signUpOwner('Owner', 'Acme')
+    const created = await client.post('/tokens', { name: 'Laptop' })
+    assert.equal(created.status, 201)
+    assert.match(created.body.token, /^sprout_/)
+
+    const listed = await client.get('/tokens')
+    assert.equal(listed.body.length, 1)
+    assert.equal(listed.body[0].name, 'Laptop')
+    assert.equal(listed.body[0].token, undefined)
+
+    const bearer = { Authorization: `Bearer ${created.body.token}` }
+    const members = await createClient().request('GET', '/members', undefined, bearer)
+    assert.equal(members.status, 200)
+    assert.equal(members.body[0].name, 'Owner')
+
+    assert.equal((await client.delete(`/tokens/${created.body.id}`)).status, 204)
+    assert.equal((await createClient().request('GET', '/members', undefined, bearer)).status, 401)
+  })
+
+  test('a token cannot manage tokens or switch workspace', async () => {
+    const { client, session } = await signUpOwner()
+    const bearer = { Authorization: `Bearer ${await createToken(client)}` }
+    const anonymous = createClient()
+
+    assert.equal((await anonymous.request('GET', '/tokens', undefined, bearer)).status, 403)
+    assert.equal((await anonymous.request('POST', '/tokens', { name: 'More' }, bearer)).status, 403)
+    const switched = await anonymous.request(
+      'POST',
+      '/workspaces/switch',
+      { workspaceId: session.workspace.id },
+      bearer,
+    )
+    assert.equal(switched.status, 403)
+  })
+
+  test("tokens are private to their owner, and die with the owner's membership", async () => {
+    const { client: owner } = await signUpOwner()
+    const { client: member, session } = await signUpInvited(owner)
+    const created = await member.post('/tokens', { name: 'Mine' })
+
+    assert.deepEqual((await owner.get('/tokens')).body, [])
+    assert.equal((await owner.delete(`/tokens/${created.body.id}`)).status, 404)
+
+    assert.equal((await owner.delete(`/members/${session.user.id}`)).status, 204)
+    const bearer = { Authorization: `Bearer ${created.body.token}` }
+    assert.equal((await createClient().request('GET', '/teams', undefined, bearer)).status, 401)
+  })
+})
+
+describe('MCP endpoint', () => {
+  test('requires an API token, and does not accept a session cookie', async () => {
+    const { client } = await signUpOwner()
+    const body = { jsonrpc: '2.0', id: 1, method: 'tools/list' }
+    const headers = { Accept: 'application/json, text/event-stream' }
+
+    assert.equal((await mcpClient(null).rpc('tools/list')).status, 401)
+    assert.equal((await mcpClient('sprout_not-a-real-token').rpc('tools/list')).status, 401)
+    assert.equal((await client.request('POST', '/mcp', body, headers)).status, 401)
+  })
+
+  test('initializes and lists its tools', async () => {
+    const { client } = await signUpOwner('Owner', 'Acme')
+    const mcp = mcpClient(await createToken(client))
+
+    const initialized = await mcp.rpc('initialize', {
+      protocolVersion: '2025-06-18',
+      capabilities: {},
+      clientInfo: { name: 'test', version: '1.0.0' },
+    })
+    assert.equal(initialized.status, 200)
+    assert.equal(initialized.body.result.serverInfo.name, 'sprout')
+    assert.match(initialized.body.result.instructions, /Acme/)
+
+    const tools = await mcp.rpc('tools/list')
+    assert.deepEqual(
+      tools.body.result.tools.map((tool: { name: string }) => tool.name).sort(),
+      [
+        'add_comment',
+        'create_issue',
+        'get_issue',
+        'get_workspace',
+        'list_issues',
+        'list_notifications',
+        'update_issue',
+      ],
+    )
+  })
+
+  test('creates, finds, updates and comments on issues using names rather than ids', async () => {
+    const { client: owner, email } = await signUpOwner('Olive Owner', 'Acme')
+    const { client: member } = await signUpInvited(owner, 'Max Member')
+    await createTeam(owner, 'Engineering', 'ENG')
+    await owner.post('/projects', { name: 'Launch' })
+    const mcp = mcpClient(await createToken(owner))
+
+    const workspace = await mcp.call('get_workspace')
+    assert.equal(workspace.data.you.email, email)
+    assert.deepEqual(workspace.data.teams, [{ id: 'ENG', name: 'Engineering', joined: true }])
+    // Every workspace starts with a few labels.
+    assert.ok(workspace.data.labels.includes('Bug'))
+
+    const created = await mcp.call('create_issue', {
+      team: 'eng',
+      title: 'Fix the login page',
+      assignee: 'max member',
+      labels: ['bug'],
+      project: 'Launch',
+      deadline: '2030-01-31',
+    })
+    assert.equal(created.error, null)
+    assert.equal(created.data.key, 'ENG-1')
+    assert.equal(created.data.assignee.name, 'Max Member')
+    assert.equal(created.data.project.name, 'Launch')
+    assert.equal(created.data.deadline, '2030-01-31')
+    assert.deepEqual(created.data.labels.map((label: { name: string }) => label.name), ['Bug'])
+
+    await mcp.call('create_issue', { team: 'ENG', title: 'Write the docs' })
+
+    const assigned = await mcp.call('list_issues', { assignee: 'Max Member' })
+    assert.deepEqual(assigned.data.issues.map((issue: { key: string }) => issue.key), ['ENG-1'])
+    const unassigned = await mcp.call('list_issues', { assignee: 'none', search: 'docs' })
+    assert.deepEqual(unassigned.data.issues.map((issue: { key: string }) => issue.key), ['ENG-2'])
+
+    const updated = await mcp.call('update_issue', { key: 'eng-1', status: 'in_progress', assignee: null })
+    assert.equal(updated.data.status, 'in_progress')
+    assert.equal(updated.data.assignee, null)
+    assert.equal(updated.data.project.name, 'Launch')
+
+    const commented = await mcp.call('add_comment', { key: 'ENG-1', body: 'On it.' })
+    const comment = commented.data.activity.at(-1)
+    assert.equal(comment.body, 'On it.')
+    assert.equal(comment.actor.name, 'Olive Owner')
+
+    // The change made over MCP notified the person it affected, like one made in the app.
+    const inbox = await member.get('/notifications')
+    assert.ok(inbox.body.some((entry: { type: string }) => entry.type === 'assignment'))
+  })
+
+  test('reports mistakes as tool errors that say what is available', async () => {
+    const { client } = await signUpOwner()
+    await createTeam(client, 'Engineering', 'ENG')
+    const mcp = mcpClient(await createToken(client))
+
+    assert.match((await mcp.call('create_issue', { team: 'OPS', title: 'x' })).error!, /No team.*ENG/)
+    assert.match((await mcp.call('list_issues', { label: 'Nope' })).error!, /No label "Nope"/)
+    assert.match((await mcp.call('get_issue', { key: 'ENG-99' })).error!, /not found/i)
+    assert.match((await mcp.call('update_issue', { key: 'ENG-1' })).error!, /Nothing to change/)
+    assert.equal((await client.get('/issues')).body.length, 0)
+  })
+
+  test('only sees the workspace its token belongs to', async () => {
+    const { client: acme } = await signUpOwner('A', 'Acme')
+    const { client: other } = await signUpOwner('B', 'Other')
+    await createTeam(acme, 'Engineering', 'ENG')
+    await acme.post('/issues', { teamId: (await acme.get('/teams')).body[0].id, title: 'Secret' })
+    const mcp = mcpClient(await createToken(other))
+
+    assert.equal((await mcp.call('list_issues')).data.total, 0)
+    assert.match((await mcp.call('get_issue', { key: 'ENG-1' })).error!, /not found/i)
+  })
+})

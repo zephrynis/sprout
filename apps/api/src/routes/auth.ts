@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import {
@@ -10,14 +10,16 @@ import {
   readAuth,
   verifyPasswordOrDummy,
 } from '../auth.ts'
-import { db } from '../db/client.ts'
-import { labels, users, workspaceMembers, workspaces } from '../db/schema.ts'
+import { type Database, db } from '../db/client.ts'
+import { labels, oidcProviders, users, workspaceMembers, workspaces } from '../db/schema.ts'
+import { getSettings } from '../settings.ts'
 import { ApiError, jsonBody } from '../http.ts'
+import { oidcRoutes } from './oidc.ts'
 
 const DEFAULT_LABELS = ['Bug', 'Feature', 'Improvement']
 
 // Trim and lower-case first, so " Sam@Example.com " is accepted and stored canonically.
-const email = z.string().trim().toLowerCase().max(254).pipe(z.email())
+export const email = z.string().trim().toLowerCase().max(254).pipe(z.email())
 
 const signUpBody = z
   .object({
@@ -38,13 +40,15 @@ const signInBody = z.object({
   password: z.string().min(1).max(200),
 })
 
-export const sessionBody = (auth: Pick<Auth, 'user' | 'workspace' | 'role'>) => ({
+export const sessionBody = (auth: Pick<Auth, 'user' | 'workspace' | 'role' | 'isAdmin' | 'hasPassword'>) => ({
   user: auth.user,
   workspace: auth.workspace,
   role: auth.role,
+  isAdmin: auth.isAdmin,
+  hasPassword: auth.hasPassword,
 })
 
-function slugify(name: string) {
+export function slugify(name: string) {
   return (
     name
       .toLowerCase()
@@ -53,11 +57,69 @@ function slugify(name: string) {
   )
 }
 
-/** Postgres error code for a unique-constraint violation. */
-const isUniqueViolation = (error: unknown) =>
-  typeof error === 'object' && error !== null && 'code' in error && error.code === '23505'
+/**
+ * Whether a failed query broke a unique constraint (Postgres code 23505). Drizzle wraps the
+ * driver's error, so the code is on the error's `cause`.
+ */
+export function isUniqueViolation(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false
+  if ('code' in error && error.code === '23505') return true
+  return 'cause' in error && isUniqueViolation(error.cause)
+}
+
+/** Creates a workspace owned by `userId`, with the labels every workspace starts with. */
+export async function createWorkspace(tx: Database, userId: string, name: string) {
+  // A random suffix keeps slugs unique without telling anyone which names are taken.
+  const slug = `${slugify(name)}-${crypto.randomUUID().slice(0, 6)}`
+  const [workspace] = await tx
+    .insert(workspaces)
+    .values({ name, slug })
+    .returning({ id: workspaces.id, name: workspaces.name, slug: workspaces.slug })
+  await tx.insert(workspaceMembers).values({ workspaceId: workspace.id, userId, role: 'owner' })
+  await tx.insert(labels).values(DEFAULT_LABELS.map((label) => ({ workspaceId: workspace.id, name: label })))
+  return workspace
+}
+
+/** The workspace a user joined first, which is the one opened when they sign in. */
+export async function firstMembership(database: Database, userId: string) {
+  const [membership] = await database
+    .select({
+      workspace: { id: workspaces.id, name: workspaces.name, slug: workspaces.slug },
+      role: workspaceMembers.role,
+    })
+    .from(workspaceMembers)
+    .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
+    .where(eq(workspaceMembers.userId, userId))
+    .orderBy(workspaceMembers.createdAt)
+    .limit(1)
+  return membership
+}
+
+/**
+ * Whether a new account should be an administrator: true while the instance has none, so
+ * whoever sets Sprout up can configure it.
+ */
+export async function noAdminYet(database: Database) {
+  const admins = await database.select({ id: users.id }).from(users).where(eq(users.isAdmin, true)).limit(1)
+  return admins.length === 0
+}
 
 export const authRoutes = new Hono()
+  /** What the sign-in and sign-up pages need to know before anyone has signed in. */
+  .get('/config', async (c) => {
+    const [settings, providers] = await Promise.all([
+      getSettings(),
+      db
+        .select({ slug: oidcProviders.slug, name: oidcProviders.name })
+        .from(oidcProviders)
+        .where(eq(oidcProviders.enabled, true))
+        .orderBy(oidcProviders.createdAt),
+    ])
+    return c.json({ ...settings, providers })
+  })
+
+  .route('/oidc', oidcRoutes)
+
   .get('/session', async (c) => {
     const auth = await readAuth(c)
     if (!auth) throw new ApiError(401, 'unauthenticated', 'Not signed in.')
@@ -74,6 +136,14 @@ export const authRoutes = new Hono()
   .post('/sign-up', jsonBody(signUpBody), async (c) => {
     const input = c.req.valid('json')
 
+    const settings = await getSettings()
+    if (!settings.allowPasswordSignIn) {
+      throw new ApiError(403, 'password_disabled', 'Accounts here are created by signing in with single sign-on.')
+    }
+    if (input.workspaceName !== undefined && !settings.allowSignUp) {
+      throw new ApiError(403, 'sign_up_disabled', 'Sign-ups are closed. Ask someone for an invite link.')
+    }
+
     const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.email, input.email))
     if (existing) {
       throw new ApiError(409, 'email_taken', 'An account with this email already exists.')
@@ -82,10 +152,12 @@ export const authRoutes = new Hono()
     const passwordHash = await hashPassword(input.password)
     try {
       const created = await db.transaction(async (tx) => {
+        const isAdmin = await noAdminYet(tx)
         const [user] = await tx
           .insert(users)
-          .values({ name: input.name, email: input.email, passwordHash })
+          .values({ name: input.name, email: input.email, passwordHash, isAdmin })
           .returning({ id: users.id, name: users.name, email: users.email })
+        const account = { user, isAdmin, hasPassword: true }
 
         if (input.inviteToken !== undefined) {
           const invite = await findInvite(tx, input.inviteToken)
@@ -94,23 +166,12 @@ export const authRoutes = new Hono()
           }
           await tx.insert(workspaceMembers).values({ workspaceId: invite.workspace.id, userId: user.id })
           await createSession(c, tx, user.id, invite.workspace.id)
-          return { user, workspace: invite.workspace, role: 'member' as const }
+          return { ...account, workspace: invite.workspace, role: 'member' as const }
         }
 
-        // A random suffix keeps slugs unique without telling anyone which names are taken.
-        const slug = `${slugify(input.workspaceName!)}-${crypto.randomUUID().slice(0, 6)}`
-        const [workspace] = await tx
-          .insert(workspaces)
-          .values({ name: input.workspaceName!, slug })
-          .returning({ id: workspaces.id, name: workspaces.name, slug: workspaces.slug })
-        await tx
-          .insert(workspaceMembers)
-          .values({ workspaceId: workspace.id, userId: user.id, role: 'owner' })
-        await tx
-          .insert(labels)
-          .values(DEFAULT_LABELS.map((name) => ({ workspaceId: workspace.id, name })))
+        const workspace = await createWorkspace(tx, user.id, input.workspaceName!)
         await createSession(c, tx, user.id, workspace.id)
-        return { user, workspace, role: 'owner' as const }
+        return { ...account, workspace, role: 'owner' as const }
       })
       return c.json(sessionBody(created), 201)
     } catch (error) {
@@ -126,21 +187,17 @@ export const authRoutes = new Hono()
     const input = c.req.valid('json')
     const [user] = await db.select().from(users).where(eq(users.email, input.email))
 
-    if (!(await verifyPasswordOrDummy(input.password, user?.passwordHash)) || !user) {
+    if (!(await verifyPasswordOrDummy(input.password, user?.passwordHash ?? undefined)) || !user) {
       throw new ApiError(401, 'invalid_credentials', 'Email or password is incorrect.')
+    }
+    // Checked only once the password is known to be right, so it reveals nothing to a stranger.
+    // Administrators are let through, so a broken provider cannot lock everyone out.
+    if (!user.isAdmin && !(await getSettings()).allowPasswordSignIn) {
+      throw new ApiError(403, 'password_disabled', 'Password sign-in is turned off here. Use single sign-on.')
     }
 
     // Open the workspace the user joined first; they can switch once signed in.
-    const [membership] = await db
-      .select({
-        workspace: { id: workspaces.id, name: workspaces.name, slug: workspaces.slug },
-        role: workspaceMembers.role,
-      })
-      .from(workspaceMembers)
-      .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
-      .where(and(eq(workspaceMembers.userId, user.id)))
-      .orderBy(workspaceMembers.createdAt)
-      .limit(1)
+    const membership = await firstMembership(db, user.id)
     if (!membership) {
       throw new ApiError(403, 'no_workspace', 'This account does not belong to a workspace.')
     }
@@ -151,6 +208,8 @@ export const authRoutes = new Hono()
         user: { id: user.id, name: user.name, email: user.email },
         workspace: membership.workspace,
         role: membership.role,
+        isAdmin: user.isAdmin,
+        hasPassword: true,
       }),
     )
   })

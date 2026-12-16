@@ -2,9 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
 import { AuthLayout, Field, validateEmail } from '@/components/auth-layout'
+import { SsoButtons } from '@/components/sso-buttons'
 import { Button } from '@/components/ui/button'
 import { ApiError, api } from '@/lib/api/client'
-import { inviteQuery, sessionQuery } from '@/lib/api/queries'
+import { authConfigQuery, inviteQuery, sessionQuery } from '@/lib/api/queries'
 
 const MIN_PASSWORD_LENGTH = 8
 
@@ -31,6 +32,8 @@ function SignUpPage() {
   const { invite: inviteToken } = Route.useSearch()
   const invite = useQuery({ ...inviteQuery(inviteToken ?? ''), enabled: inviteToken !== undefined })
   const invitedTo = invite.data?.workspace.name
+  const config = useQuery(authConfigQuery).data
+  const providers = config?.providers ?? []
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [step, setStep] = useState<'account' | 'workspace'>('account')
@@ -105,6 +108,32 @@ function SignUpPage() {
     </>
   )
 
+  if (config && !config.allowSignUp && inviteToken === undefined) {
+    return (
+      <AuthLayout
+        title="Sign-ups are closed"
+        description="New accounts here are by invitation. Ask someone for an invite link to their workspace."
+        footer={footer}
+      >
+        <Button asChild variant="outline" size="lg">
+          <Link to="/sign-in">Go to sign in</Link>
+        </Button>
+      </AuthLayout>
+    )
+  }
+
+  if (config && !config.allowPasswordSignIn) {
+    return (
+      <AuthLayout
+        title={invitedTo ? `Join ${invitedTo}` : 'Create your account'}
+        description="Accounts here are created by signing in with your organisation’s sign-in."
+        footer={footer}
+      >
+        <SsoButtons providers={providers} invite={inviteToken} />
+      </AuthLayout>
+    )
+  }
+
   if (step === 'account') {
     return (
       <AuthLayout
@@ -116,13 +145,14 @@ function SignUpPage() {
         }
         footer={footer}
       >
+        <SsoButtons providers={providers} invite={inviteToken} divider />
         {/* noValidate: the form shows its own messages instead of the browser's pop-ups. */}
         {/* Keyed so each step mounts fresh inputs; otherwise React reuses them and autoFocus is skipped. */}
         <form key="account" onSubmit={submitAccount} noValidate className="flex flex-col gap-4">
           <Field
             label="Name"
             autoComplete="name"
-            autoFocus
+            autoFocus={providers.length === 0}
             value={name}
             onChange={(event) => setName(event.target.value)}
             error={submitted ? errors.name : undefined}

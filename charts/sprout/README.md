@@ -83,6 +83,7 @@ The API creates and updates its tables itself when it starts, so the database on
 | `web.resources`, `api.resources`, `postgresql.resources` | `{}` | CPU and memory requests and limits |
 | `web.service.type`, `web.service.port` | `ClusterIP`, `80` | How the web service is exposed |
 | `ingress.*` | disabled | Ingress host, class, annotations and TLS |
+| `publicUrl` | from the ingress host | The address people open Sprout at; set it when TLS is terminated outside this chart's ingress. Used for MCP sign-in links |
 | `postgresql.enabled` | `true` | Run the bundled database |
 | `postgresql.auth.username`, `.database`, `.password` | `sprout`, `sprout`, generated | Bundled database credentials |
 | `postgresql.persistence.size`, `.storageClass` | `8Gi`, cluster default | Bundled database volume |

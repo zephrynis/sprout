@@ -91,7 +91,7 @@ export function AppSidebar() {
       </SidebarContent>
 
       <SidebarFooter>
-        {session && <NavUser user={session.user} onLogOut={logOut} />}
+        {session && <NavUser user={session.user} isAdmin={session.isAdmin} onLogOut={logOut} />}
       </SidebarFooter>
 
       <SidebarRail />

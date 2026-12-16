@@ -10,13 +10,23 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
+import { Route as AdminRouteImport } from './routes/admin'
+import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppAccountRouteImport } from './routes/_app/account'
 import { Route as AppInboxRouteImport } from './routes/_app/inbox'
 import { Route as AppProjectsRouteImport } from './routes/_app/projects'
-import { Route as AppSettingsRouteImport } from './routes/_app/settings'
+import { Route as AdminIndexRouteImport } from './routes/admin.index'
+import { Route as AdminPeopleRouteImport } from './routes/admin.people'
+import { Route as AdminSignInRouteImport } from './routes/admin.sign-in'
+import { Route as AdminSingleSignOnRouteImport } from './routes/admin.single-sign-on'
 import { Route as InviteTokenRouteImport } from './routes/invite.$token'
+import { Route as OauthAuthorizeRouteImport } from './routes/oauth.authorize'
+import { Route as SettingsIndexRouteImport } from './routes/settings.index'
+import { Route as SettingsInvitesRouteImport } from './routes/settings.invites'
+import { Route as SettingsMembersRouteImport } from './routes/settings.members'
 import { Route as AppIssuesIndexRouteImport } from './routes/_app/issues.index'
 import { Route as AppIssuesIssueKeyRouteImport } from './routes/_app/issues.$issueKey'
 import { Route as AppTeamsTeamKeyRouteImport } from './routes/_app/teams.$teamKey'
@@ -28,6 +38,16 @@ import { Route as AppTeamsTeamKeyTriageRouteImport } from './routes/_app/teams.$
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminRoute = AdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsRoute = SettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SignInRoute = SignInRouteImport.update({
@@ -45,6 +65,11 @@ const AppIndexRoute = AppIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppAccountRoute = AppAccountRouteImport.update({
+  id: '/account',
+  path: '/account',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppInboxRoute = AppInboxRouteImport.update({
   id: '/inbox',
   path: '/inbox',
@@ -55,15 +80,50 @@ const AppProjectsRoute = AppProjectsRouteImport.update({
   path: '/projects',
   getParentRoute: () => AppRoute,
 } as any)
-const AppSettingsRoute = AppSettingsRouteImport.update({
-  id: '/settings',
-  path: '/settings',
-  getParentRoute: () => AppRoute,
+const AdminIndexRoute = AdminIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminPeopleRoute = AdminPeopleRouteImport.update({
+  id: '/people',
+  path: '/people',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminSignInRoute = AdminSignInRouteImport.update({
+  id: '/sign-in',
+  path: '/sign-in',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminSingleSignOnRoute = AdminSingleSignOnRouteImport.update({
+  id: '/single-sign-on',
+  path: '/single-sign-on',
+  getParentRoute: () => AdminRoute,
 } as any)
 const InviteTokenRoute = InviteTokenRouteImport.update({
   id: '/invite/$token',
   path: '/invite/$token',
   getParentRoute: () => rootRouteImport,
+} as any)
+const OauthAuthorizeRoute = OauthAuthorizeRouteImport.update({
+  id: '/oauth/authorize',
+  path: '/oauth/authorize',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsIndexRoute = SettingsIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsInvitesRoute = SettingsInvitesRouteImport.update({
+  id: '/invites',
+  path: '/invites',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsMembersRoute = SettingsMembersRouteImport.update({
+  id: '/members',
+  path: '/members',
+  getParentRoute: () => SettingsRoute,
 } as any)
 const AppIssuesIndexRoute = AppIssuesIndexRouteImport.update({
   id: '/issues/',
@@ -108,12 +168,22 @@ const AppTeamsTeamKeyTriageRoute = AppTeamsTeamKeyTriageRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
+  '/admin': typeof AdminRouteWithChildren
+  '/settings': typeof SettingsRouteWithChildren
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/account': typeof AppAccountRoute
   '/inbox': typeof AppInboxRoute
   '/projects': typeof AppProjectsRoute
-  '/settings': typeof AppSettingsRoute
+  '/admin/people': typeof AdminPeopleRoute
+  '/admin/sign-in': typeof AdminSignInRoute
+  '/admin/single-sign-on': typeof AdminSingleSignOnRoute
   '/invite/$token': typeof InviteTokenRoute
+  '/oauth/authorize': typeof OauthAuthorizeRoute
+  '/settings/invites': typeof SettingsInvitesRoute
+  '/settings/members': typeof SettingsMembersRoute
+  '/admin/': typeof AdminIndexRoute
+  '/settings/': typeof SettingsIndexRoute
   '/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/teams/$teamKey': typeof AppTeamsTeamKeyRouteWithChildren
   '/issues/': typeof AppIssuesIndexRoute
@@ -126,11 +196,19 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/account': typeof AppAccountRoute
   '/inbox': typeof AppInboxRoute
   '/projects': typeof AppProjectsRoute
-  '/settings': typeof AppSettingsRoute
+  '/admin/people': typeof AdminPeopleRoute
+  '/admin/sign-in': typeof AdminSignInRoute
+  '/admin/single-sign-on': typeof AdminSingleSignOnRoute
   '/invite/$token': typeof InviteTokenRoute
+  '/oauth/authorize': typeof OauthAuthorizeRoute
+  '/settings/invites': typeof SettingsInvitesRoute
+  '/settings/members': typeof SettingsMembersRoute
   '/': typeof AppIndexRoute
+  '/admin': typeof AdminIndexRoute
+  '/settings': typeof SettingsIndexRoute
   '/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/issues': typeof AppIssuesIndexRoute
   '/teams/$teamKey/docs': typeof AppTeamsTeamKeyDocsRoute
@@ -142,13 +220,23 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
+  '/admin': typeof AdminRouteWithChildren
+  '/settings': typeof SettingsRouteWithChildren
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/_app/account': typeof AppAccountRoute
   '/_app/inbox': typeof AppInboxRoute
   '/_app/projects': typeof AppProjectsRoute
-  '/_app/settings': typeof AppSettingsRoute
+  '/admin/people': typeof AdminPeopleRoute
+  '/admin/sign-in': typeof AdminSignInRoute
+  '/admin/single-sign-on': typeof AdminSingleSignOnRoute
   '/invite/$token': typeof InviteTokenRoute
+  '/oauth/authorize': typeof OauthAuthorizeRoute
+  '/settings/invites': typeof SettingsInvitesRoute
+  '/settings/members': typeof SettingsMembersRoute
   '/_app/': typeof AppIndexRoute
+  '/admin/': typeof AdminIndexRoute
+  '/settings/': typeof SettingsIndexRoute
   '/_app/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/_app/teams/$teamKey': typeof AppTeamsTeamKeyRouteWithChildren
   '/_app/issues/': typeof AppIssuesIndexRoute
@@ -162,12 +250,22 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/admin'
+    | '/settings'
     | '/sign-in'
     | '/sign-up'
+    | '/account'
     | '/inbox'
     | '/projects'
-    | '/settings'
+    | '/admin/people'
+    | '/admin/sign-in'
+    | '/admin/single-sign-on'
     | '/invite/$token'
+    | '/oauth/authorize'
+    | '/settings/invites'
+    | '/settings/members'
+    | '/admin/'
+    | '/settings/'
     | '/issues/$issueKey'
     | '/teams/$teamKey'
     | '/issues/'
@@ -180,11 +278,19 @@ export interface FileRouteTypes {
   to:
     | '/sign-in'
     | '/sign-up'
+    | '/account'
     | '/inbox'
     | '/projects'
-    | '/settings'
+    | '/admin/people'
+    | '/admin/sign-in'
+    | '/admin/single-sign-on'
     | '/invite/$token'
+    | '/oauth/authorize'
+    | '/settings/invites'
+    | '/settings/members'
     | '/'
+    | '/admin'
+    | '/settings'
     | '/issues/$issueKey'
     | '/issues'
     | '/teams/$teamKey/docs'
@@ -195,13 +301,23 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/_app'
+    | '/admin'
+    | '/settings'
     | '/sign-in'
     | '/sign-up'
+    | '/_app/account'
     | '/_app/inbox'
     | '/_app/projects'
-    | '/_app/settings'
+    | '/admin/people'
+    | '/admin/sign-in'
+    | '/admin/single-sign-on'
     | '/invite/$token'
+    | '/oauth/authorize'
+    | '/settings/invites'
+    | '/settings/members'
     | '/_app/'
+    | '/admin/'
+    | '/settings/'
     | '/_app/issues/$issueKey'
     | '/_app/teams/$teamKey'
     | '/_app/issues/'
@@ -214,9 +330,12 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
+  AdminRoute: typeof AdminRouteWithChildren
+  SettingsRoute: typeof SettingsRouteWithChildren
   SignInRoute: typeof SignInRoute
   SignUpRoute: typeof SignUpRoute
   InviteTokenRoute: typeof InviteTokenRoute
+  OauthAuthorizeRoute: typeof OauthAuthorizeRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -226,6 +345,20 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof AppRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin': {
+      id: '/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AdminRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings': {
+      id: '/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sign-in': {
@@ -249,6 +382,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/account': {
+      id: '/_app/account'
+      path: '/account'
+      fullPath: '/account'
+      preLoaderRoute: typeof AppAccountRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/inbox': {
       id: '/_app/inbox'
       path: '/inbox'
@@ -263,12 +403,33 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppProjectsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/settings': {
-      id: '/_app/settings'
-      path: '/settings'
-      fullPath: '/settings'
-      preLoaderRoute: typeof AppSettingsRouteImport
-      parentRoute: typeof AppRoute
+    '/admin/': {
+      id: '/admin/'
+      path: '/'
+      fullPath: '/admin/'
+      preLoaderRoute: typeof AdminIndexRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/people': {
+      id: '/admin/people'
+      path: '/people'
+      fullPath: '/admin/people'
+      preLoaderRoute: typeof AdminPeopleRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/sign-in': {
+      id: '/admin/sign-in'
+      path: '/sign-in'
+      fullPath: '/admin/sign-in'
+      preLoaderRoute: typeof AdminSignInRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/single-sign-on': {
+      id: '/admin/single-sign-on'
+      path: '/single-sign-on'
+      fullPath: '/admin/single-sign-on'
+      preLoaderRoute: typeof AdminSingleSignOnRouteImport
+      parentRoute: typeof AdminRoute
     }
     '/invite/$token': {
       id: '/invite/$token'
@@ -276,6 +437,34 @@ declare module '@tanstack/react-router' {
       fullPath: '/invite/$token'
       preLoaderRoute: typeof InviteTokenRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/oauth/authorize': {
+      id: '/oauth/authorize'
+      path: '/oauth/authorize'
+      fullPath: '/oauth/authorize'
+      preLoaderRoute: typeof OauthAuthorizeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/': {
+      id: '/settings/'
+      path: '/'
+      fullPath: '/settings/'
+      preLoaderRoute: typeof SettingsIndexRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/invites': {
+      id: '/settings/invites'
+      path: '/invites'
+      fullPath: '/settings/invites'
+      preLoaderRoute: typeof SettingsInvitesRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/members': {
+      id: '/settings/members'
+      path: '/members'
+      fullPath: '/settings/members'
+      preLoaderRoute: typeof SettingsMembersRouteImport
+      parentRoute: typeof SettingsRoute
     }
     '/_app/issues/': {
       id: '/_app/issues/'
@@ -357,9 +546,9 @@ const AppTeamsTeamKeyRouteWithChildren = AppTeamsTeamKeyRoute._addFileChildren(
 )
 
 interface AppRouteChildren {
+  AppAccountRoute: typeof AppAccountRoute
   AppInboxRoute: typeof AppInboxRoute
   AppProjectsRoute: typeof AppProjectsRoute
-  AppSettingsRoute: typeof AppSettingsRoute
   AppIndexRoute: typeof AppIndexRoute
   AppIssuesIssueKeyRoute: typeof AppIssuesIssueKeyRoute
   AppTeamsTeamKeyRoute: typeof AppTeamsTeamKeyRouteWithChildren
@@ -367,9 +556,9 @@ interface AppRouteChildren {
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppAccountRoute: AppAccountRoute,
   AppInboxRoute: AppInboxRoute,
   AppProjectsRoute: AppProjectsRoute,
-  AppSettingsRoute: AppSettingsRoute,
   AppIndexRoute: AppIndexRoute,
   AppIssuesIssueKeyRoute: AppIssuesIssueKeyRoute,
   AppTeamsTeamKeyRoute: AppTeamsTeamKeyRouteWithChildren,
@@ -378,11 +567,46 @@ const AppRouteChildren: AppRouteChildren = {
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 
+interface AdminRouteChildren {
+  AdminPeopleRoute: typeof AdminPeopleRoute
+  AdminSignInRoute: typeof AdminSignInRoute
+  AdminSingleSignOnRoute: typeof AdminSingleSignOnRoute
+  AdminIndexRoute: typeof AdminIndexRoute
+}
+
+const AdminRouteChildren: AdminRouteChildren = {
+  AdminPeopleRoute: AdminPeopleRoute,
+  AdminSignInRoute: AdminSignInRoute,
+  AdminSingleSignOnRoute: AdminSingleSignOnRoute,
+  AdminIndexRoute: AdminIndexRoute,
+}
+
+const AdminRouteWithChildren = AdminRoute._addFileChildren(AdminRouteChildren)
+
+interface SettingsRouteChildren {
+  SettingsInvitesRoute: typeof SettingsInvitesRoute
+  SettingsMembersRoute: typeof SettingsMembersRoute
+  SettingsIndexRoute: typeof SettingsIndexRoute
+}
+
+const SettingsRouteChildren: SettingsRouteChildren = {
+  SettingsInvitesRoute: SettingsInvitesRoute,
+  SettingsMembersRoute: SettingsMembersRoute,
+  SettingsIndexRoute: SettingsIndexRoute,
+}
+
+const SettingsRouteWithChildren = SettingsRoute._addFileChildren(
+  SettingsRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
+  AdminRoute: AdminRouteWithChildren,
+  SettingsRoute: SettingsRouteWithChildren,
   SignInRoute: SignInRoute,
   SignUpRoute: SignUpRoute,
   InviteTokenRoute: InviteTokenRoute,
+  OauthAuthorizeRoute: OauthAuthorizeRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

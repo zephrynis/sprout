@@ -68,6 +68,53 @@ export interface Session {
   workspace: { id: string; name: string; slug: string }
   /** The user's role in `workspace`. */
   role: WorkspaceRole
+  /** Whether the user administers the whole Sprout instance. */
+  isAdmin: boolean
+  /** False for accounts that have only ever signed in through single sign-on. */
+  hasPassword: boolean
+}
+
+/** What the sign-in and sign-up pages need to know before anyone has signed in. */
+export interface AuthConfig {
+  allowSignUp: boolean
+  allowPasswordSignIn: boolean
+  /** Single sign-on providers to offer. */
+  providers: { slug: string; name: string }[]
+}
+
+export interface InstanceSettings {
+  allowSignUp: boolean
+  allowPasswordSignIn: boolean
+}
+
+/** A single sign-on provider as an administrator sees it. The client secret is never sent back. */
+export interface OidcProvider {
+  id: string
+  slug: string
+  name: string
+  issuer: string
+  clientId: string
+  scopes: string
+  enabled: boolean
+  createAccounts: boolean
+  /** The address to register with the provider as its redirect URI. */
+  callbackUrl: string
+}
+
+export interface OidcProviderInput {
+  name: string
+  issuer: string
+  clientId: string
+  clientSecret: string
+  scopes: string
+  enabled: boolean
+  createAccounts: boolean
+}
+
+export interface InstanceUser extends Named {
+  email: string
+  isAdmin: boolean
+  createdAt: string
 }
 
 export interface WorkspaceSummary {
@@ -92,6 +139,37 @@ export interface Invite {
 
 /** A newly created invite. `token` goes in the link and cannot be retrieved again. */
 export interface CreatedInvite extends Invite {
+  token: string
+}
+
+/** An app's request to be connected through OAuth, as it arrives in the consent page's address. */
+export interface ConnectRequest {
+  clientId: string
+  redirectUri: string
+  responseType: string
+  codeChallenge: string
+  codeChallengeMethod: string
+}
+
+/** An app the user has connected, such as an MCP client. */
+export interface ConnectedApp {
+  id: string
+  app: string
+  workspace: string
+  createdAt: string
+  lastUsedAt: string | null
+}
+
+/** A personal access token for scripts and MCP clients. Acts as its owner in one workspace. */
+export interface ApiToken {
+  id: string
+  name: string
+  createdAt: string
+  lastUsedAt: string | null
+}
+
+/** A newly created token. `token` is the secret and cannot be retrieved again. */
+export interface CreatedApiToken extends ApiToken {
   token: string
 }
 
@@ -293,6 +371,45 @@ export const api = {
   listInvites: () => request<Invite[]>('GET', '/invites'),
   createInvite: () => request<CreatedInvite>('POST', '/invites'),
   revokeInvite: (id: string) => request<void>('DELETE', `/invites/${segment(id)}`),
+
+  /** Changes your name or email. Changing the email needs `currentPassword`. */
+  updateAccount: (input: { name?: string; email?: string; currentPassword?: string }) =>
+    request<Session>('PATCH', '/account', input),
+  /** Also signs the account out everywhere except this browser. */
+  changePassword: (input: { currentPassword?: string; newPassword: string }) =>
+    request<void>('POST', '/account/password', input),
+  signOutOthers: () => request<{ ended: number }>('POST', '/account/sign-out-others', {}),
+
+  /** Checks an app's request to connect. Fails with a message for the user if it is not valid. */
+  checkConnectRequest: (input: ConnectRequest) =>
+    request<{ client: { name: string }; returnsTo: string }>('POST', '/oauth/authorize/check', input),
+  /** Approves it for one workspace. Answers with the address to send the browser to. */
+  approveConnectRequest: (input: ConnectRequest & { workspaceId: string; state?: string }) =>
+    request<{ redirectTo: string }>('POST', '/oauth/authorize', input),
+  listConnectedApps: () => request<ConnectedApp[]>('GET', '/oauth/grants'),
+  disconnectApp: (id: string) => request<void>('DELETE', `/oauth/grants/${segment(id)}`),
+
+  getAuthConfig: () => request<AuthConfig>('GET', '/auth/config'),
+
+  // Administrators only
+  getSettings: () => request<InstanceSettings>('GET', '/admin/settings'),
+  updateSettings: (changes: Partial<InstanceSettings>) =>
+    request<InstanceSettings>('PATCH', '/admin/settings', changes),
+  listProviders: () => request<OidcProvider[]>('GET', '/admin/providers'),
+  createProvider: (input: OidcProviderInput) => request<OidcProvider>('POST', '/admin/providers', input),
+  /** Fields left out are unchanged; leave out `clientSecret` to keep the stored one. */
+  updateProvider: (id: string, changes: Partial<OidcProviderInput>) =>
+    request<OidcProvider>('PATCH', `/admin/providers/${segment(id)}`, changes),
+  deleteProvider: (id: string) => request<void>('DELETE', `/admin/providers/${segment(id)}`),
+  testProvider: (id: string) =>
+    request<{ ok: boolean; message: string }>('POST', `/admin/providers/${segment(id)}/test`, {}),
+  listUsers: () => request<InstanceUser[]>('GET', '/admin/users'),
+  setAdmin: (id: string, isAdmin: boolean) =>
+    request<InstanceUser>('PATCH', `/admin/users/${segment(id)}`, { isAdmin }),
+
+  listTokens: () => request<ApiToken[]>('GET', '/tokens'),
+  createToken: (name: string) => request<CreatedApiToken>('POST', '/tokens', { name }),
+  revokeToken: (id: string) => request<void>('DELETE', `/tokens/${segment(id)}`),
 
   listMembers: () => request<Member[]>('GET', '/members'),
   removeMember: (userId: string) => request<void>('DELETE', `/members/${segment(userId)}`),

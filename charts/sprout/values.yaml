@@ -51,6 +51,12 @@ api:
   tolerations: []
   affinity: {}
 
+# -- The address people open Sprout at, e.g. https://sprout.example.com. Apps that
+# connect to the MCP server are sent here to sign in. Leave empty to use the
+# ingress host (https when `ingress.tls` is set); set it when TLS is terminated
+# somewhere else or you expose Sprout without this chart's ingress.
+publicUrl: ""
+
 # -- Expose the web service outside the cluster.
 # Sprout's session cookie is marked Secure, so sign-in only works over HTTPS:
 # configure `tls` (or terminate TLS in front of the ingress).

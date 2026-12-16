@@ -1,0 +1,52 @@
+# Admin settings
+
+Admin settings apply to a whole Sprout installation, across every workspace. They are separate from workspace settings, which each workspace's owners manage.
+
+Open them from the profile menu (bottom left) → **Admin settings**. Only administrators see the link. The pages below are listed in the sidebar there.
+
+## Who is an administrator
+
+- The first account created on a new installation is an administrator.
+- When upgrading an installation that already has accounts, the account that signed up first becomes one.
+- Administrators can make other people administrators on the **People** page. Nobody can remove their own administrator access, so there is always at least one.
+
+Being an administrator does not give access to workspaces you are not a member of.
+
+## Sign-in and sign-up
+
+| Setting | When off |
+| --- | --- |
+| Allow anyone to sign up | New people can only join through an invite link to a workspace |
+| Allow signing in with a password | People must use single sign-on. Needs at least one provider set up first |
+
+Administrators can always sign in with their password, even when password sign-in is off, so a misconfigured provider cannot lock everyone out. On the sign-in page, choose **Administrator? Sign in with a password**.
+
+## Single sign-on (OpenID Connect)
+
+Sprout can sign people in through any identity provider that supports OpenID Connect with discovery, such as Keycloak, Authentik, Authelia, Okta, Microsoft Entra ID or Google.
+
+1. At your provider, create a client (also called an application) for Sprout. Choose the *authorization code* flow with a client secret (a "confidential" or "web" client).
+2. In Sprout, open **Admin settings → Single sign-on → Add provider** and enter:
+   - **Name**: shown on the sign-in button, as "Continue with *name*".
+   - **Issuer**: the provider's issuer address. Sprout reads `<issuer>/.well-known/openid-configuration` from it. It must match the issuer the provider reports exactly.
+   - **Client ID** and **Client secret** from step 1.
+   - **Scopes**: `openid email profile` unless your provider needs something else.
+3. Sprout then shows a **Redirect URI**. Add it to the client's allowed redirect URIs at the provider. It looks like `https://sprout.example.com/api/auth/oidc/<name>/callback`.
+4. Use **Test** to check Sprout can reach the provider, then try signing in from a private browser window.
+
+How people are matched to accounts:
+
+- Someone who has signed in through the provider before is recognised by the provider's ID for them, even if their email changes.
+- Otherwise, if a Sprout account with the same email exists, it is linked, but only when the provider says it has **verified** that email. This stops someone registering another person's address at the provider to get into their account.
+- Otherwise a new account is created, unless **Create accounts for new people** is off for the provider. The new person gets their own workspace, or joins the workspace of the invite link they followed. With sign-ups closed, they need an invite link.
+
+Accounts created this way have no password. The person can set one under **Account settings**.
+
+### Things to know
+
+- Set `PUBLIC_URL` (see [Deployment](deployment.md)) when a proxy in front of Sprout terminates TLS, so the redirect URI Sprout shows and sends uses `https`.
+- The issuer must use `https` in production.
+- The client secret is stored in the database as entered, and is never shown again in the interface. Protect database backups accordingly.
+- Removing a provider unlinks everyone's identity at it. Their accounts and data stay, and they are re-linked by verified email if the provider is added again.
+- Signing out of Sprout does not sign the person out of the provider.
+- There is no mapping from provider groups to workspaces or roles yet.

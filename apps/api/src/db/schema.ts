@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import {
+  boolean,
   type AnyPgColumn,
   date,
   index,
@@ -35,8 +36,71 @@ export const users = pgTable('users', {
   name: text().notNull(),
   /** Stored lower-cased, so the unique constraint is case-insensitive. */
   email: text().notNull().unique(),
-  passwordHash: text().notNull(),
+  /** Null for accounts that only sign in through a single sign-on provider. */
+  passwordHash: text(),
+  /** Administrators manage the whole Sprout instance: sign-in settings and who else is one. */
+  isAdmin: boolean().notNull().default(false),
   createdAt: createdAt(),
+})
+
+/** Settings for the whole instance. There is only ever one row, with id 1. */
+export const instanceSettings = pgTable('instance_settings', {
+  id: integer().primaryKey().default(1),
+  /** Whether anyone may create an account with a new workspace. Invites work either way. */
+  allowSignUp: boolean().notNull().default(true),
+  /** Whether people may sign in with an email and password. Administrators always can. */
+  allowPasswordSignIn: boolean().notNull().default(true),
+})
+
+/** Single sign-on providers that speak OpenID Connect, set up by an administrator. */
+export const oidcProviders = pgTable('oidc_providers', {
+  id: id(),
+  /** Appears in the sign-in and callback addresses, so it cannot change once the provider is set up. */
+  slug: text().notNull().unique(),
+  /** Shown on the sign-in button: "Continue with <name>". */
+  name: text().notNull(),
+  /** The provider's issuer address; its settings are discovered from there. */
+  issuer: text().notNull(),
+  clientId: text().notNull(),
+  clientSecret: text().notNull(),
+  scopes: text().notNull().default('openid email profile'),
+  enabled: boolean().notNull().default(true),
+  /** Whether someone with no Sprout account yet gets one on first sign-in. */
+  createAccounts: boolean().notNull().default(true),
+  createdAt: createdAt(),
+})
+
+/** Links a Sprout account to the person's identity at a provider (the token's `sub`). */
+export const userIdentities = pgTable(
+  'user_identities',
+  {
+    id: id(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    providerId: uuid()
+      .notNull()
+      .references(() => oidcProviders.id, { onDelete: 'cascade' }),
+    subject: text().notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [unique().on(table.providerId, table.subject)],
+)
+
+/** A single sign-on attempt in progress, between leaving for the provider and coming back. */
+export const oidcLogins = pgTable('oidc_logins', {
+  id: id(),
+  stateHash: text().notNull().unique(),
+  providerId: uuid()
+    .notNull()
+    .references(() => oidcProviders.id, { onDelete: 'cascade' }),
+  codeVerifier: text().notNull(),
+  nonce: text().notNull(),
+  /** In-app address to land on afterwards. */
+  redirectTo: text(),
+  /** Invite the person was following, so a new account joins that workspace. */
+  inviteToken: text(),
+  expiresAt: timestamp({ withTimezone: true }).notNull(),
 })
 
 export const workspaces = pgTable('workspaces', {
@@ -86,6 +150,78 @@ export const sessions = pgTable('sessions', {
     .notNull()
     .references(() => workspaces.id, { onDelete: 'cascade' }),
   expiresAt: timestamp({ withTimezone: true }).notNull(),
+  createdAt: createdAt(),
+})
+
+/** Personal access tokens: let scripts and MCP clients act as a user in one workspace. */
+export const apiTokens = pgTable('api_tokens', {
+  id: id(),
+  userId: uuid()
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  workspaceId: uuid()
+    .notNull()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  /** A label chosen by the user, e.g. the client it is for. */
+  name: text().notNull(),
+  /** SHA-256 of the token; the token itself is only shown once, when created. */
+  tokenHash: text().notNull().unique(),
+  lastUsedAt: timestamp({ withTimezone: true }),
+  createdAt: createdAt(),
+})
+
+/**
+ * Apps that have registered to sign people in through OAuth, such as an MCP client. Anyone
+ * can register one; it gets no access until a user approves it.
+ */
+export const oauthClients = pgTable('oauth_clients', {
+  /** Doubles as the OAuth `client_id`. */
+  id: id(),
+  name: text().notNull(),
+  redirectUris: jsonb().$type<string[]>().notNull(),
+  createdAt: createdAt(),
+})
+
+/** Authorization codes: handed to an app after the user approves it, and swapped once for tokens. */
+export const oauthCodes = pgTable('oauth_codes', {
+  id: id(),
+  codeHash: text().notNull().unique(),
+  clientId: uuid()
+    .notNull()
+    .references(() => oauthClients.id, { onDelete: 'cascade' }),
+  userId: uuid()
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  workspaceId: uuid()
+    .notNull()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  redirectUri: text().notNull(),
+  /** PKCE: the SHA-256 of a secret only the app that started the sign-in knows. */
+  codeChallenge: text().notNull(),
+  expiresAt: timestamp({ withTimezone: true }).notNull(),
+  createdAt: createdAt(),
+})
+
+/**
+ * An app's access to one workspace as one user. Holds the current access and refresh token
+ * (as hashes); refreshing replaces both. Deleting the row disconnects the app.
+ */
+export const oauthGrants = pgTable('oauth_grants', {
+  id: id(),
+  clientId: uuid()
+    .notNull()
+    .references(() => oauthClients.id, { onDelete: 'cascade' }),
+  userId: uuid()
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  workspaceId: uuid()
+    .notNull()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  accessTokenHash: text().notNull().unique(),
+  accessExpiresAt: timestamp({ withTimezone: true }).notNull(),
+  refreshTokenHash: text().notNull().unique(),
+  refreshExpiresAt: timestamp({ withTimezone: true }).notNull(),
+  lastUsedAt: timestamp({ withTimezone: true }),
   createdAt: createdAt(),
 })
 

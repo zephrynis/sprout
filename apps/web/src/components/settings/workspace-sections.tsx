@@ -1,9 +1,10 @@
-import { IconCheck, IconCopy, IconUserPlus } from '@tabler/icons-react'
+import { IconUserPlus } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState } from 'react'
+import { CopyField } from '@/components/copy-field'
 import { PersonAvatar } from '@/components/inbox/detail-parts'
-import { ErrorState, PageHeader } from '@/components/states'
+import { Section, row } from '@/components/settings/settings-layout'
+import { ErrorState } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { CreatedInvite } from '@/lib/api/client'
@@ -16,57 +17,10 @@ import {
 } from '@/lib/api/queries'
 import { useSession } from '@/lib/session'
 
-export const Route = createFileRoute('/_app/settings')({
-  component: SettingsPage,
-})
-
-function SettingsPage() {
+export function Members() {
   const session = useSession()
   const isOwner = session?.role === 'owner'
-
-  return (
-    <>
-      <PageHeader>
-        <h1 className="font-medium">Workspace settings</h1>
-      </PageHeader>
-      <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-2xl flex-col gap-10 p-6">
-          <Members isOwner={isOwner} currentUserId={session?.user.id} />
-          <Invites isOwner={isOwner} />
-        </div>
-      </div>
-    </>
-  )
-}
-
-function Section({
-  title,
-  description,
-  action,
-  children,
-}: {
-  title: string
-  description: string
-  action?: ReactNode
-  children: ReactNode
-}) {
-  return (
-    <section className="flex flex-col gap-4">
-      <div className="flex items-start gap-4">
-        <div className="flex flex-1 flex-col gap-1">
-          <h2 className="text-base font-medium">{title}</h2>
-          <p className="text-sm text-muted-foreground">{description}</p>
-        </div>
-        {action}
-      </div>
-      {children}
-    </section>
-  )
-}
-
-const row = 'flex min-h-12 items-center gap-3 border-b px-3 py-2 text-sm last:border-b-0'
-
-function Members({ isOwner, currentUserId }: { isOwner: boolean; currentUserId?: string }) {
+  const currentUserId = session?.user.id
   const members = useQuery(membersQuery)
   const removeMember = useRemoveMember()
   /** The member whose Remove button was pressed once and is waiting for confirmation. */
@@ -136,7 +90,8 @@ function Members({ isOwner, currentUserId }: { isOwner: boolean; currentUserId?:
 
 const expiryFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
 
-function Invites({ isOwner }: { isOwner: boolean }) {
+export function Invites() {
+  const isOwner = useSession()?.role === 'owner'
   const invites = useQuery({ ...invitesQuery, enabled: isOwner })
   const createInvite = useCreateInvite()
   const revokeInvite = useRevokeInvite()
@@ -220,43 +175,13 @@ function Invites({ isOwner }: { isOwner: boolean }) {
 }
 
 function NewInviteLink({ invite }: { invite: CreatedInvite }) {
-  const url = `${window.location.origin}/invite/${invite.token}`
-  const [copied, setCopied] = useState(false)
-
-  useEffect(() => {
-    if (!copied) return
-    const timeout = setTimeout(() => setCopied(false), 1500)
-    return () => clearTimeout(timeout)
-  }, [copied])
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(url)
-      setCopied(true)
-    } catch {
-      // Clipboard access can be denied; the link is selectable, so it can be copied by hand.
-    }
-  }
-
   return (
     <div className="flex flex-col gap-2 rounded-lg border bg-muted/30 p-3">
       <p className="text-sm">
         Copy this link and send it to the people you want to invite.{' '}
         <strong className="font-medium">It will not be shown again.</strong>
       </p>
-      <div className="flex items-center gap-2">
-        <input
-          readOnly
-          value={url}
-          aria-label="Invite link"
-          onFocus={(event) => event.currentTarget.select()}
-          className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 font-mono text-xs outline-none focus:border-ring"
-        />
-        <Button variant="outline" size="sm" onClick={copy}>
-          {copied ? <IconCheck /> : <IconCopy />}
-          {copied ? 'Copied' : 'Copy'}
-        </Button>
-      </div>
+      <CopyField label="Invite link" value={`${window.location.origin}/invite/${invite.token}`} />
     </div>
   )
 }

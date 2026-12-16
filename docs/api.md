@@ -1,6 +1,8 @@
 # API
 
-All endpoints are under `/api` and speak JSON. Errors look like `{ "error": { "code", "message" } }`. Everything except `/api/auth/*` and `/api/health` needs the session cookie that sign-in sets.
+All endpoints are under `/api` and speak JSON. Errors look like `{ "error": { "code", "message" } }`. Everything except `/api/auth/*` and `/api/health` needs either the session cookie that sign-in sets, or an API token sent as `Authorization: Bearer <token>`.
+
+AI assistants can use the same data through the [MCP server](mcp.md) at `/api/mcp`.
 
 ### Accounts
 
@@ -21,6 +23,49 @@ All endpoints are under `/api` and speak JSON. Errors look like `{ "error": { "c
 | `DELETE /members/:userId` | Remove a member (owners only) |
 | `GET /invites`, `POST /invites`, `DELETE /invites/:id` | List, create and revoke invite links (owners only) |
 | `POST /invites/accept` | Join an invite's workspace as the signed-in user |
+
+### Admin settings
+
+For administrators of the installation, from a browser session; see [Admin settings](admin.md).
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /auth/config` | What sign-in pages need: whether sign-up and passwords are allowed, and the single sign-on providers. Needs no session |
+| `GET /auth/oidc/:slug/start`, `GET /auth/oidc/:slug/callback` | Browser redirects that sign someone in through a provider |
+| `GET /admin/settings`, `PATCH /admin/settings` | Read and change `allowSignUp` and `allowPasswordSignIn` |
+| `GET /admin/providers`, `POST /admin/providers`, `PATCH /admin/providers/:id`, `DELETE /admin/providers/:id` | Manage OpenID Connect providers. The client secret is write-only |
+| `POST /admin/providers/:id/test` | Check the provider's settings can be read from its issuer |
+| `GET /admin/users`, `PATCH /admin/users/:id` | List accounts; grant or remove administrator access |
+
+### Your account
+
+| Method and path | Purpose |
+| --- | --- |
+| `PATCH /account` | Change your `name` or `email`. Changing the email also needs `currentPassword` |
+| `POST /account/password` | Change your password (`currentPassword`, `newPassword`); ends your other sessions |
+| `POST /account/sign-out-others` | End every session of yours except the current one |
+
+These need a browser session; an API token cannot change the account.
+
+### Connected apps (OAuth)
+
+Apps such as MCP clients sign in through OAuth 2.1 with PKCE; see the [MCP server](mcp.md) guide.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /.well-known/oauth-protected-resource`, `GET /.well-known/oauth-authorization-server` | Discovery documents (not under `/api`) |
+| `POST /oauth/register` | An app registers itself and gets a client id |
+| `POST /oauth/token`, `POST /oauth/revoke` | Exchange a code or refresh token for tokens; revoke a token. Form-encoded, as OAuth specifies |
+| `POST /oauth/authorize/check`, `POST /oauth/authorize` | Used by the approval page: check an app's request, and approve it for a workspace |
+| `GET /oauth/grants`, `DELETE /oauth/grants/:id` | List and disconnect the apps you have connected |
+
+### API tokens
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /tokens`, `POST /tokens`, `DELETE /tokens/:id` | List, create (with a `name`) and revoke your own tokens for the current workspace. The token is returned only when created |
+
+A token acts as its owner in the workspace it was created in. Requests made with a token cannot manage tokens or switch workspace; those need a browser session.
 
 ### Teams, labels and projects
 

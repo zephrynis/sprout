@@ -2,10 +2,12 @@ import { randomBytes } from 'node:crypto'
 import { and, eq, gt, inArray } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { type AppEnv, findInvite, hashToken, requireOwner } from '../auth.ts'
+import { type AppEnv, findInvite, hashToken, requireOwner, requireSession } from '../auth.ts'
 import { db } from '../db/client.ts'
 import {
+  apiTokens,
   issues,
+  oauthGrants,
   sessions,
   teamMembers,
   teams,
@@ -54,19 +56,21 @@ export const workspaceRoutes = new Hono<AppEnv>()
 
   /** Points the current session at another of the user's workspaces. */
   .post('/workspaces/switch', jsonBody(switchBody), async (c) => {
-    const { user, sessionId } = c.var.auth
+    const { user } = c.var.auth
+    const sessionId = requireSession(c.var.auth)
     const membership = await membershipOf(user.id, c.req.valid('json').workspaceId)
     if (!membership) throw notFound('Workspace')
     await db
       .update(sessions)
       .set({ workspaceId: membership.workspace.id })
       .where(eq(sessions.id, sessionId))
-    return c.json(sessionBody({ user, ...membership }))
+    return c.json(sessionBody({ ...c.var.auth, ...membership }))
   })
 
   /** Joins the workspace an invite link belongs to and switches the session to it. */
   .post('/invites/accept', jsonBody(acceptBody), async (c) => {
-    const { user, sessionId } = c.var.auth
+    const { user } = c.var.auth
+    const sessionId = requireSession(c.var.auth)
     const invite = await findInvite(db, c.req.valid('json').token)
     if (!invite) throw new ApiError(400, 'invite_invalid', 'This invite link is no longer valid.')
 
@@ -81,7 +85,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
       .where(eq(sessions.id, sessionId))
 
     const membership = await membershipOf(user.id, invite.workspace.id)
-    return c.json(sessionBody({ user, ...membership! }))
+    return c.json(sessionBody({ ...c.var.auth, ...membership! }))
   })
 
   .get('/members', async (c) => {
@@ -121,7 +125,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
         .returning({ userId: workspaceMembers.userId })
       if (removed.length === 0) throw notFound('Member')
 
-      // Take them out of this workspace's teams and issues, and end their sessions in it.
+      // Take them out of this workspace's teams and issues, and end their sessions, API tokens and connected apps in it.
       const teamIds = tx.select({ id: teams.id }).from(teams).where(eq(teams.workspaceId, workspace.id))
       await tx
         .delete(teamMembers)
@@ -133,6 +137,12 @@ export const workspaceRoutes = new Hono<AppEnv>()
       await tx
         .delete(sessions)
         .where(and(eq(sessions.workspaceId, workspace.id), eq(sessions.userId, userId)))
+      await tx
+        .delete(apiTokens)
+        .where(and(eq(apiTokens.workspaceId, workspace.id), eq(apiTokens.userId, userId)))
+      await tx
+        .delete(oauthGrants)
+        .where(and(eq(oauthGrants.workspaceId, workspace.id), eq(oauthGrants.userId, userId)))
     })
     return c.body(null, 204)
   })

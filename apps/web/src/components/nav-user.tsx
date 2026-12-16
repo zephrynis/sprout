@@ -1,4 +1,11 @@
-import { IconLogout, IconSelector, IconSettingsFilled, IconUserFilled } from '@tabler/icons-react'
+import {
+  IconLogout,
+  IconSelector,
+  IconSettingsFilled,
+  IconShieldFilled,
+  IconUserFilled,
+} from '@tabler/icons-react'
+import { Link } from '@tanstack/react-router'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import {
   DropdownMenu,
@@ -49,7 +56,15 @@ function UserSummary({ user }: NavUserProps) {
   )
 }
 
-export function NavUser({ user, onLogOut }: NavUserProps & { onLogOut: () => void }) {
+export function NavUser({
+  user,
+  isAdmin,
+  onLogOut,
+}: NavUserProps & {
+  /** Shows the link to the instance's admin settings. */
+  isAdmin: boolean
+  onLogOut: () => void
+}) {
   const { isMobile } = useSidebar()
 
   return (
@@ -77,16 +92,26 @@ export function NavUser({ user, onLogOut }: NavUserProps & { onLogOut: () => voi
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
-            {/* Placeholder actions: Profile and Account settings are not wired up yet. */}
+            {/* Placeholder action: Profile is not wired up yet. */}
             <DropdownMenuGroup>
               <DropdownMenuItem>
                 <IconUserFilled />
                 Profile
               </DropdownMenuItem>
-              <DropdownMenuItem>
-                <IconSettingsFilled />
-                Account settings
+              <DropdownMenuItem asChild>
+                <Link to="/account">
+                  <IconSettingsFilled />
+                  Account settings
+                </Link>
               </DropdownMenuItem>
+              {isAdmin && (
+                <DropdownMenuItem asChild>
+                  <Link to="/admin">
+                    <IconShieldFilled />
+                    Admin settings
+                  </Link>
+                </DropdownMenuItem>
+              )}
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={onLogOut}>

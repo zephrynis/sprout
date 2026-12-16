@@ -1,10 +1,10 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
-import { and, eq, gt } from 'drizzle-orm'
+import { and, eq, gt, sql } from 'drizzle-orm'
 import type { Context, MiddlewareHandler } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { type Database, db } from './db/client.ts'
-import { sessions, users, workspaceInvites, workspaceMembers, workspaces } from './db/schema.ts'
+import { apiTokens, oauthGrants, sessions, users, workspaceInvites, workspaceMembers, workspaces } from './db/schema.ts'
 import { ApiError } from './http.ts'
 
 const scryptAsync = promisify(scrypt)
@@ -15,11 +15,16 @@ const KEY_LENGTH = 64
 
 /** Who is making the request. Set by `requireAuth` for every route behind it. */
 export interface Auth {
-  sessionId: string
+  /** The browser session, or null when the request carries an API token instead. */
+  sessionId: string | null
   user: { id: string; name: string; email: string }
   workspace: { id: string; name: string; slug: string }
   /** The user's role in `workspace`. */
   role: 'owner' | 'member'
+  /** Whether the user administers the whole Sprout instance. */
+  isAdmin: boolean
+  /** False for accounts that only sign in through a single sign-on provider. */
+  hasPassword: boolean
 }
 
 export type AppEnv = { Variables: { auth: Auth } }
@@ -71,17 +76,90 @@ export async function endSession(c: Context) {
   deleteCookie(c, SESSION_COOKIE, { path: '/' })
 }
 
-/** Looks up the request's session. Returns null when there is none or it has expired. */
+/** API tokens start with this, so they are easy to recognise in configs and secret scanners. */
+export const API_TOKEN_PREFIX = 'sprout_'
+
+const authColumns = {
+  user: { id: users.id, name: users.name, email: users.email },
+  workspace: { id: workspaces.id, name: workspaces.name, slug: workspaces.slug },
+  role: workspaceMembers.role,
+  isAdmin: users.isAdmin,
+  hasPassword: sql<boolean>`${users.passwordHash} is not null`,
+}
+
+/** The API token from an `Authorization: Bearer` header, if the request has one. */
+export function bearerToken(c: Context) {
+  const match = /^Bearer\s+(\S+)$/i.exec(c.req.header('authorization') ?? '')
+  return match ? match[1] : null
+}
+
+/** Access tokens issued through OAuth start with this; see `routes/oauth.ts`. */
+export const OAUTH_ACCESS_PREFIX = 'sprout_oat_'
+
+async function readTokenAuth(token: string): Promise<Auth | null> {
+  if (token.startsWith(OAUTH_ACCESS_PREFIX)) return readOAuthAuth(token)
+  if (!token.startsWith(API_TOKEN_PREFIX)) return null
+  const [row] = await db
+    .select({ tokenId: apiTokens.id, lastUsedAt: apiTokens.lastUsedAt, ...authColumns })
+    .from(apiTokens)
+    .innerJoin(users, eq(users.id, apiTokens.userId))
+    .innerJoin(workspaces, eq(workspaces.id, apiTokens.workspaceId))
+    // As for sessions: a token stops working the moment its owner is removed from the workspace.
+    .innerJoin(
+      workspaceMembers,
+      and(
+        eq(workspaceMembers.workspaceId, apiTokens.workspaceId),
+        eq(workspaceMembers.userId, apiTokens.userId),
+      ),
+    )
+    .where(eq(apiTokens.tokenHash, hashToken(token)))
+  if (!row) return null
+
+  if (isStale(row.lastUsedAt)) {
+    await db.update(apiTokens).set({ lastUsedAt: new Date() }).where(eq(apiTokens.id, row.tokenId))
+  }
+  const { tokenId: _tokenId, lastUsedAt: _lastUsedAt, ...auth } = row
+  return { sessionId: null, ...auth }
+}
+
+async function readOAuthAuth(token: string): Promise<Auth | null> {
+  const [row] = await db
+    .select({ grantId: oauthGrants.id, lastUsedAt: oauthGrants.lastUsedAt, ...authColumns })
+    .from(oauthGrants)
+    .innerJoin(users, eq(users.id, oauthGrants.userId))
+    .innerJoin(workspaces, eq(workspaces.id, oauthGrants.workspaceId))
+    .innerJoin(
+      workspaceMembers,
+      and(
+        eq(workspaceMembers.workspaceId, oauthGrants.workspaceId),
+        eq(workspaceMembers.userId, oauthGrants.userId),
+      ),
+    )
+    .where(and(eq(oauthGrants.accessTokenHash, hashToken(token)), gt(oauthGrants.accessExpiresAt, new Date())))
+  if (!row) return null
+
+  if (isStale(row.lastUsedAt)) {
+    await db.update(oauthGrants).set({ lastUsedAt: new Date() }).where(eq(oauthGrants.id, row.grantId))
+  }
+  const { grantId: _grantId, lastUsedAt: _lastUsedAt, ...auth } = row
+  return { sessionId: null, ...auth }
+}
+
+/** "Last used" only needs to be roughly right, so it is written at most once a minute. */
+const isStale = (lastUsedAt: Date | null) => !lastUsedAt || lastUsedAt.getTime() < Date.now() - 60_000
+
+/**
+ * Works out who is making the request: from an API token if it sends one, otherwise from
+ * its session cookie. Returns null when there is neither, or it is unknown or expired.
+ */
 export async function readAuth(c: Context): Promise<Auth | null> {
+  const bearer = bearerToken(c)
+  if (bearer) return readTokenAuth(bearer)
+
   const token = getCookie(c, SESSION_COOKIE)
   if (!token) return null
   const [row] = await db
-    .select({
-      sessionId: sessions.id,
-      user: { id: users.id, name: users.name, email: users.email },
-      workspace: { id: workspaces.id, name: workspaces.name, slug: workspaces.slug },
-      role: workspaceMembers.role,
-    })
+    .select({ sessionId: sessions.id, ...authColumns })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .innerJoin(workspaces, eq(workspaces.id, sessions.workspaceId))
@@ -102,6 +180,27 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const auth = await readAuth(c)
   if (!auth) throw new ApiError(401, 'unauthenticated', 'Sign in to continue.')
   c.set('auth', auth)
+  await next()
+}
+
+/**
+ * Returns the browser session's id, rejecting requests made with an API token. For actions
+ * that only make sense in the browser, such as switching workspace, and for managing tokens
+ * themselves, so that a leaked token cannot be used to mint more.
+ */
+export function requireSession(auth: Auth) {
+  if (auth.sessionId === null) {
+    throw new ApiError(403, 'forbidden', 'This cannot be done with an API token. Sign in instead.')
+  }
+  return auth.sessionId
+}
+
+/** Rejects the request unless it comes from an administrator's browser session. Use after `requireAuth`. */
+export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
+  requireSession(c.var.auth)
+  if (!c.var.auth.isAdmin) {
+    throw new ApiError(403, 'forbidden', 'Only administrators can do this.')
+  }
   await next()
 }
 

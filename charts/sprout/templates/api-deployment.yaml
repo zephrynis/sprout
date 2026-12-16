@@ -36,6 +36,10 @@ spec:
               value: {{ .Values.api.service.port | quote }}
             - name: NODE_ENV
               value: production
+            {{- with (include "sprout.publicUrl" .) }}
+            - name: PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:

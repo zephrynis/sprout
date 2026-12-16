@@ -36,6 +36,7 @@ if (existing) {
 } else {
   await db.transaction(async (tx) => {
     const passwordHash = await hashPassword(DEMO_PASSWORD)
+    const makeAdmin = (await tx.select({ id: users.id }).from(users).where(eq(users.isAdmin, true)).limit(1)).length === 0
     const people = await tx
       .insert(users)
       .values(
@@ -44,7 +45,8 @@ if (existing) {
           ['Priya Nair', 'priya@example.com'],
           ['Jonas Weber', 'jonas@example.com'],
           ['Mei Tanaka', 'mei@example.com'],
-        ].map(([name, email]) => ({ name, email, passwordHash })),
+        // The first demo account administers the instance, unless a real account already does.
+        ].map(([name, email], index) => ({ name, email, passwordHash, isAdmin: index === 0 && makeAdmin })),
       )
       .returning({ id: users.id, name: users.name })
     const userId = (name: string) => people.find((person) => person.name === name)!.id

@@ -29,8 +29,8 @@ const { app } = await import('../app.ts')
 const { db, pool } = await import('../db/client.ts')
 
 await migrate(db, { migrationsFolder: new URL('../../drizzle', import.meta.url).pathname })
-// Every other table hangs off these two, so this empties the database.
-await pool.query('truncate users, workspaces cascade')
+// Every other table hangs off one of these, so this empties the database.
+await pool.query('truncate users, workspaces, instance_settings, oidc_providers, oauth_clients cascade')
 
 /** Call from `after()` so the test process can exit. */
 export const closeDatabase = () => pool.end()
@@ -38,11 +38,13 @@ export const closeDatabase = () => pool.end()
 export interface Response<T = any> {
   status: number
   body: T
+  /** Where a redirect points, if the response is one. */
+  location: string | null
 }
 
 /** A signed-out browser. Cookies set by responses are sent on later requests. */
 export function createClient() {
-  let cookie = ''
+  const cookies = new Map<string, string>()
 
   async function request<T = any>(
     method: string,
@@ -55,16 +57,26 @@ export function createClient() {
       headers: {
         // Browsers send this on every POST; the CSRF check rejects body-less posts without it.
         Origin: 'http://localhost',
-        ...(cookie ? { Cookie: cookie } : {}),
+        ...(cookies.size ? { Cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join('; ') } : {}),
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         ...headers,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
-    const setCookie = response.headers.get('set-cookie')
-    if (setCookie) cookie = setCookie.split(';')[0]
+    for (const header of response.headers.getSetCookie()) {
+      const [pair, ...attributes] = header.split(';')
+      const [name, value] = [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)]
+      // Servers delete a cookie by setting it empty with a date in the past.
+      if (value === '' || attributes.some((attribute) => /max-age=0/i.test(attribute))) cookies.delete(name)
+      else cookies.set(name, value)
+    }
     const text = await response.text()
-    return { status: response.status, body: text ? JSON.parse(text) : null }
+    const isJson = response.headers.get('content-type')?.includes('json')
+    return {
+      status: response.status,
+      body: text && isJson ? JSON.parse(text) : text || null,
+      location: response.headers.get('location'),
+    }
   }
 
   return {

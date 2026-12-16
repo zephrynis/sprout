@@ -51,7 +51,11 @@ apps/web                 React single-page app
   src/components         App components; ui/ holds the shadcn/ui primitives
   src/lib/api            client.ts calls the API; queries.ts wraps it in query hooks
 apps/api                 HTTP API
-  src/routes             Endpoints: auth, teams, issues, reference lists
+  src/routes             Endpoints: auth, teams, issues, reference lists, API tokens
+  src/mcp.ts             MCP server at /api/mcp, built on those endpoints
+  src/routes/oauth.ts    OAuth sign-in for apps that connect to the MCP server
+  src/routes/oidc.ts     Single sign-on through OpenID Connect providers
+  src/routes/admin.ts    Installation-wide settings, for administrators
   src/db/schema.ts       Database tables
   drizzle/               SQL migrations, applied automatically when the API starts
   src/seed.ts            Demo data for local development

@@ -1,13 +1,19 @@
 import { Hono } from 'hono'
+import { cors } from 'hono/cors'
 import { csrf } from 'hono/csrf'
 import { HTTPException } from 'hono/http-exception'
 import { type AppEnv, requireAuth } from './auth.ts'
 import { ApiError, errorBody } from './http.ts'
+import { mcpRoutes } from './mcp.ts'
+import { adminRoutes } from './routes/admin.ts'
+import { accountRoutes } from './routes/account.ts'
 import { authRoutes } from './routes/auth.ts'
 import { issueRoutes } from './routes/issues.ts'
 import { notificationRoutes } from './routes/notifications.ts'
+import { oauthPublicRoutes, oauthSessionRoutes, wellKnownRoutes } from './routes/oauth.ts'
 import { referenceRoutes } from './routes/reference.ts'
 import { teamRoutes } from './routes/teams.ts'
+import { tokenRoutes } from './routes/tokens.ts'
 import { workspaceRoutes } from './routes/workspace.ts'
 
 const signedIn = new Hono<AppEnv>()
@@ -15,15 +21,39 @@ const signedIn = new Hono<AppEnv>()
   .route('/teams', teamRoutes)
   .route('/issues', issueRoutes)
   .route('/notifications', notificationRoutes)
+  .route('/tokens', tokenRoutes)
+  .route('/account', accountRoutes)
+  .route('/admin', adminRoutes)
+  .route('/oauth', oauthSessionRoutes)
   .route('/', workspaceRoutes)
   .route('/', referenceRoutes)
 
+/**
+ * Lets apps that run in a browser (web-based MCP clients) call the endpoints meant for apps.
+ * These never read the session cookie, so opening them to other sites exposes nothing.
+ */
+const forApps = cors({
+  origin: '*',
+  allowHeaders: ['Authorization', 'Content-Type', 'Mcp-Protocol-Version', 'Mcp-Session-Id', 'Last-Event-ID'],
+  exposeHeaders: ['WWW-Authenticate', 'Mcp-Session-Id'],
+  maxAge: 86400,
+})
+
 export const app = new Hono()
+  .use('/.well-known/*', forApps)
+  .use('/api/oauth/register', forApps)
+  .use('/api/oauth/token', forApps)
+  .use('/api/oauth/revoke', forApps)
+  .use('/api/mcp', forApps)
+  .route('/.well-known', wellKnownRoutes)
+  // Before the CSRF check: apps post forms here from outside a browser, and no cookie is read.
+  .route('/api/oauth', oauthPublicRoutes)
   // Rejects cross-site form posts. JSON requests from other sites are already
-  // blocked by the browser, since this API sends no CORS headers.
+  // blocked by the browser, since this API sends no CORS headers for the rest.
   .use(csrf())
   .get('/api/health', (c) => c.json({ ok: true }))
   .route('/api/auth', authRoutes)
+  .route('/api/mcp', mcpRoutes(signedIn))
   .route('/api', signedIn)
   .notFound((c) => c.json(errorBody('not_found', 'No such endpoint.'), 404))
   .onError((error, c) => {

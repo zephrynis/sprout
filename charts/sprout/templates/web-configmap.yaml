@@ -25,8 +25,16 @@ data:
     		reverse_proxy {{ include "sprout.fullname" . }}-api:{{ .Values.api.service.port }}
     	}
 
+    	# OAuth discovery documents, which apps connecting to the MCP server look up here.
+    	handle /.well-known/oauth-* {
+    		reverse_proxy {{ include "sprout.fullname" . }}-api:{{ .Values.api.service.port }}
+    	}
+
     	handle {
     		root * /srv
+
+    		# The app is never meant to be embedded; this stops other sites framing its pages.
+    		header X-Frame-Options DENY
 
     		# Hashed build assets never change, so let browsers keep them.
     		@assets path /assets/*

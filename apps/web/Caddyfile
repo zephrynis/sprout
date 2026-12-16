@@ -6,8 +6,16 @@
 		reverse_proxy api:3000
 	}
 
+	# OAuth discovery documents, which apps connecting to the MCP server look up here.
+	handle /.well-known/oauth-* {
+		reverse_proxy api:3000
+	}
+
 	handle {
 		root * /srv
+
+		# The app is never meant to be embedded; this stops other sites framing its pages.
+		header X-Frame-Options DENY
 
 		# Hashed build assets never change, so let browsers keep them.
 		@assets path /assets/*

@@ -4,6 +4,7 @@ import {
   type IssueDraft,
   type IssueNotification,
   type IssuePatch,
+  type OidcProviderInput,
   api,
 } from './client'
 
@@ -17,6 +18,15 @@ export const workspacesQuery = queryOptions({ queryKey: ['workspaces'], queryFn:
 export const teamsQuery = queryOptions({ queryKey: ['teams'], queryFn: api.listTeams })
 export const membersQuery = queryOptions({ queryKey: ['members'], queryFn: api.listMembers })
 export const invitesQuery = queryOptions({ queryKey: ['invites'], queryFn: api.listInvites })
+export const connectedAppsQuery = queryOptions({
+  queryKey: ['connected-apps'],
+  queryFn: api.listConnectedApps,
+})
+export const authConfigQuery = queryOptions({ queryKey: ['auth-config'], queryFn: api.getAuthConfig })
+export const settingsQuery = queryOptions({ queryKey: ['admin', 'settings'], queryFn: api.getSettings })
+export const providersQuery = queryOptions({ queryKey: ['admin', 'providers'], queryFn: api.listProviders })
+export const usersQuery = queryOptions({ queryKey: ['admin', 'users'], queryFn: api.listUsers })
+export const tokensQuery = queryOptions({ queryKey: ['tokens'], queryFn: api.listTokens })
 export const labelsQuery = queryOptions({ queryKey: ['labels'], queryFn: api.listLabels })
 export const projectsQuery = queryOptions({ queryKey: ['projects'], queryFn: api.listProjects })
 
@@ -99,6 +109,96 @@ export function useRevokeInvite() {
   return useMutation({
     mutationFn: api.revokeInvite,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: invitesQuery.queryKey }),
+  })
+}
+
+export function useUpdateAccount() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.updateAccount,
+    onSuccess: (session) => {
+      queryClient.setQueryData(sessionQuery.queryKey, session)
+      // Your name appears in the members list and on issues you are assigned or commented on.
+      return queryClient.invalidateQueries({
+        predicate: (query) => query.queryKey[0] !== sessionQuery.queryKey[0],
+      })
+    },
+  })
+}
+
+export function useChangePassword() {
+  return useMutation({ mutationFn: api.changePassword })
+}
+
+export function useSignOutOthers() {
+  return useMutation({ mutationFn: api.signOutOthers })
+}
+
+export function useDisconnectApp() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.disconnectApp,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: connectedAppsQuery.queryKey }),
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Admin settings
+
+export function useUpdateSettings() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.updateSettings,
+    onSuccess: (settings) => {
+      queryClient.setQueryData(settingsQuery.queryKey, settings)
+      return queryClient.invalidateQueries({ queryKey: authConfigQuery.queryKey })
+    },
+  })
+}
+
+/** Creates a provider, or updates the one with `id`. */
+export function useSaveProvider() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, ...input }: Partial<OidcProviderInput> & { id?: string }) =>
+      id === undefined ? api.createProvider(input as OidcProviderInput) : api.updateProvider(id, input),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: providersQuery.queryKey }),
+  })
+}
+
+export function useDeleteProvider() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.deleteProvider,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: providersQuery.queryKey }),
+  })
+}
+
+export function useTestProvider() {
+  return useMutation({ mutationFn: api.testProvider })
+}
+
+export function useSetAdmin() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, isAdmin }: { id: string; isAdmin: boolean }) => api.setAdmin(id, isAdmin),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: usersQuery.queryKey }),
+  })
+}
+
+export function useCreateToken() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.createToken,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: tokensQuery.queryKey }),
+  })
+}
+
+export function useRevokeToken() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.revokeToken,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: tokensQuery.queryKey }),
   })
 }
 

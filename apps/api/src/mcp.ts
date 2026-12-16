@@ -1,0 +1,413 @@
+/**
+ * The MCP endpoint (`POST /api/mcp`): lets AI assistants and other MCP clients work with a
+ * workspace's issues. Clients sign in through OAuth (see `routes/oauth.ts`) or send an API
+ * token, and act as that user.
+ *
+ * Tools are thin wrappers over the REST API, called in-process, so the same validation,
+ * permissions, timeline entries and notifications apply as for the web app.
+ */
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { type AppEnv, type Auth, bearerToken, readAuth } from './auth.ts'
+import { errorBody } from './http.ts'
+import { resourceMetadataUrl } from './routes/oauth.ts'
+
+const STATUSES = ['backlog', 'todo', 'in_progress', 'done'] as const
+const PRIORITIES = ['none', 'urgent', 'high', 'medium', 'low'] as const
+const LIST_LIMIT = 200
+
+interface Named {
+  id: string
+  name: string
+}
+interface Team extends Named {
+  key: string
+  joined: boolean
+}
+interface Member extends Named {
+  email: string
+  role: string
+}
+interface IssueSummary {
+  key: string
+  teamId: string
+  title: string
+  description: string
+  status: string
+  priority: string
+  deadline: string | null
+  createdAt: string
+  updatedAt: string
+  assignee: Named | null
+  project: Named | null
+  labels: Named[]
+}
+
+/** A problem to report to the model as a tool error, so it can correct itself and retry. */
+class ToolError extends Error {}
+
+type CallApi = <T>(method: string, path: string, body?: unknown) => Promise<T>
+
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+function result(value: unknown): CallToolResult {
+  return { content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] }
+}
+
+/** Runs a tool, turning expected failures into tool errors the model can read. */
+async function run(work: () => Promise<unknown>): Promise<CallToolResult> {
+  try {
+    return result(await work())
+  } catch (error) {
+    if (error instanceof ToolError) {
+      return { isError: true, content: [{ type: 'text', text: error.message }] }
+    }
+    throw error
+  }
+}
+
+function buildServer(auth: Auth, api: CallApi) {
+  const server = new McpServer(
+    { name: 'sprout', version: '0.1.0' },
+    {
+      instructions:
+        `Sprout is a project manager. You are acting as ${auth.user.name} in the "${auth.workspace.name}" workspace. ` +
+        'Issues are identified by keys such as ENG-142, where the prefix is the team ID. ' +
+        'Teams are referred to by ID, people by name or email (or "me"), and labels and projects by name.',
+    },
+  )
+
+  // Names to ids. Tools accept what a person would say; the REST API wants ids.
+  const teams = () => api<Team[]>('GET', '/teams')
+
+  async function teamId(key: string) {
+    const all = await teams()
+    const team = all.find((candidate) => same(candidate.key, key))
+    if (!team) {
+      throw new ToolError(`No team with ID "${key}". Teams: ${all.map((t) => t.key).join(', ') || 'none'}.`)
+    }
+    return team.id
+  }
+
+  async function memberId(who: string) {
+    if (same(who, 'me')) return auth.user.id
+    const all = await api<Member[]>('GET', '/members')
+    const matches = all.filter((m) => m.id === who || same(m.email, who) || same(m.name, who))
+    if (matches.length === 1) return matches[0].id
+    if (matches.length > 1) throw new ToolError(`Several members are named "${who}". Use their email instead.`)
+    throw new ToolError(`No member "${who}". Members: ${all.map((m) => `${m.name} <${m.email}>`).join(', ')}.`)
+  }
+
+  async function labelIds(names: string[]) {
+    const all = await api<Named[]>('GET', '/labels')
+    return names.map((name) => {
+      const label = all.find((candidate) => same(candidate.name, name))
+      if (!label) {
+        throw new ToolError(`No label "${name}". Labels: ${all.map((l) => l.name).join(', ') || 'none'}.`)
+      }
+      return label.id
+    })
+  }
+
+  async function projectId(name: string) {
+    const all = await api<Named[]>('GET', '/projects')
+    const project = all.find((candidate) => same(candidate.name, name))
+    if (!project) {
+      throw new ToolError(`No project "${name}". Projects: ${all.map((p) => p.name).join(', ') || 'none'}.`)
+    }
+    return project.id
+  }
+
+  const issueKey = z.string().describe('Issue key, e.g. ENG-142')
+  const issuePath = (key: string) => `/issues/${encodeURIComponent(key.trim().toUpperCase())}`
+  const readOnly = { readOnlyHint: true, openWorldHint: false }
+  const writes = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+
+  server.registerTool(
+    'get_workspace',
+    {
+      title: 'Get workspace',
+      description:
+        'The workspace you are connected to, who you are acting as, and its teams, members, labels and projects. ' +
+        'Call this first to learn the names that other tools accept.',
+      annotations: readOnly,
+    },
+    () =>
+      run(async () => {
+        const [allTeams, members, labels, projects] = await Promise.all([
+          teams(),
+          api<Member[]>('GET', '/members'),
+          api<Named[]>('GET', '/labels'),
+          api<Named[]>('GET', '/projects'),
+        ])
+        return {
+          workspace: auth.workspace.name,
+          you: { name: auth.user.name, email: auth.user.email, role: auth.role },
+          teams: allTeams.map(({ key, name, joined }) => ({ id: key, name, joined })),
+          members: members.map(({ name, email, role }) => ({ name, email, role })),
+          labels: labels.map((label) => label.name),
+          projects: projects.map((project) => project.name),
+        }
+      }),
+  )
+
+  server.registerTool(
+    'list_issues',
+    {
+      title: 'List issues',
+      description:
+        `Lists issues in the workspace, oldest first, optionally filtered. Returns at most ${LIST_LIMIT}; ` +
+        'narrow the filters if the result says it was truncated. Descriptions are left out: use get_issue for one issue in full.',
+      inputSchema: {
+        team: z.string().optional().describe('Team ID, e.g. ENG'),
+        status: z.enum(STATUSES).optional(),
+        priority: z.enum(PRIORITIES).optional(),
+        assignee: z
+          .string()
+          .optional()
+          .describe('Member name or email, "me", or "none" for unassigned issues'),
+        label: z.string().optional().describe('Label name'),
+        project: z.string().optional().describe('Project name'),
+        search: z.string().optional().describe('Text to look for in the key, title and description'),
+      },
+      annotations: readOnly,
+    },
+    (input) =>
+      run(async () => {
+        const team = input.team ? await teamId(input.team) : undefined
+        const assignee =
+          input.assignee === undefined || same(input.assignee, 'none')
+            ? undefined
+            : await memberId(input.assignee)
+        // Resolved only to reject names that do not exist, rather than silently matching nothing.
+        if (input.label) await labelIds([input.label])
+        if (input.project) await projectId(input.project)
+        const search = input.search?.trim().toLowerCase()
+
+        const all = await api<IssueSummary[]>('GET', team ? `/issues?teamId=${team}` : '/issues')
+        const matching = all.filter(
+          (issue) =>
+            (!input.status || issue.status === input.status) &&
+            (!input.priority || issue.priority === input.priority) &&
+            (input.assignee === undefined ||
+              (assignee ? issue.assignee?.id === assignee : issue.assignee === null)) &&
+            (!input.label || issue.labels.some((label) => same(label.name, input.label!))) &&
+            (!input.project || (issue.project !== null && same(issue.project.name, input.project))) &&
+            (!search ||
+              `${issue.key}\n${issue.title}\n${issue.description}`.toLowerCase().includes(search)),
+        )
+        return {
+          total: matching.length,
+          truncated: matching.length > LIST_LIMIT,
+          issues: matching.slice(0, LIST_LIMIT).map((issue) => ({
+            key: issue.key,
+            title: issue.title,
+            status: issue.status,
+            priority: issue.priority,
+            assignee: issue.assignee?.name ?? null,
+            labels: issue.labels.map((label) => label.name),
+            project: issue.project?.name ?? null,
+            deadline: issue.deadline,
+            updatedAt: issue.updatedAt,
+          })),
+        }
+      }),
+  )
+
+  server.registerTool(
+    'get_issue',
+    {
+      title: 'Get issue',
+      description: 'One issue in full: its description, properties, and activity timeline with comments and replies.',
+      inputSchema: { key: issueKey },
+      annotations: readOnly,
+    },
+    ({ key }) => run(() => api('GET', issuePath(key))),
+  )
+
+  server.registerTool(
+    'create_issue',
+    {
+      title: 'Create issue',
+      description: 'Creates an issue in a team and returns it, including its new key.',
+      inputSchema: {
+        team: z.string().describe('Team ID, e.g. ENG'),
+        title: z.string().min(1).max(300),
+        description: z.string().optional(),
+        status: z.enum(STATUSES).optional().describe('Defaults to todo'),
+        priority: z.enum(PRIORITIES).optional().describe('Defaults to none'),
+        assignee: z.string().optional().describe('Member name or email, or "me"'),
+        labels: z.array(z.string()).optional().describe('Names of existing labels'),
+        project: z.string().optional().describe('Name of an existing project'),
+        deadline: z.iso.date().optional().describe('YYYY-MM-DD'),
+      },
+      annotations: writes,
+    },
+    (input) =>
+      run(async () => {
+        // Resolve every name first, so a typo does not leave a half-configured issue behind.
+        const body = {
+          teamId: await teamId(input.team),
+          title: input.title,
+          description: input.description,
+          status: input.status,
+          priority: input.priority,
+          assigneeId: input.assignee ? await memberId(input.assignee) : undefined,
+          labelIds: input.labels ? await labelIds(input.labels) : undefined,
+        }
+        const later = {
+          projectId: input.project ? await projectId(input.project) : undefined,
+          deadline: input.deadline,
+        }
+        const created = await api<IssueSummary>('POST', '/issues', body)
+        // Creating an issue does not take these two; they are set straight afterwards.
+        if (later.projectId === undefined && later.deadline === undefined) return created
+        return api('PATCH', issuePath(created.key), later)
+      }),
+  )
+
+  server.registerTool(
+    'update_issue',
+    {
+      title: 'Update issue',
+      description:
+        'Changes an issue. Only the fields you pass are changed. `labels` replaces the whole set of labels. ' +
+        'Pass null for assignee, project or deadline to clear it.',
+      inputSchema: {
+        key: issueKey,
+        title: z.string().min(1).max(300).optional(),
+        description: z.string().optional().describe('Replaces the whole description'),
+        status: z.enum(STATUSES).optional(),
+        priority: z.enum(PRIORITIES).optional(),
+        assignee: z.string().nullable().optional().describe('Member name or email, "me", or null to unassign'),
+        labels: z.array(z.string()).optional().describe('Names of existing labels; replaces the current set'),
+        project: z.string().nullable().optional().describe('Name of an existing project, or null'),
+        deadline: z.iso.date().nullable().optional().describe('YYYY-MM-DD, or null'),
+      },
+      annotations: { ...writes, idempotentHint: true },
+    },
+    ({ key, ...input }) =>
+      run(async () => {
+        const patch = {
+          title: input.title,
+          description: input.description,
+          status: input.status,
+          priority: input.priority,
+          assigneeId: input.assignee ? await memberId(input.assignee) : input.assignee,
+          labelIds: input.labels ? await labelIds(input.labels) : undefined,
+          projectId: input.project ? await projectId(input.project) : input.project,
+          deadline: input.deadline,
+        }
+        if (Object.values(patch).every((value) => value === undefined)) {
+          throw new ToolError('Nothing to change: pass at least one field besides the key.')
+        }
+        return api('PATCH', issuePath(key), patch)
+      }),
+  )
+
+  server.registerTool(
+    'add_comment',
+    {
+      title: 'Add comment',
+      description:
+        'Adds a comment to an issue, or a reply to an existing comment. Returns the issue with its updated activity.',
+      inputSchema: {
+        key: issueKey,
+        body: z.string().min(1).max(20_000),
+        replyTo: z
+          .string()
+          .optional()
+          .describe('Id of the comment to reply to, from get_issue. Replies cannot be replied to.'),
+      },
+      annotations: writes,
+    },
+    ({ key, body, replyTo }) =>
+      run(() => api('POST', `${issuePath(key)}/comments`, { body, parentId: replyTo })),
+  )
+
+  server.registerTool(
+    'list_notifications',
+    {
+      title: 'List notifications',
+      description: 'Your inbox, newest first: assignments, comments, replies and status changes on issues you are involved in.',
+      inputSchema: { unreadOnly: z.boolean().optional() },
+      annotations: readOnly,
+    },
+    ({ unreadOnly }) =>
+      run(async () => {
+        const all = await api<{ read: boolean }[]>('GET', '/notifications')
+        return unreadOnly ? all.filter((notification) => !notification.read) : all
+      }),
+  )
+
+  return server
+}
+
+/**
+ * Builds the `/mcp` routes. `rest` is the signed-in REST API, which the tools call in-process.
+ *
+ * The endpoint is stateless: each POST is answered with plain JSON by a fresh server, so it
+ * works behind any proxy and across API replicas. Server-initiated messages are not used.
+ */
+export function mcpRoutes(rest: Hono<AppEnv>) {
+  const methodNotAllowed = () =>
+    Response.json(
+      { jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed. Send MCP messages with POST.' }, id: null },
+      { status: 405, headers: { Allow: 'POST' } },
+    )
+
+  return new Hono<AppEnv>()
+    .use(async (c, next) => {
+      // Cookies are not accepted here: only something that was handed a token may connect,
+      // which keeps web pages open in a signed-in browser from reaching the endpoint.
+      const auth = bearerToken(c) ? await readAuth(c) : null
+      if (!auth) {
+        // Tells the client where to send the user to sign in (or that its token needs refreshing).
+        const error = bearerToken(c) ? ' error="invalid_token",' : ''
+        c.header('WWW-Authenticate', `Bearer${error} resource_metadata="${resourceMetadataUrl(c)}"`)
+        return c.json(errorBody('unauthenticated', 'Sign in to Sprout to connect.'), 401)
+      }
+      c.set('auth', auth)
+      await next()
+    })
+    .post('/', async (c) => {
+      const authorization = `Bearer ${bearerToken(c)}`
+
+      const api: CallApi = async (method, path, body) => {
+        const response = await rest.request(path, {
+          method,
+          headers: {
+            Authorization: authorization,
+            ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+          },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        })
+        const text = await response.text()
+        const data = text ? JSON.parse(text) : null
+        if (!response.ok) {
+          // 4xx: something the model can fix (unknown issue, invalid value). Anything else is ours.
+          const message = data?.error?.message ?? `Request failed (${response.status}).`
+          if (response.status < 500) throw new ToolError(message)
+          throw new Error(message)
+        }
+        return data
+      }
+
+      const server = buildServer(c.var.auth, api)
+      const transport = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: true,
+      })
+      await server.connect(transport)
+      try {
+        return await transport.handleRequest(c.req.raw)
+      } finally {
+        void server.close()
+      }
+    })
+    // Without sessions there is no stream to open (GET) and nothing to end (DELETE).
+    .on(['GET', 'DELETE'], '/', methodNotAllowed)
+}

@@ -1,0 +1,67 @@
+# MCP server
+
+Sprout has a built-in [Model Context Protocol](https://modelcontextprotocol.io) server, so AI assistants such as Claude can read and update your issues. It is part of the API: there is nothing extra to run.
+
+- **Address:** `https://<your Sprout host>/api/mcp` (in development, `http://localhost:5173/api/mcp`)
+- **Transport:** Streamable HTTP
+- **Sign-in:** OAuth. The client opens Sprout in your browser and you approve it there. An API token also works, for clients that cannot do that.
+
+## Connect a client
+
+Add the address as an MCP server. The first time the client connects, it opens Sprout in your browser. Sign in if you need to, pick the workspace, and choose **Allow**.
+
+For Claude Code:
+
+```sh
+claude mcp add --transport http sprout https://sprout.example.com/api/mcp
+```
+
+Then run `/mcp` inside Claude Code and choose to authenticate.
+
+For clients configured with JSON:
+
+```json
+{
+  "mcpServers": {
+    "sprout": { "type": "http", "url": "https://sprout.example.com/api/mcp" }
+  }
+}
+```
+
+A connected app acts as you in the one workspace you chose. Connected apps are listed under **Account settings → Connected apps** (from the profile menu, bottom left), where you can disconnect them. Removing someone from a workspace disconnects their apps for it.
+
+### Using a token instead
+
+For a client that cannot open a browser, create a token under **Account settings → API tokens** while in the workspace you want to connect, and have the client send it as a header:
+
+```sh
+claude mcp add --transport http sprout https://sprout.example.com/api/mcp \
+  --header "Authorization: Bearer sprout_..."
+```
+
+The token is shown once. It can do what you can do in that workspace, so treat it like a password.
+
+## Tools
+
+| Tool | What it does |
+| --- | --- |
+| `get_workspace` | The workspace, who the token acts as, and its teams, members, labels and projects |
+| `list_issues` | Lists issues, filtered by team, status, priority, assignee, label, project or search text |
+| `get_issue` | One issue in full, with its activity, comments and replies |
+| `create_issue` | Creates an issue in a team |
+| `update_issue` | Changes an issue's title, description, status, priority, assignee, labels, project or deadline |
+| `add_comment` | Comments on an issue, or replies to a comment |
+| `list_notifications` | The inbox of the person the token acts as |
+
+Tools take the names people use: a team's ID (`ENG`), a person's name or email (or `me`), and label and project names. Changes made through MCP show up in the issue's activity and send the same notifications as changes made in the app.
+
+There is deliberately no tool for deleting issues. Use the app, or the [REST API](api.md), for that.
+
+## Notes for operators
+
+- **Set `PUBLIC_URL`** to the address people open Sprout at (for example `https://sprout.example.com`) when a proxy in front of Sprout terminates TLS. The API puts this address in the sign-in links it gives to clients; without it, it uses the address it sees on the request, which may say `http` behind such a proxy. The Helm chart sets it from the ingress host, or from `publicUrl`.
+- Clients find out how to sign in from `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`. The bundled Caddy configuration and Helm chart forward these to the API. If you run your own proxy, forward `/.well-known/oauth-*` as well as `/api/*`.
+- Any app can register itself as a client (dynamic client registration), as MCP expects. A registered app has no access until someone approves it, and Sprout cannot verify an app's name, which the approval page says. Access tokens last an hour and are renewed with a refresh token; an app unused for 60 days has to be connected again.
+- The endpoint is stateless and answers each request with plain JSON, so it needs no sticky sessions and works across several API replicas.
+- It never accepts a browser's session cookie, so a web page cannot reach it through a signed-in browser.
+- The MCP server is in [`apps/api/src/mcp.ts`](../apps/api/src/mcp.ts) and the OAuth server in [`apps/api/src/routes/oauth.ts`](../apps/api/src/routes/oauth.ts). Each tool calls the REST API in-process, so both share the same validation and permissions.

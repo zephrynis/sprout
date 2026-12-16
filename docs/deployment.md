@@ -13,6 +13,8 @@ Sprout's session cookie is marked Secure, so **serve it over HTTPS**. Sign-in wi
 POSTGRES_PASSWORD=<choose one> docker compose -f compose.prod.yaml up --build -d
 ```
 
+If a proxy in front of Sprout terminates TLS, also set `PUBLIC_URL` to the address people open Sprout at, for example `PUBLIC_URL=https://sprout.example.com`. Apps connecting to the [MCP server](mcp.md) are sent there to sign in.
+
 This serves Sprout on port 8080. Put a reverse proxy that terminates TLS in front of it.
 
 ## Container images

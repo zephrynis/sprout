@@ -103,3 +103,15 @@ capabilities:
 seccompProfile:
   type: RuntimeDefault
 {{- end }}
+
+{{/*
+The address people reach Sprout at, used in the links the API gives to apps that sign in
+through OAuth. Taken from `publicUrl`, or else from the ingress host.
+*/}}
+{{- define "sprout.publicUrl" -}}
+{{- if .Values.publicUrl -}}
+{{- .Values.publicUrl -}}
+{{- else if .Values.ingress.enabled -}}
+{{- printf "%s://%s" (ternary "https" "http" (gt (len .Values.ingress.tls) 0)) .Values.ingress.host -}}
+{{- end -}}
+{{- end }}

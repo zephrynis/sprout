@@ -19,6 +19,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [x] Join a team / create a team (menu and dialog)
   - The creator chooses the team's ID (2 to 10 letters and digits, unique in the workspace). It prefixes issue keys and appears in the team's address, such as `/teams/ENG/issues`. It cannot be changed afterwards.
 - [x] Profile menu in the sidebar footer
+  - "Profile" does nothing yet; there is no profile page.
 - [x] Sidebar navigation — **REQUIRED**
   - Every item is a real link with its own address. Pages that are not built yet show a "not built yet" placeholder.
   - Teams load from the API, with loading, empty and error states.
@@ -96,19 +97,31 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 
 - [x] Sign in page (`/sign-in`) — **REQUIRED**
   - Signed-out visitors are sent here and returned to the page they wanted afterwards.
-  - Still missing: forgot password, and sign-in with a provider.
+  - Still missing: forgot password.
 - [x] Sign up / create workspace flow (`/sign-up`) — **REQUIRED**
   - Two steps: account, then workspace name. Still missing: email verification, and joining an existing workspace by invite.
 - [x] Log out
-- [ ] Account settings page
+- [x] Account settings page (`/account`), opened from the profile menu
+  - Change your name, email and password, and sign out of your other sessions.
+  - Still missing: profile picture, deleting your account, and a list of where you are signed in.
 - [ ] Profile page
-- [x] Workspace settings page (`/settings`)
+- [x] Workspace settings (`/settings/members`, `/settings/invites`), with their own sidebar in place of the app's
   - Members list with roles; owners can remove members.
   - Still missing: renaming the workspace, changing roles, leaving a workspace.
 - [x] Invite people with a link (`/invite/<token>`)
   - Owners create and revoke links, which expire after 7 days. A link works for a new account or an existing one.
   - Still missing: inviting by email, single-use links.
 - [x] Switch between workspaces from the sidebar's workspace menu
+- [x] Admin settings (`/admin/sign-in`, `/admin/single-sign-on`, `/admin/people`), for administrators of the installation, with their own sidebar
+  - Turn open sign-up and password sign-in on or off, set up single sign-on providers, and choose administrators.
+  - Still missing: removing accounts, seeing all workspaces, email (SMTP) settings.
+- [x] Single sign-on buttons on the sign-in and sign-up pages
+  - Checked in the browser up to the redirect to a provider; the full round trip is covered by API tests against a stand-in provider, not yet tried with a real one.
+- [ ] Account settings still open inside the app's sidebar; decide whether they move into a settings sidebar too
+- [x] API tokens, in account settings
+  - Create and revoke personal tokens for scripts, and for MCP clients that cannot sign in through the browser. Still missing: expiry dates, read-only tokens.
+- [x] Connect an app page (`/oauth/authorize`) and a list of connected apps in account settings
+  - Where an MCP client sends you to approve it, choosing the workspace. Apps can be disconnected from account settings.
 
 ## Across the app
 
@@ -142,6 +155,16 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [ ] Renaming and deleting labels and projects; removing teams
 - [ ] File uploads for attachments (only the file name and size are stored)
 - [x] Workspace invites, member roles (owner and member), removing members, and switching workspaces
+- [x] Account settings: change name, email and password; sign out other sessions
+- [x] API tokens (`Authorization: Bearer`), accepted by every endpoint that takes a session
+- [x] MCP server at `/api/mcp` with tools for issues, comments and notifications — see [docs/mcp.md](docs/mcp.md)
+  - Still missing: tools for teams, labels and projects, and deleting issues.
+- [x] OAuth sign-in for MCP clients: discovery, dynamic client registration, PKCE, refresh tokens
+  - Tested with the MCP SDK's client; not yet tried with Claude Code or other real clients, or behind a TLS proxy.
+  - Still missing: rate limiting on registration, and Client ID Metadata Documents (the newer alternative to registration).
+- [x] Administrators and installation-wide settings (sign-up, password sign-in)
+- [x] Single sign-on with OpenID Connect: discovery, PKCE, account linking by verified email, account creation
+  - Still missing: mapping provider groups to workspaces and roles, signing out at the provider, SAML, encrypting the client secret at rest.
 - [ ] An account removed from its only workspace cannot sign in again until it is invited elsewhere
 - [ ] Sign-in hardening: rate limiting, email verification, password reset
 - [ ] Live updates: a change made in one browser only shows in another after a reload
