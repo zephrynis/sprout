@@ -3,7 +3,6 @@ import {
   IconSelector,
   IconSettingsFilled,
   IconShieldFilled,
-  IconUserFilled,
 } from '@tabler/icons-react'
 import { Link } from '@tanstack/react-router'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -92,12 +91,7 @@ export function NavUser({
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
-            {/* Placeholder action: Profile is not wired up yet. */}
             <DropdownMenuGroup>
-              <DropdownMenuItem>
-                <IconUserFilled />
-                Profile
-              </DropdownMenuItem>
               <DropdownMenuItem asChild>
                 <Link to="/account">
                   <IconSettingsFilled />

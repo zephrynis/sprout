@@ -6,7 +6,7 @@ import { type AppEnv, requireAuth } from './auth.ts'
 import { ApiError, errorBody } from './http.ts'
 import { mcpRoutes } from './mcp.ts'
 import { adminRoutes } from './routes/admin.ts'
-import { accountRoutes } from './routes/account.ts'
+import { accountRoutes, userRoutes } from './routes/account.ts'
 import { authRoutes } from './routes/auth.ts'
 import { issueRoutes } from './routes/issues.ts'
 import { notificationRoutes } from './routes/notifications.ts'
@@ -23,6 +23,7 @@ const signedIn = new Hono<AppEnv>()
   .route('/notifications', notificationRoutes)
   .route('/tokens', tokenRoutes)
   .route('/account', accountRoutes)
+  .route('/users', userRoutes)
   .route('/admin', adminRoutes)
   .route('/oauth', oauthSessionRoutes)
   .route('/', workspaceRoutes)

@@ -26,6 +26,8 @@ export const authConfigQuery = queryOptions({ queryKey: ['auth-config'], queryFn
 export const settingsQuery = queryOptions({ queryKey: ['admin', 'settings'], queryFn: api.getSettings })
 export const providersQuery = queryOptions({ queryKey: ['admin', 'providers'], queryFn: api.listProviders })
 export const usersQuery = queryOptions({ queryKey: ['admin', 'users'], queryFn: api.listUsers })
+export const profileQuery = queryOptions({ queryKey: ['profile'], queryFn: api.getProfile })
+export const sessionsQuery = queryOptions({ queryKey: ['account-sessions'], queryFn: api.listSessions })
 export const tokensQuery = queryOptions({ queryKey: ['tokens'], queryFn: api.listTokens })
 export const labelsQuery = queryOptions({ queryKey: ['labels'], queryFn: api.listLabels })
 export const projectsQuery = queryOptions({ queryKey: ['projects'], queryFn: api.listProjects })
@@ -126,12 +128,36 @@ export function useUpdateAccount() {
   })
 }
 
+/** Uploads a new profile picture, or removes it when given null. */
+export function useSetAvatar() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (image: string | null) => (image === null ? api.removeAvatar() : api.uploadAvatar(image)),
+    onSuccess: (profile) => {
+      queryClient.setQueryData(profileQuery.queryKey, profile)
+      return queryClient.invalidateQueries({ queryKey: membersQuery.queryKey })
+    },
+  })
+}
+
 export function useChangePassword() {
   return useMutation({ mutationFn: api.changePassword })
 }
 
 export function useSignOutOthers() {
-  return useMutation({ mutationFn: api.signOutOthers })
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.signOutOthers,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: sessionsQuery.queryKey }),
+  })
+}
+
+export function useEndSession() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.endSession,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: sessionsQuery.queryKey }),
+  })
 }
 
 export function useDisconnectApp() {

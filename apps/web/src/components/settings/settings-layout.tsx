@@ -1,4 +1,4 @@
-import { IconArrowLeft, type Icon } from '@tabler/icons-react'
+import { IconArrowLeft, IconHammer, type Icon } from '@tabler/icons-react'
 import { Link, Outlet, type LinkProps } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import {
@@ -27,16 +27,22 @@ export interface SettingsNavItem {
  * The frame for a group of settings pages: its own sidebar listing the pages, in place of
  * the app's, with a way back. The current page renders beside it.
  */
+export interface SettingsNavGroup {
+  /** Heads the group in the sidebar. */
+  label: string
+  items: SettingsNavItem[]
+}
+
 export function SettingsLayout({
   title,
   subtitle,
-  items,
+  groups,
 }: {
-  /** Heads the list of pages, e.g. "Workspace settings". */
+  /** Shown above the page, e.g. "Workspace settings". */
   title: string
   /** What the settings apply to, e.g. the workspace's name. */
   subtitle?: string
-  items: SettingsNavItem[]
+  groups: SettingsNavGroup[]
 }) {
   return (
     <SidebarProvider>
@@ -54,23 +60,25 @@ export function SettingsLayout({
           </SidebarMenu>
         </SidebarHeader>
         <SidebarContent>
-          <SidebarGroup>
-            <SidebarGroupLabel>{title}</SidebarGroupLabel>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {items.map((item) => (
-                  <SidebarMenuItem key={item.title}>
-                    <SidebarMenuButton asChild tooltip={item.title}>
-                      <Link to={item.to} activeProps={{ 'data-active': true }}>
-                        <item.icon />
-                        <span>{item.title}</span>
-                      </Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                ))}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
+          {groups.map((group) => (
+            <SidebarGroup key={group.label}>
+              <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+              <SidebarGroupContent>
+                <SidebarMenu>
+                  {group.items.map((item) => (
+                    <SidebarMenuItem key={item.title}>
+                      <SidebarMenuButton asChild tooltip={item.title}>
+                        <Link to={item.to} activeProps={{ 'data-active': true }}>
+                          <item.icon />
+                          <span>{item.title}</span>
+                        </Link>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  ))}
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
+          ))}
         </SidebarContent>
         <SidebarRail />
       </Sidebar>
@@ -119,3 +127,18 @@ export function Section({
 
 /** Class for a row in a bordered list of people, links, providers and the like. */
 export const row = 'flex min-h-12 items-center gap-3 border-b px-3 py-2 text-sm last:border-b-0'
+
+/** Stand-in for a settings page that has a place in the sidebar but has not been built yet. */
+export function SettingsPlaceholder({ title, description }: { title: string; description: string }) {
+  return (
+    <Section title={title} description={description}>
+      <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed p-8 text-center">
+        <IconHammer aria-hidden="true" className="size-5 text-muted-foreground" />
+        <p className="text-sm font-medium">Not built yet</p>
+        <p className="max-w-sm text-sm text-muted-foreground">
+          This page has a place in the settings, but there is nothing to change here for now.
+        </p>
+      </div>
+    </Section>
+  )
+}

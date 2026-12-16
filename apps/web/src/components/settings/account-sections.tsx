@@ -1,71 +1,57 @@
-import { IconKeyFilled } from '@tabler/icons-react'
+import { IconDeviceDesktopFilled, IconDeviceMobileFilled, IconKeyFilled } from '@tabler/icons-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { Field, validateEmail } from '@/components/auth-layout'
 import { CopyField } from '@/components/copy-field'
-import { ErrorState, PageHeader } from '@/components/states'
+import { PersonAvatar } from '@/components/inbox/detail-parts'
+import { Section, row } from '@/components/settings/settings-layout'
+import { ErrorState } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
-import { ApiError, type CreatedApiToken } from '@/lib/api/client'
+import { ApiError, type CreatedApiToken, type Profile as ProfileData } from '@/lib/api/client'
 import {
   connectedAppsQuery,
+  profileQuery,
   sessionQuery,
+  sessionsQuery,
   tokensQuery,
   useChangePassword,
   useCreateToken,
   useDisconnectApp,
+  useEndSession,
   useRevokeToken,
+  useSetAvatar,
   useSignOutOthers,
   useUpdateAccount,
 } from '@/lib/api/queries'
+import { squareImage } from '@/lib/image'
 import { useSession, type Session } from '@/lib/session'
+import { describeDevice } from '@/lib/user-agent'
 
-export const Route = createFileRoute('/_app/account')({
-  component: AccountPage,
-})
-
-function AccountPage() {
+/** Who you are: your name and the email you sign in with. */
+export function ProfilePage() {
   const session = useSession()
   if (!session) return null
-
   return (
     <>
-      <PageHeader>
-        <h1 className="font-medium">Account settings</h1>
-      </PageHeader>
-      <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-2xl flex-col gap-10 p-6">
-          <Profile user={session.user} />
-          <Email user={session.user} hasPassword={session.hasPassword} />
-          <Password hasPassword={session.hasPassword} />
-          <Sessions />
-          <ConnectedApps />
-          <ApiTokens workspace={session.workspace.name} />
-        </div>
-      </div>
+      <Profile user={session.user} />
+      <Email user={session.user} hasPassword={session.hasPassword} />
     </>
   )
 }
 
-function Section({
-  title,
-  description,
-  children,
-}: {
-  title: string
-  description: string
-  children: ReactNode
-}) {
+/** How you sign in, and what else can act as you: other sessions, connected apps and API tokens. */
+export function SecurityPage() {
+  const session = useSession()
+  if (!session) return null
   return (
-    <section className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1">
-        <h2 className="text-base font-medium">{title}</h2>
-        <p className="text-sm text-muted-foreground">{description}</p>
-      </div>
-      {children}
-    </section>
+    <>
+      <Password hasPassword={session.hasPassword} />
+      <Sessions />
+      <ConnectedApps />
+      <ApiTokens workspace={session.workspace.name} />
+    </>
   )
 }
 
@@ -111,41 +97,161 @@ const messageOf = (error: unknown, fallback: string) =>
 
 const wrongPassword = (error: unknown) => error instanceof ApiError && error.code === 'wrong_password'
 
-function Profile({ user }: { user: Session['user'] }) {
-  const update = useUpdateAccount()
-  const [name, setName] = useState(user.name)
-  const trimmed = name.trim()
+const USERNAME_PATTERN = /^[a-z0-9][a-z0-9._-]{2,29}$/
 
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    if (!trimmed || trimmed === user.name) return
-    update.mutate({ name: trimmed })
+function Profile({ user }: { user: Session['user'] }) {
+  const profile = useQuery(profileQuery)
+
+  return (
+    <Section title="Profile" description="How you appear to the people you work with.">
+      {profile.isPending ? (
+        <Skeleton aria-busy="true" aria-label="Loading your profile" className="h-64" />
+      ) : profile.isError ? (
+        <ErrorState title="Your profile could not be loaded" onRetry={() => profile.refetch()} />
+      ) : (
+        <div className="flex flex-col gap-6">
+          <ProfilePicture name={user.name} avatarUrl={profile.data.avatarUrl} />
+          <ProfileForm profile={profile.data} />
+        </div>
+      )}
+    </Section>
+  )
+}
+
+function ProfilePicture({ name, avatarUrl }: { name: string; avatarUrl: string | null }) {
+  const setAvatar = useSetAvatar()
+  const input = useRef<HTMLInputElement>(null)
+  /** Set when the chosen file could not be read as an image. */
+  const [unreadable, setUnreadable] = useState(false)
+
+  async function choose(file: File | undefined) {
+    if (!file) return
+    setUnreadable(false)
+    setAvatar.reset()
+    try {
+      setAvatar.mutate(await squareImage(file))
+    } catch {
+      setUnreadable(true)
+    }
   }
 
   return (
-    <Section title="Profile" description="Your name is shown to everyone in your workspaces.">
-      <form onSubmit={submit} noValidate className="flex flex-col gap-4">
-        <Field
-          label="Name"
-          value={name}
-          onChange={(event) => {
-            setName(event.target.value)
-            update.reset()
-          }}
-          maxLength={100}
-          autoComplete="name"
-          error={trimmed ? undefined : 'Enter your name.'}
-        />
-        <FormFooter
-          label="Save name"
-          pendingLabel="Saving…"
-          pending={update.isPending}
-          disabled={!trimmed || trimmed === user.name}
-          error={update.isError ? messageOf(update.error, 'Your name could not be saved. Try again.') : undefined}
-          success={update.isSuccess ? 'Saved.' : undefined}
-        />
-      </form>
-    </Section>
+    <div className="flex items-center gap-4">
+      <PersonAvatar name={name} src={avatarUrl} className="size-16 [&_[data-slot=avatar-fallback]]:text-lg" />
+      <div className="flex flex-col gap-2">
+        <p className="text-sm font-medium">Profile picture</p>
+        <div className="flex items-center gap-2">
+          <input
+            ref={input}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            className="sr-only"
+            aria-label="Choose a profile picture"
+            tabIndex={-1}
+            onChange={(event) => {
+              void choose(event.target.files?.[0])
+              // So choosing the same file again still counts as a change.
+              event.target.value = ''
+            }}
+          />
+          <Button variant="outline" size="sm" disabled={setAvatar.isPending} onClick={() => input.current?.click()}>
+            {setAvatar.isPending ? 'Saving…' : avatarUrl ? 'Change picture' : 'Upload picture'}
+          </Button>
+          {avatarUrl && (
+            <Button variant="ghost" size="sm" disabled={setAvatar.isPending} onClick={() => setAvatar.mutate(null)}>
+              Remove
+            </Button>
+          )}
+        </div>
+        {unreadable || setAvatar.isError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {unreadable
+              ? 'That file could not be read as an image. Try a PNG or JPEG.'
+              : messageOf(setAvatar.error, 'Your picture could not be saved. Try again.')}
+          </p>
+        ) : (
+          <p className="text-xs text-muted-foreground">It is cropped to a square. Without one, your initials are shown.</p>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function ProfileForm({ profile }: { profile: ProfileData }) {
+  const update = useUpdateAccount()
+  const [name, setName] = useState(profile.name)
+  const [username, setUsername] = useState(profile.username ?? '')
+  const [jobTitle, setJobTitle] = useState(profile.jobTitle ?? '')
+  const [submitted, setSubmitted] = useState(false)
+
+  const next = { name: name.trim(), username: username.trim().toLowerCase() || null, jobTitle: jobTitle.trim() || null }
+  const changed =
+    next.name !== profile.name || next.username !== profile.username || next.jobTitle !== profile.jobTitle
+  const errors = {
+    name: next.name ? undefined : 'Enter your name.',
+    username:
+      next.username === null || USERNAME_PATTERN.test(next.username)
+        ? undefined
+        : 'Use 3 to 30 letters, digits, dots, dashes or underscores, starting with a letter or digit.',
+  }
+  const usernameTaken = update.isError && update.error instanceof ApiError && update.error.code === 'username_taken'
+
+  const edit = (set: (value: string) => void) => (event: { target: { value: string } }) => {
+    set(event.target.value)
+    update.reset()
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    setSubmitted(true)
+    if (!changed || errors.name || errors.username) return
+    update.mutate(next, { onSuccess: () => setSubmitted(false) })
+  }
+
+  return (
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+      <Field
+        label="Full name"
+        value={name}
+        onChange={edit(setName)}
+        maxLength={100}
+        autoComplete="name"
+        error={submitted ? errors.name : undefined}
+      />
+      <Field
+        label="Username"
+        value={username}
+        onChange={edit(setUsername)}
+        maxLength={30}
+        autoComplete="username"
+        autoCapitalize="none"
+        spellCheck={false}
+        placeholder="e.g. sam.smith"
+        hint="A short handle that is yours alone. Optional."
+        error={usernameTaken ? update.error.message : submitted ? errors.username : undefined}
+      />
+      <Field
+        label="Job title"
+        value={jobTitle}
+        onChange={edit(setJobTitle)}
+        maxLength={100}
+        autoComplete="organization-title"
+        placeholder="e.g. Product designer"
+        hint="Shown next to your name in member lists. Optional."
+      />
+      <FormFooter
+        label="Save changes"
+        pendingLabel="Saving…"
+        pending={update.isPending}
+        disabled={!changed}
+        error={
+          update.isError && !usernameTaken
+            ? messageOf(update.error, 'Your profile could not be saved. Try again.')
+            : undefined
+        }
+        success={update.isSuccess ? 'Saved.' : undefined}
+      />
+    </form>
   )
 }
 
@@ -183,7 +289,7 @@ function Email({ user, hasPassword }: { user: Session['user']; hasPassword: bool
     return (
       <Section
         title="Email"
-        description={`${user.email}. You sign in through single sign-on, so your email cannot be changed here until you set a password below.`}
+        description={`${user.email}. You sign in through single sign-on, so your email cannot be changed here until you set a password under Security & access.`}
       >
         {null}
       </Section>
@@ -326,45 +432,98 @@ function Password({ hasPassword }: { hasPassword: boolean }) {
   )
 }
 
+const usedFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+
+const MINUTE = 60_000
+
+/** "just now", "5 minutes ago", "3 hours ago", then a date. */
+function ago(iso: string) {
+  const elapsed = Date.now() - new Date(iso).getTime()
+  const plural = (count: number, unit: string) => `${count} ${unit}${count === 1 ? '' : 's'} ago`
+  if (elapsed < 2 * MINUTE) return 'just now'
+  if (elapsed < 60 * MINUTE) return plural(Math.floor(elapsed / MINUTE), 'minute')
+  if (elapsed < 24 * 60 * MINUTE) return plural(Math.floor(elapsed / (60 * MINUTE)), 'hour')
+  if (elapsed < 7 * 24 * 60 * MINUTE) return plural(Math.floor(elapsed / (24 * 60 * MINUTE)), 'day')
+  return `on ${usedFormat.format(new Date(iso))}`
+}
+
 function Sessions() {
+  const sessions = useQuery(sessionsQuery)
+  const endSession = useEndSession()
   const signOutOthers = useSignOutOthers()
-  const ended = signOutOthers.data?.ended
+  const others = sessions.data?.filter((session) => !session.current).length ?? 0
 
   return (
     <Section
       title="Sessions"
-      description="Sign out of Sprout on every other browser and device, for example after using a shared computer. Connected apps and API tokens keep working; manage those below."
+      description="The browsers and devices where you are signed in. Sign out any you do not recognise, then change your password. Connected apps and API tokens are listed separately below."
+      action={
+        others > 0 && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={signOutOthers.isPending}
+            onClick={() => signOutOthers.mutate()}
+          >
+            {signOutOthers.isPending ? 'Signing out…' : 'Sign out everywhere else'}
+          </Button>
+        )
+      }
     >
-      <div className="flex items-center gap-3">
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={signOutOthers.isPending}
-          onClick={() => signOutOthers.mutate()}
-        >
-          {signOutOthers.isPending ? 'Signing out…' : 'Sign out everywhere else'}
-        </Button>
-        {signOutOthers.isError ? (
-          <p role="alert" className="text-sm text-destructive">
-            That did not work. Try again.
-          </p>
-        ) : (
-          ended !== undefined && (
-            <p role="status" className="text-sm text-muted-foreground">
-              {ended === 0
-                ? 'You were not signed in anywhere else.'
-                : `Signed out of ${ended} other ${ended === 1 ? 'session' : 'sessions'}.`}
-            </p>
-          )
-        )}
-      </div>
+      {sessions.isPending ? (
+        <Skeleton aria-busy="true" aria-label="Loading sessions" className="h-14" />
+      ) : sessions.isError ? (
+        <ErrorState title="Sessions could not be loaded" onRetry={() => sessions.refetch()} />
+      ) : (
+        <ul className="rounded-lg border">
+          {sessions.data.map((session) => {
+            const device = describeDevice(session.userAgent)
+            const DeviceIcon = device.kind === 'mobile' ? IconDeviceMobileFilled : IconDeviceDesktopFilled
+            return (
+              <li key={session.id} className={row}>
+                <DeviceIcon aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate" title={session.userAgent ?? undefined}>
+                    {device.name}
+                    {session.current && (
+                      <span className="ml-2 rounded-full bg-primary/15 px-1.5 py-0.5 text-xs font-medium text-primary">
+                        This device
+                      </span>
+                    )}
+                  </p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {session.current
+                      ? 'Active now'
+                      : session.lastActiveAt
+                        ? `Last active ${ago(session.lastActiveAt)}`
+                        : 'Last activity unknown'}
+                    {' · '}signed in {ago(session.createdAt)}
+                    {session.ipAddress && ` · ${session.ipAddress}`}
+                  </p>
+                </div>
+                {!session.current && (
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={endSession.isPending}
+                    onClick={() => endSession.mutate(session.id)}
+                  >
+                    Sign out
+                  </Button>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {(endSession.isError || signOutOthers.isError) && (
+        <p role="alert" className="text-sm text-destructive">
+          That did not work. Try again.
+        </p>
+      )}
     </Section>
   )
 }
-
-const row = 'flex min-h-12 items-center gap-3 border-b px-3 py-2 text-sm last:border-b-0'
-
-const usedFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 
 function ConnectedApps() {
   const apps = useQuery(connectedAppsQuery)

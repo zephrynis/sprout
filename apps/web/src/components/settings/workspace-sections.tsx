@@ -39,7 +39,7 @@ export function Members() {
         <ul className="rounded-lg border">
           {members.data.map((member) => (
             <li key={member.id} className={row}>
-              <PersonAvatar name={member.name} className="size-7" />
+              <PersonAvatar name={member.name} src={member.avatarUrl} className="size-7" />
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium">
                   {member.name}
@@ -47,7 +47,10 @@ export function Members() {
                     <span className="font-normal text-muted-foreground"> (you)</span>
                   )}
                 </p>
-                <p className="truncate text-xs text-muted-foreground">{member.email}</p>
+                <p className="truncate text-xs text-muted-foreground">
+                  {member.jobTitle ? `${member.jobTitle} · ` : ''}
+                  {member.email}
+                </p>
               </div>
               <span className="text-xs text-muted-foreground">
                 {member.role === 'owner' ? 'Owner' : 'Member'}

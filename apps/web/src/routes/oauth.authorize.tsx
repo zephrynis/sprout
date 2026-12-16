@@ -177,7 +177,7 @@ function AuthorizePage() {
           </Button>
         </div>
         <p className="text-center text-xs text-muted-foreground">
-          You can disconnect it at any time in account settings.
+          You can disconnect it at any time in account settings, under Security & access.
         </p>
       </div>
     </AuthLayout>

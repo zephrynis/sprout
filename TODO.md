@@ -19,7 +19,6 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [x] Join a team / create a team (menu and dialog)
   - The creator chooses the team's ID (2 to 10 letters and digits, unique in the workspace). It prefixes issue keys and appears in the team's address, such as `/teams/ENG/issues`. It cannot be changed afterwards.
 - [x] Profile menu in the sidebar footer
-  - "Profile" does nothing yet; there is no profile page.
 - [x] Sidebar navigation — **REQUIRED**
   - Every item is a real link with its own address. Pages that are not built yet show a "not built yet" placeholder.
   - Teams load from the API, with loading, empty and error states.
@@ -101,10 +100,14 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [x] Sign up / create workspace flow (`/sign-up`) — **REQUIRED**
   - Two steps: account, then workspace name. Still missing: email verification, and joining an existing workspace by invite.
 - [x] Log out
-- [x] Account settings page (`/account`), opened from the profile menu
+- [~] Account settings (`/account/...`), opened from the profile menu, with their own sidebar in two groups
+  - Account: Profile (picture, full name, username, job title and email) and Security & access (password, sessions, connected apps, API tokens) are built.
+  - Sessions lists each browser and device with its last activity and address, and any can be signed out. The address comes from the proxy and is not located on a map; there is no alert for a new sign-in.
+  - Placeholders, not built yet: Preferences → General, Appearance and Notifications, and Account → Connected accounts.
   - Change your name, email and password, and sign out of your other sessions.
-  - Still missing: profile picture, deleting your account, and a list of where you are signed in.
-- [ ] Profile page
+  - Profile pictures show in the sidebar, the profile page and the workspace members list. Still missing: showing them on issues, comments and the inbox, which still use initials.
+  - Usernames are saved but not used anywhere yet (meant for mentions).
+  - Still missing: deleting your account.
 - [x] Workspace settings (`/settings/members`, `/settings/invites`), with their own sidebar in place of the app's
   - Members list with roles; owners can remove members.
   - Still missing: renaming the workspace, changing roles, leaving a workspace.
@@ -117,7 +120,6 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
   - Still missing: removing accounts, seeing all workspaces, email (SMTP) settings.
 - [x] Single sign-on buttons on the sign-in and sign-up pages
   - Checked in the browser up to the redirect to a provider; the full round trip is covered by API tests against a stand-in provider, not yet tried with a real one.
-- [ ] Account settings still open inside the app's sidebar; decide whether they move into a settings sidebar too
 - [x] API tokens, in account settings
   - Create and revoke personal tokens for scripts, and for MCP clients that cannot sign in through the browser. Still missing: expiry dates, read-only tokens.
 - [x] Connect an app page (`/oauth/authorize`) and a list of connected apps in account settings

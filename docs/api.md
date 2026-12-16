@@ -41,8 +41,12 @@ For administrators of the installation, from a browser session; see [Admin setti
 
 | Method and path | Purpose |
 | --- | --- |
-| `PATCH /account` | Change your `name` or `email`. Changing the email also needs `currentPassword` |
+| `GET /account/profile` | Your name, email, username, job title and picture address |
+| `PATCH /account` | Change your `name`, `username`, `jobTitle` or `email`. Changing the email also needs `currentPassword` |
+| `PUT /account/avatar`, `DELETE /account/avatar` | Set your profile picture from a `data:` URL (PNG, JPEG or WebP, up to 256 KB), or remove it |
+| `GET /users/:id/avatar` | Someone's profile picture |
 | `POST /account/password` | Change your password (`currentPassword`, `newPassword`); ends your other sessions |
+| `GET /account/sessions`, `DELETE /account/sessions/:id` | List where you are signed in (browser, address, last activity), and sign one out |
 | `POST /account/sign-out-others` | End every session of yours except the current one |
 
 These need a browser session; an API token cannot change the account.

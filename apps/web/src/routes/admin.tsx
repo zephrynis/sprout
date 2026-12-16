@@ -16,5 +16,5 @@ export const Route = createFileRoute('/admin')({
     if (!session) throw redirect({ to: '/sign-in', search: { redirect: location.href } })
     if (!session.isAdmin) throw redirect({ to: '/inbox' })
   },
-  component: () => <SettingsLayout title="Admin settings" subtitle="This whole Sprout installation" items={pages} />,
+  component: () => <SettingsLayout title="Admin settings" subtitle="This whole Sprout installation" groups={[{ label: 'Admin settings', items: pages }]} />,
 })

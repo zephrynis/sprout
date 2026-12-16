@@ -28,11 +28,11 @@ For clients configured with JSON:
 }
 ```
 
-A connected app acts as you in the one workspace you chose. Connected apps are listed under **Account settings → Connected apps** (from the profile menu, bottom left), where you can disconnect them. Removing someone from a workspace disconnects their apps for it.
+A connected app acts as you in the one workspace you chose. Connected apps are listed under **Account settings → Security & access** (from the profile menu, bottom left), where you can disconnect them. Removing someone from a workspace disconnects their apps for it.
 
 ### Using a token instead
 
-For a client that cannot open a browser, create a token under **Account settings → API tokens** while in the workspace you want to connect, and have the client send it as a header:
+For a client that cannot open a browser, create a token under **Account settings → Security & access** while in the workspace you want to connect, and have the client send it as a header:
 
 ```sh
 claude mcp add --transport http sprout https://sprout.example.com/api/mcp \

@@ -1,6 +1,6 @@
 import { IconFileFilled } from '@tabler/icons-react'
 import type { ReactNode } from 'react'
-import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { initials, type Attachment } from '@/lib/inbox-data'
 import { cn } from '@/lib/utils'
 
@@ -55,9 +55,19 @@ export function AttachmentList({ attachments }: { attachments: Attachment[] | un
   )
 }
 
-export function PersonAvatar({ name, className }: { name: string; className?: string }) {
+export function PersonAvatar({
+  name,
+  src,
+  className,
+}: {
+  name: string
+  /** Their profile picture; initials are shown when it is missing or fails to load. */
+  src?: string | null
+  className?: string
+}) {
   return (
     <Avatar className={cn('size-5', className)}>
+      {src && <AvatarImage src={src} alt="" />}
       <AvatarFallback className="text-[9px]">{initials(name)}</AvatarFallback>
     </Avatar>
   )

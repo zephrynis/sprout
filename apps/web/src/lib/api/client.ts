@@ -126,7 +126,20 @@ export interface WorkspaceSummary {
 
 export interface Member extends Named {
   email: string
+  username: string | null
+  jobTitle: string | null
+  /** Address of their profile picture, or null if they have none. */
+  avatarUrl: string | null
   role: WorkspaceRole
+}
+
+/** The parts of your account you can edit on the profile page. */
+export interface Profile {
+  name: string
+  email: string
+  username: string | null
+  jobTitle: string | null
+  avatarUrl: string | null
 }
 
 export interface Invite {
@@ -149,6 +162,18 @@ export interface ConnectRequest {
   responseType: string
   codeChallenge: string
   codeChallengeMethod: string
+}
+
+/** One place the account is signed in. */
+export interface AccountSession {
+  id: string
+  /** True for the session making the request. */
+  current: boolean
+  /** The browser's User-Agent at sign-in; null for sessions older than this feature. */
+  userAgent: string | null
+  ipAddress: string | null
+  createdAt: string
+  lastActiveAt: string | null
 }
 
 /** An app the user has connected, such as an MCP client. */
@@ -373,11 +398,23 @@ export const api = {
   revokeInvite: (id: string) => request<void>('DELETE', `/invites/${segment(id)}`),
 
   /** Changes your name or email. Changing the email needs `currentPassword`. */
-  updateAccount: (input: { name?: string; email?: string; currentPassword?: string }) =>
+  getProfile: () => request<Profile>('GET', '/account/profile'),
+  /** `image` is a `data:` URL holding a PNG, JPEG or WebP. */
+  uploadAvatar: (image: string) => request<Profile>('PUT', '/account/avatar', { image }),
+  removeAvatar: () => request<Profile>('DELETE', '/account/avatar'),
+  updateAccount: (input: {
+    name?: string
+    username?: string | null
+    jobTitle?: string | null
+    email?: string
+    currentPassword?: string
+  }) =>
     request<Session>('PATCH', '/account', input),
   /** Also signs the account out everywhere except this browser. */
   changePassword: (input: { currentPassword?: string; newPassword: string }) =>
     request<void>('POST', '/account/password', input),
+  listSessions: () => request<AccountSession[]>('GET', '/account/sessions'),
+  endSession: (id: string) => request<void>('DELETE', `/account/sessions/${segment(id)}`),
   signOutOthers: () => request<{ ended: number }>('POST', '/account/sign-out-others', {}),
 
   /** Checks an app's request to connect. Fails with a message for the user if it is not valid. */

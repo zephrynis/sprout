@@ -70,6 +70,87 @@ describe('account settings', () => {
     assert.equal((await client.get('/auth/session')).status, 200)
   })
 
+  test('username and job title can be set and cleared; usernames are unique whatever their case', async () => {
+    const { client } = await signUpOwner('Sam')
+    await client.patch('/account', { username: 'Sam.Smith', jobTitle: '  Designer ' })
+    const profile = (await client.get('/account/profile')).body
+    assert.equal(profile.username, 'sam.smith')
+    assert.equal(profile.jobTitle, 'Designer')
+    assert.equal(profile.avatarUrl, null)
+
+    const { client: other } = await signUpOwner()
+    const clash = await other.patch('/account', { username: 'SAM.SMITH' })
+    assert.equal(clash.status, 409)
+    assert.equal(clash.body.error.code, 'username_taken')
+    assert.equal((await other.patch('/account', { username: 'a' })).status, 400)
+    assert.equal((await other.patch('/account', { username: 'has space' })).status, 400)
+
+    await client.patch('/account', { username: null, jobTitle: '' })
+    const cleared = (await client.get('/account/profile')).body
+    assert.equal(cleared.username, null)
+    assert.equal(cleared.jobTitle, null)
+    assert.equal((await other.patch('/account', { username: 'sam.smith' })).status, 200)
+  })
+
+  test('a profile picture can be uploaded, is served to signed-in people, and can be removed', async () => {
+    const { client, session } = await signUpOwner()
+    // The smallest valid PNG: one transparent pixel.
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+
+    const uploaded = await client.request('PUT', '/account/avatar', { image: `data:image/png;base64,${png}` })
+    assert.equal(uploaded.status, 200)
+    assert.match(uploaded.body.avatarUrl, new RegExp(`^/api/users/${session.user.id}/avatar\\?v=\\d+$`))
+
+    const path = uploaded.body.avatarUrl.replace('/api', '')
+    assert.equal((await client.get(path)).status, 200)
+    assert.equal((await createClient().get(path)).status, 401)
+    const members = (await client.get('/members')).body
+    assert.equal(members[0].avatarUrl, uploaded.body.avatarUrl)
+
+    // Not an image, and an SVG pretending to be one, are both refused.
+    const text = Buffer.from('hello').toString('base64')
+    assert.equal((await client.request('PUT', '/account/avatar', { image: `data:image/png;base64,${text}` })).status, 400)
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>').toString('base64')
+    assert.equal((await client.request('PUT', '/account/avatar', { image: `data:image/svg+xml;base64,${svg}` })).status, 400)
+
+    assert.equal((await client.delete('/account/avatar')).body.avatarUrl, null)
+    assert.equal((await client.get(path)).status, 404)
+  })
+
+  test('your sessions list shows each device, and you can sign one out', async () => {
+    const { client, email } = await signUpOwner()
+    const phone = createClient()
+    const signedIn = await phone.request(
+      'POST',
+      '/auth/sign-in',
+      { email, password: PASSWORD },
+      {
+        'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1',
+        'X-Forwarded-For': '203.0.113.7, 10.0.0.1',
+      },
+    )
+    assert.equal(signedIn.status, 200)
+
+    const listed = await client.get('/account/sessions')
+    assert.equal(listed.body.length, 2)
+    const mine = listed.body.find((session: { current: boolean }) => session.current)
+    const other = listed.body.find((session: { current: boolean }) => !session.current)
+    assert.ok(mine)
+    assert.match(other.userAgent, /iPhone/)
+    assert.equal(other.ipAddress, '203.0.113.7')
+    assert.ok(other.lastActiveAt)
+
+    assert.equal((await client.delete(`/account/sessions/${mine.id}`)).status, 400)
+    assert.equal((await client.delete(`/account/sessions/${other.id}`)).status, 204)
+    assert.equal((await phone.get('/auth/session')).status, 401)
+    assert.equal((await client.get('/account/sessions')).body.length, 1)
+
+    // Someone else cannot see or end it.
+    const { client: stranger } = await signUpOwner()
+    assert.equal((await stranger.delete(`/account/sessions/${mine.id}`)).status, 404)
+    assert.equal((await stranger.get('/account/sessions')).body.length, 1)
+  })
+
   test('an API token cannot change the account', async () => {
     const { client } = await signUpOwner()
     const { token } = (await client.post('/tokens', { name: 'Script' })).body

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { and, eq, gt, inArray } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { avatarUrl } from '../avatar.ts'
 import { type AppEnv, findInvite, hashToken, requireOwner, requireSession } from '../auth.ts'
 import { db } from '../db/client.ts'
 import {
@@ -94,6 +95,9 @@ export const workspaceRoutes = new Hono<AppEnv>()
         id: users.id,
         name: users.name,
         email: users.email,
+        username: users.username,
+        jobTitle: users.jobTitle,
+        avatarUpdatedAt: users.avatarUpdatedAt,
         role: workspaceMembers.role,
         joinedAt: workspaceMembers.createdAt,
       })
@@ -101,7 +105,9 @@ export const workspaceRoutes = new Hono<AppEnv>()
       .innerJoin(users, eq(users.id, workspaceMembers.userId))
       .where(eq(workspaceMembers.workspaceId, c.var.auth.workspace.id))
       .orderBy(users.name)
-    return c.json(rows)
+    return c.json(
+      rows.map(({ avatarUpdatedAt, ...member }) => ({ ...member, avatarUrl: avatarUrl(member.id, avatarUpdatedAt) })),
+    )
   })
 
   .delete('/members/:userId', requireOwner, async (c) => {

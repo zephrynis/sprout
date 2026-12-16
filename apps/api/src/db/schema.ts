@@ -40,7 +40,25 @@ export const users = pgTable('users', {
   passwordHash: text(),
   /** Administrators manage the whole Sprout instance: sign-in settings and who else is one. */
   isAdmin: boolean().notNull().default(false),
+  /** A short handle chosen by the user, unique on the instance. Stored lower-cased. */
+  username: text().unique(),
+  jobTitle: text(),
+  /** When the profile picture last changed; null when there is none. Also keeps its address fresh. */
+  avatarUpdatedAt: timestamp({ withTimezone: true }),
   createdAt: createdAt(),
+})
+
+/**
+ * Profile pictures, kept apart from `users` so they are never loaded by accident. The web app
+ * shrinks them before upload, so each is a small square image.
+ */
+export const userAvatars = pgTable('user_avatars', {
+  userId: uuid()
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  contentType: text().notNull(),
+  /** The image file, base64-encoded. */
+  data: text().notNull(),
 })
 
 /** Settings for the whole instance. There is only ever one row, with id 1. */
@@ -150,6 +168,11 @@ export const sessions = pgTable('sessions', {
     .notNull()
     .references(() => workspaces.id, { onDelete: 'cascade' }),
   expiresAt: timestamp({ withTimezone: true }).notNull(),
+  /** The browser's User-Agent when it signed in, so people can recognise their devices. */
+  userAgent: text(),
+  /** The address the session was last used from, as reported by the proxy in front of the API. */
+  ipAddress: text(),
+  lastActiveAt: timestamp({ withTimezone: true }),
   createdAt: createdAt(),
 })
 

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { and, eq, gt, sql } from 'drizzle-orm'
+import { getConnInfo } from '@hono/node-server/conninfo'
 import type { Context, MiddlewareHandler } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { type Database, db } from './db/client.ts'
@@ -56,11 +57,37 @@ export async function verifyPasswordOrDummy(password: string, stored: string | u
 /** Tokens (session cookies, invite links) are only ever stored as this hash. */
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
 
+/**
+ * Where a request came from, for showing people their own sessions. Taken from the proxy's
+ * X-Forwarded-For header when there is one, which a client can forge if it reaches the API
+ * directly, so treat it as information and never as proof.
+ */
+export function clientAddress(c: Context) {
+  let address = c.req.header('x-forwarded-for')?.split(',')[0].trim()
+  if (!address) {
+    try {
+      address = getConnInfo(c).remote.address
+    } catch {
+      // No socket, e.g. a request made in-process by a test.
+    }
+  }
+  // "::ffff:203.0.113.7" is how an IPv4 address looks on an IPv6 socket; show the plain form.
+  return address?.replace(/^::ffff:/i, '').slice(0, 64) || null
+}
+
 /** Starts a session and sets its cookie. Only a hash of the cookie value is stored. */
 export async function createSession(c: Context, database: Database, userId: string, workspaceId: string) {
   const token = randomBytes(32).toString('base64url')
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000)
-  await database.insert(sessions).values({ tokenHash: hashToken(token), userId, workspaceId, expiresAt })
+  await database.insert(sessions).values({
+    tokenHash: hashToken(token),
+    userId,
+    workspaceId,
+    expiresAt,
+    userAgent: c.req.header('user-agent')?.slice(0, 500) ?? null,
+    ipAddress: clientAddress(c),
+    lastActiveAt: new Date(),
+  })
   setCookie(c, SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: 'Lax',
@@ -159,7 +186,12 @@ export async function readAuth(c: Context): Promise<Auth | null> {
   const token = getCookie(c, SESSION_COOKIE)
   if (!token) return null
   const [row] = await db
-    .select({ sessionId: sessions.id, ...authColumns })
+    .select({
+      sessionId: sessions.id,
+      lastActiveAt: sessions.lastActiveAt,
+      userAgent: sessions.userAgent,
+      ...authColumns,
+    })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .innerJoin(workspaces, eq(workspaces.id, sessions.workspaceId))
@@ -172,7 +204,21 @@ export async function readAuth(c: Context): Promise<Auth | null> {
       ),
     )
     .where(and(eq(sessions.tokenHash, hashToken(token)), gt(sessions.expiresAt, new Date())))
-  return row ?? null
+  if (!row) return null
+
+  if (isStale(row.lastActiveAt) || row.userAgent === null) {
+    await db
+      .update(sessions)
+      .set({
+        lastActiveAt: new Date(),
+        ipAddress: clientAddress(c),
+        // Fills in the device for sessions that began before it was recorded.
+        userAgent: sql`coalesce(${sessions.userAgent}, ${c.req.header('user-agent')?.slice(0, 500) ?? null})`,
+      })
+      .where(eq(sessions.id, row.sessionId))
+  }
+  const { lastActiveAt: _lastActiveAt, userAgent: _userAgent, ...auth } = row
+  return auth
 }
 
 /** Rejects requests without a valid session and exposes the session as `c.var.auth`. */

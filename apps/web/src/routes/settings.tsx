@@ -19,5 +19,5 @@ export const Route = createFileRoute('/settings')({
 })
 
 function WorkspaceSettings() {
-  return <SettingsLayout title="Workspace settings" subtitle={useSession()?.workspace.name} items={pages} />
+  return <SettingsLayout title="Workspace settings" subtitle={useSession()?.workspace.name} groups={[{ label: 'Workspace settings', items: pages }]} />
 }

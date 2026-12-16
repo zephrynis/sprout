@@ -21,6 +21,7 @@ import {
 import { api } from '@/lib/api/client'
 import {
   notificationsQuery,
+  profileQuery,
   sessionQuery,
   teamsQuery,
   useJoinTeam,
@@ -40,6 +41,7 @@ export function AppSidebar() {
   const teams = useQuery(teamsQuery)
   const unread = (useQuery(notificationsQuery).data ?? []).filter((item) => !item.read).length
   const joinTeam = useJoinTeam()
+  const avatarUrl = useQuery(profileQuery).data?.avatarUrl
 
   async function logOut() {
     // Even if the request fails, carry on: the visitor asked to leave this account.
@@ -91,7 +93,13 @@ export function AppSidebar() {
       </SidebarContent>
 
       <SidebarFooter>
-        {session && <NavUser user={session.user} isAdmin={session.isAdmin} onLogOut={logOut} />}
+        {session && (
+          <NavUser
+            user={{ ...session.user, avatar: avatarUrl ?? undefined }}
+            isAdmin={session.isAdmin}
+            onLogOut={logOut}
+          />
+        )}
       </SidebarFooter>
 
       <SidebarRail />
