@@ -1,0 +1,64 @@
+# Development
+
+How to run Sprout locally and work on it. For deploying it, see [deployment](deployment.md).
+
+## With containers
+
+`docker compose up --build` starts the web app on http://localhost:5173 along with the API and Postgres, all with hot reload: the repository is mounted into the containers, so edits to the web app and the API take effect immediately.
+
+```sh
+docker compose exec api pnpm db:seed   # optional: adds a demo workspace and prints its sign-in
+docker compose logs -f api             # API output
+docker compose down                    # stop; the database is kept
+docker compose down -v                 # stop and delete the database and installed dependencies
+```
+
+After changing dependencies, run `docker compose down -v` before the next `up --build`, so the containers drop their old `node_modules`. That also deletes the database, so seed again.
+
+## Without containers
+
+You need Node 24, pnpm (through Corepack) and a Postgres database.
+
+```sh
+corepack pnpm install
+cp apps/api/.env.example apps/api/.env                        # then edit DATABASE_URL
+(cd apps/api && node --env-file=.env --watch src/index.ts)    # API on :3000
+corepack pnpm dev                                             # web on :5173, proxies /api to :3000
+```
+
+## Checks
+
+```sh
+pnpm typecheck   # both packages
+pnpm lint        # web app
+pnpm build       # production build of the web app
+```
+
+There are no automated tests yet.
+
+## Project layout
+
+```
+apps/web                 React single-page app
+  src/routes             File-based routes
+  src/components         App components; ui/ holds the shadcn/ui primitives
+  src/lib/api            client.ts calls the API; queries.ts wraps it in query hooks
+apps/api                 HTTP API
+  src/routes             Endpoints: auth, teams, issues, reference lists
+  src/db/schema.ts       Database tables
+  drizzle/               SQL migrations, applied automatically when the API starts
+  src/seed.ts            Demo data for local development
+charts/sprout            Helm chart
+Dockerfile               One file with a build stage per service and environment
+compose.yaml             Development stack
+compose.prod.yaml        Production stack
+```
+
+## Changing the database
+
+Edit `apps/api/src/db/schema.ts`, then generate a migration and restart the API to apply it:
+
+```sh
+corepack pnpm --filter @sprout/api db:generate
+docker compose restart api
+```
