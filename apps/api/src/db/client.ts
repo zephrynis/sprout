@@ -13,4 +13,4 @@ export const pool = new pg.Pool({ connectionString })
 export const db = drizzle(pool, { schema, casing: 'snake_case' })
 
 /** The database, or a transaction on it; lets helpers run inside either. */
-export type Database = Pick<typeof db, 'select' | 'insert' | 'update' | 'delete'>
+export type Database = Pick<typeof db, 'select' | 'selectDistinct' | 'insert' | 'update' | 'delete'>

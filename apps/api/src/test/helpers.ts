@@ -1,0 +1,118 @@
+/**
+ * Test support: points the app at a separate `<name>_test` database, resets it,
+ * and offers a small HTTP client that keeps cookies like a browser would.
+ *
+ * Import this before anything that touches the database; it must set
+ * DATABASE_URL before `db/client.ts` reads it.
+ */
+import assert from 'node:assert/strict'
+import pg from 'pg'
+
+const baseUrl = process.env.DATABASE_URL
+if (!baseUrl) throw new Error('DATABASE_URL is not set.')
+
+const testUrl = new URL(baseUrl)
+const testDatabase = `${testUrl.pathname.slice(1)}_test`
+testUrl.pathname = `/${testDatabase}`
+
+// Create the test database on first use. It is never the one the app itself uses.
+const admin = new pg.Client({ connectionString: baseUrl })
+await admin.connect()
+const existing = await admin.query('select 1 from pg_database where datname = $1', [testDatabase])
+if (existing.rowCount === 0) await admin.query(`create database "${testDatabase}"`)
+await admin.end()
+
+process.env.DATABASE_URL = testUrl.toString()
+
+const { migrate } = await import('drizzle-orm/node-postgres/migrator')
+const { app } = await import('../app.ts')
+const { db, pool } = await import('../db/client.ts')
+
+await migrate(db, { migrationsFolder: new URL('../../drizzle', import.meta.url).pathname })
+// Every other table hangs off these two, so this empties the database.
+await pool.query('truncate users, workspaces cascade')
+
+/** Call from `after()` so the test process can exit. */
+export const closeDatabase = () => pool.end()
+
+export interface Response<T = any> {
+  status: number
+  body: T
+}
+
+/** A signed-out browser. Cookies set by responses are sent on later requests. */
+export function createClient() {
+  let cookie = ''
+
+  async function request<T = any>(
+    method: string,
+    path: string,
+    body?: unknown,
+    headers: Record<string, string> = {},
+  ): Promise<Response<T>> {
+    const response = await app.request(`/api${path}`, {
+      method,
+      headers: {
+        // Browsers send this on every POST; the CSRF check rejects body-less posts without it.
+        Origin: 'http://localhost',
+        ...(cookie ? { Cookie: cookie } : {}),
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...headers,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const setCookie = response.headers.get('set-cookie')
+    if (setCookie) cookie = setCookie.split(';')[0]
+    const text = await response.text()
+    return { status: response.status, body: text ? JSON.parse(text) : null }
+  }
+
+  return {
+    get: <T = any>(path: string) => request<T>('GET', path),
+    post: <T = any>(path: string, body?: unknown) => request<T>('POST', path, body),
+    patch: <T = any>(path: string, body?: unknown) => request<T>('PATCH', path, body),
+    delete: <T = any>(path: string) => request<T>('DELETE', path),
+    /** For tests that need full control, e.g. to send a request as another site would. */
+    request,
+  }
+}
+
+export type Client = ReturnType<typeof createClient>
+
+let counter = 0
+/** A fresh email address, so tests never collide on the unique constraint. */
+export const uniqueEmail = () => `user${++counter}-${Date.now()}@example.com`
+
+export const PASSWORD = 'test-password'
+
+/** Signs up a new account with its own workspace and returns a signed-in client. */
+export async function signUpOwner(name = 'Owner', workspaceName = 'Acme') {
+  const client = createClient()
+  const email = uniqueEmail()
+  const response = await client.post('/auth/sign-up', { name, email, password: PASSWORD, workspaceName })
+  assert.equal(response.status, 201)
+  return { client, email, session: response.body }
+}
+
+/** Has `owner` create an invite, then signs up a new account through it. */
+export async function signUpInvited(owner: Client, name = 'Member') {
+  const invite = await owner.post('/invites')
+  assert.equal(invite.status, 201)
+  const client = createClient()
+  const email = uniqueEmail()
+  const response = await client.post('/auth/sign-up', {
+    name,
+    email,
+    password: PASSWORD,
+    inviteToken: invite.body.token,
+  })
+  assert.equal(response.status, 201)
+  return { client, email, session: response.body, token: invite.body.token as string }
+}
+
+/** Creates a team and returns it. */
+export async function createTeam(client: Client, name = 'Engineering', key = 'ENG') {
+  const response = await client.post('/teams', { name, key })
+  assert.equal(response.status, 201)
+  return response.body as { id: string; key: string; name: string }
+}

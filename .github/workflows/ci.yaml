@@ -1,0 +1,64 @@
+# Checks every push to main and every pull request: types, lint, and the API
+# tests against a real Postgres.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", "charts/**", "LICENSE"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**", "charts/**", "LICENSE"]
+
+# A newer push to the same branch or pull request replaces a run still in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Typecheck, lint and test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        # Throwaway credentials for a database that only exists during this job.
+        env:
+          POSTGRES_USER: sprout
+          POSTGRES_PASSWORD: sprout
+          POSTGRES_DB: sprout
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U sprout"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://sprout:sprout@localhost:5432/sprout
+    steps:
+      # Actions are pinned to a commit so a moved tag cannot change what runs here.
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # pnpm's version comes from the packageManager field in package.json.
+      - name: Enable pnpm
+        run: corepack enable
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Test the API
+        run: pnpm --filter @sprout/api test

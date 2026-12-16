@@ -4,7 +4,7 @@ import { and, eq, gt } from 'drizzle-orm'
 import type { Context, MiddlewareHandler } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { type Database, db } from './db/client.ts'
-import { sessions, users, workspaces } from './db/schema.ts'
+import { sessions, users, workspaceInvites, workspaceMembers, workspaces } from './db/schema.ts'
 import { ApiError } from './http.ts'
 
 const scryptAsync = promisify(scrypt)
@@ -18,6 +18,8 @@ export interface Auth {
   sessionId: string
   user: { id: string; name: string; email: string }
   workspace: { id: string; name: string; slug: string }
+  /** The user's role in `workspace`. */
+  role: 'owner' | 'member'
 }
 
 export type AppEnv = { Variables: { auth: Auth } }
@@ -46,7 +48,8 @@ export async function verifyPasswordOrDummy(password: string, stored: string | u
   return stored !== undefined && matches
 }
 
-const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
+/** Tokens (session cookies, invite links) are only ever stored as this hash. */
+export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
 
 /** Starts a session and sets its cookie. Only a hash of the cookie value is stored. */
 export async function createSession(c: Context, database: Database, userId: string, workspaceId: string) {
@@ -77,10 +80,19 @@ export async function readAuth(c: Context): Promise<Auth | null> {
       sessionId: sessions.id,
       user: { id: users.id, name: users.name, email: users.email },
       workspace: { id: workspaces.id, name: workspaces.name, slug: workspaces.slug },
+      role: workspaceMembers.role,
     })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .innerJoin(workspaces, eq(workspaces.id, sessions.workspaceId))
+    // Joining on membership ends the session's access the moment someone is removed from the workspace.
+    .innerJoin(
+      workspaceMembers,
+      and(
+        eq(workspaceMembers.workspaceId, sessions.workspaceId),
+        eq(workspaceMembers.userId, sessions.userId),
+      ),
+    )
     .where(and(eq(sessions.tokenHash, hashToken(token)), gt(sessions.expiresAt, new Date())))
   return row ?? null
 }
@@ -91,4 +103,25 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!auth) throw new ApiError(401, 'unauthenticated', 'Sign in to continue.')
   c.set('auth', auth)
   await next()
+}
+
+/** Rejects the request unless the signed-in user owns the workspace. Use after `requireAuth`. */
+export const requireOwner: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (c.var.auth.role !== 'owner') {
+    throw new ApiError(403, 'forbidden', 'Only workspace owners can do this.')
+  }
+  await next()
+}
+
+/** Finds a usable invite by the token from its link. Returns null if unknown, revoked or expired. */
+export async function findInvite(database: Database, token: string) {
+  const [invite] = await database
+    .select({
+      id: workspaceInvites.id,
+      workspace: { id: workspaces.id, name: workspaces.name, slug: workspaces.slug },
+    })
+    .from(workspaceInvites)
+    .innerJoin(workspaces, eq(workspaces.id, workspaceInvites.workspaceId))
+    .where(and(eq(workspaceInvites.tokenHash, hashToken(token)), gt(workspaceInvites.expiresAt, new Date())))
+  return invite ?? null
 }

@@ -27,6 +27,9 @@ export const issueEventType = pgEnum('issue_event_type', [
   'commented',
 ])
 
+export const workspaceRole = pgEnum('workspace_role', ['owner', 'member'])
+export const notificationType = pgEnum('notification_type', ['assignment', 'comment', 'status'])
+
 export const users = pgTable('users', {
   id: id(),
   name: text().notNull(),
@@ -52,10 +55,25 @@ export const workspaceMembers = pgTable(
     userId: uuid()
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    /** Owners can invite and remove people; members cannot. */
+    role: workspaceRole().notNull().default('member'),
     createdAt: createdAt(),
   },
   (table) => [primaryKey({ columns: [table.workspaceId, table.userId] })],
 )
+
+/** A link that lets whoever opens it join the workspace, until it expires or is revoked (deleted). */
+export const workspaceInvites = pgTable('workspace_invites', {
+  id: id(),
+  workspaceId: uuid()
+    .notNull()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  /** SHA-256 of the token in the link; the token itself is only shown once, when created. */
+  tokenHash: text().notNull().unique(),
+  createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+  expiresAt: timestamp({ withTimezone: true }).notNull(),
+  createdAt: createdAt(),
+})
 
 export const sessions = pgTable('sessions', {
   id: id(),
@@ -79,7 +97,10 @@ export const teams = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
     name: text().notNull(),
-    /** Short prefix for the team's issue keys, e.g. `ENG` in `ENG-142`. */
+    /**
+     * The team's ID, chosen by its creator: 2 to 10 upper-case letters and digits, unique in
+     * the workspace. It prefixes issue keys (`ENG` in `ENG-142`) and appears in URLs.
+     */
     key: text().notNull(),
     icon: text().notNull().default('flag'),
     color: text().notNull().default('#22d3ee'),
@@ -195,4 +216,30 @@ export const issueEvents = pgTable(
     createdAt: createdAt(),
   },
   (table) => [index().on(table.issueId)],
+)
+
+/** One entry in a person's inbox, pointing at the timeline event that caused it. */
+export const notifications = pgTable(
+  'notifications',
+  {
+    id: id(),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    /** Who the notification is for. */
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    issueId: uuid()
+      .notNull()
+      .references(() => issues.id, { onDelete: 'cascade' }),
+    eventId: uuid()
+      .notNull()
+      .references(() => issueEvents.id, { onDelete: 'cascade' }),
+    type: notificationType().notNull(),
+    /** Null while unread. */
+    readAt: timestamp({ withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (table) => [index().on(table.userId, table.createdAt)],
 )

@@ -7,7 +7,7 @@ import {
   IconInboxFilled,
   IconPlus,
 } from '@tabler/icons-react'
-import { Link, useParams } from '@tanstack/react-router'
+import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
 import { TeamIcon } from '@/components/team-icon'
 import { Button } from '@/components/ui/button'
@@ -47,15 +47,16 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
 } from '@/components/ui/sidebar'
-import type { Team } from '@/lib/api/client'
+import { ApiError, type Team } from '@/lib/api/client'
+import { useCreateTeam } from '@/lib/api/queries'
 
 // Every team has the same sections, each at its own address under the team.
 const teamSections = [
-  { title: 'Home', to: '/teams/$teamId', icon: IconHomeFilled, exact: true },
-  { title: 'Triage', to: '/teams/$teamId/triage', icon: IconInboxFilled, exact: false },
-  { title: 'Issues', to: '/teams/$teamId/issues', icon: IconCircleDotFilled, exact: false },
-  { title: 'Projects', to: '/teams/$teamId/projects', icon: IconFolderFilled, exact: false },
-  { title: 'Docs', to: '/teams/$teamId/docs', icon: IconFileTextFilled, exact: false },
+  { title: 'Home', to: '/teams/$teamKey', icon: IconHomeFilled, exact: true },
+  { title: 'Triage', to: '/teams/$teamKey/triage', icon: IconInboxFilled, exact: false },
+  { title: 'Issues', to: '/teams/$teamKey/issues', icon: IconCircleDotFilled, exact: false },
+  { title: 'Projects', to: '/teams/$teamKey/projects', icon: IconFolderFilled, exact: false },
+  { title: 'Docs', to: '/teams/$teamKey/docs', icon: IconFileTextFilled, exact: false },
 ] as const
 
 export interface NavTeamsProps {
@@ -64,13 +65,12 @@ export interface NavTeamsProps {
   isError: boolean
   onRetry: () => void
   onJoinTeam: (team: Team) => void
-  onCreateTeam: (name: string) => void
 }
 
-export function NavTeams({ teams, isError, onRetry, onJoinTeam, onCreateTeam }: NavTeamsProps) {
+export function NavTeams({ teams, isError, onRetry, onJoinTeam }: NavTeamsProps) {
   const [createOpen, setCreateOpen] = useState(false)
   // The team whose page is open starts expanded; with none open, the first team does.
-  const activeTeamId = useParams({ strict: false, select: (params) => params.teamId })
+  const activeTeamKey = useParams({ strict: false, select: (params) => params.teamKey })?.toUpperCase()
   const joined = teams?.filter((team) => team.joined) ?? []
   const joinableTeams = teams?.filter((team) => !team.joined) ?? []
 
@@ -104,7 +104,7 @@ export function NavTeams({ teams, isError, onRetry, onJoinTeam, onCreateTeam }: 
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <CreateTeamDialog open={createOpen} onOpenChange={setCreateOpen} onCreate={onCreateTeam} />
+      <CreateTeamDialog open={createOpen} onOpenChange={setCreateOpen} />
       <SidebarGroupContent>
         <SidebarMenu>
           {teams === undefined && !isError && (
@@ -131,7 +131,7 @@ export function NavTeams({ teams, isError, onRetry, onJoinTeam, onCreateTeam }: 
             <Collapsible
               key={team.id}
               asChild
-              defaultOpen={activeTeamId ? team.id === activeTeamId : index === 0}
+              defaultOpen={activeTeamKey ? team.key === activeTeamKey : index === 0}
               className="group/team"
             >
               <SidebarMenuItem>
@@ -149,7 +149,7 @@ export function NavTeams({ teams, isError, onRetry, onJoinTeam, onCreateTeam }: 
                         <SidebarMenuSubButton asChild>
                           <Link
                             to={section.to}
-                            params={{ teamId: team.id }}
+                            params={{ teamKey: team.key }}
                             activeOptions={{ exact: section.exact }}
                             activeProps={{ 'data-active': true }}
                           >
@@ -170,29 +170,57 @@ export function NavTeams({ teams, isError, onRetry, onJoinTeam, onCreateTeam }: 
   )
 }
 
+/** What the ID field suggests for a name: its first three letters or digits, upper-cased. */
+const suggestKey = (name: string) => name.replace(/[^a-z0-9]/gi, '').slice(0, 3).toUpperCase()
+
+const KEY_PATTERN = /^[A-Z0-9]{2,10}$/
+
 function CreateTeamDialog({
   open,
   onOpenChange,
-  onCreate,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
-  onCreate: (name: string) => void
 }) {
+  const createTeam = useCreateTeam()
+  const navigate = useNavigate()
   const [name, setName] = useState('')
-  const trimmed = name.trim()
+  /** `null` until the ID field is edited; until then it follows the name. */
+  const [editedKey, setEditedKey] = useState<string | null>(null)
+  const key = editedKey ?? suggestKey(name)
+  const trimmedName = name.trim()
+  const keyValid = KEY_PATTERN.test(key)
 
   function handleOpenChange(next: boolean) {
-    if (!next) setName('')
+    if (!next) {
+      setName('')
+      setEditedKey(null)
+      createTeam.reset()
+    }
     onOpenChange(next)
   }
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault()
-    if (!trimmed) return
-    onCreate(trimmed)
-    handleOpenChange(false)
+    if (!trimmedName || !keyValid || createTeam.isPending) return
+    createTeam.mutate(
+      { name: trimmedName, key },
+      {
+        onSuccess: (team) => {
+          handleOpenChange(false)
+          void navigate({ to: '/teams/$teamKey/issues', params: { teamKey: team.key } })
+        },
+      },
+    )
   }
+
+  // Only complain about the ID once something has been typed into it or the name.
+  const keyError =
+    key !== '' && !keyValid
+      ? 'Use 2 to 10 letters and digits.'
+      : createTeam.error instanceof ApiError && createTeam.error.code === 'key_taken'
+        ? createTeam.error.message
+        : undefined
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -217,12 +245,45 @@ function CreateTeamDialog({
               autoFocus
             />
           </div>
+          <div className="grid gap-2">
+            <label htmlFor="team-key" className="text-sm font-medium">
+              Team ID
+            </label>
+            <Input
+              id="team-key"
+              value={key}
+              // Upper-case as you type, and drop anything that is not a letter or digit.
+              onChange={(event) => {
+                setEditedKey(event.target.value.replace(/[^a-z0-9]/gi, '').toUpperCase())
+                // A "that ID is taken" message no longer applies once the ID changes.
+                createTeam.reset()
+              }}
+              placeholder="e.g. PLT"
+              autoComplete="off"
+              maxLength={10}
+              aria-invalid={keyError ? true : undefined}
+              aria-describedby="team-key-help"
+              className="font-mono"
+            />
+            <p
+              id="team-key-help"
+              className={keyError ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}
+            >
+              {keyError ??
+                `Used in issue numbers, such as ${keyValid ? key : 'PLT'}-12, and in the team's address. It cannot be changed later.`}
+            </p>
+          </div>
+          {createTeam.isError && !keyError && (
+            <p role="alert" className="text-sm text-destructive">
+              The team could not be created. Try again.
+            </p>
+          )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!trimmed}>
-              Create team
+            <Button type="submit" disabled={!trimmedName || !keyValid || createTeam.isPending}>
+              {createTeam.isPending ? 'Creating…' : 'Create team'}
             </Button>
           </DialogFooter>
         </form>

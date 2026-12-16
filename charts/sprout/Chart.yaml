@@ -2,6 +2,9 @@ apiVersion: v2
 name: sprout
 description: Sprout project management app - web frontend, API and (optionally) a bundled PostgreSQL.
 type: application
+home: https://github.com/zephrynis/sprout
+sources:
+  - https://github.com/zephrynis/sprout
 # Version of this chart. Bump it whenever the templates or default values change.
 version: 0.1.0
 # Version of Sprout the chart deploys. Used as the default image tag.

@@ -1,9 +1,13 @@
-import { IconSeedlingFilled, IconSelector, IconSettingsFilled } from '@tabler/icons-react'
+import { IconCheck, IconSeedlingFilled, IconSelector, IconSettingsFilled, IconUserPlus } from '@tabler/icons-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useNavigate } from '@tanstack/react-router'
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
@@ -12,9 +16,29 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar'
+import { api } from '@/lib/api/client'
+import { sessionQuery, workspacesQuery } from '@/lib/api/queries'
+import { useSession } from '@/lib/session'
 
-export function NavWorkspace({ name }: { name: string }) {
+/** The sidebar header: shows the current workspace and opens a menu to switch or manage it. */
+export function NavWorkspace() {
   const { isMobile } = useSidebar()
+  const session = useSession()
+  const workspaces = useQuery(workspacesQuery).data ?? []
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+
+  const switchWorkspace = useMutation({
+    mutationFn: api.switchWorkspace,
+    onSuccess: async (next) => {
+      // Everything cached belongs to the previous workspace.
+      queryClient.clear()
+      queryClient.setQueryData(sessionQuery.queryKey, next)
+      await navigate({ to: '/inbox' })
+    },
+  })
+
+  const name = session?.workspace.name ?? 'Workspace'
 
   return (
     <SidebarMenu>
@@ -38,11 +62,34 @@ export function NavWorkspace({ name }: { name: string }) {
             align="start"
             sideOffset={4}
           >
-            <DropdownMenuLabel>{name}</DropdownMenuLabel>
-            {/* Placeholder action: not wired up yet. */}
-            <DropdownMenuItem>
-              <IconSettingsFilled />
-              Workspace settings
+            <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
+            <DropdownMenuGroup>
+              {workspaces.map((workspace) => {
+                const current = workspace.id === session?.workspace.id
+                return (
+                  <DropdownMenuItem
+                    key={workspace.id}
+                    disabled={switchWorkspace.isPending}
+                    onSelect={() => !current && switchWorkspace.mutate(workspace.id)}
+                  >
+                    <span className="truncate">{workspace.name}</span>
+                    {current && <IconCheck role="img" aria-label="Current workspace" className="ml-auto" />}
+                  </DropdownMenuItem>
+                )
+              })}
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem asChild>
+              <Link to="/settings">
+                <IconSettingsFilled />
+                Workspace settings
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link to="/settings">
+                <IconUserPlus />
+                Invite people
+              </Link>
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

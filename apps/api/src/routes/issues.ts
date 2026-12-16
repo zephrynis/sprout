@@ -14,6 +14,7 @@ import {
   workspaceMembers,
 } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
+import { notify } from '../notify.ts'
 
 const STATUSES = ['backlog', 'todo', 'in_progress', 'done'] as const
 const PRIORITIES = ['none', 'urgent', 'high', 'medium', 'low'] as const
@@ -234,7 +235,9 @@ export const issueRoutes = new Hono<AppEnv>()
         .returning({ key: teams.key, next: teams.nextIssueNumber })
       if (!team) throw new ApiError(400, 'invalid_request', 'teamId: team does not exist.')
 
-      if (input.assigneeId) await requireMember(tx, auth.workspace.id, input.assigneeId)
+      const assignee = input.assigneeId
+        ? await requireMember(tx, auth.workspace.id, input.assigneeId)
+        : null
       const chosenLabels = await requireLabels(tx, auth.workspace.id, input.labelIds ?? [])
 
       const [issue] = await tx
@@ -258,6 +261,20 @@ export const issueRoutes = new Hono<AppEnv>()
           .values(chosenLabels.map((label) => ({ issueId: issue.id, labelId: label.id })))
       }
       await tx.insert(issueEvents).values({ issueId: issue.id, type: 'created', actorId: auth.user.id })
+      if (assignee) {
+        const [assigned] = await tx
+          .insert(issueEvents)
+          .values({ issueId: issue.id, type: 'assigned', actorId: auth.user.id, target: assignee.name })
+          .returning({ id: issueEvents.id })
+        await notify(tx, {
+          workspaceId: auth.workspace.id,
+          issueId: issue.id,
+          eventId: assigned.id,
+          type: 'assignment',
+          actorId: auth.user.id,
+          recipients: [assignee.id],
+        })
+      }
       return issue.key
     })
 
@@ -272,7 +289,12 @@ export const issueRoutes = new Hono<AppEnv>()
     await db.transaction(async (tx) => {
       // Lock the row so concurrent edits record their timeline entries against the right "before".
       const [current] = await tx
-        .select({ id: issues.id, status: issues.status, assigneeId: issues.assigneeId })
+        .select({
+          id: issues.id,
+          status: issues.status,
+          assigneeId: issues.assigneeId,
+          createdById: issues.createdById,
+        })
         .from(issues)
         .where(and(eq(issues.workspaceId, auth.workspace.id), eq(issues.key, key)))
         .for('update')
@@ -313,10 +335,38 @@ export const issueRoutes = new Hono<AppEnv>()
         .update(issues)
         .set({ ...columns, updatedAt: new Date() })
         .where(eq(issues.id, current.id))
-      if (events.length > 0) await tx.insert(issueEvents).values(events)
+      if (events.length === 0) return
+
+      const recorded = await tx
+        .insert(issueEvents)
+        .values(events)
+        .returning({ id: issueEvents.id, type: issueEvents.type })
+      // `undefined` means the request did not touch the assignee.
+      const assigneeAfter = input.assigneeId === undefined ? current.assigneeId : input.assigneeId
+      for (const event of recorded) {
+        if (event.type !== 'assigned' && event.type !== 'status_changed') continue
+        await notify(tx, {
+          workspaceId: auth.workspace.id,
+          issueId: current.id,
+          eventId: event.id,
+          type: event.type === 'assigned' ? 'assignment' : 'status',
+          actorId: auth.user.id,
+          recipients:
+            event.type === 'assigned' ? [assigneeAfter] : [assigneeAfter, current.createdById],
+        })
+      }
     })
 
     return c.json(await loadIssueDetail(db, auth, key))
+  })
+
+  .delete('/:key', async (c) => {
+    const removed = await db
+      .delete(issues)
+      .where(and(eq(issues.workspaceId, c.var.auth.workspace.id), eq(issues.key, c.req.param('key'))))
+      .returning({ id: issues.id })
+    if (removed.length === 0) throw notFound('Issue')
+    return c.body(null, 204)
   })
 
   /** Adds a comment, or a reply when `parentId` is given. Returns the updated issue. */
@@ -326,30 +376,57 @@ export const issueRoutes = new Hono<AppEnv>()
     const input = c.req.valid('json')
 
     const [issue] = await db
-      .select({ id: issues.id })
+      .select({ id: issues.id, assigneeId: issues.assigneeId, createdById: issues.createdById })
       .from(issues)
       .where(and(eq(issues.workspaceId, auth.workspace.id), eq(issues.key, key)))
     if (!issue) throw notFound('Issue')
 
+    let parentAuthorId: string | null = null
     if (input.parentId) {
       const [parent] = await db
-        .select({ parentId: issueEvents.parentId })
+        .select({ parentId: issueEvents.parentId, actorId: issueEvents.actorId })
         .from(issueEvents)
         .where(and(eq(issueEvents.id, input.parentId), eq(issueEvents.issueId, issue.id)))
       if (!parent) throw new ApiError(400, 'invalid_request', 'parentId: comment does not exist.')
       // Threads are one level deep.
       if (parent.parentId) throw new ApiError(400, 'invalid_request', 'parentId: cannot reply to a reply.')
+      parentAuthorId = parent.actorId
     }
 
-    await db.insert(issueEvents).values({
-      issueId: issue.id,
-      parentId: input.parentId ?? null,
-      type: 'commented',
-      actorId: auth.user.id,
-      body: input.body,
-      attachments: input.attachments,
+    await db.transaction(async (tx) => {
+      // Everyone who has already commented is following the conversation.
+      const earlier = await tx
+        .selectDistinct({ actorId: issueEvents.actorId })
+        .from(issueEvents)
+        .where(and(eq(issueEvents.issueId, issue.id), eq(issueEvents.type, 'commented')))
+
+      const [comment] = await tx
+        .insert(issueEvents)
+        .values({
+          issueId: issue.id,
+          parentId: input.parentId ?? null,
+          type: 'commented',
+          actorId: auth.user.id,
+          body: input.body,
+          attachments: input.attachments,
+        })
+        .returning({ id: issueEvents.id })
+      await tx.update(issues).set({ updatedAt: new Date() }).where(eq(issues.id, issue.id))
+
+      await notify(tx, {
+        workspaceId: auth.workspace.id,
+        issueId: issue.id,
+        eventId: comment.id,
+        type: 'comment',
+        actorId: auth.user.id,
+        recipients: [
+          issue.assigneeId,
+          issue.createdById,
+          parentAuthorId,
+          ...earlier.map((row) => row.actorId),
+        ],
+      })
     })
-    await db.update(issues).set({ updatedAt: new Date() }).where(eq(issues.id, issue.id))
 
     return c.json(await loadIssueDetail(db, auth, key), 201)
   })

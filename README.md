@@ -5,7 +5,9 @@
   <p>Issues, teams and code review in one fast app that you host yourself.</p>
 
   <p>
+    <a href="https://github.com/zephrynis/sprout/actions/workflows/ci.yaml"><img src="https://github.com/zephrynis/sprout/actions/workflows/ci.yaml/badge.svg" alt="CI status" /></a>
     <a href="https://github.com/zephrynis/sprout/actions/workflows/images.yaml"><img src="https://github.com/zephrynis/sprout/actions/workflows/images.yaml/badge.svg" alt="Images workflow status" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license" /></a>
   </p>
 
   <p>
@@ -22,21 +24,21 @@
 </p>
 
 > [!NOTE]
-> Sprout is in early development. Sign-in, teams and issues work end to end and are saved in Postgres. The inbox and pull request review screens are a working preview on sample data, not yet connected to real notifications or a git host. See the [roadmap](TODO.md) for exactly what is and isn't built.
+> Sprout is in early development. Accounts, workspaces, teams, issues and notifications work end to end and are saved in Postgres. The pull request review screen is a working preview on sample data, not yet connected to a git host. See the [roadmap](TODO.md) for exactly what is and isn't built.
 
 ## Features
 
 **Working today**
 
-- **Issues** — create, edit and track issues with status, priority, assignee, deadline, labels and project.
+- **Issues** — create, edit, filter and delete issues with status, priority, assignee, deadline, labels and project.
 - **Teams** — organise work by team, each with its own issue list and issue keys such as `ENG-142`.
 - **Activity and discussion** — every issue has a timeline of changes, with comments and threaded replies.
-- **Accounts and workspaces** — sign up, sign in and work in a private workspace.
+- **Inbox** — notifications when you are assigned an issue, when someone comments or replies, and when an issue you are involved in changes status.
+- **Workspaces and invites** — invite people with a link, manage members, and switch between the workspaces you belong to.
 - **Self-hosted** — runs with Docker Compose or on Kubernetes with the included Helm chart.
 
 **In preview** (interface built, running on sample data)
 
-- **Inbox** — one place for assignments, mentions, comments and review requests, with filters and unread tracking.
 - **Pull request review** — an overview with checks, reviewers and activity; a guided walkthrough of the change; and a per-file diff with reviewed markers and file comments.
 
 <p align="center">
@@ -45,7 +47,7 @@
 
 **Planned**
 
-Projects, docs, triage, notifications, a git host integration and more. The [roadmap](TODO.md) tracks all of it.
+Projects, docs, triage, a git host integration and more. The [roadmap](TODO.md) tracks all of it.
 
 ## Quick start
 
@@ -98,4 +100,4 @@ Please report security problems privately, as described in [SECURITY.md](SECURIT
 
 ## License
 
-No license has been chosen yet. Until one is added, the code is not licensed for reuse.
+Sprout is released under the [MIT License](LICENSE).

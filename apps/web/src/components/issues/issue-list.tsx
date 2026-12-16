@@ -34,10 +34,10 @@ function IssueRow({ issue }: { issue: Issue }) {
       <div className="flex shrink-0 items-center gap-1.5 max-lg:hidden">
         {issue.labels.map((label) => (
           <span
-            key={label}
+            key={label.id}
             className="inline-flex h-5 items-center rounded-full border px-2 text-xs text-muted-foreground"
           >
-            {label}
+            {label.name}
           </span>
         ))}
       </div>
@@ -47,7 +47,7 @@ function IssueRow({ issue }: { issue: Issue }) {
         </span>
       )}
       {issue.assignee ? (
-        <PersonAvatar name={issue.assignee} />
+        <PersonAvatar name={issue.assignee.name} />
       ) : (
         // Keeps the columns aligned when nobody is assigned.
         <span aria-label="Unassigned" className="size-5 shrink-0 rounded-full border border-dashed" />

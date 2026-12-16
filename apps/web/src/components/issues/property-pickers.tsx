@@ -1,9 +1,16 @@
-import { IconCalendarFilled, IconFolderFilled, IconTagFilled, IconUserFilled } from '@tabler/icons-react'
+import {
+  IconCalendarFilled,
+  IconFolderFilled,
+  IconPlus,
+  IconTagFilled,
+  IconUserFilled,
+} from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { PersonAvatar } from '@/components/inbox/detail-parts'
 import { ISSUE_STATUS } from '@/components/inbox/subject-state'
 import { TeamIcon } from '@/components/team-icon'
+import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -11,10 +18,19 @@ import {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { labelsQuery, membersQuery, projectsQuery, teamsQuery } from '@/lib/api/queries'
-import type { IssuePriority, IssueStatus } from '@/lib/inbox-data'
+import { ApiError } from '@/lib/api/client'
+import {
+  labelsQuery,
+  membersQuery,
+  projectsQuery,
+  teamsQuery,
+  useCreateLabel,
+  useCreateProject,
+} from '@/lib/api/queries'
+import type { IssuePriority, IssueStatus, Named } from '@/lib/inbox-data'
 import { formatDeadline } from '@/lib/reference-data'
 import { cn } from '@/lib/utils'
 import { PRIORITY, PRIORITY_ORDER, STATUS_ORDER } from './issue-meta'
@@ -48,6 +64,54 @@ interface Option {
   icon?: ReactNode
 }
 
+/** A small text field inside a menu for adding a new option. Enter creates it. */
+function CreateInline({
+  placeholder,
+  pending,
+  error,
+  onCreate,
+}: {
+  placeholder: string
+  pending: boolean
+  error: Error | null
+  onCreate: (name: string) => void
+}) {
+  const [name, setName] = useState('')
+  const trimmed = name.trim()
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!trimmed || pending) return
+        onCreate(trimmed)
+        setName('')
+      }}
+      className="flex flex-col gap-1 p-1"
+    >
+      <div className="flex items-center gap-1">
+        <input
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          // Without this, the menu treats typing as a search for an option and steals the keys.
+          onKeyDown={(event) => event.key !== 'Escape' && event.stopPropagation()}
+          placeholder={placeholder}
+          aria-label={placeholder}
+          className="h-7 min-w-0 flex-1 rounded-md border bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground focus:border-ring"
+        />
+        <Button type="submit" variant="ghost" size="icon-sm" aria-label="Add" disabled={!trimmed || pending}>
+          <IconPlus />
+        </Button>
+      </div>
+      {error && (
+        <p role="alert" className="px-1 text-xs text-destructive">
+          {error instanceof ApiError ? error.message : 'Could not add it. Try again.'}
+        </p>
+      )}
+    </form>
+  )
+}
+
 function OptionPicker({
   label,
   options,
@@ -55,12 +119,15 @@ function OptionPicker({
   onChange,
   variant = 'row',
   children,
+  footer,
 }: PickerProps<string> & {
   /** Names the property, as the menu heading and for screen readers. */
   label: string
   options: Option[]
   /** What the button shows for the current value. */
   children: ReactNode
+  /** Extra content under the options, e.g. a field for adding a new one. */
+  footer?: ReactNode
 }) {
   return (
     <DropdownMenu>
@@ -77,6 +144,12 @@ function OptionPicker({
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
+        {footer && (
+          <>
+            <DropdownMenuSeparator />
+            {footer}
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -118,29 +191,33 @@ export function PriorityPicker(props: PickerProps<IssuePriority>) {
   )
 }
 
-export function AssigneePicker(props: PickerProps<string | null>) {
-  const members = (useQuery(membersQuery).data ?? []).map((member) => member.name)
-  // Keep the current assignee shown as selected even if they are not in the list (yet).
-  const people = props.value && !members.includes(props.value) ? [props.value, ...members] : members
+/** Picks one of `items` (or nothing) and reports the whole `{ id, name }` object. */
+function namedOptions(items: Named[], current: Named | null) {
+  // Keep the current value shown as selected even if it is not in the list (yet).
+  return current && !items.some((item) => item.id === current.id) ? [current, ...items] : items
+}
+
+export function AssigneePicker(props: PickerProps<Named | null>) {
+  const people = namedOptions(useQuery(membersQuery).data ?? [], props.value)
   return (
     <OptionPicker
       {...props}
       label="Assignee"
-      value={props.value ?? NONE}
-      onChange={(value) => props.onChange(value === NONE ? null : value)}
+      value={props.value?.id ?? NONE}
+      onChange={(id) => props.onChange(people.find((person) => person.id === id) ?? null)}
       options={[
         { value: NONE, label: 'Unassigned', icon: <IconUserFilled className="text-muted-foreground" /> },
-        ...people.map((name) => ({
-          value: name,
-          label: name,
-          icon: <PersonAvatar name={name} className="size-4" />,
+        ...people.map((person) => ({
+          value: person.id,
+          label: person.name,
+          icon: <PersonAvatar name={person.name} className="size-4" />,
         })),
       ]}
     >
       {props.value ? (
         <>
-          <PersonAvatar name={props.value} className="size-4" />
-          <span className="truncate">{props.value}</span>
+          <PersonAvatar name={props.value.name} className="size-4" />
+          <span className="truncate">{props.value.name}</span>
         </>
       ) : (
         <>
@@ -152,27 +229,36 @@ export function AssigneePicker(props: PickerProps<string | null>) {
   )
 }
 
-export function ProjectPicker(props: PickerProps<string | null>) {
-  const names = (useQuery(projectsQuery).data ?? []).map((project) => project.name)
-  const projects = props.value && !names.includes(props.value) ? [props.value, ...names] : names
+export function ProjectPicker(props: PickerProps<Named | null>) {
+  const projects = namedOptions(useQuery(projectsQuery).data ?? [], props.value)
+  const createProject = useCreateProject()
   return (
     <OptionPicker
       {...props}
       label="Project"
-      value={props.value ?? NONE}
-      onChange={(value) => props.onChange(value === NONE ? null : value)}
+      value={props.value?.id ?? NONE}
+      onChange={(id) => props.onChange(projects.find((project) => project.id === id) ?? null)}
       options={[
         { value: NONE, label: 'No project' },
-        ...projects.map((name) => ({
-          value: name,
-          label: name,
+        ...projects.map((project) => ({
+          value: project.id,
+          label: project.name,
           icon: <IconFolderFilled className="text-muted-foreground" />,
         })),
       ]}
+      footer={
+        <CreateInline
+          placeholder="New project"
+          pending={createProject.isPending}
+          error={createProject.error}
+          // A newly created project is selected straight away.
+          onCreate={(name) => createProject.mutate(name, { onSuccess: props.onChange })}
+        />
+      }
     >
       <IconFolderFilled className="text-muted-foreground" />
       {props.value ? (
-        <span className="truncate">{props.value}</span>
+        <span className="truncate">{props.value.name}</span>
       ) : (
         <span className="text-muted-foreground">No project</span>
       )}
@@ -206,15 +292,19 @@ export function TeamPicker(props: PickerProps<string>) {
   )
 }
 
-export function LabelsPicker({ value, onChange, variant = 'row' }: PickerProps<string[]>) {
-  const known = (useQuery(labelsQuery).data ?? []).map((label) => label.name)
-  const labels = [...new Set([...known, ...value])]
+export function LabelsPicker({ value, onChange, variant = 'row' }: PickerProps<Named[]>) {
+  const known = useQuery(labelsQuery).data ?? []
+  // Labels on the issue that are missing from the list (yet) are still shown, ticked.
+  const labels = [...known, ...value.filter((label) => !known.some((other) => other.id === label.id))]
+  const createLabel = useCreateLabel()
+  const selected = (label: Named) => value.some((other) => other.id === label.id)
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger aria-label="Labels" className={cn(TRIGGER[variant], ICON)}>
         <IconTagFilled className="text-muted-foreground" />
         {value.length > 0 ? (
-          <span className="truncate">{value.join(', ')}</span>
+          <span className="truncate">{value.map((label) => label.name).join(', ')}</span>
         ) : (
           <span className="text-muted-foreground">{variant === 'row' ? 'No labels' : 'Labels'}</span>
         )}
@@ -223,17 +313,27 @@ export function LabelsPicker({ value, onChange, variant = 'row' }: PickerProps<s
         <DropdownMenuLabel>Labels</DropdownMenuLabel>
         {labels.map((label) => (
           <DropdownMenuCheckboxItem
-            key={label}
-            checked={value.includes(label)}
+            key={label.id}
+            checked={selected(label)}
             onCheckedChange={(checked) =>
-              onChange(checked ? [...value, label] : value.filter((other) => other !== label))
+              onChange(checked ? [...value, label] : value.filter((other) => other.id !== label.id))
             }
             // Keep the menu open so several labels can be toggled in one go.
             onSelect={(event) => event.preventDefault()}
           >
-            {label}
+            {label.name}
           </DropdownMenuCheckboxItem>
         ))}
+        <DropdownMenuSeparator />
+        <CreateInline
+          placeholder="New label"
+          pending={createLabel.isPending}
+          error={createLabel.error}
+          // A newly created label is added to the issue straight away.
+          onCreate={(name) =>
+            createLabel.mutate(name, { onSuccess: (label) => onChange([...value, label]) })
+          }
+        />
       </DropdownMenuContent>
     </DropdownMenu>
   )

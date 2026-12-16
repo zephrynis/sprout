@@ -1,17 +1,23 @@
 /**
- * Placeholder inbox data and the types the inbox UI is built on.
- * Replace `placeholderNotifications` with real data once there is a backend.
+ * Types shared by the issue and pull request views, plus sample pull request
+ * notifications. Issues and their notifications come from the API; pull
+ * requests are not connected to a git host yet, so the inbox shows samples.
  */
 
-export type NotificationType = 'assignment' | 'mention' | 'comment' | 'status' | 'review'
+export type NotificationType = 'assignment' | 'comment' | 'status' | 'review'
 
 export const NOTIFICATION_TYPES: { value: NotificationType; label: string }[] = [
   { value: 'assignment', label: 'Assignments' },
-  { value: 'mention', label: 'Mentions' },
   { value: 'comment', label: 'Comments' },
   { value: 'status', label: 'Status changes' },
   { value: 'review', label: 'Review requests' },
 ]
+
+/** A person, label or project: something referred to by id and shown by name. */
+export interface Named {
+  id: string
+  name: string
+}
 
 /** A file attached to a comment. Only its details are kept; nothing is uploaded yet. */
 export interface Attachment {
@@ -45,14 +51,14 @@ export interface Issue {
   description: string
   status: IssueStatus
   priority: IssuePriority
-  assignee: string | null
+  assignee: Named | null
   /** Id of the team that owns the issue. */
   teamId: string
   /** Due date as `YYYY-MM-DD`, or null when none is set. */
   deadline: string | null
   /** The project this issue belongs to, if any. */
-  project: string | null
-  labels: string[]
+  project: Named | null
+  labels: Named[]
   linkedPullRequests: PullRequestRef[]
   /** Issues that must be finished before this one can be. */
   blockedBy: IssueRef[]
@@ -184,24 +190,17 @@ export interface PullRequest {
   files: DiffFile[]
 }
 
-/** What a notification is about; the detail pane renders one view per kind. */
-export type NotificationSubject = Issue | PullRequest
-
-export interface Notification {
+/** A sample inbox entry about a pull request. */
+export interface SamplePullRequestNotification {
   id: string
   type: NotificationType
   /** Who triggered the notification. */
   actor: string
   /** What they did, phrased to follow the actor's name. */
   action: string
-  subject: NotificationSubject
+  pullRequest: PullRequest
   time: string
   unread: boolean
-}
-
-/** Short reference shown in lists and headers: `ENG-142` or `#482`. */
-export function subjectRef(subject: NotificationSubject) {
-  return subject.kind === 'issue' ? subject.key : `#${subject.number}`
 }
 
 export function initials(name: string) {
@@ -213,68 +212,15 @@ export function initials(name: string) {
     .toUpperCase()
 }
 
-export const placeholderNotifications: Notification[] = [
+export const samplePullRequestNotifications: SamplePullRequestNotification[] = [
   {
-    id: 'n1',
-    type: 'assignment',
-    actor: 'Priya Nair',
-    action: 'assigned you to',
-    time: '12m',
-    unread: true,
-    subject: {
-      kind: 'issue',
-      key: 'ENG-142',
-      title: 'Session expires while a form is still open',
-      description:
-        'Long forms lose their contents when the session times out mid-edit. We should either refresh the session while the user is typing or keep a local draft and restore it after signing back in.',
-      status: 'todo',
-      priority: 'high',
-      assignee: 'Alex Rivera',
-      teamId: 'engineering',
-      deadline: '2026-12-20',
-      project: 'Auth hardening',
-      labels: ['Bug', 'Auth'],
-      linkedPullRequests: [
-        { repo: 'sprout/web', number: 311, title: 'Keep a local draft of open forms', state: 'draft' },
-      ],
-      blockedBy: [
-        { key: 'ENG-131', title: 'Expose session expiry time to the client', status: 'in_progress' },
-      ],
-      blocking: [{ key: 'ENG-150', title: 'Autosave for the issue editor', status: 'todo' }],
-      related: [
-        { key: 'ENG-97', title: 'Sign-in redirect loses the original URL', status: 'done' },
-        { key: 'DES-61', title: 'Session timeout warning banner', status: 'backlog' },
-      ],
-      activity: [
-        { id: 'a1', type: 'created', actor: 'Priya Nair', time: '2d' },
-        { id: 'a2', type: 'labeled', actor: 'Priya Nair', target: 'Bug', time: '2d' },
-        { id: 'a3', type: 'status_changed', actor: 'Priya Nair', target: 'Todo', time: '1d' },
-        {
-          id: 'a4',
-          type: 'pull_request_linked',
-          actor: 'Jonas Weber',
-          target: '#311 Keep a local draft of open forms',
-          time: '3h',
-        },
-        { id: 'a5', type: 'assigned', actor: 'Priya Nair', target: 'Alex Rivera', time: '12m' },
-        {
-          id: 'a6',
-          type: 'commented',
-          actor: 'Priya Nair',
-          time: '12m',
-          body: 'Two customers reported this last week. Assigning to you since you worked on the session refresh.',
-        },
-      ],
-    },
-  },
-  {
-    id: 'n2',
+    id: 'sample-pr-482',
     type: 'review',
     actor: 'Jonas Weber',
     action: 'requested your review on',
     time: '40m',
     unread: true,
-    subject: {
+    pullRequest: {
       kind: 'pull_request',
       repo: 'sprout/api',
       number: 482,
@@ -483,58 +429,13 @@ export const placeholderNotifications: Notification[] = [
     },
   },
   {
-    id: 'n3',
-    type: 'comment',
-    actor: 'Mei Tanaka',
-    action: 'commented on',
-    time: '3h',
-    unread: false,
-    subject: {
-      kind: 'issue',
-      key: 'DES-57',
-      title: 'Empty states for lists',
-      description:
-        'Every list needs an empty state that explains what belongs there and offers the obvious next action.',
-      status: 'in_progress',
-      priority: 'medium',
-      assignee: 'Mei Tanaka',
-      teamId: 'design',
-      deadline: null,
-      project: null,
-      labels: ['Design'],
-      linkedPullRequests: [],
-      blockedBy: [],
-      blocking: [],
-      related: [{ key: 'DES-52', title: 'Illustration style for empty states', status: 'done' }],
-      activity: [
-        { id: 'a1', type: 'created', actor: 'Mei Tanaka', time: '4d' },
-        { id: 'a2', type: 'assigned', actor: 'Mei Tanaka', target: 'Mei Tanaka', time: '4d' },
-        { id: 'a3', type: 'status_changed', actor: 'Mei Tanaka', target: 'In progress', time: '1d' },
-        {
-          id: 'a4',
-          type: 'commented',
-          actor: 'Alex Rivera',
-          time: '5h',
-          body: 'Should the inbox empty state differ when filters are active?',
-        },
-        {
-          id: 'a5',
-          type: 'commented',
-          actor: 'Mei Tanaka',
-          time: '3h',
-          body: 'Yes. With filters on it should say nothing matches and offer to clear them.',
-        },
-      ],
-    },
-  },
-  {
-    id: 'n4',
+    id: 'sample-pr-467',
     type: 'status',
     actor: 'Priya Nair',
     action: 'merged',
     time: '1d',
     unread: false,
-    subject: {
+    pullRequest: {
       kind: 'pull_request',
       repo: 'sprout/api',
       number: 467,

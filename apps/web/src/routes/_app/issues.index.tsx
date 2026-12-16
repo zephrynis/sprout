@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { ComingSoon } from '@/components/coming-soon'
+import { IssuesPage } from '@/components/issues/issues-page'
 
+/** Every issue in the workspace, across teams. */
 export const Route = createFileRoute('/_app/issues/')({
-  component: () => <ComingSoon title="Issues" />,
+  component: () => <IssuesPage />,
 })

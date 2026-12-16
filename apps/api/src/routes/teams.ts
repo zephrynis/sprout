@@ -4,11 +4,23 @@ import { z } from 'zod'
 import type { AppEnv } from '../auth.ts'
 import { db } from '../db/client.ts'
 import { teamMembers, teams } from '../db/schema.ts'
-import { jsonBody, notFound } from '../http.ts'
+import { ApiError, jsonBody, notFound } from '../http.ts'
 
 const NEW_TEAM_COLORS = ['#22d3ee', '#f87171', '#a3e635', '#c084fc', '#fbbf24']
 
-const createTeamBody = z.object({ name: z.string().trim().min(1).max(60) })
+const createTeamBody = z.object({
+  name: z.string().trim().min(1).max(60),
+  /**
+   * The team's ID, chosen by whoever creates it: 2 to 10 letters and digits.
+   * It prefixes the team's issue keys (`ENG-142`) and appears in its URLs.
+   * Stored upper-case, so IDs that differ only by case count as the same.
+   */
+  key: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9]{2,10}$/, 'Use 2 to 10 letters and digits.')
+    .transform((value) => value.toUpperCase()),
+})
 
 const teamColumns = {
   id: teams.id,
@@ -33,19 +45,13 @@ export const teamRoutes = new Hono<AppEnv>()
 
   .post('/', jsonBody(createTeamBody), async (c) => {
     const { user, workspace } = c.var.auth
-    const { name } = c.req.valid('json')
+    const { name, key } = c.req.valid('json')
 
     const team = await db.transaction(async (tx) => {
       const existing = await tx
-        .select({ key: teams.key })
+        .select({ id: teams.id })
         .from(teams)
         .where(eq(teams.workspaceId, workspace.id))
-      const taken = new Set(existing.map((row) => row.key))
-
-      // Key: first three letters of the name, with a number added if that is taken.
-      const base = name.replace(/[^a-z]/gi, '').slice(0, 3).toUpperCase() || 'TEAM'
-      let key = base
-      for (let suffix = 2; taken.has(key); suffix++) key = `${base}${suffix}`
 
       const [created] = await tx
         .insert(teams)
@@ -55,7 +61,12 @@ export const teamRoutes = new Hono<AppEnv>()
           key,
           color: NEW_TEAM_COLORS[existing.length % NEW_TEAM_COLORS.length],
         })
+        // The unique constraint on (workspace, key) decides, so two requests at once cannot both win.
+        .onConflictDoNothing()
         .returning(teamColumns)
+      if (!created) {
+        throw new ApiError(409, 'key_taken', `Another team already uses the ID ${key}.`)
+      }
       await tx.insert(teamMembers).values({ teamId: created.id, userId: user.id })
       return created
     })

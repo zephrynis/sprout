@@ -7,6 +7,7 @@
     "dev": "node --watch src/index.ts",
     "start": "node src/index.ts",
     "typecheck": "tsc --noEmit",
+    "test": "node --test --test-concurrency=1 \"src/test/*.test.ts\"",
     "db:generate": "drizzle-kit generate",
     "db:seed": "node src/seed.ts"
   },

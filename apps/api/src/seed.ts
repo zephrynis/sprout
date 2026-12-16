@@ -55,7 +55,14 @@ if (existing) {
       .returning({ id: workspaces.id })
     await tx
       .insert(workspaceMembers)
-      .values(people.map((person) => ({ workspaceId: workspace.id, userId: person.id })))
+      .values(
+        people.map((person) => ({
+          workspaceId: workspace.id,
+          userId: person.id,
+          // Alex is the account the demo signs in with.
+          role: person.name === 'Alex Rivera' ? ('owner' as const) : ('member' as const),
+        })),
+      )
 
     const teamRows = await tx
       .insert(teams)

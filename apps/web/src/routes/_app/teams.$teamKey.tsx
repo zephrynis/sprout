@@ -3,15 +3,21 @@ import { Link, Outlet, createFileRoute } from '@tanstack/react-router'
 import { EmptyState, ErrorState } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import type { Team } from '@/lib/api/client'
 import { teamsQuery } from '@/lib/api/queries'
 
-/** Wraps every page under `/teams/$teamId`, so each can assume the team exists. */
-export const Route = createFileRoute('/_app/teams/$teamId')({
+/** Wraps every page under `/teams/$teamKey`, so each can assume the team exists. */
+export const Route = createFileRoute('/_app/teams/$teamKey')({
   component: TeamLayout,
 })
 
+/** Finds a team by the ID in its URL. IDs are upper-case, but a hand-typed lower-case URL still works. */
+export function findTeam(teams: Team[] | undefined, teamKey: string) {
+  return teams?.find((team) => team.key === teamKey.toUpperCase())
+}
+
 function TeamLayout() {
-  const { teamId } = Route.useParams()
+  const { teamKey } = Route.useParams()
   const teams = useQuery(teamsQuery)
 
   if (teams.isPending) {
@@ -22,7 +28,7 @@ function TeamLayout() {
     )
   }
   if (teams.isError) return <ErrorState onRetry={() => teams.refetch()} />
-  if (!teams.data.some((team) => team.id === teamId)) {
+  if (!findTeam(teams.data, teamKey)) {
     return (
       <EmptyState
         title="Team not found"

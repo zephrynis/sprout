@@ -9,7 +9,7 @@ import {
   IconProgress,
   type Icon,
 } from '@tabler/icons-react'
-import type { IssueStatus, NotificationSubject, PullRequestState } from '@/lib/inbox-data'
+import type { IssueStatus, PullRequestState } from '@/lib/inbox-data'
 import { cn } from '@/lib/utils'
 
 export interface StateMeta {
@@ -33,21 +33,8 @@ export const PULL_REQUEST_STATE: Record<PullRequestState, StateMeta> = {
   closed: { label: 'Closed', icon: IconGitPullRequestClosed, className: 'text-red-400' },
 }
 
-export function subjectState(subject: NotificationSubject): StateMeta {
-  return subject.kind === 'issue'
-    ? ISSUE_STATUS[subject.status]
-    : PULL_REQUEST_STATE[subject.state]
-}
-
 /** Icon for an issue's status or a pull request's state; the name is in its tooltip. */
-export function SubjectState({
-  subject,
-  className,
-}: {
-  subject: NotificationSubject
-  className?: string
-}) {
-  const state = subjectState(subject)
+export function StateIcon({ state, className }: { state: StateMeta; className?: string }) {
   return (
     <state.icon
       role="img"

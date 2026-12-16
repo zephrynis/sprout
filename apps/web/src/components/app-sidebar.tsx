@@ -13,12 +13,18 @@ import {
   SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarRail,
 } from '@/components/ui/sidebar'
 import { api } from '@/lib/api/client'
-import { sessionQuery, teamsQuery, useCreateTeam, useJoinTeam } from '@/lib/api/queries'
+import {
+  notificationsQuery,
+  sessionQuery,
+  teamsQuery,
+  useJoinTeam,
+} from '@/lib/api/queries'
 import { useSession } from '@/lib/session'
 
 const workspaceLinks = [
@@ -32,8 +38,8 @@ export function AppSidebar() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const teams = useQuery(teamsQuery)
+  const unread = (useQuery(notificationsQuery).data ?? []).filter((item) => !item.read).length
   const joinTeam = useJoinTeam()
-  const createTeam = useCreateTeam()
 
   async function logOut() {
     // Even if the request fails, carry on: the visitor asked to leave this account.
@@ -47,7 +53,7 @@ export function AppSidebar() {
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader>
-        <NavWorkspace name={session?.workspace.name ?? 'Workspace'} />
+        <NavWorkspace />
       </SidebarHeader>
 
       <SidebarContent>
@@ -68,6 +74,9 @@ export function AppSidebar() {
                       <span>{item.title}</span>
                     </Link>
                   </SidebarMenuButton>
+                  {item.to === '/inbox' && unread > 0 && (
+                    <SidebarMenuBadge aria-label={`${unread} unread`}>{unread}</SidebarMenuBadge>
+                  )}
                 </SidebarMenuItem>
               ))}
             </SidebarMenu>
@@ -78,7 +87,6 @@ export function AppSidebar() {
           isError={teams.isError}
           onRetry={() => teams.refetch()}
           onJoinTeam={(team) => joinTeam.mutate(team.id)}
-          onCreateTeam={(name) => createTeam.mutate(name)}
         />
       </SidebarContent>
 

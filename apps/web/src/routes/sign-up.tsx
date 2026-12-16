@@ -1,22 +1,36 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
 import { AuthLayout, Field, validateEmail } from '@/components/auth-layout'
 import { Button } from '@/components/ui/button'
 import { ApiError, api } from '@/lib/api/client'
-import { sessionQuery } from '@/lib/api/queries'
+import { inviteQuery, sessionQuery } from '@/lib/api/queries'
 
 const MIN_PASSWORD_LENGTH = 8
 
+interface SignUpSearch {
+  /** Token from an invite link: sign-up then joins that workspace and skips creating one. */
+  invite?: string
+}
+
 export const Route = createFileRoute('/sign-up')({
+  validateSearch: (search: Record<string, unknown>): SignUpSearch =>
+    typeof search.invite === 'string' ? { invite: search.invite } : {},
   beforeLoad: async ({ context }) => {
     if (await context.queryClient.ensureQueryData(sessionQuery)) throw redirect({ to: '/inbox' })
   },
   component: SignUpPage,
 })
 
-/** Two steps: the account, then the workspace it will own. Nothing is sent until the second step. */
+/**
+ * Two steps: the account, then the workspace it will own. Nothing is sent until the
+ * second step. With an invite there is only the account step, and it joins the
+ * invite's workspace.
+ */
 function SignUpPage() {
+  const { invite: inviteToken } = Route.useSearch()
+  const invite = useQuery({ ...inviteQuery(inviteToken ?? ''), enabled: inviteToken !== undefined })
+  const invitedTo = invite.data?.workspace.name
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [step, setStep] = useState<'account' | 'workspace'>('account')
@@ -49,6 +63,10 @@ function SignUpPage() {
     event.preventDefault()
     setSubmitted(true)
     if (errors.name || errors.email || errors.password) return
+    if (inviteToken !== undefined) {
+      signUp.mutate({ name: name.trim(), email: email.trim(), password, inviteToken })
+      return
+    }
     setSubmitted(false)
     setStep('workspace')
   }
@@ -65,10 +83,23 @@ function SignUpPage() {
     })
   }
 
+  const signUpError = signUp.isError && (
+    <p role="alert" className="text-sm text-destructive">
+      {/* 4xx answers explain themselves, e.g. the email is already registered or the invite expired. */}
+      {signUp.error instanceof ApiError && signUp.error.status < 500
+        ? signUp.error.message
+        : 'Could not create your account. Check your connection and try again.'}
+    </p>
+  )
+
   const footer = (
     <>
       Already have an account?{' '}
-      <Link to="/sign-in" className="font-medium text-foreground underline-offset-4 hover:underline">
+      <Link
+        to="/sign-in"
+        // With an invite, signing in should lead back to it.
+        search={inviteToken === undefined ? {} : { redirect: `/invite/${inviteToken}` }}
+        className="font-medium text-foreground underline-offset-4 hover:underline">
         Sign in
       </Link>
     </>
@@ -77,8 +108,12 @@ function SignUpPage() {
   if (step === 'account') {
     return (
       <AuthLayout
-        title="Create your account"
-        description="Step 1 of 2. You'll set up your workspace next."
+        title={invitedTo ? `Join ${invitedTo}` : 'Create your account'}
+        description={
+          inviteToken !== undefined
+            ? 'Create your account to join the workspace.'
+            : "Step 1 of 2. You'll set up your workspace next."
+        }
         footer={footer}
       >
         {/* noValidate: the form shows its own messages instead of the browser's pop-ups. */}
@@ -109,8 +144,13 @@ function SignUpPage() {
             error={submitted ? errors.password : undefined}
             hint={`At least ${MIN_PASSWORD_LENGTH} characters.`}
           />
-          <Button type="submit" size="lg">
-            Continue
+          {signUpError}
+          <Button type="submit" size="lg" disabled={signUp.isPending}>
+            {inviteToken === undefined
+              ? 'Continue'
+              : signUp.isPending
+                ? 'Creating account…'
+                : 'Create account and join'}
           </Button>
         </form>
       </AuthLayout>
@@ -134,14 +174,7 @@ function SignUpPage() {
           error={submitted ? errors.workspaceName : undefined}
           hint="Usually your company or project name. You can change it later."
         />
-        {signUp.isError && (
-          <p role="alert" className="text-sm text-destructive">
-            {/* 4xx answers explain themselves, e.g. the email is already registered. */}
-            {signUp.error instanceof ApiError && signUp.error.status < 500
-              ? signUp.error.message
-              : 'Could not create your account. Check your connection and try again.'}
-          </p>
-        )}
+        {signUpError}
         <div className="flex gap-2">
           <Button
             type="button"

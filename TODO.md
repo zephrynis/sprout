@@ -2,7 +2,7 @@
 
 Status of every page and shared piece of UI in `apps/web`, and of the backend in `apps/api`.
 
-Sign-in, teams and issues are saved in Postgres through the API. The inbox and pull request views still run on hard-coded placeholder data in the browser.
+Accounts, workspaces, teams, issues and notifications are saved in Postgres through the API. Pull request views still run on sample data in the browser.
 
 **Legend**
 
@@ -17,11 +17,12 @@ Sign-in, teams and issues are saved in Postgres through the API. The inbox and p
 - [x] Workspace menu in the sidebar header
 - [x] "Your teams" list with coloured icons and expandable sections
 - [x] Join a team / create a team (menu and dialog)
+  - The creator chooses the team's ID (2 to 10 letters and digits, unique in the workspace). It prefixes issue keys and appears in the team's address, such as `/teams/ENG/issues`. It cannot be changed afterwards.
 - [x] Profile menu in the sidebar footer
 - [x] Sidebar navigation — **REQUIRED**
   - Every item is a real link with its own address. Pages that are not built yet show a "not built yet" placeholder.
   - Teams load from the API, with loading, empty and error states.
-  - Still missing: an unread count on Inbox.
+  - Inbox shows a count of unread notifications.
 - [~] Page header
   - Every page has an app-wide bar holding only the sidebar toggle, above its own header. Decide whether pages own a single header.
 - [x] Not-found page and a last-resort error screen
@@ -32,6 +33,8 @@ Sign-in, teams and issues are saved in Postgres through the API. The inbox and p
 ## Inbox (`/inbox`)
 
 - [x] Notification list with read/unread state and issue/PR state icons
+  - Issue notifications are real: assignments, comments, replies and status changes, refreshed every 30 seconds.
+  - Pull request entries are samples, tagged "Sample", shown in every workspace until there is a git host integration.
 - [x] Resizable list column
 - [x] Actions menu: mark all as read, delete all read, delete all
 - [x] Show-unread-only toggle and filter by notification type
@@ -45,29 +48,24 @@ Sign-in, teams and issues are saved in Postgres through the API. The inbox and p
   - "Open in GitHub" and "Copy URL" use made-up URLs.
   - Diffs are plain coloured text: no syntax highlighting, line numbers or line-level comments.
   - The linked issue in the top bar is not clickable.
-- [~] Issue view
-  - [x] Description, activity timeline, comments with replies and attachments
-  - [x] Details sidebar: linked PRs, properties, labels, project, blocked by / blocking, related issues
-  - [x] Editable title, description, status, priority, assignee, deadline, labels and project
-  - Top bar shows only the issue key: no actions menu and no delete-notification button.
-  - Edits made here change the inbox's own copy of the issue, not the one the issues list and issue page use.
+- [x] Issue view
+  - The same editable view as the issue page, saved through the API.
+  - Top bar: open the issue page, mark as unread, delete the notification.
   - Team, linked PRs, blockers and related issues are read-only.
-  - Linked PRs and issues in the sidebar are not clickable.
 - [ ] Small-screen layout has never been tested
 
 ## Issues
 
 - [x] Team issues list (`/teams/<team>/issues`) — **REQUIRED**
-  - Grouped by status, text filter, rows open the issue, "+" per group and a New issue button.
-  - Still missing: filtering by status, priority, assignee or label; sorting options; changing properties from the list.
+  - Grouped by status, with search, filters for status, assignee and label, a "+" per group and a New issue button.
+  - Still missing: sorting options, changing properties from the list, keeping filters in the URL.
 - [x] Issue page as a standalone route (`/issues/<key>`) — **REQUIRED**
-  - Reuses the inbox issue view. Changes are saved through the API and appear in the list.
-  - Status, assignee and label changes add an entry to the activity timeline.
-  - Still missing: deleting an issue, moving it to another team, editing linked PRs, blockers and related issues.
+  - Editable, with a delete action behind a confirmation. Labels and projects can be created from their pickers.
+  - Still missing: moving an issue to another team, editing linked PRs, blockers and related issues.
 - [x] Create issue dialog — **REQUIRED**
   - Opened from the inbox button and the issues list. Sets team, title, description, status, priority, assignee and labels, then opens the new issue.
   - Still missing: deadline and project fields.
-- [ ] Workspace-wide Issues page (`Workspace → Issues`)
+- [x] Workspace-wide Issues page (`/issues`), with the same search and filters
 - [ ] Board view of issues
 - [ ] Team Triage page
 
@@ -92,7 +90,7 @@ Sign-in, teams and issues are saved in Postgres through the API. The inbox and p
 
 - [ ] Team Home page
 - [ ] Team settings (name, icon, colour, members)
-  - The create-team dialog only asks for a name; new teams get a default icon and colour.
+  - The create-team dialog asks for a name and an ID; new teams get a default icon and colour.
 
 ## Accounts and settings
 
@@ -104,15 +102,20 @@ Sign-in, teams and issues are saved in Postgres through the API. The inbox and p
 - [x] Log out
 - [ ] Account settings page
 - [ ] Profile page
-- [ ] Workspace settings page (menu item exists, does nothing)
-- [ ] Invite members
+- [x] Workspace settings page (`/settings`)
+  - Members list with roles; owners can remove members.
+  - Still missing: renaming the workspace, changing roles, leaving a workspace.
+- [x] Invite people with a link (`/invite/<token>`)
+  - Owners create and revoke links, which expire after 7 days. A link works for a new account or an existing one.
+  - Still missing: inviting by email, single-use links.
+- [x] Switch between workspaces from the sidebar's workspace menu
 
 ## Across the app
 
 - [x] Loading, empty and error states for data that comes from the server — **REQUIRED** for the required pages above
   - Covered: sidebar teams, team issues list, issue page, create issue, sign in and sign up.
   - To see the error states, stop the API with `docker compose stop api` and reload; start it again to recover.
-- [ ] Real relative times (currently fixed strings such as "12m" and "1d")
+- [x] Real relative times for issues and notifications (sample pull requests still use fixed strings)
 - [ ] File uploads (attachments currently record only a name and size)
 - [ ] Keyboard shortcuts
 
@@ -122,21 +125,25 @@ Sign-in, teams and issues are saved in Postgres through the API. The inbox and p
 - [x] Teams: list, create, join
 - [x] Issues: list, read, create, update, with a timeline entry for status, assignee and label changes
 - [x] Comments and one-level replies on issues
-- [x] Members, labels and projects as read-only lists
+- [x] Members list; labels and projects can be listed and created
 - [x] Database migrations, applied when the API starts; demo seed script
 - [x] Docker Compose services for the API and Postgres, in development and production
 - [x] Helm chart (`charts/sprout`) — linted and schema-checked, and its container settings tested locally, but never installed on a real cluster
-- [x] GitHub Actions workflow that builds and publishes the images to ghcr.io (not run yet: nothing has been pushed)
-- [ ] CI checks for typecheck, lint and tests; multi-architecture images (only linux/amd64 is built)
-- [ ] Automated tests (the API was checked by hand with curl and through the UI)
-- [ ] Inbox and notifications (the inbox still uses hard-coded data, separate from real issues)
+- [x] GitHub Actions workflow that builds and publishes the images to ghcr.io
+- [x] CI workflow: typecheck, lint and API tests on every push and pull request
+- [ ] Multi-architecture images (only linux/amd64 is built)
+- [x] API tests (`pnpm test`), run against a separate test database
+- [ ] Tests for the web app
+- [x] Notifications for assignments, comments, replies and status changes
+- [ ] Notifications for mentions; email or push delivery; per-person notification settings
 - [ ] Pull requests and a git host integration
 - [ ] Issue relations: linked pull requests, blocked by / blocking, related issues (the API returns these empty)
-- [ ] Creating and editing labels and projects; removing teams and issues
+- [x] Deleting issues
+- [ ] Renaming and deleting labels and projects; removing teams
 - [ ] File uploads for attachments (only the file name and size are stored)
-- [ ] Inviting people to a workspace; more than one workspace per account
+- [x] Workspace invites, member roles (owner and member), removing members, and switching workspaces
+- [ ] An account removed from its only workspace cannot sign in again until it is invited elsewhere
 - [ ] Sign-in hardening: rate limiting, email verification, password reset
-- [ ] The web app still identifies people, labels and projects by name and looks up their ids before saving (`apps/web/src/lib/api/queries.ts`); two members with the same name would be confused. Move the UI to ids.
 - [ ] Live updates: a change made in one browser only shows in another after a reload
 - [ ] Pagination for the issues list
 

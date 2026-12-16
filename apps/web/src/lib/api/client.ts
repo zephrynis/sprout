@@ -1,9 +1,6 @@
 /**
  * The only place the app talks to the backend. Each function calls one endpoint
  * and converts the response into the shapes the UI components use.
- *
- * The UI still identifies people, labels and projects by name, while the API
- * uses ids; `queries.ts` translates between the two before calling in here.
  */
 import type {
   ActivityEvent,
@@ -12,7 +9,10 @@ import type {
   Issue,
   IssuePriority,
   IssueStatus,
+  Named,
 } from '@/lib/inbox-data'
+
+export type { Named }
 
 // ---------------------------------------------------------------------------
 // Requests and errors
@@ -56,12 +56,43 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   throw new ApiError(response.status, code, message)
 }
 
+const segment = encodeURIComponent
+
 // ---------------------------------------------------------------------------
 // Shapes
+
+export type WorkspaceRole = 'owner' | 'member'
 
 export interface Session {
   user: { id: string; name: string; email: string }
   workspace: { id: string; name: string; slug: string }
+  /** The user's role in `workspace`. */
+  role: WorkspaceRole
+}
+
+export interface WorkspaceSummary {
+  id: string
+  name: string
+  slug: string
+  role: WorkspaceRole
+}
+
+export interface Member extends Named {
+  email: string
+  role: WorkspaceRole
+}
+
+export interface Invite {
+  id: string
+  createdAt: string
+  expiresAt: string
+  /** Name of who created it, or null if their account is gone. */
+  createdBy: string | null
+}
+
+/** A newly created invite. `token` goes in the link and cannot be retrieved again. */
+export interface CreatedInvite extends Invite {
+  token: string
 }
 
 export type TeamIconName =
@@ -76,7 +107,10 @@ export type TeamIconName =
 export interface Team {
   id: string
   name: string
-  /** Short prefix for the team's issue keys, e.g. `ENG` in `ENG-142`. */
+  /**
+   * The team's ID, chosen by its creator: 2 to 10 upper-case letters and digits.
+   * It prefixes issue keys (`ENG` in `ENG-142`) and appears in the team's URLs.
+   */
   key: string
   icon: TeamIconName
   /** Any CSS colour. */
@@ -85,24 +119,18 @@ export interface Team {
   joined: boolean
 }
 
-/** A person, label or project as the API lists them. */
-export interface Named {
-  id: string
-  name: string
-}
-
-/** What the create-issue dialog collects. People and labels are names here. */
+/** What the create-issue dialog collects. */
 export interface IssueDraft {
   teamId: string
   title: string
   description?: string
   status?: IssueStatus
   priority?: IssuePriority
-  assignee?: string | null
-  labels?: string[]
+  assignee?: Named | null
+  labels?: Named[]
 }
 
-/** Fields of an issue the UI can change. People, labels and projects are names here. */
+/** Fields of an issue the UI can change. */
 export type IssuePatch = Partial<
   Pick<
     Issue,
@@ -110,34 +138,27 @@ export type IssuePatch = Partial<
   >
 >
 
-/** The body of `POST /issues`, with ids. */
-export interface IssueCreateBody {
-  teamId: string
-  title: string
-  description?: string
-  status?: IssueStatus
-  priority?: IssuePriority
-  assigneeId?: string | null
-  labelIds?: string[]
-}
-
-/** The body of `PATCH /issues/:key`, with ids. */
-export interface IssueUpdateBody {
-  title?: string
-  description?: string
-  status?: IssueStatus
-  priority?: IssuePriority
-  assigneeId?: string | null
-  projectId?: string | null
-  deadline?: string | null
-  labelIds?: string[]
-}
-
 export interface CommentBody {
   body: string
   attachments: Attachment[]
   /** Set to reply to a comment instead of adding a new one. */
   parentId?: string
+}
+
+/** One entry in the inbox about an issue. */
+export interface IssueNotification {
+  id: string
+  type: 'assignment' | 'comment' | 'status'
+  read: boolean
+  /** Short relative time, e.g. "12m". */
+  time: string
+  /** Name of who caused it. */
+  actor: string
+  /** For comments: whether it was a reply to a comment. */
+  isReply: boolean
+  /** For status changes: the new status's name. */
+  target: string | null
+  issue: { key: string; title: string; status: IssueStatus }
 }
 
 interface WireReply {
@@ -154,23 +175,18 @@ interface WireEvent extends WireReply {
   replies: WireReply[]
 }
 
-interface WireIssue {
-  key: string
-  teamId: string
-  title: string
-  description: string
-  status: IssueStatus
-  priority: IssuePriority
-  deadline: string | null
-  assignee: Named | null
-  project: Named | null
-  labels: Named[]
+type WireIssue = Omit<Issue, 'kind' | 'activity' | 'linkedPullRequests' | 'blockedBy' | 'blocking' | 'related'> & {
   /** Present on a single issue; omitted from lists. */
   activity?: WireEvent[]
 }
 
+type WireNotification = Omit<IssueNotification, 'time' | 'actor'> & {
+  createdAt: string
+  actor: Named | null
+}
+
 // ---------------------------------------------------------------------------
-// Converting responses for the UI
+// Converting between API and UI shapes
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -218,16 +234,26 @@ function toIssue(issue: WireIssue): Issue {
     description: issue.description,
     status: issue.status,
     priority: issue.priority,
-    assignee: issue.assignee?.name ?? null,
+    assignee: issue.assignee,
     deadline: issue.deadline,
-    project: issue.project?.name ?? null,
-    labels: issue.labels.map((label) => label.name),
+    project: issue.project,
+    labels: issue.labels,
     // The backend does not store these relations yet.
     linkedPullRequests: [],
     blockedBy: [],
     blocking: [],
     related: [],
     activity: (issue.activity ?? []).map(toEvent),
+  }
+}
+
+/** The API takes ids where the UI holds `{ id, name }` objects. */
+function toIssueBody({ assignee, project, labels, ...rest }: IssuePatch & Partial<IssueDraft>) {
+  return {
+    ...rest,
+    ...(assignee === undefined ? {} : { assigneeId: assignee?.id ?? null }),
+    ...(project === undefined ? {} : { projectId: project?.id ?? null }),
+    ...(labels === undefined ? {} : { labelIds: labels.map((label) => label.id) }),
   }
 }
 
@@ -245,37 +271,75 @@ export const api = {
   signIn: (input: { email: string; password: string }) =>
     request<Session>('POST', '/auth/sign-in', input),
 
-  signUp: (input: { name: string; email: string; password: string; workspaceName: string }) =>
-    request<Session>('POST', '/auth/sign-up', input),
+  /** Creates an account with a new workspace, or joining one when `inviteToken` is given. */
+  signUp: (
+    input: { name: string; email: string; password: string } & (
+      | { workspaceName: string }
+      | { inviteToken: string }
+    ),
+  ) => request<Session>('POST', '/auth/sign-up', input),
 
   signOut: () => request<void>('POST', '/auth/sign-out'),
 
-  listTeams: () => request<Team[]>('GET', '/teams'),
-  joinTeam: (id: string) => request<Team>('POST', `/teams/${encodeURIComponent(id)}/join`),
-  createTeam: (name: string) => request<Team>('POST', '/teams', { name }),
+  listWorkspaces: () => request<WorkspaceSummary[]>('GET', '/workspaces'),
+  switchWorkspace: (workspaceId: string) =>
+    request<Session>('POST', '/workspaces/switch', { workspaceId }),
 
-  listMembers: () => request<Named[]>('GET', '/members'),
+  /** Which workspace an invite link leads to. Works without being signed in. */
+  getInvite: (token: string) =>
+    request<{ workspace: { name: string } }>('GET', `/auth/invites/${segment(token)}`),
+  /** Joins the invite's workspace as the signed-in user and switches to it. */
+  acceptInvite: (token: string) => request<Session>('POST', '/invites/accept', { token }),
+  listInvites: () => request<Invite[]>('GET', '/invites'),
+  createInvite: () => request<CreatedInvite>('POST', '/invites'),
+  revokeInvite: (id: string) => request<void>('DELETE', `/invites/${segment(id)}`),
+
+  listMembers: () => request<Member[]>('GET', '/members'),
+  removeMember: (userId: string) => request<void>('DELETE', `/members/${segment(userId)}`),
+
+  listTeams: () => request<Team[]>('GET', '/teams'),
+  joinTeam: (id: string) => request<Team>('POST', `/teams/${segment(id)}/join`),
+  createTeam: (team: { name: string; key: string }) => request<Team>('POST', '/teams', team),
+
   listLabels: () => request<Named[]>('GET', '/labels'),
+  createLabel: (name: string) => request<Named>('POST', '/labels', { name }),
   listProjects: () => request<Named[]>('GET', '/projects'),
+  createProject: (name: string) => request<Named>('POST', '/projects', { name }),
 
   /** All issues, or one team's when `teamId` is given. List items have no activity. */
   listIssues: async (teamId?: string) => {
-    const query = teamId ? `?teamId=${encodeURIComponent(teamId)}` : ''
+    const query = teamId ? `?teamId=${segment(teamId)}` : ''
     return (await request<WireIssue[]>('GET', `/issues${query}`)).map(toIssue)
   },
 
-  getIssue: async (key: string) =>
-    toIssue(await request<WireIssue>('GET', `/issues/${encodeURIComponent(key)}`)),
+  getIssue: async (key: string) => toIssue(await request<WireIssue>('GET', `/issues/${segment(key)}`)),
 
-  createIssue: async (body: IssueCreateBody) =>
-    toIssue(await request<WireIssue>('POST', '/issues', body)),
+  createIssue: async (draft: IssueDraft) =>
+    toIssue(await request<WireIssue>('POST', '/issues', toIssueBody(draft))),
 
-  updateIssue: async (key: string, body: IssueUpdateBody) =>
-    toIssue(await request<WireIssue>('PATCH', `/issues/${encodeURIComponent(key)}`, body)),
+  updateIssue: async (key: string, patch: IssuePatch) =>
+    toIssue(await request<WireIssue>('PATCH', `/issues/${segment(key)}`, toIssueBody(patch))),
+
+  deleteIssue: (key: string) => request<void>('DELETE', `/issues/${segment(key)}`),
 
   /** Adds a comment or reply and returns the issue with its updated timeline. */
   addComment: async (key: string, body: CommentBody) =>
-    toIssue(
-      await request<WireIssue>('POST', `/issues/${encodeURIComponent(key)}/comments`, body),
+    toIssue(await request<WireIssue>('POST', `/issues/${segment(key)}/comments`, body)),
+
+  listNotifications: async (): Promise<IssueNotification[]> =>
+    (await request<WireNotification[]>('GET', '/notifications')).map(
+      ({ createdAt, actor, ...notification }) => ({
+        ...notification,
+        time: relativeTime(createdAt),
+        actor: actorName(actor),
+      }),
     ),
+
+  setNotificationRead: (id: string, read: boolean) =>
+    request<void>('PATCH', `/notifications/${segment(id)}`, { read }),
+  markAllNotificationsRead: () => request<void>('POST', '/notifications/read-all'),
+  deleteNotification: (id: string) => request<void>('DELETE', `/notifications/${segment(id)}`),
+  /** Deletes every notification, or only the ones already read. */
+  deleteNotifications: (scope: 'all' | 'read') =>
+    request<void>('DELETE', `/notifications?scope=${scope}`),
 }

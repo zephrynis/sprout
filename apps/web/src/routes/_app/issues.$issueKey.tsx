@@ -1,14 +1,26 @@
-import { IconChevronRight } from '@tabler/icons-react'
+import { IconChevronRight, IconDots, IconTrashFilled } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, createFileRoute } from '@tanstack/react-router'
-import { IssueDetail } from '@/components/inbox/issue-detail'
-import { EmptyState, ErrorState, PageHeader } from '@/components/states'
+import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
+import { useState } from 'react'
+import { IssueView } from '@/components/issues/issue-view'
+import { PageHeader } from '@/components/states'
 import { TeamIcon } from '@/components/team-icon'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
-import { NotFoundError } from '@/lib/api/client'
-import { issueQuery, teamsQuery, useAddComment, useUpdateIssue } from '@/lib/api/queries'
-import type { Issue } from '@/lib/inbox-data'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { issueQuery, teamsQuery, useDeleteIssue } from '@/lib/api/queries'
 
 export const Route = createFileRoute('/_app/issues/$issueKey')({
   component: IssuePage,
@@ -16,43 +28,21 @@ export const Route = createFileRoute('/_app/issues/$issueKey')({
 
 function IssuePage() {
   const { issueKey } = Route.useParams()
-  const issue = useQuery(issueQuery(issueKey))
+  const navigate = useNavigate()
+  // Shares its cache entry with <IssueView>, so this does not fetch twice.
+  const issue = useQuery(issueQuery(issueKey)).data
+  const team = useQuery(teamsQuery).data?.find((candidate) => candidate.id === issue?.teamId)
+  const deleteIssue = useDeleteIssue(issueKey)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
 
-  if (issue.isPending) return <IssuePageSkeleton issueKey={issueKey} />
-
-  if (issue.isError) {
-    return (
-      <>
-        <PageHeader>
-          <span className="text-muted-foreground tabular-nums">{issueKey}</span>
-        </PageHeader>
-        {issue.error instanceof NotFoundError ? (
-          <EmptyState
-            title="Issue not found"
-            description={`There is no issue called ${issueKey}. It may have been deleted, or the link may be wrong.`}
-            action={
-              <Button asChild variant="outline" size="sm">
-                <Link to="/inbox">Go to inbox</Link>
-              </Button>
-            }
-          />
-        ) : (
-          <ErrorState onRetry={() => issue.refetch()} />
-        )}
-      </>
-    )
+  function confirmDelete() {
+    deleteIssue.mutate(undefined, {
+      onSuccess: () =>
+        team
+          ? navigate({ to: '/teams/$teamKey/issues', params: { teamKey: team.key } })
+          : navigate({ to: '/issues' }),
+    })
   }
-
-  // Keyed so half-typed edits never carry over to another issue.
-  return <LoadedIssue key={issue.data.key} issue={issue.data} />
-}
-
-function LoadedIssue({ issue }: { issue: Issue }) {
-  const team = useQuery(teamsQuery).data?.find((candidate) => candidate.id === issue.teamId)
-  const updateIssue = useUpdateIssue(issue.key)
-
-  const addComment = useAddComment(issue.key)
-  const failed = updateIssue.isError || addComment.isError
 
   return (
     <>
@@ -61,8 +51,8 @@ function LoadedIssue({ issue }: { issue: Issue }) {
           {team && (
             <>
               <Link
-                to="/teams/$teamId/issues"
-                params={{ teamId: team.id }}
+                to="/teams/$teamKey/issues"
+                params={{ teamKey: team.key }}
                 className="flex min-w-0 items-center gap-2 text-muted-foreground hover:text-foreground"
               >
                 <TeamIcon team={team} />
@@ -71,51 +61,56 @@ function LoadedIssue({ issue }: { issue: Issue }) {
               <IconChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
             </>
           )}
-          <span className="shrink-0 font-medium tabular-nums">{issue.key}</span>
+          <span className="shrink-0 font-medium tabular-nums">{issueKey}</span>
         </nav>
-        {failed && (
-          <p role="alert" className="ml-auto text-destructive">
-            Your last change could not be saved.
-          </p>
+        {issue && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Issue actions"
+                className="text-muted-foreground"
+              >
+                <IconDots />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="min-w-44">
+              <DropdownMenuItem variant="destructive" onSelect={() => setConfirmingDelete(true)}>
+                <IconTrashFilled />
+                Delete issue
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
       </PageHeader>
-      <div className="flex-1 overflow-y-auto">
-        <IssueDetail
-          issue={issue}
-          onChange={(patch) => updateIssue.mutate(patch)}
-          onAddComment={(body, attachments) => addComment.mutate({ body, attachments })}
-          onReply={(parentId, body, attachments) =>
-            addComment.mutate({ body, attachments, parentId })
-          }
-        />
-      </div>
-    </>
-  )
-}
 
-function IssuePageSkeleton({ issueKey }: { issueKey: string }) {
-  return (
-    <>
-      <PageHeader>
-        <span className="text-muted-foreground tabular-nums">{issueKey}</span>
-      </PageHeader>
-      <div aria-busy="true" aria-label="Loading issue" className="@container flex-1 overflow-hidden">
-        <div className="flex flex-col @2xl:flex-row">
-          <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 p-6">
-            <Skeleton className="h-7 w-2/3" />
-            <Skeleton className="h-4 w-full" />
-            <Skeleton className="h-4 w-5/6" />
-            <Skeleton className="mt-6 h-3.5 w-16" />
-            <Skeleton className="h-4 w-1/2" />
-            <Skeleton className="h-4 w-2/5" />
-          </div>
-          <div className="flex w-full shrink-0 flex-col gap-4 p-6 @2xl:w-80 @2xl:border-l">
-            {Array.from({ length: 6 }, (_, index) => (
-              <Skeleton key={index} className="h-5 w-full" />
-            ))}
-          </div>
-        </div>
-      </div>
+      <IssueView issueKey={issueKey} />
+
+      <Dialog open={confirmingDelete} onOpenChange={setConfirmingDelete}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Delete {issueKey}?</DialogTitle>
+            <DialogDescription>
+              This permanently deletes the issue along with its comments and activity. It cannot be
+              undone.
+            </DialogDescription>
+          </DialogHeader>
+          {deleteIssue.isError && (
+            <p role="alert" className="text-sm text-destructive">
+              The issue could not be deleted. Try again.
+            </p>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmingDelete(false)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" disabled={deleteIssue.isPending} onClick={confirmDelete}>
+              {deleteIssue.isPending ? 'Deleting…' : 'Delete issue'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   )
 }
