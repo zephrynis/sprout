@@ -118,11 +118,16 @@ describe('MCP endpoint', () => {
       [
         'add_comment',
         'create_issue',
+        'create_label',
+        'create_project',
+        'create_team',
+        'delete_issue',
         'get_issue',
         'get_workspace',
         'list_issues',
         'list_notifications',
         'update_issue',
+        'update_project',
       ],
     )
   })
@@ -184,6 +189,71 @@ describe('MCP endpoint', () => {
     // The change made over MCP notified the person it affected, like one made in the app.
     const inbox = await member.get('/notifications')
     assert.ok(inbox.body.some((entry: { type: string }) => entry.type === 'assignment'))
+  })
+
+  test('creates teams, labels and projects, and files issues into them by name', async () => {
+    const { client } = await signUpOwner('Olive Owner', 'Acme')
+    const mcp = mcpClient(await createToken(client))
+
+    const team = await mcp.call('create_team', { name: 'Engineering', id: 'eng' })
+    assert.deepEqual(team.data, { id: 'ENG', name: 'Engineering', joined: true })
+    assert.match((await mcp.call('create_team', { name: 'Again', id: 'ENG' })).error!, /already uses/)
+    assert.match((await mcp.call('create_team', { name: 'Bad', id: 'no way' })).error!, /2 to 10 letters/)
+
+    assert.deepEqual((await mcp.call('create_label', { name: 'Release' })).data, { name: 'Release' })
+    assert.match((await mcp.call('create_label', { name: 'Release' })).error!, /already exists/)
+
+    const project = await mcp.call('create_project', {
+      name: 'Launch',
+      description: 'Ship it',
+      lead: 'me',
+      teams: ['eng'],
+      targetDate: '2030-06-30',
+    })
+    assert.equal(project.error, null)
+    assert.deepEqual(project.data, {
+      name: 'Launch',
+      status: 'planned',
+      lead: 'Olive Owner',
+      teams: ['ENG'],
+      targetDate: '2030-06-30',
+      issues: 0,
+      done: 0,
+    })
+    assert.match((await mcp.call('create_project', { name: 'Launch' })).error!, /already exists/)
+    assert.match((await mcp.call('create_project', { name: 'X', teams: ['OPS'] })).error!, /No team.*ENG/)
+
+    // The new names are accepted by the issue tools straight away.
+    const issue = await mcp.call('create_issue', { team: 'ENG', title: 'Tag it', labels: ['release'], project: 'launch' })
+    assert.equal(issue.data.project, 'Launch')
+    assert.deepEqual(issue.data.labels, ['Release'])
+
+    const updated = await mcp.call('update_project', {
+      project: 'LAUNCH',
+      name: 'Launch 1.0',
+      status: 'in_progress',
+      lead: null,
+      targetDate: null,
+    })
+    assert.deepEqual(updated.data, {
+      name: 'Launch 1.0',
+      status: 'in_progress',
+      lead: null,
+      teams: ['ENG'],
+      targetDate: null,
+      issues: 1,
+      done: 0,
+    })
+    assert.match((await mcp.call('update_project', { project: 'Launch 1.0' })).error!, /Nothing to change/)
+    assert.match((await mcp.call('update_project', { project: 'Nope', status: 'completed' })).error!, /No project "Nope"/)
+
+    assert.deepEqual((await mcp.call('delete_issue', { key: 'eng-1' })).data, { deleted: 'ENG-1' })
+    assert.match((await mcp.call('get_issue', { key: 'ENG-1' })).error!, /not found/i)
+    assert.match((await mcp.call('delete_issue', { key: 'ENG-1' })).error!, /not found/i)
+    assert.equal((await mcp.call('list_issues')).data.total, 0)
+    const workspace = await mcp.call('get_workspace')
+    assert.deepEqual(workspace.data.projects, ['Launch 1.0'])
+    assert.ok(workspace.data.labels.includes('Release'))
   })
 
   test('reports mistakes as tool errors that say what is available', async () => {

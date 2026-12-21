@@ -51,13 +51,18 @@ The token is shown once. It can do what you can do in that workspace, so treat i
 | `create_issue` | Creates an issue in a team |
 | `update_issue` | Changes an issue's title, description, status, priority, assignee, labels, project or deadline |
 | `add_comment` | Comments on an issue, or replies to a comment |
+| `delete_issue` | Permanently deletes an issue, with its comments and activity |
+| `create_project` | Creates a project, with an optional description, status, lead, target date and teams |
+| `update_project` | Changes a project's name, description, status, lead, target date or teams |
+| `create_label` | Creates a label |
+| `create_team` | Creates a team with an ID of your choosing, and joins you to it |
 | `list_notifications` | The inbox of the person the token acts as |
 
 `create_issue`, `update_issue` and `add_comment` answer with a short summary rather than the whole issue, so filing or moving many issues in a row stays cheap. Use `get_issue` to read one in full.
 
-Tools take the names people use: a team's ID (`ENG`), a person's name or email (or `me`), and label and project names. Changes made through MCP show up in the issue's activity and send the same notifications as changes made in the app.
+Tools take the names people use: a team's ID (`ENG`), a person's name or email (or `me`), and label and project names. Names made with `create_project`, `create_label` and `create_team` work in the issue tools straight away. Changes made through MCP show up in the issue's activity and send the same notifications as changes made in the app.
 
-There is deliberately no tool for deleting issues. Use the app, or the [REST API](api.md), for that.
+`delete_issue` cannot be undone, so MCP clients that ask before running destructive tools will ask before this one. There are no tools yet for renaming or deleting labels, projects or teams, because the API has no endpoints for them.
 
 ## Notes for operators
 
