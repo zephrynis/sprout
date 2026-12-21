@@ -164,7 +164,8 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [x] Account settings: change name, email and password; sign out other sessions
 - [x] API tokens (`Authorization: Bearer`), accepted by every endpoint that takes a session
 - [x] MCP server at `/api/mcp` with tools for issues, comments and notifications — see [docs/mcp.md](docs/mcp.md)
-  - Still missing: tools for teams, labels and projects, and deleting issues.
+  - Tools for creating teams, labels and projects, for updating projects, and for deleting issues.
+  - Still missing: tools for renaming or deleting labels and projects and removing teams, which need API endpoints first (see above).
 - [x] OAuth sign-in for MCP clients: discovery, dynamic client registration, PKCE, refresh tokens
   - Works with Claude Code and the MCP SDK's client. Not yet tried with other clients.
   - Still missing: Client ID Metadata Documents (the newer alternative to registration).

@@ -14,6 +14,7 @@ import { z } from 'zod'
 import { type AppEnv, type Auth, bearerToken, readAuth } from './auth.ts'
 import { errorBody } from './http.ts'
 import { resourceMetadataUrl } from './routes/oauth.ts'
+import { PROJECT_STATUSES } from './routes/projects.ts'
 
 const STATUSES = ['backlog', 'todo', 'in_progress', 'done'] as const
 const PRIORITIES = ['none', 'urgent', 'high', 'medium', 'low'] as const
@@ -69,6 +70,30 @@ function summarise(issue: IssueSummary) {
   }
 }
 
+interface ProjectSummary {
+  id: string
+  name: string
+  status: string
+  description: string
+  targetDate: string | null
+  issueCount: number
+  doneCount: number
+  lead: Named | null
+  teams: { key: string }[]
+}
+
+/** A project in a few lines, with names in place of ids, like `summarise` does for issues. */
+function summariseProject(project: ProjectSummary) {
+  return {
+    name: project.name,
+    status: project.status,
+    lead: project.lead?.name ?? null,
+    teams: project.teams.map((team) => team.key),
+    targetDate: project.targetDate,
+    issues: project.issueCount,
+    done: project.doneCount,
+  }
+}
 /** A problem to report to the model as a tool error, so it can correct itself and retry. */
 class ToolError extends Error {}
 
@@ -344,6 +369,116 @@ function buildServer(auth: Auth, api: CallApi) {
   )
 
   server.registerTool(
+    'delete_issue',
+    {
+      title: 'Delete issue',
+      description:
+        'Permanently deletes an issue, with its comments and activity. This cannot be undone. ' +
+        'Its key is not reused by another issue. Returns the key that was deleted.',
+      inputSchema: { key: issueKey },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    ({ key }) =>
+      run(async () => {
+        await api('DELETE', issuePath(key))
+        return { deleted: key.trim().toUpperCase() }
+      }),
+  )
+  const projectFields = {
+    description: z.string().max(20_000).optional(),
+    status: z.enum(PROJECT_STATUSES).optional().describe('Defaults to planned'),
+    lead: z.string().nullable().optional().describe('Member name or email, "me", or null for no lead'),
+    targetDate: z.iso.date().nullable().optional().describe('YYYY-MM-DD, or null'),
+    teams: z.array(z.string()).optional().describe('Team IDs the project belongs to, e.g. ["ENG"]'),
+  }
+
+  async function projectBody(input: {
+    description?: string
+    status?: string
+    lead?: string | null
+    teams?: string[]
+    targetDate?: string | null
+  }) {
+    return {
+      description: input.description,
+      status: input.status,
+      leadId: input.lead ? await memberId(input.lead) : input.lead,
+      targetDate: input.targetDate,
+      teamIds: input.teams ? await Promise.all(input.teams.map(teamId)) : undefined,
+    }
+  }
+
+  server.registerTool(
+    'create_project',
+    {
+      title: 'Create project',
+      description:
+        'Creates a project, a named piece of work that issues can belong to. Issues are then added to it by ' +
+        'passing its name as `project` to create_issue or update_issue. Returns a short summary.',
+      inputSchema: { name: z.string().trim().min(1).max(60), ...projectFields },
+      annotations: writes,
+    },
+    ({ name, ...input }) =>
+      run(async () =>
+        summariseProject(await api<ProjectSummary>('POST', '/projects', { name, ...(await projectBody(input)) })),
+      ),
+  )
+
+  server.registerTool(
+    'update_project',
+    {
+      title: 'Update project',
+      description:
+        'Changes a project. Only the fields you pass are changed. `teams` replaces the whole set of teams. ' +
+        'Pass null for lead or targetDate to clear it. Returns a short summary.',
+      inputSchema: {
+        project: z.string().describe('Current name of the project'),
+        name: z.string().trim().min(1).max(60).optional().describe('New name'),
+        ...projectFields,
+      },
+      annotations: { ...writes, idempotentHint: true },
+    },
+    ({ project, name, ...input }) =>
+      run(async () => {
+        const patch = { name, ...(await projectBody(input)) }
+        if (Object.values(patch).every((value) => value === undefined)) {
+          throw new ToolError('Nothing to change: pass at least one field besides the project.')
+        }
+        return summariseProject(await api<ProjectSummary>('PATCH', `/projects/${await projectId(project)}`, patch))
+      }),
+  )
+
+  server.registerTool(
+    'create_label',
+    {
+      title: 'Create label',
+      description: 'Creates a label that issues can be given by name. Labels are shared across the workspace.',
+      inputSchema: { name: z.string().trim().min(1).max(60) },
+      annotations: writes,
+    },
+    ({ name }) => run(async () => ({ name: (await api<Named>('POST', '/labels', { name })).name })),
+  )
+
+  server.registerTool(
+    'create_team',
+    {
+      title: 'Create team',
+      description:
+        'Creates a team, and joins you to it. Its ID prefixes the keys of its issues (ENG-142) and is ' +
+        'chosen by you: 2 to 10 letters and digits, stored in upper case.',
+      inputSchema: {
+        name: z.string().trim().min(1).max(60),
+        id: z.string().trim().describe('The team ID, e.g. ENG'),
+      },
+      annotations: writes,
+    },
+    ({ name, id }) =>
+      run(async () => {
+        const team = await api<Team>('POST', '/teams', { name, key: id })
+        return { id: team.key, name: team.name, joined: team.joined }
+      }),
+  )
+  server.registerTool(
     'list_notifications',
     {
       title: 'List notifications',
@@ -401,10 +536,15 @@ export function mcpRoutes(rest: Hono<AppEnv>) {
           body: body === undefined ? undefined : JSON.stringify(body),
         })
         const text = await response.text()
-        const data = text ? JSON.parse(text) : null
+        let data = null
+        try {
+          data = text ? JSON.parse(text) : null
+        } catch {
+          // Errors thrown inside the REST app, which has no error handler of its own, are plain text.
+        }
         if (!response.ok) {
           // 4xx: something the model can fix (unknown issue, invalid value). Anything else is ours.
-          const message = data?.error?.message ?? `Request failed (${response.status}).`
+          const message = data?.error?.message ?? (text.trim() || `Request failed (${response.status}).`)
           if (response.status < 500) throw new ToolError(message)
           throw new Error(message)
         }
