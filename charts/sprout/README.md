@@ -100,7 +100,7 @@ Setting `encryption.key` (and `encryption.previousKey`) works too, but keeps the
 | `web.resources`, `api.resources`, `postgresql.resources` | `{}` | CPU and memory requests and limits |
 | `web.service.type`, `web.service.port` | `ClusterIP`, `80` | How the web service is exposed |
 | `ingress.*` | disabled | Ingress host, class, annotations and TLS |
-| `publicUrl` | from the ingress host | The address people open Sprout at; set it when TLS is terminated outside this chart's ingress. Used for MCP sign-in links |
+| `publicUrl` | from the ingress host | The address people open Sprout at; set it when TLS is terminated outside this chart's ingress. Used for MCP sign-in links and for signing in to GitHub, GitLab and Forgejo |
 | `encryption.key`, `.previousKey` | empty | Key that encrypts stored secrets, and the old one while changing it |
 | `encryption.existingSecret`, `.existingSecretKey`, `.existingSecretPreviousKey` | empty, `secret-key`, `secret-key-previous` | Read those keys from a Secret you manage |
 | `postgresql.enabled` | `true` | Run the bundled database |

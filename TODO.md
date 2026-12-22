@@ -95,18 +95,19 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [~] Account settings (`/account/...`), opened from the profile menu, with their own sidebar in two groups
   - Account: Profile (picture, full name, username, job title and email) and Security & access (password, sessions, connected apps, API tokens) are built.
   - Sessions lists each browser and device with its last activity and address, and any can be signed out. The address comes from the proxy and is not located on a map; there is no alert for a new sign-in.
-  - Placeholders, not built yet: Preferences → General, Appearance and Notifications, and Account → Connected accounts.
+  - Connected accounts links and unlinks single sign-on providers, and connects GitHub, GitLab and Forgejo.
+  - Placeholders, not built yet: Preferences → General, Appearance and Notifications.
   - Profile pictures show in the sidebar, the profile page and the workspace members list. Still missing: showing them on issues, comments and the inbox, which still use initials.
   - Usernames are saved but not used anywhere yet (meant for mentions).
   - Still missing: deleting your account.
-- [x] Workspace settings (`/settings/members`, `/settings/invites`), with their own sidebar in place of the app's
+- [x] Workspace settings (`/settings/members`, `/settings/invites`, `/settings/integrations`), with their own sidebar in place of the app's
   - Members list with roles; owners can remove members.
   - Still missing: renaming the workspace, changing roles, leaving a workspace.
 - [x] Invite people with a link (`/invite/<token>`)
   - Owners create and revoke links, which expire after 7 days. A link works for a new account or an existing one.
   - Still missing: inviting by email, single-use links.
 - [x] Switch between workspaces from the sidebar's workspace menu
-- [x] Admin settings (`/admin/sign-in`, `/admin/single-sign-on`, `/admin/people`), for administrators of the installation, with their own sidebar
+- [x] Admin settings (`/admin/sign-in`, `/admin/single-sign-on`, `/admin/integrations`, `/admin/people`), for administrators of the installation, with their own sidebar
   - Turn open sign-up and password sign-in on or off, set up single sign-on providers, and choose administrators.
   - Still missing: removing accounts, seeing all workspaces, email (SMTP) settings.
 - [x] Single sign-on buttons on the sign-in and sign-up pages
@@ -144,7 +145,10 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [ ] Tests for the web app
 - [x] Notifications for assignments, comments, replies and status changes
 - [ ] Notifications for mentions; email or push delivery; per-person notification settings
-- [ ] Pull requests and a git host integration
+- [~] Connections to GitHub, GitLab and Forgejo, with a token or by signing in ([docs/integrations.md](docs/integrations.md))
+  - Tested against stand-in servers, not yet with real accounts.
+  - Still missing: anything that uses them beyond listing repositories, webhooks for repositories, and other providers.
+- [ ] Pull requests, synced from a connected git host
 - [ ] Issue relations: linked pull requests, blocked by / blocking, related issues (the API returns these empty)
 - [x] Deleting issues
 - [ ] Renaming and deleting labels and projects; removing teams
@@ -162,7 +166,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [x] Single sign-on with OpenID Connect: discovery, PKCE, account linking by verified email, account creation
   - Still missing: mapping provider groups to workspaces and roles, signing out at the provider, SAML.
 - [~] Encrypting stored secrets with a key from the environment, which can be changed ([docs/deployment.md](docs/deployment.md#encryption-key))
-  - Used for single sign-on client secrets. Still missing: removing the unencrypted copy, which has to wait for the release after this one, and showing in admin settings whether a key is set.
+  - Used for connections and single sign-on client secrets. Still missing: removing the unencrypted copy of the latter, which has to wait for the release after this one.
 - [ ] An account removed from its only workspace cannot sign in again until it is invited elsewhere
 - [x] Rate limiting for sign-in, sign-up, password checks and app registration (counted in memory, per API instance)
 - [ ] Sign-in hardening: email verification, password reset

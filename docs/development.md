@@ -58,6 +58,9 @@ apps/api                 HTTP API
   src/routes/oidc.ts     Single sign-on through OpenID Connect providers
   src/routes/admin.ts    Installation-wide settings, for administrators
   src/secrets.ts         Encrypts secrets before they are stored
+  src/outbound.ts        Guarded client for calling servers whose address someone entered
+  src/connections/       Connections to outside services: registry.ts lists the providers, one file each
+  src/test/code-host.ts  Stand-in GitHub, GitLab and Forgejo for the tests
   src/db/schema.ts       Database tables
   drizzle/               SQL migrations, applied automatically when the API starts
   src/seed.ts            Demo data for local development

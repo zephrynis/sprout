@@ -37,6 +37,10 @@ For administrators of the installation, from a browser session; see [Admin setti
 | `POST /admin/providers/:id/test` | Check the provider's settings can be read from its issuer |
 | `GET /admin/users`, `PATCH /admin/users/:id` | List accounts; grant or remove administrator access |
 
+| `GET /admin/integrations`, `POST /admin/integrations`, `PATCH /admin/integrations/:id`, `DELETE /admin/integrations/:id` | Manage the [services](integrations.md) people can connect to. The client secret is write-only |
+| `POST /admin/integrations/:id/test` | Check the address answers like the service, and that a GitHub App's key works |
+| `POST /admin/integrations/:id/github-app` | The form to post to GitHub to create the app (`public`, and optionally `organization`) |
+
 ### Your account
 
 | Method and path | Purpose |
@@ -48,8 +52,28 @@ For administrators of the installation, from a browser session; see [Admin setti
 | `POST /account/password` | Change your password (`currentPassword`, `newPassword`); ends your other sessions |
 | `GET /account/sessions`, `DELETE /account/sessions/:id` | List where you are signed in (browser, address, last activity), and sign one out |
 | `POST /account/sign-out-others` | End every session of yours except the current one |
+| `GET /account/identities`, `DELETE /account/identities/:id` | The single sign-on providers linked to your account and those you could link; unlink one |
+| `POST /account/identities/link` | Start linking a `provider` (its slug). Answers with the address to open |
 
 These need a browser session; an API token cannot change the account.
+
+### Connections
+
+Your own and your workspace's access to [outside services](integrations.md). These need a browser session. A workspace's can be changed by its owners only; members see each one's name and status. Tokens are never returned.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /connections/integrations` | The services that can be connected, and how |
+| `GET /connections?owner=personal\|workspace` | List connections |
+| `POST /connections` | Connect with a `token` (`integrationId`, `owner`, optional `name`). It is tried first |
+| `POST /connections/authorize` | Start signing in (`integrationId`, `owner`, and `connectionId` to reconnect). Answers with the address to open |
+| `PATCH /connections/:id` | Change the `name`, or replace the `token` |
+| `POST /connections/:id/test` | Check it now |
+| `GET /connections/:id/repositories` | The repositories it can reach |
+| `DELETE /connections/:id` | Disconnect. `manageUrl` is where to remove access by hand, if the service was not told |
+| `GET /connections/setup/:id`, `GET /connections/setup/:id/installations/:installationId`, `POST /connections/setup/:id` | After signing in to connect a workspace through a GitHub App: the accounts, their repositories, and the choice |
+| `GET /connect/:integrationId/callback`, `GET /connect/:integrationId/app-created` | Where services send the browser back to |
+| `POST /webhooks/:integrationId` | Events from GitHub, checked by signature. Needs no session |
 
 ### Connected apps (OAuth)
 
