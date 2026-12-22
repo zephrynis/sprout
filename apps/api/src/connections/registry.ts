@@ -1,0 +1,147 @@
+/**
+ * The outside services Sprout can connect to. Each is one file in `providers/`, saying how
+ * to sign in and what it can do. A capability is simply there or not: a provider with `code`
+ * is a code host, and features ask for the capability rather than naming a provider.
+ */
+import type { OutboundResponse } from '../outbound.ts'
+import type { ProviderClient } from './client.ts'
+import { forgejo } from './providers/forgejo.ts'
+import { github } from './providers/github.ts'
+import { gitlab } from './providers/gitlab.ts'
+
+/** `oauth`: the person signs in. `app`: an app installed on an account. `token`: one is pasted in. */
+export type Method = 'oauth' | 'app' | 'token'
+export type OwnerType = 'personal' | 'workspace' | 'installation'
+
+export interface Repository {
+  id: string
+  /** With its owner, e.g. `zephrynis/sprout`. */
+  name: string
+  /** Its page, or null if the provider gave an address outside its own site. */
+  url: string | null
+  private: boolean
+  defaultBranch: string | null
+}
+
+export interface RepositoryList {
+  repositories: Repository[]
+  /** True when there are more than Sprout lists. */
+  truncated: boolean
+  /** Anything the person should know about what is missing. */
+  note?: string
+}
+
+/** Who a set of credentials belongs to, as far as they are allowed to say. */
+export interface Account {
+  accountId?: string
+  accountName?: string
+  scopes?: string
+  expiresAt?: Date
+}
+
+export interface CodeHost {
+  listRepositories(client: ProviderClient, method: Method): Promise<RepositoryList>
+}
+
+export interface OAuthEndpoints {
+  authorizeUrl(baseUrl: string): string
+  tokenUrl(baseUrl: string): string
+  scope?: string
+  /** Error codes that mean the person has to sign in again, rather than that something went wrong. */
+  refusedCodes: string[]
+  /** Asks the provider to cancel a token. Missing where the provider has no way to. */
+  revoke?(client: ProviderClient, app: { clientId: string; clientSecret: string }, token: string): Promise<void>
+  /** Where a person can remove Sprout's access by hand. */
+  manageUrl(baseUrl: string): string
+}
+
+export interface AppInstallation {
+  id: string
+  accountId: string
+  accountName: string
+  suspended: boolean
+}
+
+export interface AppRegistration {
+  config: { clientId: string; appId: string; appSlug: string; appUrl: string }
+  secrets: { clientSecret: string; privateKey: string; webhookSecret?: string }
+}
+
+export interface AppCredentials {
+  appId: string
+  privateKey: string
+}
+
+/** Signing in as an app that is installed on an account, with its own identity. GitHub only. */
+export interface AppSupport {
+  /** The form the administrator's browser posts to the provider to create the app. */
+  creation(input: {
+    baseUrl: string
+    organization?: string
+    state: string
+    public: boolean
+    homepage: string
+    redirectUrl: string
+    callbackUrl: string
+    /** Null when the provider could not reach Sprout to deliver events. */
+    webhookUrl: string | null
+  }): { action: string; manifest: string }
+  /** Swaps the code from creating the app for its details. */
+  register(client: ProviderClient, code: string): Promise<AppRegistration>
+  installUrl(baseUrl: string, slug: string): string
+  manageUrl(baseUrl: string, installationId: string): string
+  /** Installations the signed-in person can reach, and the repositories in one that they can see. */
+  installations(client: ProviderClient): Promise<AppInstallation[]>
+  installationRepositories(client: ProviderClient, installationId: string): Promise<RepositoryList>
+  /** Asked as the app itself. Null once the app has been uninstalled. */
+  installation(client: ProviderClient, app: AppCredentials, installationId: string): Promise<AppInstallation | null>
+  /** A short-lived token limited to the given repositories. */
+  installationToken(
+    client: ProviderClient,
+    app: AppCredentials,
+    installation: { installationId: string; repositoryIds: string[] },
+  ): Promise<{ token: string; expiresAt: Date }>
+  /** Confirms the app's details are accepted. */
+  checkApp(client: ProviderClient, app: AppCredentials): Promise<void>
+}
+
+export interface WebhookSupport {
+  /** Whether the raw body was signed with the secret. */
+  verify(headers: Headers, body: Buffer, secret: string): boolean
+  /** Whose connections an event concerns. The event itself is only a hint; their state is then looked up. */
+  affected(headers: Headers, payload: unknown): { installationId?: string; accountId?: string } | null
+}
+
+export interface Provider {
+  id: string
+  name: string
+  /** Null: an address must be entered. */
+  defaultUrl: string | null
+  apiUrl(baseUrl: string): string
+  /** Sign-in methods allowed for each kind of owner. Missing means not allowed. */
+  methods: Partial<Record<OwnerType, Method[]>>
+  /** Where people create an access token, and what it needs. */
+  token: { url(baseUrl: string): string; permissions: string[]; hint: string }
+  oauth?: OAuthEndpoints
+  app?: AppSupport
+  webhook?: WebhookSupport
+  /** Confirms credentials work and can do what Sprout needs. */
+  check(client: ProviderClient): Promise<Account>
+  /** Confirms the address is this kind of service, without credentials. */
+  probe(client: ProviderClient): Promise<OutboundResponse['status']>
+  code?: CodeHost
+}
+
+const providers: Provider[] = [github, gitlab, forgejo]
+
+export const listProviders = () => providers
+
+export function findProvider(id: string): Provider {
+  const provider = providers.find((candidate) => candidate.id === id)
+  if (!provider) throw new Error(`Unknown provider "${id}".`)
+  return provider
+}
+
+/** Whether a kind of owner may connect this way. Checked when a connection is made and whenever it is used. */
+export const allowsMethod = (provider: Provider, owner: OwnerType, method: string) =>
+  provider.methods[owner]?.some((allowed) => allowed === method) ?? false

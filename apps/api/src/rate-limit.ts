@@ -80,4 +80,8 @@ export const LIMITS = {
   oauthRegisterPerAddress: { name: 'oauth-register', limit: 30, windowMs: 60 * MINUTE },
   oauthTokenPerAddress: { name: 'oauth-token', limit: 120, windowMs: MINUTE },
   ssoStartPerAddress: { name: 'sso-start', limit: 60, windowMs: 10 * MINUTE },
+  /** Adding or reconnecting a connection, each of which calls the outside service. */
+  connectPerUser: { name: 'connect', limit: 40, windowMs: 10 * MINUTE },
+  /** Testing a connection or listing its repositories. */
+  testConnectionPerUser: { name: 'connection-test', limit: 120, windowMs: 10 * MINUTE },
 } satisfies Record<string, Limit>

@@ -83,5 +83,8 @@ export function decryptSecret(stored: string, location: SecretLocation): string 
   }
 }
 
+/** Which key a stored value was encrypted with. */
+export const secretKeyId = (stored: string) => stored.split('.')[1]
+
 /** Whether a stored value already uses the current key, rather than the previous one. */
-export const usesCurrentKey = (stored: string) => stored.split('.')[1] === secretKeys()?.current.id
+export const usesCurrentKey = (stored: string) => secretKeyId(stored) === secretKeys()?.current.id

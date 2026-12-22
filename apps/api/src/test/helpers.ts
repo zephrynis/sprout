@@ -31,7 +31,7 @@ const { db, pool } = await import('../db/client.ts')
 
 await migrate(db, { migrationsFolder: fileURLToPath(new URL('../../drizzle', import.meta.url)) })
 // Every other table hangs off one of these, so this empties the database.
-await pool.query('truncate users, workspaces, instance_settings, oidc_providers, oauth_clients cascade')
+await pool.query('truncate users, workspaces, instance_settings, oidc_providers, oauth_clients, integrations cascade')
 
 /** Call from `after()` so the test process can exit. */
 export const closeDatabase = () => pool.end()

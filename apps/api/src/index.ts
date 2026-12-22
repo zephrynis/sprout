@@ -1,6 +1,7 @@
 import { serve } from '@hono/node-server'
 import { app } from './app.ts'
 import { encryptStoredClientSecrets } from './client-secrets.ts'
+import { reencryptConnectionSecrets } from './connections/credentials.ts'
 import { pool } from './db/client.ts'
 import { runMigrations } from './db/migrate.ts'
 import { secretKeys } from './secrets.ts'
@@ -22,7 +23,7 @@ for (let attempt = 1; ; attempt++) {
 }
 
 if (keys) {
-  const changed = await encryptStoredClientSecrets()
+  const changed = (await encryptStoredClientSecrets()) + (await reencryptConnectionSecrets())
   if (changed > 0) console.log(`Encrypted ${changed} stored secret(s) with the current key.`)
   if (keys.previous) {
     console.log(
@@ -30,7 +31,9 @@ if (keys) {
     )
   }
 } else {
-  console.log('SPROUT_SECRET_KEY is not set, so single sign-on client secrets are stored unencrypted. See docs/deployment.md.')
+  console.log(
+    'SPROUT_SECRET_KEY is not set, so integrations are off and single sign-on client secrets are stored unencrypted. See docs/deployment.md.',
+  )
 }
 
 const port = Number(process.env.PORT ?? 3000)

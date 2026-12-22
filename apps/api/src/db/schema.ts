@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import {
   boolean,
   type AnyPgColumn,
+  check,
   date,
   index,
   integer,
@@ -251,6 +252,119 @@ export const oauthGrants = pgTable('oauth_grants', {
   refreshExpiresAt: timestamp({ withTimezone: true }).notNull(),
   lastUsedAt: timestamp({ withTimezone: true }),
   createdAt: createdAt(),
+})
+
+export const connectionOwner = pgEnum('connection_owner', ['personal', 'workspace', 'installation'])
+export const connectionStatus = pgEnum('connection_status', ['active', 'failing', 'expired'])
+
+/** Settings of an integration that are not secret. All are empty until sign-in has been set up. */
+export interface IntegrationConfig {
+  /** The OAuth application's or GitHub App's client ID. */
+  clientId?: string
+  /** GitHub App only. */
+  appId?: string
+  appSlug?: string
+  /** GitHub App only: its page on GitHub. */
+  appUrl?: string
+}
+
+/** An outside service an administrator has turned on, such as GitHub or a Forgejo at some address. */
+export const integrations = pgTable(
+  'integrations',
+  {
+    id: id(),
+    /** Which provider in `connections/registry.ts` knows how to talk to it. */
+    provider: text().notNull(),
+    name: text().notNull(),
+    /** Where people open it, without a trailing slash. */
+    baseUrl: text().notNull(),
+    /** Lets requests to it reach a private network address, and use plain http. */
+    allowPrivateNetwork: boolean().notNull().default(false),
+    config: jsonb().$type<IntegrationConfig>().notNull().default({}),
+    /** Encrypted: the client secret, private key and webhook secret. See `connections/credentials.ts`. */
+    secrets: text(),
+    enabled: boolean().notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (table) => [unique().on(table.provider, table.baseUrl)],
+)
+
+/** What a connection through an installed GitHub App covers. */
+export interface ConnectionConfig {
+  installationId?: string
+  /** Only these repositories may be read, even if the app was given more. */
+  repositoryIds?: string[]
+}
+
+/** One person's or one workspace's access to an integration. */
+export const connections = pgTable(
+  'connections',
+  {
+    id: id(),
+    integrationId: uuid()
+      .notNull()
+      .references(() => integrations.id, { onDelete: 'cascade' }),
+    ownerType: connectionOwner().notNull(),
+    userId: uuid().references(() => users.id, { onDelete: 'cascade' }),
+    workspaceId: uuid().references(() => workspaces.id, { onDelete: 'cascade' }),
+    /** How it signs in: `token`, `oauth` or `app`. */
+    method: text().notNull(),
+    /** Shown in lists; can be changed. */
+    name: text().notNull(),
+    /** Who it is at the provider. Null when the credentials are not allowed to say. */
+    accountId: text(),
+    accountName: text(),
+    scopes: text(),
+    config: jsonb().$type<ConnectionConfig>().notNull().default({}),
+    /** Encrypted: the access and refresh token. Null for an installed app, whose tokens are never stored. */
+    secrets: text(),
+    /** When the access token expires, if it does. */
+    expiresAt: timestamp({ withTimezone: true }),
+    status: connectionStatus().notNull().default('active'),
+    /** Why it is not working, in words for the person who manages it. */
+    lastError: text(),
+    lastCheckedAt: timestamp({ withTimezone: true }),
+    lastUsedAt: timestamp({ withTimezone: true }),
+    createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index().on(table.integrationId),
+    index().on(table.userId),
+    index().on(table.workspaceId),
+    check(
+      'connections_owner_check',
+      sql`case ${table.ownerType}
+        when 'personal' then ${table.userId} is not null and ${table.workspaceId} is null
+        when 'workspace' then ${table.workspaceId} is not null and ${table.userId} is null
+        else ${table.userId} is null and ${table.workspaceId} is null
+      end`,
+    ),
+  ],
+)
+
+/** An OAuth sign-in or GitHub App setup in progress. Each can be finished once, by whoever started it. */
+export const connectionAttempts = pgTable('connection_attempts', {
+  id: id(),
+  /** SHA-256 of the value the provider sends back, which is what identifies the attempt. */
+  stateHash: text().notNull().unique(),
+  integrationId: uuid()
+    .notNull()
+    .references(() => integrations.id, { onDelete: 'cascade' }),
+  userId: uuid()
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  /** `connect`, `install`, `choose` or `create-app`; see `connections/attempts.ts`. */
+  purpose: text().notNull(),
+  ownerType: connectionOwner(),
+  workspaceId: uuid().references(() => workspaces.id, { onDelete: 'cascade' }),
+  /** Set when reconnecting. */
+  connectionId: uuid().references(() => connections.id, { onDelete: 'cascade' }),
+  codeVerifier: text(),
+  redirectUri: text(),
+  /** Encrypted: the person's own token while they choose repositories. Never copied to a connection. */
+  secrets: text(),
+  expiresAt: timestamp({ withTimezone: true }).notNull(),
 })
 
 export const teams = pgTable(
