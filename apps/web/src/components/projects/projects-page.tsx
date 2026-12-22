@@ -5,50 +5,56 @@ import { useState } from 'react'
 import { PersonAvatar } from '@/components/inbox/detail-parts'
 import { EmptyState, ErrorState, PageHeader } from '@/components/states'
 import { TeamIcon } from '@/components/team-icon'
-import { Button } from '@/components/ui/button'
+import { Badge as ArcBadge } from '@/components/arc/badge/badge'
+import { Button as ArcButton } from '@/components/arc/button/button'
+import { Card as ArcCard } from '@/components/arc/card/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { Project, Team } from '@/lib/api/client'
 import { projectsQuery, teamProjectsQuery } from '@/lib/api/queries'
 import { formatDeadline } from '@/lib/reference-data'
-import { cn } from '@/lib/utils'
 import { CreateProjectDialog } from './create-project-dialog'
-import { PROJECT_STATUS, PROJECT_STATUS_ORDER, ProjectProgress } from './project-meta'
+import { PROJECT_STATUS, PROJECT_STATUS_ORDER } from './project-meta'
+import styles from './projects-page.module.css'
 
-function ProjectRow({ project }: { project: Project }) {
+const BADGE_TONE = { planned: 'neutral', in_progress: 'warning', completed: 'success', cancelled: 'danger' } as const
+
+/** One project as an Arc card: name, description, status badge, lead, and progress with the due date in words. */
+function ProjectCard({ project }: { project: Project }) {
   const status = PROJECT_STATUS[project.status]
+  const progress =
+    project.issueCount === 0
+      ? 'No issues yet'
+      : `${project.doneCount} of ${project.issueCount} ${project.issueCount === 1 ? 'issue' : 'issues'} done`
   return (
-    <li className="relative flex h-11 items-center gap-3 border-b border-border/60 px-4 text-sm hover:bg-accent/40">
-      <status.icon
-        role="img"
-        aria-label={status.label}
-        title={status.label}
-        className={cn('size-4 shrink-0', status.className)}
-      />
-      {/* The link's ::after covers the whole row, so clicking anywhere on it opens the project. */}
+    <li className="min-w-0">
       <Link
         to="/projects/$projectId"
         params={{ projectId: project.id }}
-        className="min-w-0 flex-1 truncate font-medium outline-none after:absolute after:inset-0 focus-visible:underline"
+        className="block h-full min-w-0 rounded-[var(--radius-panel)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)] [&>article]:h-full"
       >
-        {project.name}
+        <ArcCard
+          title={project.name}
+          description={project.description || 'No description yet.'}
+          action={
+            <ArcBadge tone={BADGE_TONE[project.status]} size="md" pill dot>
+              {status.label}
+            </ArcBadge>
+          }
+          avatar={
+            project.lead ? (
+              <PersonAvatar
+                name={project.lead.name}
+                className="[&_[data-slot=avatar-fallback]]:text-[11px] [&_[data-slot=avatar-fallback]]:font-medium"
+              />
+            ) : undefined
+          }
+          meta={project.lead ? project.lead.name : 'No lead'}
+          status={project.targetDate ? `${progress} · due ${formatDeadline(project.targetDate)}` : progress}
+        />
       </Link>
-      <span className="w-24 shrink-0 text-xs text-muted-foreground max-lg:hidden">{status.label}</span>
-      <ProjectProgress project={project} className="w-36 shrink-0 max-sm:hidden" />
-      <span className="w-16 shrink-0 text-right text-xs text-muted-foreground max-md:hidden">
-        {project.targetDate ? formatDeadline(project.targetDate) : ''}
-      </span>
-      {project.lead ? (
-        <span title={`Lead: ${project.lead.name}`}>
-          <PersonAvatar name={project.lead.name} />
-        </span>
-      ) : (
-        // Keeps the columns aligned when there is no lead.
-        <span aria-label="No lead" className="size-5 shrink-0 rounded-full border border-dashed" />
-      )}
     </li>
   )
 }
-
 /** A list of projects: every one in the workspace, or those that belong to a team. */
 export function ProjectsPage({ team }: { team?: Team }) {
   const projects = useQuery(team ? teamProjectsQuery(team.id) : projectsQuery)
@@ -60,27 +66,30 @@ export function ProjectsPage({ team }: { team?: Team }) {
   )
 
   const newProject = (
-    <Button size="sm" onClick={() => setCreating(true)}>
-      <IconPlus />
+    <ArcButton variant="primary" size="sm" aria-label="New project" onClick={() => setCreating(true)}>
+      <IconPlus aria-hidden="true" className="size-4" />
       <span className="max-sm:hidden">New project</span>
-    </Button>
+    </ArcButton>
   )
 
+  // The page is its own Arc region: header and body share Arc's background, text and border tokens, while the app shell around it stays Sprout's.
   return (
-    <>
+    <div className={`arc-scope ${styles.surface} flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--background)] text-[var(--foreground)]`}>
       <PageHeader>
-        <h1 className="flex min-w-0 items-center gap-1.5">
+        <h1 className="flex min-w-0 items-center gap-2">
           {team && (
             <>
               <TeamIcon team={team} />
-              <span className="truncate text-muted-foreground">{team.name}</span>
-              <IconChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate text-[var(--text-secondary)]">{team.name}</span>
+              <IconChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-[var(--text-muted)]" />
             </>
           )}
-          <span className="font-medium">Projects</span>
+          <span className="text-[length:var(--text-xl)] font-semibold tracking-[var(--tracking-body)]">Projects</span>
         </h1>
-        {projects.isSuccess && <span className="text-muted-foreground tabular-nums">{sorted.length}</span>}
-        <div className="ml-auto">{newProject}</div>
+        {projects.isSuccess && (
+          <span className="mt-0.5 text-[var(--text-secondary)] tabular-nums">{sorted.length}</span>
+        )}
+        <div className="ml-auto shrink-0">{newProject}</div>
       </PageHeader>
 
       {projects.isPending ? (
@@ -108,13 +117,15 @@ export function ProjectsPage({ team }: { team?: Team }) {
           action={newProject}
         />
       ) : (
-        <ul className="flex-1 overflow-y-auto">
-          {sorted.map((project) => (
-            <ProjectRow key={project.id} project={project} />
-          ))}
-        </ul>
+        <div className="@container min-w-0 flex-1 overflow-y-auto p-3 sm:p-6">
+          <ul className="grid min-w-0 grid-cols-1 gap-3 sm:gap-4 @2xl:grid-cols-2">
+            {sorted.map((project) => (
+              <ProjectCard key={project.id} project={project} />
+            ))}
+          </ul>
+        </div>
       )}
       <CreateProjectDialog open={creating} onOpenChange={setCreating} teamId={team?.id} />
-    </>
+    </div>
   )
 }

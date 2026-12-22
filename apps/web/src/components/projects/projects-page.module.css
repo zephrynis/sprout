@@ -1,0 +1,4 @@
+/* The page sits under Sprout's shell bar, which keeps Sprout's own background. In dark mode Arc's page background
+   (19%) is lighter than the shell (14.5%), which shows as a band above the page; matching it lets the page and the bar read as one surface.
+   Arc's card surface, borders and text tokens are unchanged. Light mode needs nothing: both are white. */
+:global(.dark) .surface.surface { --background: oklch(14.5% 0 0); }

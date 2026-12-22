@@ -1,0 +1,82 @@
+/* Arc app shell, after Arc's own screens: the sidebar sits on the page background and the screen in a hairline-bordered inset panel. */
+.shell {
+  display: grid;
+  --sidebar-width: 240px;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  height: 100dvh;
+  transition: grid-template-columns var(--duration-standard) var(--ease-standard);
+  padding: 8px 8px 8px 0;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-body);
+}
+
+.sidebar {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+/* Folded to Arc's icon rail. */
+.shell[data-collapsed] { --sidebar-width: 56px; }
+@media (prefers-reduced-motion: reduce) { .shell { transition: none; } }
+
+.panel {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+/* The drawer only exists for phones: it holds the same sidebar, edge to edge. */
+.drawer {
+  --drawer-size: min(288px, calc(100vw - 48px));
+  /* The sidebar's top row leaves room for the drawer's close button. */
+  --sidebar-top-inset: 44px;
+  background: var(--background);
+}
+/* The drawer's own header would repeat what the workspace row already says: its title stays for screen readers,
+   and the close button floats beside the workspace switcher. */
+.drawer > :first-child {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+  padding: 0;
+  border: 0;
+}
+.drawer > :first-child h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* A full 40px touch target, level with the 40px workspace row. */
+.drawer > :first-child button { width: 40px; min-width: 40px; height: 40px; min-height: 40px; margin: 0; }
+.drawer > :last-child {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  padding: 0;
+}
+
+@media (max-width: 1023px) {
+  .shell:not([data-collapsed]) { --sidebar-width: 224px; }
+}
+
+/* Phones: the panel becomes the page and the sidebar moves into the drawer. */
+@media (max-width: 767px) {
+  .shell { grid-template-columns: minmax(0, 1fr); padding: 0; }
+  .sidebar { display: none; }
+  .panel { border: 0; border-radius: 0; }
+}

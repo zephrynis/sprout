@@ -28,6 +28,7 @@ import { Route as AdminIndexRouteImport } from './routes/admin.index'
 import { Route as AdminPeopleRouteImport } from './routes/admin.people'
 import { Route as AdminSignInRouteImport } from './routes/admin.sign-in'
 import { Route as AdminSingleSignOnRouteImport } from './routes/admin.single-sign-on'
+import { Route as ArcProjectsRouteImport } from './routes/arc.projects'
 import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as OauthAuthorizeRouteImport } from './routes/oauth.authorize'
 import { Route as SettingsIndexRouteImport } from './routes/settings.index'
@@ -139,6 +140,11 @@ const AdminSingleSignOnRoute = AdminSingleSignOnRouteImport.update({
   path: '/single-sign-on',
   getParentRoute: () => AdminRoute,
 } as any)
+const ArcProjectsRoute = ArcProjectsRouteImport.update({
+  id: '/arc/projects',
+  path: '/arc/projects',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const InviteTokenRoute = InviteTokenRouteImport.update({
   id: '/invite/$token',
   path: '/invite/$token',
@@ -232,6 +238,7 @@ export interface FileRoutesByFullPath {
   '/admin/people': typeof AdminPeopleRoute
   '/admin/sign-in': typeof AdminSignInRoute
   '/admin/single-sign-on': typeof AdminSingleSignOnRoute
+  '/arc/projects': typeof ArcProjectsRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/settings/invites': typeof SettingsInvitesRoute
@@ -263,6 +270,7 @@ export interface FileRoutesByTo {
   '/admin/people': typeof AdminPeopleRoute
   '/admin/sign-in': typeof AdminSignInRoute
   '/admin/single-sign-on': typeof AdminSingleSignOnRoute
+  '/arc/projects': typeof ArcProjectsRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/settings/invites': typeof SettingsInvitesRoute
@@ -299,6 +307,7 @@ export interface FileRoutesById {
   '/admin/people': typeof AdminPeopleRoute
   '/admin/sign-in': typeof AdminSignInRoute
   '/admin/single-sign-on': typeof AdminSingleSignOnRoute
+  '/arc/projects': typeof ArcProjectsRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/settings/invites': typeof SettingsInvitesRoute
@@ -337,6 +346,7 @@ export interface FileRouteTypes {
     | '/admin/people'
     | '/admin/sign-in'
     | '/admin/single-sign-on'
+    | '/arc/projects'
     | '/invite/$token'
     | '/oauth/authorize'
     | '/settings/invites'
@@ -368,6 +378,7 @@ export interface FileRouteTypes {
     | '/admin/people'
     | '/admin/sign-in'
     | '/admin/single-sign-on'
+    | '/arc/projects'
     | '/invite/$token'
     | '/oauth/authorize'
     | '/settings/invites'
@@ -403,6 +414,7 @@ export interface FileRouteTypes {
     | '/admin/people'
     | '/admin/sign-in'
     | '/admin/single-sign-on'
+    | '/arc/projects'
     | '/invite/$token'
     | '/oauth/authorize'
     | '/settings/invites'
@@ -430,6 +442,7 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRouteWithChildren
   SignInRoute: typeof SignInRoute
   SignUpRoute: typeof SignUpRoute
+  ArcProjectsRoute: typeof ArcProjectsRoute
   InviteTokenRoute: typeof InviteTokenRoute
   OauthAuthorizeRoute: typeof OauthAuthorizeRoute
 }
@@ -568,6 +581,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/admin/single-sign-on'
       preLoaderRoute: typeof AdminSingleSignOnRouteImport
       parentRoute: typeof AdminRoute
+    }
+    '/arc/projects': {
+      id: '/arc/projects'
+      path: '/arc/projects'
+      fullPath: '/arc/projects'
+      preLoaderRoute: typeof ArcProjectsRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/invite/$token': {
       id: '/invite/$token'
@@ -781,6 +801,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRouteWithChildren,
   SignInRoute: SignInRoute,
   SignUpRoute: SignUpRoute,
+  ArcProjectsRoute: ArcProjectsRoute,
   InviteTokenRoute: InviteTokenRoute,
   OauthAuthorizeRoute: OauthAuthorizeRoute,
 }

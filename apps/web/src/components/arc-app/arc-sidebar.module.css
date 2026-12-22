@@ -1,0 +1,183 @@
+/* Arc app sidebar, after Arc's screens: 32px rows, 10px radius, 13px labels, the soft accent pill for the current page. */
+.sidebar {
+  --sb-hover: var(--surface-muted);
+  /* The app's global focus ring sits 2px outside the box, where the scrolling nav clips its sides. Inside the sidebar
+     it draws inset instead, over whatever fill the row has; colour and width stay the app's. */
+  --focus-outline-offset: -2px;
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  padding: 8px;
+}
+
+.top { display: flex; align-items: center; gap: 2px; height: 48px; padding-bottom: 8px; padding-right: var(--sidebar-top-inset, 0px); }
+.top > .workspace { flex: 1; }
+.scroll { display: flex; min-height: 0; flex: 1; flex-direction: column; gap: 16px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+.bottom { padding-top: 8px; border-top: 1px solid color-mix(in oklab, var(--border) 60%, transparent); }
+
+/* Fold control: a quiet 32px icon button beside the workspace switcher. */
+.collapse {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+@media (hover: hover) and (pointer: fine) {
+  .collapse:hover { background: var(--sb-hover); color: var(--foreground); }
+}
+.collapse:focus-visible { color: var(--foreground); }
+
+.list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+
+/* Rows: one shape for nav, teams and the two menu triggers, so every hover and focus reads alike. */
+.item,
+.workspace,
+.account,
+.sectionHead {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+
+.item { height: 32px; gap: 10px; padding: 0 10px 0 12px; font-size: var(--text-sm); }
+.itemIcon { flex: none; color: var(--text-muted); transition: color var(--duration-fast) var(--ease-standard); }
+.itemLabel { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.count { flex: none; color: var(--text-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+
+@media (hover: hover) and (pointer: fine) {
+  .item:hover,
+  .workspace:hover,
+  .account:hover { background: var(--sb-hover); color: var(--foreground); }
+  .item:hover .itemIcon { color: var(--text-secondary); }
+  .sectionHead:hover { color: var(--text-secondary); }
+}
+.workspace[data-state="open"],
+.account[data-state="open"] { background: var(--surface-muted); color: var(--foreground); }
+
+/* Current page: Arc v2's sidebar treatment. Soft accent fill, accent label and icon. */
+.item[data-active] { background: var(--accent-soft); color: var(--link-accent); }
+.item[data-active] .itemIcon { color: var(--link-accent); }
+.item[data-active] .count { color: var(--text-secondary); }
+
+
+
+/* Workspace switcher */
+.workspace { height: 40px; gap: 10px; padding: 0 8px; color: var(--foreground); }
+.logo {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  border-radius: 7px;
+  background: var(--foreground);
+  color: var(--background);
+}
+.workspaceName { min-width: 0; overflow: hidden; font-size: var(--text-sm); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.workspaceChevron { flex: none; color: var(--text-muted); }
+
+/* Section heading: quiet, sentence case, folds its list. */
+.section { display: grid; gap: 2px; }
+.sectionHead { height: 28px; gap: 4px; padding: 0 12px; color: var(--text-muted); font-size: var(--text-xs); font-weight: 500; }
+.sectionChevron { transition: transform var(--duration-fast) var(--ease-standard); }
+.sectionHead[aria-expanded="false"] .sectionChevron { transform: rotate(-90deg); }
+
+.teamMark {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin-left: -1px;
+  place-items: center;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--team) 22%, var(--background));
+  color: color-mix(in oklab, var(--team) 80%, white);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.itemPlaceholder { display: flex; height: 32px; align-items: center; gap: 10px; padding: 0 12px; }
+.itemPlaceholder span { height: 10px; border-radius: 99px; background: var(--surface-muted); }
+.itemPlaceholder span:first-child { width: 16px; height: 16px; border-radius: 6px; }
+
+/* Account */
+.account { height: 48px; gap: 10px; padding: 0 8px; color: var(--foreground); }
+.accountAvatar { width: 28px; height: 28px; }
+.accountText { display: grid; min-width: 0; flex: 1; line-height: 1.3; }
+.accountName { overflow: hidden; font-size: var(--text-sm); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.accountEmail { overflow: hidden; color: var(--text-muted); font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
+.accountChevron { flex: none; color: var(--text-muted); }
+
+/* Menus: Arc's dropdown surface. Its gliding highlight lives inside Arc's own DropdownMenu, so rows here highlight in place. */
+.menu { font-family: var(--font-body); letter-spacing: var(--tracking-body); }
+/* At least as wide as the sidebar row that opened it (beats Arc's own v2 min-width). */
+:global([data-arc-v2]) .menu[role="menu"] { min-width: max(220px, var(--radix-dropdown-menu-trigger-width)); }
+.menuItem[data-highlighted] { background: var(--surface-muted); }
+.menuLabel { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menuCheck { flex: none; color: var(--link-accent); }
+.menuHeading { padding: 6px 8px 4px; color: var(--text-muted); font-size: var(--text-xs); font-weight: 500; }
+
+/* Touch and phone drawer: every row and control is at least 40px tall. */
+@media (pointer: coarse), (max-width: 767px) {
+  .item { height: 40px; }
+  .sectionHead { height: 40px; }
+  .collapse { width: 40px; height: 40px; }
+  .itemPlaceholder { height: 40px; }
+}
+
+/* Icon-only rail: 40px square rows centred in a 56px column; names move into tooltips. */
+.sidebar[data-collapsed] { align-items: center; }
+.sidebar[data-collapsed] .top { height: auto; flex-direction: column; gap: 4px; padding-bottom: 12px; }
+.sidebar[data-collapsed] .top > .workspace { flex: none; }
+.sidebar[data-collapsed] .scroll { width: 100%; align-items: center; gap: 12px; overflow-x: hidden; scrollbar-width: none; }
+.sidebar[data-collapsed] .list { justify-items: center; gap: 2px; }
+.sidebar[data-collapsed] .item,
+.sidebar[data-collapsed] .workspace,
+.sidebar[data-collapsed] .account { position: relative; width: 40px; height: 40px; justify-content: center; padding: 0; }
+.sidebar[data-collapsed] .collapse { width: 40px; height: 36px; }
+.sidebar[data-collapsed] .itemLabel,
+.sidebar[data-collapsed] .workspaceName,
+.sidebar[data-collapsed] .workspaceChevron,
+.sidebar[data-collapsed] .accountText,
+.sidebar[data-collapsed] .accountChevron,
+.sidebar[data-collapsed] .sectionHead { display: none; }
+.sidebar[data-collapsed] .count { display: none; }
+/* Unread inbox survives as a dot on the icon. */
+.sidebar[data-collapsed] .count[data-unread] {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  display: block;
+  width: 6px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--link-accent);
+  color: transparent;
+  font-size: 0;
+}
+.sidebar[data-collapsed] .section { width: 100%; padding-top: 12px; border-top: 1px solid color-mix(in oklab, var(--border) 60%, transparent); }
+.sidebar[data-collapsed] .teamMark { margin: 0; }
+.sidebar[data-collapsed] .bottom { width: 100%; display: grid; justify-items: center; }
