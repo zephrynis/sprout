@@ -27,6 +27,7 @@ import { Route as AppAccountNotificationsRouteImport } from './routes/_app/accou
 import { Route as AppAccountProfileRouteImport } from './routes/_app/account.profile'
 import { Route as AppAccountSecurityRouteImport } from './routes/_app/account.security'
 import { Route as AppAdminIndexRouteImport } from './routes/_app/admin.index'
+import { Route as AppAdminIntegrationsRouteImport } from './routes/_app/admin.integrations'
 import { Route as AppAdminPeopleRouteImport } from './routes/_app/admin.people'
 import { Route as AppAdminSignInRouteImport } from './routes/_app/admin.sign-in'
 import { Route as AppAdminSingleSignOnRouteImport } from './routes/_app/admin.single-sign-on'
@@ -35,6 +36,7 @@ import { Route as AppIssuesIssueKeyRouteImport } from './routes/_app/issues.$iss
 import { Route as AppProjectsIndexRouteImport } from './routes/_app/projects.index'
 import { Route as AppProjectsProjectIdRouteImport } from './routes/_app/projects.$projectId'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings.index'
+import { Route as AppSettingsIntegrationsRouteImport } from './routes/_app/settings.integrations'
 import { Route as AppSettingsInvitesRouteImport } from './routes/_app/settings.invites'
 import { Route as AppSettingsMembersRouteImport } from './routes/_app/settings.members'
 import { Route as AppTeamsTeamKeyRouteImport } from './routes/_app/teams.$teamKey'
@@ -134,6 +136,11 @@ const AppAdminIndexRoute = AppAdminIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppAdminRoute,
 } as any)
+const AppAdminIntegrationsRoute = AppAdminIntegrationsRouteImport.update({
+  id: '/integrations',
+  path: '/integrations',
+  getParentRoute: () => AppAdminRoute,
+} as any)
 const AppAdminPeopleRoute = AppAdminPeopleRouteImport.update({
   id: '/people',
   path: '/people',
@@ -172,6 +179,11 @@ const AppProjectsProjectIdRoute = AppProjectsProjectIdRouteImport.update({
 const AppSettingsIndexRoute = AppSettingsIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
+const AppSettingsIntegrationsRoute = AppSettingsIntegrationsRouteImport.update({
+  id: '/integrations',
+  path: '/integrations',
   getParentRoute: () => AppSettingsRoute,
 } as any)
 const AppSettingsInvitesRoute = AppSettingsInvitesRouteImport.update({
@@ -231,11 +243,13 @@ export interface FileRoutesByFullPath {
   '/account/notifications': typeof AppAccountNotificationsRoute
   '/account/profile': typeof AppAccountProfileRoute
   '/account/security': typeof AppAccountSecurityRoute
+  '/admin/integrations': typeof AppAdminIntegrationsRoute
   '/admin/people': typeof AppAdminPeopleRoute
   '/admin/sign-in': typeof AppAdminSignInRoute
   '/admin/single-sign-on': typeof AppAdminSingleSignOnRoute
   '/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/projects/$projectId': typeof AppProjectsProjectIdRoute
+  '/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/settings/invites': typeof AppSettingsInvitesRoute
   '/settings/members': typeof AppSettingsMembersRoute
   '/teams/$teamKey': typeof AppTeamsTeamKeyRouteWithChildren
@@ -263,11 +277,13 @@ export interface FileRoutesByTo {
   '/account/notifications': typeof AppAccountNotificationsRoute
   '/account/profile': typeof AppAccountProfileRoute
   '/account/security': typeof AppAccountSecurityRoute
+  '/admin/integrations': typeof AppAdminIntegrationsRoute
   '/admin/people': typeof AppAdminPeopleRoute
   '/admin/sign-in': typeof AppAdminSignInRoute
   '/admin/single-sign-on': typeof AppAdminSingleSignOnRoute
   '/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/projects/$projectId': typeof AppProjectsProjectIdRoute
+  '/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/settings/invites': typeof AppSettingsInvitesRoute
   '/settings/members': typeof AppSettingsMembersRoute
   '/account': typeof AppAccountIndexRoute
@@ -299,11 +315,13 @@ export interface FileRoutesById {
   '/_app/account/notifications': typeof AppAccountNotificationsRoute
   '/_app/account/profile': typeof AppAccountProfileRoute
   '/_app/account/security': typeof AppAccountSecurityRoute
+  '/_app/admin/integrations': typeof AppAdminIntegrationsRoute
   '/_app/admin/people': typeof AppAdminPeopleRoute
   '/_app/admin/sign-in': typeof AppAdminSignInRoute
   '/_app/admin/single-sign-on': typeof AppAdminSingleSignOnRoute
   '/_app/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/_app/projects/$projectId': typeof AppProjectsProjectIdRoute
+  '/_app/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/_app/settings/invites': typeof AppSettingsInvitesRoute
   '/_app/settings/members': typeof AppSettingsMembersRoute
   '/_app/teams/$teamKey': typeof AppTeamsTeamKeyRouteWithChildren
@@ -336,11 +354,13 @@ export interface FileRouteTypes {
     | '/account/notifications'
     | '/account/profile'
     | '/account/security'
+    | '/admin/integrations'
     | '/admin/people'
     | '/admin/sign-in'
     | '/admin/single-sign-on'
     | '/issues/$issueKey'
     | '/projects/$projectId'
+    | '/settings/integrations'
     | '/settings/invites'
     | '/settings/members'
     | '/teams/$teamKey'
@@ -368,11 +388,13 @@ export interface FileRouteTypes {
     | '/account/notifications'
     | '/account/profile'
     | '/account/security'
+    | '/admin/integrations'
     | '/admin/people'
     | '/admin/sign-in'
     | '/admin/single-sign-on'
     | '/issues/$issueKey'
     | '/projects/$projectId'
+    | '/settings/integrations'
     | '/settings/invites'
     | '/settings/members'
     | '/account'
@@ -403,11 +425,13 @@ export interface FileRouteTypes {
     | '/_app/account/notifications'
     | '/_app/account/profile'
     | '/_app/account/security'
+    | '/_app/admin/integrations'
     | '/_app/admin/people'
     | '/_app/admin/sign-in'
     | '/_app/admin/single-sign-on'
     | '/_app/issues/$issueKey'
     | '/_app/projects/$projectId'
+    | '/_app/settings/integrations'
     | '/_app/settings/invites'
     | '/_app/settings/members'
     | '/_app/teams/$teamKey'
@@ -559,6 +583,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAdminIndexRouteImport
       parentRoute: typeof AppAdminRoute
     }
+    '/_app/admin/integrations': {
+      id: '/_app/admin/integrations'
+      path: '/integrations'
+      fullPath: '/admin/integrations'
+      preLoaderRoute: typeof AppAdminIntegrationsRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
     '/_app/admin/people': {
       id: '/_app/admin/people'
       path: '/people'
@@ -613,6 +644,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/settings/'
       preLoaderRoute: typeof AppSettingsIndexRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/integrations': {
+      id: '/_app/settings/integrations'
+      path: '/integrations'
+      fullPath: '/settings/integrations'
+      preLoaderRoute: typeof AppSettingsIntegrationsRouteImport
       parentRoute: typeof AppSettingsRoute
     }
     '/_app/settings/invites': {
@@ -699,6 +737,7 @@ const AppAccountRouteWithChildren = AppAccountRoute._addFileChildren(
 )
 
 interface AppAdminRouteChildren {
+  AppAdminIntegrationsRoute: typeof AppAdminIntegrationsRoute
   AppAdminPeopleRoute: typeof AppAdminPeopleRoute
   AppAdminSignInRoute: typeof AppAdminSignInRoute
   AppAdminSingleSignOnRoute: typeof AppAdminSingleSignOnRoute
@@ -706,6 +745,7 @@ interface AppAdminRouteChildren {
 }
 
 const AppAdminRouteChildren: AppAdminRouteChildren = {
+  AppAdminIntegrationsRoute: AppAdminIntegrationsRoute,
   AppAdminPeopleRoute: AppAdminPeopleRoute,
   AppAdminSignInRoute: AppAdminSignInRoute,
   AppAdminSingleSignOnRoute: AppAdminSingleSignOnRoute,
@@ -717,12 +757,14 @@ const AppAdminRouteWithChildren = AppAdminRoute._addFileChildren(
 )
 
 interface AppSettingsRouteChildren {
+  AppSettingsIntegrationsRoute: typeof AppSettingsIntegrationsRoute
   AppSettingsInvitesRoute: typeof AppSettingsInvitesRoute
   AppSettingsMembersRoute: typeof AppSettingsMembersRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
 }
 
 const AppSettingsRouteChildren: AppSettingsRouteChildren = {
+  AppSettingsIntegrationsRoute: AppSettingsIntegrationsRoute,
   AppSettingsInvitesRoute: AppSettingsInvitesRoute,
   AppSettingsMembersRoute: AppSettingsMembersRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,

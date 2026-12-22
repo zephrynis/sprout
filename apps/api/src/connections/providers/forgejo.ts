@@ -45,6 +45,8 @@ export const forgejo: Provider = {
     // Forgejo answers "unauthorized_client" when a refresh token has already been used.
     refusedCodes: ['invalid_grant', 'unauthorized_client'],
     manageUrl: (baseUrl) => `${baseUrl}/user/settings/applications`,
+    warning:
+      'Forgejo cannot limit what a sign-in may do, so this gives Sprout full access to your account there, including administration if you are an administrator. An access token with only the permissions listed is safer.',
   },
 
   async check(client) {

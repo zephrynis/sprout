@@ -53,6 +53,8 @@ export interface OAuthEndpoints {
   revoke?(client: ProviderClient, app: { clientId: string; clientSecret: string }, token: string): Promise<void>
   /** Where a person can remove Sprout's access by hand. */
   manageUrl(baseUrl: string): string
+  /** Shown beside signing in, when it gives Sprout more than it needs. */
+  warning?: string
 }
 
 export interface AppInstallation {

@@ -40,7 +40,7 @@ export const gitlab: Provider = {
   token: {
     url: (baseUrl) => `${baseUrl}/-/user_settings/personal_access_tokens?name=Sprout&scopes=read_api`,
     permissions: ['read_api'],
-    hint: 'For a workspace, use a project or group access token, or a token from an account kept for this, so it keeps working when someone leaves.',
+    hint: 'A project or group access token works too, where your plan includes them.',
   },
 
   oauth: {

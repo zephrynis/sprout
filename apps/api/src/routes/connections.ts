@@ -76,6 +76,7 @@ export const connectionRoutes = new Hono<AppEnv>()
             permissions: provider.token.permissions,
             hint: provider.token.hint,
           },
+          signInWarning: provider.oauth?.warning ?? null,
         }
       }),
     })

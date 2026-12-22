@@ -17,6 +17,7 @@ import {
   useRevokeToken,
   useSignOutOthers,
 } from '@/lib/api/queries'
+import { ago, fullDate } from '@/lib/dates'
 import { useSession } from '@/lib/session'
 import { describeDevice } from '@/lib/user-agent'
 import { CopyField } from './copy-field'
@@ -127,21 +128,6 @@ function Password({ hasPassword }: { hasPassword: boolean }) {
       </form>
     </Section>
   )
-}
-
-const usedFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-
-const MINUTE = 60_000
-
-/** "just now", "5 minutes ago", "3 hours ago", then a date. */
-function ago(iso: string) {
-  const elapsed = Date.now() - new Date(iso).getTime()
-  const plural = (count: number, unit: string) => `${count} ${unit}${count === 1 ? '' : 's'} ago`
-  if (elapsed < 2 * MINUTE) return 'just now'
-  if (elapsed < 60 * MINUTE) return plural(Math.floor(elapsed / MINUTE), 'minute')
-  if (elapsed < 24 * 60 * MINUTE) return plural(Math.floor(elapsed / (60 * MINUTE)), 'hour')
-  if (elapsed < 7 * 24 * 60 * MINUTE) return plural(Math.floor(elapsed / (24 * 60 * MINUTE)), 'day')
-  return `on ${usedFormat.format(new Date(iso))}`
 }
 
 function Sessions() {
@@ -257,8 +243,8 @@ function ConnectedApps() {
                   {app.app} <span className="text-muted-foreground">in {app.workspace}</span>
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  Connected {usedFormat.format(new Date(app.createdAt))} ·{' '}
-                  {app.lastUsedAt ? `last used ${usedFormat.format(new Date(app.lastUsedAt))}` : 'never used'}
+                  Connected {fullDate(app.createdAt)} ·{' '}
+                  {app.lastUsedAt ? `last used ${fullDate(app.lastUsedAt)}` : 'never used'}
                 </p>
               </div>
               <SettingsButton compact disabled={disconnect.isPending} onClick={() => disconnect.mutate(app.id)}>
@@ -346,9 +332,9 @@ function ApiTokens({ workspace }: { workspace: string }) {
               <div className="min-w-0 flex-1">
                 <p className="truncate">{token.name}</p>
                 <p className="text-xs text-muted-foreground">
-                  Created {usedFormat.format(new Date(token.createdAt))} ·{' '}
+                  Created {fullDate(token.createdAt)} ·{' '}
                   {token.lastUsedAt
-                    ? `last used ${usedFormat.format(new Date(token.lastUsedAt))}`
+                    ? `last used ${fullDate(token.lastUsedAt)}`
                     : 'never used'}
                 </p>
               </div>
