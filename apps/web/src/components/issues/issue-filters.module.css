@@ -7,7 +7,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 12px var(--gutter) 16px;
+  padding: 12px calc(var(--page-inset) + var(--gutter)) 16px;
 }
 .search { width: 240px; min-width: 0; }
 .search label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

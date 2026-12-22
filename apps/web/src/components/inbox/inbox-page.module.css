@@ -15,6 +15,7 @@
   flex-direction: column;
   container-type: inline-size;
   --gutter: 24px;
+  --page-inset: max(0px, (100cqw - var(--page-wide)) / 2);
   --row-hover: color-mix(
     in oklab,
     var(--border-strong) 35%,
@@ -34,7 +35,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 20px var(--gutter) 4px;
+  padding: 20px calc(var(--page-inset) + var(--gutter)) 4px;
 }
 .titleRow {
   display: flex;
@@ -105,7 +106,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 12px var(--gutter) 16px;
+  padding: 12px calc(var(--page-inset) + var(--gutter)) 16px;
 }
 .segments {
   flex: none;
@@ -164,7 +165,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 var(--gutter) 12px;
+  margin: 0 calc(var(--page-inset) + var(--gutter)) 12px;
   padding: 8px 8px 8px 12px;
   border: 1px solid color-mix(in oklab, var(--danger) 30%, var(--border));
   border-radius: 10px;
@@ -197,7 +198,7 @@
       1fr
     );
   gap: 16px;
-  padding: 0 var(--gutter) var(--gutter);
+  padding: 0 calc(var(--page-inset) + var(--gutter)) var(--gutter);
 }
 .listColumn {
   position: relative;

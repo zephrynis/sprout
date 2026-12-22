@@ -5,6 +5,7 @@
   flex: 1;
   container: settings / inline-size;
   --gutter: 24px;
+  --page-inset: max(0px, (100cqw - var(--page-form)) / 2);
   --field-radius: 12px;
   --field-surface: var(--surface-raised);
 }
@@ -12,7 +13,7 @@
   display: flex;
   gap: 10px;
   align-items: center;
-  padding: 20px var(--gutter) 4px;
+  padding: 20px calc(var(--page-inset) + var(--gutter)) 4px;
 }
 .settings h1 {
   font-size: var(--text-xl);
@@ -24,7 +25,7 @@
   flex: none;
   flex-wrap: wrap;
   gap: 4px;
-  padding: 12px var(--gutter) 16px;
+  padding: 12px calc(var(--page-inset) + var(--gutter)) 16px;
   border-bottom: 1px solid var(--border);
 }
 .settings nav a {
@@ -47,7 +48,7 @@
 .settings-picker {
   display: none;
   flex: none;
-  padding: 12px var(--gutter) 16px;
+  padding: 12px calc(var(--page-inset) + var(--gutter)) 16px;
   border-bottom: 1px solid var(--border);
 }
 .settings-picker label {
@@ -70,12 +71,13 @@
   .settings > nav svg { display: none; }
   .settings-picker button { max-width: none; min-height: 44px; }
 }
-/* Starts at the same left edge as the title and tabs; the width stays capped so lines are easy to read. */
+/* Shares its left and right edges with the title and tabs. */
 .settings-body {
   display: grid;
   gap: 32px;
   grid-template-columns: minmax(0,1fr);
-  max-width: 800px;
+  max-width: var(--page-form);
+  margin-left: var(--page-inset);
   padding: 32px var(--gutter) 60px;
 }
 .settings-heading { display: flex; align-items: start; gap: 16px; }

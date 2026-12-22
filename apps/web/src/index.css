@@ -22,6 +22,13 @@
   --font-body: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   background: var(--background);
+
+  /* The widest a page's contents get, gutters included; past that they sit centred in the panel. Each page turns its
+     width into a --page-inset that it adds to its gutters, so scroll areas (and their scrollbars) and the rules under
+     headers still run the full width of the panel. */
+  --page-wide: 1320px; /* inbox, lists and grids, team pages, a project */
+  --page-detail: 1140px; /* an issue: 760px of text, 40px gutters, 300px of properties */
+  --page-form: 960px; /* settings, account, admin */
 }
 
 /* The foundation's dark blue fill, oklch(60% .19 258), gives white 13px labels only ~4:1. One step deeper keeps the same

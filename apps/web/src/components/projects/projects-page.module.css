@@ -7,6 +7,7 @@
   flex-direction: column;
   container-type: inline-size;
   --gutter: 24px;
+  --page-inset: max(0px, (100cqw - var(--page-wide)) / 2);
 }
 
 /* Header */
@@ -16,7 +17,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 20px var(--gutter) 4px;
+  padding: 20px calc(var(--page-inset) + var(--gutter)) 4px;
 }
 /* The content area below scrolls and its scrollbar takes width on the right. Header and toolbar reserve the same gutter,
    so the cards' right edge lines up with the toolbar's at every size, scrollbar or not. */
@@ -48,7 +49,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 12px var(--gutter) 16px;
+  padding: 12px calc(var(--page-inset) + var(--gutter)) 16px;
 }
 .search { width: 240px; min-width: 0; }
 .search label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -84,13 +85,13 @@
   min-height: 0;
   flex: 1;
   overflow-y: auto;
-  padding: 0 var(--gutter) var(--gutter);
+  padding: 0 calc(var(--page-inset) + var(--gutter)) var(--gutter);
   scrollbar-color: var(--border-strong) transparent;
 }
 .state { height: 100%; justify-content: center; }
 
 /* Cards. Column count follows the panel width (1 / 2 / 3 / 4), then steps down where that would strand one card on the
-   last row: four cards in a 3-column panel sit 2 × 2, and five or nine in a 4-column panel use 3 columns. */
+   last row: three cards fill three columns, four cards in a 3-column panel sit 2 × 2, and five or nine in a 4-column panel use 3 columns. */
 .grid {
   --cols: 1;
   display: grid;
@@ -116,7 +117,7 @@
 }
 @container (min-width: 1240px) {
   .grid, .grid[data-count="4"] { --cols: 4; }
-  .grid[data-count="5"], .grid[data-count="9"] { --cols: 3; }
+  .grid[data-count="3"], .grid[data-count="5"], .grid[data-count="9"] { --cols: 3; }
 }
 
 .card {
