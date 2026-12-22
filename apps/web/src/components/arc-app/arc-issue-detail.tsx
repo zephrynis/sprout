@@ -4,14 +4,11 @@ import {
   ArrowTurnBackwardIcon,
   Attachment01Icon,
   Cancel01Icon,
-  CancelCircleIcon,
   CheckmarkCircle02Icon,
   Comment01Icon,
   Delete02Icon,
   File01Icon,
-  FlashIcon,
   Folder01Icon,
-  GitCommitIcon,
   GitMergeIcon,
   GitPullRequestClosedIcon,
   GitPullRequestDraftIcon,
@@ -22,7 +19,6 @@ import {
   Search01Icon,
   Tag01Icon,
   UserIcon,
-  ViewIcon,
 } from '@hugeicons/core-free-icons'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -303,19 +299,7 @@ const EVENT: Record<ActivityType, { icon: typeof UserIcon; describe: (event: Act
   },
   status_changed: { icon: CheckmarkCircle02Icon, describe: (event) => `moved it to ${event.target ?? 'a new status'}` },
   labeled: { icon: Tag01Icon, describe: (event) => `added the label ${event.target ?? ''}`.trimEnd() },
-  pull_request_linked: {
-    icon: GitPullRequestIcon,
-    describe: (event) => `linked pull request ${event.target ?? ''}`.trimEnd(),
-  },
-  opened: { icon: GitPullRequestIcon, describe: () => 'opened this pull request' },
-  review_requested: { icon: ViewIcon, describe: (event) => `requested a review from ${event.target ?? 'a reviewer'}` },
-  pushed: { icon: GitCommitIcon, describe: (event) => `pushed ${event.target ?? 'new commits'}` },
-  commented: { icon: Comment01Icon, describe: (event) => (event.target ? `commented on ${event.target}` : 'commented') },
-  approved: { icon: CheckmarkCircle02Icon, describe: () => 'approved these changes' },
-  changes_requested: { icon: CancelCircleIcon, describe: () => 'requested changes' },
-  auto_merge_enabled: { icon: FlashIcon, describe: () => 'enabled auto-merge' },
-  merged: { icon: GitMergeIcon, describe: (event) => `merged this into ${event.target ?? 'the base branch'}` },
-  closed: { icon: GitPullRequestClosedIcon, describe: () => 'closed this pull request' },
+  commented: { icon: Comment01Icon, describe: () => 'commented' },
 }
 
 function AttachmentChip({ attachment, children }: { attachment: Attachment; children?: ReactNode }) {
@@ -463,14 +447,11 @@ function Comment({
 }) {
   const [replying, setReplying] = useState(false)
   const replies = event.replies ?? []
-  const meta = EVENT[event.type]
-  const verb = event.type === 'commented' && !event.target ? null : meta.describe(event)
 
   return (
     <article className={styles.comment} aria-label={`Comment by ${event.actor}`}>
       <header className={styles.commentHead}>
         <span className={styles.actor}>{event.actor}</span>
-        {verb && <span className={styles.eventText}>{verb}</span>}
         <span className={styles.time}>{event.time}</span>
       </header>
       {event.body && <p className={styles.commentBody}>{event.body}</p>}
@@ -530,7 +511,7 @@ function Activity({
     <ol className={styles.timeline}>
       {events.map((event) => {
         const meta = EVENT[event.type]
-        // Anything with text (comments, reviews) is a conversation and can be replied to.
+        // Anything with text is a comment and can be replied to.
         if (event.body) {
           return (
             <li key={event.id} className={styles.entry} data-kind="comment">

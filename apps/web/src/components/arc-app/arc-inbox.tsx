@@ -59,14 +59,11 @@ interface InboxItem {
   time: string
   unread: boolean
   status?: IssueStatus
-  /** Text written by the actor, when there is some (comments, reviews): the row's preview line. */
+  /** Text written by the actor, when there is some (comments): the row's preview line. */
   excerpt?: string
 }
 
 type Show = 'all' | 'unread'
-
-/** Filterable types: only those the notifications API returns (review requests need a git host). */
-const INBOX_TYPES = NOTIFICATION_TYPES.filter((type) => type.value !== 'review')
 
 /** Phones open an issue straight away; wider screens preview it first. */
 const PHONE_QUERY = '(max-width: 767px)'
@@ -880,7 +877,7 @@ export function ArcInboxPage({ onOpenNavigation }: { onOpenNavigation: () => voi
         <div className={styles.filters}>
           <MultiMenu
             label="Type"
-            options={INBOX_TYPES.map((type) => ({
+            options={NOTIFICATION_TYPES.map((type) => ({
               value: type.value,
               label: type.label,
               count: ready ? (typeCounts[type.value] ?? 0) : undefined,

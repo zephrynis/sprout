@@ -1,16 +1,11 @@
-/**
- * Types shared by the issue and pull request views, plus sample pull request
- * notifications. Issues and their notifications come from the API; pull
- * requests are not connected to a git host yet, so the inbox shows samples.
- */
+/** Types shared by the issue, inbox and project screens. The API client converts responses into these shapes. */
 
-export type NotificationType = 'assignment' | 'comment' | 'status' | 'review'
+export type NotificationType = 'assignment' | 'comment' | 'status'
 
 export const NOTIFICATION_TYPES: { value: NotificationType; label: string }[] = [
   { value: 'assignment', label: 'Assignments' },
   { value: 'comment', label: 'Comments' },
   { value: 'status', label: 'Status changes' },
-  { value: 'review', label: 'Review requests' },
 ]
 
 /** A person, label or project: something referred to by id and shown by name. */
@@ -45,7 +40,6 @@ export interface PullRequestRef {
 }
 
 export interface Issue {
-  kind: 'issue'
   key: string
   title: string
   description: string
@@ -70,34 +64,7 @@ export interface Issue {
 }
 
 export type PullRequestState = 'draft' | 'open' | 'merged' | 'closed'
-export type ChecksState = 'passing' | 'failing' | 'pending'
-/** One CI job that ran against the pull request. */
-export interface CheckRun {
-  name: string
-  state: ChecksState
-  /** How long it took, or how long it has been running. */
-  duration: string
-}
-
-export type ReviewState = 'approved' | 'changes_requested' | 'pending'
-
-export type ActivityType =
-  // Issues
-  | 'created'
-  | 'assigned'
-  | 'status_changed'
-  | 'labeled'
-  | 'pull_request_linked'
-  // Pull requests
-  | 'opened'
-  | 'review_requested'
-  | 'pushed'
-  | 'commented'
-  | 'approved'
-  | 'changes_requested'
-  | 'auto_merge_enabled'
-  | 'merged'
-  | 'closed'
+export type ActivityType = 'created' | 'assigned' | 'status_changed' | 'labeled' | 'commented'
 
 /** A reply in the thread under a comment. */
 export interface Reply {
@@ -108,99 +75,19 @@ export interface Reply {
   attachments?: Attachment[]
 }
 
-/** One entry in an issue's or pull request's timeline. */
+/** One entry in an issue's timeline. */
 export interface ActivityEvent {
   id: string
   type: ActivityType
   actor: string
   time: string
-  /**
-   * What the event points at: the person assigned or asked to review, the new status or label,
-   * the linked pull request, the commits pushed, the branch merged into, or the file commented on.
-   */
+  /** What the event points at: the person assigned, or the new status or label. */
   target?: string
-  /** Text written by the actor, for comments and reviews. */
+  /** Text written by the actor, for comments. */
   body?: string
   attachments?: Attachment[]
   /** Replies to this event's text, oldest first. */
   replies?: Reply[]
-}
-
-/** One step of a pull request's guide: a part of the change, in suggested reading order. */
-export interface GuideStep {
-  title: string
-  body: string
-  /** Paths of the files this step covers. */
-  files: string[]
-}
-
-export interface DiffLine {
-  type: 'add' | 'remove' | 'context'
-  text: string
-}
-
-export type FileCategory = 'implementation' | 'tests' | 'documentation' | 'configuration'
-
-/** Display order and names for the groups of changed files. */
-export const FILE_CATEGORIES: { value: FileCategory; label: string }[] = [
-  { value: 'implementation', label: 'Implementation' },
-  { value: 'tests', label: 'Tests' },
-  { value: 'documentation', label: 'Documentation' },
-  { value: 'configuration', label: 'Configuration' },
-]
-
-export interface DiffFile {
-  path: string
-  category: FileCategory
-  additions: number
-  deletions: number
-  lines: DiffLine[]
-  /** Whether the current user has ticked this file off as reviewed. */
-  reviewed?: boolean
-}
-
-/** Labels that can be applied to a pull request. */
-export const PULL_REQUEST_LABELS = ['Bug', 'Feature', 'Refactor', 'Dependencies', 'Needs tests']
-
-export interface PullRequest {
-  kind: 'pull_request'
-  repo: string
-  number: number
-  /** Web address of the pull request on the git host. */
-  url: string
-  /** The issue this pull request resolves, if it is linked to one. */
-  linkedIssue: { key: string; title: string } | null
-  labels: string[]
-  title: string
-  description: string
-  state: PullRequestState
-  author: string
-  sourceBranch: string
-  targetBranch: string
-  additions: number
-  deletions: number
-  /** Overall result across `checkRuns`. */
-  checks: ChecksState
-  checkRuns: CheckRun[]
-  reviewers: { name: string; state: ReviewState }[]
-  /** Timeline of events, oldest first. */
-  activity: ActivityEvent[]
-  guide: GuideStep[]
-  /** Every changed file, with its diff. */
-  files: DiffFile[]
-}
-
-/** A sample inbox entry about a pull request. */
-export interface SamplePullRequestNotification {
-  id: string
-  type: NotificationType
-  /** Who triggered the notification. */
-  actor: string
-  /** What they did, phrased to follow the actor's name. */
-  action: string
-  pullRequest: PullRequest
-  time: string
-  unread: boolean
 }
 
 export function initials(name: string) {

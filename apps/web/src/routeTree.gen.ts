@@ -17,7 +17,6 @@ import { Route as AppAccountRouteImport } from './routes/_app/account'
 import { Route as AppAdminRouteImport } from './routes/_app/admin'
 import { Route as AppInboxRouteImport } from './routes/_app/inbox'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
-import { Route as ArcSplatRouteImport } from './routes/arc.$'
 import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as OauthAuthorizeRouteImport } from './routes/oauth.authorize'
 import { Route as AppAccountIndexRouteImport } from './routes/_app/account.index'
@@ -83,11 +82,6 @@ const AppSettingsRoute = AppSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
   getParentRoute: () => AppRoute,
-} as any)
-const ArcSplatRoute = ArcSplatRouteImport.update({
-  id: '/arc/$',
-  path: '/arc/$',
-  getParentRoute: () => rootRouteImport,
 } as any)
 const InviteTokenRoute = InviteTokenRouteImport.update({
   id: '/invite/$token',
@@ -229,7 +223,6 @@ export interface FileRoutesByFullPath {
   '/admin': typeof AppAdminRouteWithChildren
   '/inbox': typeof AppInboxRoute
   '/settings': typeof AppSettingsRouteWithChildren
-  '/arc/$': typeof ArcSplatRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/account/appearance': typeof AppAccountAppearanceRoute
@@ -261,7 +254,6 @@ export interface FileRoutesByTo {
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/inbox': typeof AppInboxRoute
-  '/arc/$': typeof ArcSplatRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/': typeof AppIndexRoute
@@ -298,7 +290,6 @@ export interface FileRoutesById {
   '/_app/admin': typeof AppAdminRouteWithChildren
   '/_app/inbox': typeof AppInboxRoute
   '/_app/settings': typeof AppSettingsRouteWithChildren
-  '/arc/$': typeof ArcSplatRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/_app/': typeof AppIndexRoute
@@ -337,7 +328,6 @@ export interface FileRouteTypes {
     | '/admin'
     | '/inbox'
     | '/settings'
-    | '/arc/$'
     | '/invite/$token'
     | '/oauth/authorize'
     | '/account/appearance'
@@ -369,7 +359,6 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-up'
     | '/inbox'
-    | '/arc/$'
     | '/invite/$token'
     | '/oauth/authorize'
     | '/'
@@ -405,7 +394,6 @@ export interface FileRouteTypes {
     | '/_app/admin'
     | '/_app/inbox'
     | '/_app/settings'
-    | '/arc/$'
     | '/invite/$token'
     | '/oauth/authorize'
     | '/_app/'
@@ -439,7 +427,6 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   SignInRoute: typeof SignInRoute
   SignUpRoute: typeof SignUpRoute
-  ArcSplatRoute: typeof ArcSplatRoute
   InviteTokenRoute: typeof InviteTokenRoute
   OauthAuthorizeRoute: typeof OauthAuthorizeRoute
 }
@@ -501,13 +488,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/settings'
       preLoaderRoute: typeof AppSettingsRouteImport
       parentRoute: typeof AppRoute
-    }
-    '/arc/$': {
-      id: '/arc/$'
-      path: '/arc/$'
-      fullPath: '/arc/$'
-      preLoaderRoute: typeof ArcSplatRouteImport
-      parentRoute: typeof rootRouteImport
     }
     '/invite/$token': {
       id: '/invite/$token'
@@ -804,7 +784,6 @@ const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   SignInRoute: SignInRoute,
   SignUpRoute: SignUpRoute,
-  ArcSplatRoute: ArcSplatRoute,
   InviteTokenRoute: InviteTokenRoute,
   OauthAuthorizeRoute: OauthAuthorizeRoute,
 }
