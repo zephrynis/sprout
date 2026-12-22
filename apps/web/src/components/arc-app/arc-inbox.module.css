@@ -1,0 +1,1097 @@
+/* Inbox, Arc style. Same page frame as Projects and Issues (24px gutters, 10px corners, the navy selection family).
+   Below the header and toolbar the panel splits into two hairline frames: the notification list and a reading pane.
+   Layout follows the panel's own width (container queries): split from 760px, one column below it, where the list
+   and the pane take turns. */
+
+:root:has(.page) {
+  --radius-control: 10px;
+  --radius-panel: 10px;
+}
+
+.page {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  container-type: inline-size;
+  --gutter: 24px;
+  --row-hover: color-mix(
+    in oklab,
+    var(--border-strong) 35%,
+    var(--surface-raised)
+  );
+  --row-selected: color-mix(
+    in oklab,
+    var(--control-on) 14%,
+    var(--surface-raised)
+  );
+}
+
+/* Header (same as Projects and Issues) */
+.header {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px var(--gutter) 4px;
+}
+.titleRow {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+.title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+}
+.titleCount {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.menuButton {
+  display: none !important;
+  margin-left: -6px;
+  border-radius: 10px !important;
+}
+.markAll {
+  margin-right: 4px;
+  border-radius: 10px !important;
+}
+
+.headerIcon,
+.iconButton {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+.iconButton {
+  width: 32px;
+  height: 32px;
+}
+.headerIcon[aria-expanded="true"] {
+  background: var(--surface-muted);
+  color: var(--foreground);
+}
+@media (hover: hover) and (pointer: fine) {
+  .headerIcon:hover,
+  .iconButton:hover {
+    background: var(--surface-muted);
+    color: var(--foreground);
+  }
+}
+
+/* Toolbar */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px var(--gutter) 16px;
+}
+.segments {
+  flex: none;
+}
+/* The kit insets its segments to 8px; this page keeps every control at 10px. */
+.segments button {
+  border-radius: 10px !important;
+}
+/* The selected segment is the page's navy pill, as on Projects. */
+.segments button > span[aria-hidden="true"] {
+  border-color: transparent;
+  background: color-mix(in oklab, var(--control-on) 14%, var(--surface));
+}
+@media (pointer: fine) {
+  .toolbar .segments button {
+    min-height: 28px;
+    padding: 0 10px;
+  }
+}
+.segmentCount {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.filters {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+.clearFilters {
+  display: inline-flex;
+  height: 36px;
+  align-items: center;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+.clearIcon {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .clearFilters:hover {
+    background: var(--surface-muted);
+    color: var(--foreground);
+  }
+}
+
+.alert {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 var(--gutter) 12px;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid color-mix(in oklab, var(--danger) 30%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--danger) 7%, var(--surface));
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+.alert > span {
+  flex: 1;
+}
+.alertAction {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+/* Split: list frame, resize handle in the gap, reading pane. The pane never gets narrower than 400px. */
+.split {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template-columns: min(var(--list-width), calc(100% - 416px)) minmax(
+      0,
+      1fr
+    );
+  gap: 16px;
+  padding: 0 var(--gutter) var(--gutter);
+}
+.listColumn {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+.listFrame,
+.previewFrame {
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-raised);
+}
+.listFrame {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.previewFrame {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.resize {
+  position: absolute;
+  top: 0;
+  right: -12px;
+  bottom: 0;
+  z-index: 2;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.resize::after {
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 3px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--border-strong);
+  content: "";
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+.resize:hover::after,
+.resize[data-dragging]::after {
+  opacity: 1;
+}
+.resize:focus-visible::after {
+  background: var(--link-accent);
+  opacity: 1;
+}
+
+.state {
+  flex: 1;
+  justify-content: center;
+  padding: 32px 20px;
+}
+
+/* Rows */
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rows > li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+.row {
+  position: relative;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+@media (hover: hover) and (pointer: fine) {
+  .row:hover:not(.rowPlaceholder) {
+    background: var(--row-hover);
+  }
+}
+.row:has(.rowMore[aria-expanded="true"]) {
+  background: var(--row-hover);
+}
+.row[data-selected] {
+  background: var(--row-selected);
+}
+@media (hover: hover) and (pointer: fine) {
+  .row[data-selected]:hover {
+    background: color-mix(
+      in oklab,
+      var(--control-on) 19%,
+      var(--surface-raised)
+    );
+  }
+}
+
+.rowButton {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 8px 32px minmax(0, 1fr);
+  align-items: start;
+  column-gap: 10px;
+  padding: 12px 48px 12px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  --focus-outline-width: 0px;
+}
+.rowButton:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--link-accent) !important;
+  outline-offset: -2px !important;
+}
+
+/* Unread: a small accent dot, a brighter name and title. Read rows step back to secondary text. */
+.unreadDot {
+  width: 8px;
+  height: 8px;
+  margin-top: 12px;
+  border-radius: 99px;
+}
+.row[data-unread] .unreadDot {
+  background: var(--link-accent);
+}
+.rowAvatar {
+  width: 32px;
+  height: 32px;
+  font-size: 11px;
+}
+
+.rowBody {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+.rowTop {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+  line-height: 1.4;
+}
+.rowEvent {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rowActor {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.row[data-unread] .rowActor {
+  color: var(--foreground);
+}
+.rowTime {
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.rowSubject {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.4;
+}
+.rowGlyph {
+  flex: none;
+}
+.rowRef {
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.row[data-selected] .rowRef {
+  color: var(--link-accent);
+}
+.rowTitle {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row[data-unread] .rowTitle {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+/* The comment itself, up to two lines, so a row says what was written without opening it. */
+.rowExcerpt {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 2px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+/* Row actions: a quiet button at the row's top right, shown on hover, focus and selection (always on touch). */
+.rowMore {
+  position: absolute;
+  top: 10px;
+  right: 8px;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+.row:hover .rowMore,
+.row:focus-within .rowMore,
+.row[data-selected] .rowMore,
+.rowMore[aria-expanded="true"] {
+  opacity: 1;
+}
+.rowMore[aria-expanded="true"] {
+  background: var(--surface-muted);
+  color: var(--foreground);
+}
+@media (hover: hover) and (pointer: fine) {
+  .rowMore:hover {
+    background: color-mix(
+      in oklab,
+      var(--border-strong) 60%,
+      var(--surface-raised)
+    );
+    color: var(--foreground);
+  }
+}
+
+/* Placeholders */
+.rowPlaceholder .rowButton {
+  cursor: default;
+}
+.rowPlaceholder .rowBody {
+  gap: 8px;
+  padding-top: 4px;
+}
+.placeholder,
+.placeholderAvatar {
+  display: block;
+  height: 10px;
+  border-radius: 99px;
+  background: color-mix(
+    in oklab,
+    var(--border-strong) 62%,
+    var(--surface-raised)
+  );
+  animation: placeholder-pulse 1.6s var(--ease-standard) infinite;
+}
+.placeholderAvatar {
+  width: 32px;
+  height: 32px;
+}
+@keyframes placeholder-pulse {
+  50% {
+    opacity: 0.7;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .placeholder,
+  .placeholderAvatar {
+    animation: none;
+  }
+}
+
+/* Reading pane */
+.previewBar {
+  display: flex;
+  min-height: 52px;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.back {
+  display: none;
+  height: 32px;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: -8px;
+  padding: 0 10px 0 6px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .back:hover {
+    background: var(--surface-muted);
+    color: var(--foreground);
+  }
+}
+.previewCrumb {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-sm);
+}
+.crumbTeam {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crumbSep {
+  color: var(--text-muted);
+}
+.crumbKey {
+  flex: none;
+  color: var(--foreground);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.previewActions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.openIssue {
+  display: inline-flex;
+  height: 32px;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: 6px;
+  padding: 0 10px 0 12px;
+  border: 1px solid;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+.openIssue:focus-visible {
+  outline: 2px solid var(--link-accent);
+  outline-offset: 2px;
+}
+
+.previewScroll {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.previewBody {
+  display: grid;
+  max-width: 760px;
+  gap: 24px;
+  padding: 24px 28px 32px;
+}
+
+.eventBlock {
+  display: grid;
+  gap: 10px;
+}
+.event {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+.eventAvatar {
+  width: 28px;
+  height: 28px;
+  font-size: 11px;
+}
+.eventText {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+.eventActor {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.eventTime {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.replyTo {
+  overflow: hidden;
+  margin: 0 0 0 38px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.replyToName {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.replyToBody {
+  font-style: normal;
+}
+.quote {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 0 38px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--surface) 60%, var(--surface-raised));
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.change {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 0 38px;
+  padding: 6px 12px 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.issue {
+  display: grid;
+  gap: 16px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border-subtle);
+}
+.issueTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  margin: 0;
+}
+.metaItem {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+.metaItem dt {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+.metaItem dd {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+.metaAvatar {
+  width: 20px;
+  height: 20px;
+  font-size: 9px;
+}
+
+.labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.label {
+  display: inline-flex;
+  height: 22px;
+  align-items: center;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 99px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+.description {
+  max-width: 68ch;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.descriptionEmpty {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.issueLoading {
+  display: grid;
+  gap: 10px;
+}
+/* Phones only: the bar's button shrinks to an icon there, so the pane ends with the full one. */
+.issueFooter {
+  display: none;
+  padding-top: 4px;
+}
+
+.recent {
+  display: grid;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+.recentTitle {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+.recentList {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.recentItem {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+}
+.recentItem > :first-child {
+  margin-top: 1px;
+}
+.recentText {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+.recentLine {
+  color: var(--text-secondary);
+}
+.recentActor {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.recentBody {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.recentTime {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.recentItem > .recentTime {
+  padding-top: 2px;
+}
+.recentMore {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+.issueFooter .openIssue {
+  margin-left: 0;
+}
+
+.previewNote {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+.previewNote p {
+  flex: 1;
+  margin: 0;
+}
+
+.previewEmpty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  text-align: center;
+}
+.previewEmptyIcon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 6px;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text-muted);
+}
+.previewEmptyTitle {
+  margin: 0;
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.previewEmptyText {
+  max-width: 34ch;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+/* Menus */
+.menu {
+  font-family: var(--font-body);
+  letter-spacing: var(--tracking-body);
+}
+:global([data-arc-v2]) .menu[role="menu"] {
+  min-width: 200px;
+}
+.menuItem[data-highlighted] {
+  background: var(--surface-muted);
+}
+.menuItem[data-danger] {
+  color: color-mix(in oklab, var(--danger) 78%, var(--foreground));
+}
+.menuItem[data-danger] > span:first-child {
+  color: inherit;
+}
+.menuLabel {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.confirm {
+  width: min(calc(100vw - 32px), 400px);
+  border-radius: 10px;
+  font-family: var(--font-body);
+}
+.confirm button {
+  border-radius: 10px !important;
+}
+.confirmActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* One column: the list fills the panel; opening a notification swaps it for the reading pane, with a way back. */
+@container (max-width: 759px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .resize {
+    display: none;
+  }
+  .previewFrame {
+    display: none;
+  }
+  .page[data-selected] .listColumn {
+    display: none;
+  }
+  .page[data-selected] .previewFrame {
+    display: flex;
+  }
+  .back {
+    display: inline-flex;
+  }
+}
+
+@container (max-width: 560px) {
+  .header,
+  .toolbar,
+  .split,
+  .alert {
+    --gutter: 16px;
+  }
+  .header {
+    padding-top: 8px;
+  }
+  .toolbar {
+    padding-block: 12px;
+  }
+  /* Every toolbar control is a 40px target here, as on Issues. */
+  .toolbar .segments button {
+    min-height: 40px;
+    padding: 0 12px;
+  }
+  .toolbar :global(button[aria-haspopup="menu"]) {
+    height: 40px;
+  }
+  .menuButton {
+    width: 40px !important;
+    min-width: 40px;
+    height: 40px !important;
+    min-height: 40px;
+    margin-left: -8px;
+  }
+  .headerIcon {
+    width: 40px;
+    height: 40px;
+  }
+  /* Icon-only here, so it matches its neighbours: no outline until hovered or pressed. */
+  .markAll {
+    width: 40px;
+    min-width: 40px;
+    height: 40px !important;
+    min-height: 40px;
+    margin-right: 0;
+    padding: 0 !important;
+    border-color: transparent !important;
+    background: transparent !important;
+  }
+  .markAllText {
+    display: none;
+  }
+  .clearFilters {
+    width: 40px;
+    height: 40px;
+    justify-content: center;
+    padding: 0;
+  }
+  .clearText {
+    display: none;
+  }
+  .clearIcon {
+    display: block;
+  }
+  .split {
+    padding-bottom: 16px;
+  }
+  .rowButton {
+    padding: 12px 48px 12px 8px;
+    column-gap: 8px;
+  }
+  .rowMore {
+    top: 6px;
+    right: 4px;
+    width: 40px;
+    height: 40px;
+    opacity: 1;
+  }
+  /* Titles get two lines before they are cut, so ordinary titles read in full. */
+  .rowSubject {
+    align-items: flex-start;
+  }
+  .rowGlyph,
+  .rowRef {
+    margin-top: 2px;
+  }
+  .rowTitle {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .previewBar {
+    padding-left: 12px;
+    padding-right: 6px;
+  }
+  .previewBody {
+    padding: 20px 16px 28px;
+  }
+  .iconButton {
+    width: 40px;
+    height: 40px;
+  }
+  .openIssue {
+    height: 40px;
+  }
+  .openIssue > span {
+    display: none;
+  }
+  .openIssue {
+    width: 40px;
+    justify-content: center;
+    padding: 0;
+  }
+  .issueFooter {
+    display: flex;
+  }
+  .issueFooter .openIssue {
+    width: auto;
+    padding: 0 14px;
+  }
+  .issueFooter .openIssue > span {
+    display: inline;
+  }
+  .quote,
+  .change,
+  .replyTo {
+    margin-left: 0;
+  }
+}
+
+/* Touch: row actions are always reachable, and every control is a 40px target. */
+@media (pointer: coarse) {
+  .rowMore {
+    top: 6px;
+    right: 4px;
+    width: 40px;
+    height: 40px;
+    opacity: 1;
+  }
+  .iconButton {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+/* Phones: the sidebar is in a drawer, so the header carries its menu button. */
+@media (max-width: 767px) {
+  .menuButton {
+    display: inline-flex !important;
+  }
+}

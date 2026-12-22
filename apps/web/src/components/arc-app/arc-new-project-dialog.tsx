@@ -65,7 +65,7 @@ function NewProjectForm({ onDone }: { onDone: () => void }) {
       {
         onSuccess: (project) => {
           onDone()
-          void navigate({ to: '/projects/$projectId', params: { projectId: project.id } })
+          void navigate({ to: '/arc/projects/$projectId', params: { projectId: project.id } })
         },
       },
     )

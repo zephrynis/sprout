@@ -98,7 +98,7 @@ function ProgressLine({ project }: { project: Project }) {
 function ProjectCard({ project }: { project: Project }) {
   const due = dueInfo(project)
   return (
-    <Link to="/projects/$projectId" params={{ projectId: project.id }} className={styles.cardLink}>
+    <Link to="/arc/projects/$projectId" params={{ projectId: project.id }} className={styles.cardLink}>
       <Card
         className={styles.card}
         title={project.name}
@@ -134,7 +134,7 @@ function ProjectRow({ project }: { project: Project }) {
   const due = dueInfo(project)
   return (
     <li>
-      <Link to="/projects/$projectId" params={{ projectId: project.id }} className={styles.row}>
+      <Link to="/arc/projects/$projectId" params={{ projectId: project.id }} className={styles.row}>
         <span className={styles.rowName}>
           <span className={styles.rowTitle}>{project.name}</span>
           {project.description.trim() && <span className={styles.rowDescription}>{project.description}</span>}

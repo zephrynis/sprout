@@ -28,7 +28,7 @@ import { Route as AdminIndexRouteImport } from './routes/admin.index'
 import { Route as AdminPeopleRouteImport } from './routes/admin.people'
 import { Route as AdminSignInRouteImport } from './routes/admin.sign-in'
 import { Route as AdminSingleSignOnRouteImport } from './routes/admin.single-sign-on'
-import { Route as ArcProjectsRouteImport } from './routes/arc.projects'
+import { Route as ArcInboxRouteImport } from './routes/arc.inbox'
 import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as OauthAuthorizeRouteImport } from './routes/oauth.authorize'
 import { Route as SettingsIndexRouteImport } from './routes/settings.index'
@@ -41,6 +41,8 @@ import { Route as AppProjectsProjectIdRouteImport } from './routes/_app/projects
 import { Route as AppTeamsTeamKeyRouteImport } from './routes/_app/teams.$teamKey'
 import { Route as ArcIssuesIndexRouteImport } from './routes/arc.issues.index'
 import { Route as ArcIssuesIssueKeyRouteImport } from './routes/arc.issues.$issueKey'
+import { Route as ArcProjectsIndexRouteImport } from './routes/arc.projects.index'
+import { Route as ArcProjectsProjectIdRouteImport } from './routes/arc.projects.$projectId'
 import { Route as AppTeamsTeamKeyIndexRouteImport } from './routes/_app/teams.$teamKey.index'
 import { Route as AppTeamsTeamKeyDocsRouteImport } from './routes/_app/teams.$teamKey.docs'
 import { Route as AppTeamsTeamKeyIssuesRouteImport } from './routes/_app/teams.$teamKey.issues'
@@ -142,9 +144,9 @@ const AdminSingleSignOnRoute = AdminSingleSignOnRouteImport.update({
   path: '/single-sign-on',
   getParentRoute: () => AdminRoute,
 } as any)
-const ArcProjectsRoute = ArcProjectsRouteImport.update({
-  id: '/arc/projects',
-  path: '/arc/projects',
+const ArcInboxRoute = ArcInboxRouteImport.update({
+  id: '/arc/inbox',
+  path: '/arc/inbox',
   getParentRoute: () => rootRouteImport,
 } as any)
 const InviteTokenRoute = InviteTokenRouteImport.update({
@@ -207,6 +209,16 @@ const ArcIssuesIssueKeyRoute = ArcIssuesIssueKeyRouteImport.update({
   path: '/arc/issues/$issueKey',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ArcProjectsIndexRoute = ArcProjectsIndexRouteImport.update({
+  id: '/arc/projects/',
+  path: '/arc/projects/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ArcProjectsProjectIdRoute = ArcProjectsProjectIdRouteImport.update({
+  id: '/arc/projects/$projectId',
+  path: '/arc/projects/$projectId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppTeamsTeamKeyIndexRoute = AppTeamsTeamKeyIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -250,7 +262,7 @@ export interface FileRoutesByFullPath {
   '/admin/people': typeof AdminPeopleRoute
   '/admin/sign-in': typeof AdminSignInRoute
   '/admin/single-sign-on': typeof AdminSingleSignOnRoute
-  '/arc/projects': typeof ArcProjectsRoute
+  '/arc/inbox': typeof ArcInboxRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/settings/invites': typeof SettingsInvitesRoute
@@ -262,9 +274,11 @@ export interface FileRoutesByFullPath {
   '/projects/$projectId': typeof AppProjectsProjectIdRoute
   '/teams/$teamKey': typeof AppTeamsTeamKeyRouteWithChildren
   '/arc/issues/$issueKey': typeof ArcIssuesIssueKeyRoute
+  '/arc/projects/$projectId': typeof ArcProjectsProjectIdRoute
   '/issues/': typeof AppIssuesIndexRoute
   '/projects/': typeof AppProjectsIndexRoute
   '/arc/issues/': typeof ArcIssuesIndexRoute
+  '/arc/projects/': typeof ArcProjectsIndexRoute
   '/teams/$teamKey/docs': typeof AppTeamsTeamKeyDocsRoute
   '/teams/$teamKey/issues': typeof AppTeamsTeamKeyIssuesRoute
   '/teams/$teamKey/projects': typeof AppTeamsTeamKeyProjectsRoute
@@ -284,7 +298,7 @@ export interface FileRoutesByTo {
   '/admin/people': typeof AdminPeopleRoute
   '/admin/sign-in': typeof AdminSignInRoute
   '/admin/single-sign-on': typeof AdminSingleSignOnRoute
-  '/arc/projects': typeof ArcProjectsRoute
+  '/arc/inbox': typeof ArcInboxRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/settings/invites': typeof SettingsInvitesRoute
@@ -296,9 +310,11 @@ export interface FileRoutesByTo {
   '/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/projects/$projectId': typeof AppProjectsProjectIdRoute
   '/arc/issues/$issueKey': typeof ArcIssuesIssueKeyRoute
+  '/arc/projects/$projectId': typeof ArcProjectsProjectIdRoute
   '/issues': typeof AppIssuesIndexRoute
   '/projects': typeof AppProjectsIndexRoute
   '/arc/issues': typeof ArcIssuesIndexRoute
+  '/arc/projects': typeof ArcProjectsIndexRoute
   '/teams/$teamKey/docs': typeof AppTeamsTeamKeyDocsRoute
   '/teams/$teamKey/issues': typeof AppTeamsTeamKeyIssuesRoute
   '/teams/$teamKey/projects': typeof AppTeamsTeamKeyProjectsRoute
@@ -323,7 +339,7 @@ export interface FileRoutesById {
   '/admin/people': typeof AdminPeopleRoute
   '/admin/sign-in': typeof AdminSignInRoute
   '/admin/single-sign-on': typeof AdminSingleSignOnRoute
-  '/arc/projects': typeof ArcProjectsRoute
+  '/arc/inbox': typeof ArcInboxRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/settings/invites': typeof SettingsInvitesRoute
@@ -336,9 +352,11 @@ export interface FileRoutesById {
   '/_app/projects/$projectId': typeof AppProjectsProjectIdRoute
   '/_app/teams/$teamKey': typeof AppTeamsTeamKeyRouteWithChildren
   '/arc/issues/$issueKey': typeof ArcIssuesIssueKeyRoute
+  '/arc/projects/$projectId': typeof ArcProjectsProjectIdRoute
   '/_app/issues/': typeof AppIssuesIndexRoute
   '/_app/projects/': typeof AppProjectsIndexRoute
   '/arc/issues/': typeof ArcIssuesIndexRoute
+  '/arc/projects/': typeof ArcProjectsIndexRoute
   '/_app/teams/$teamKey/docs': typeof AppTeamsTeamKeyDocsRoute
   '/_app/teams/$teamKey/issues': typeof AppTeamsTeamKeyIssuesRoute
   '/_app/teams/$teamKey/projects': typeof AppTeamsTeamKeyProjectsRoute
@@ -364,7 +382,7 @@ export interface FileRouteTypes {
     | '/admin/people'
     | '/admin/sign-in'
     | '/admin/single-sign-on'
-    | '/arc/projects'
+    | '/arc/inbox'
     | '/invite/$token'
     | '/oauth/authorize'
     | '/settings/invites'
@@ -376,9 +394,11 @@ export interface FileRouteTypes {
     | '/projects/$projectId'
     | '/teams/$teamKey'
     | '/arc/issues/$issueKey'
+    | '/arc/projects/$projectId'
     | '/issues/'
     | '/projects/'
     | '/arc/issues/'
+    | '/arc/projects/'
     | '/teams/$teamKey/docs'
     | '/teams/$teamKey/issues'
     | '/teams/$teamKey/projects'
@@ -398,7 +418,7 @@ export interface FileRouteTypes {
     | '/admin/people'
     | '/admin/sign-in'
     | '/admin/single-sign-on'
-    | '/arc/projects'
+    | '/arc/inbox'
     | '/invite/$token'
     | '/oauth/authorize'
     | '/settings/invites'
@@ -410,9 +430,11 @@ export interface FileRouteTypes {
     | '/issues/$issueKey'
     | '/projects/$projectId'
     | '/arc/issues/$issueKey'
+    | '/arc/projects/$projectId'
     | '/issues'
     | '/projects'
     | '/arc/issues'
+    | '/arc/projects'
     | '/teams/$teamKey/docs'
     | '/teams/$teamKey/issues'
     | '/teams/$teamKey/projects'
@@ -436,7 +458,7 @@ export interface FileRouteTypes {
     | '/admin/people'
     | '/admin/sign-in'
     | '/admin/single-sign-on'
-    | '/arc/projects'
+    | '/arc/inbox'
     | '/invite/$token'
     | '/oauth/authorize'
     | '/settings/invites'
@@ -449,9 +471,11 @@ export interface FileRouteTypes {
     | '/_app/projects/$projectId'
     | '/_app/teams/$teamKey'
     | '/arc/issues/$issueKey'
+    | '/arc/projects/$projectId'
     | '/_app/issues/'
     | '/_app/projects/'
     | '/arc/issues/'
+    | '/arc/projects/'
     | '/_app/teams/$teamKey/docs'
     | '/_app/teams/$teamKey/issues'
     | '/_app/teams/$teamKey/projects'
@@ -466,11 +490,13 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRouteWithChildren
   SignInRoute: typeof SignInRoute
   SignUpRoute: typeof SignUpRoute
-  ArcProjectsRoute: typeof ArcProjectsRoute
+  ArcInboxRoute: typeof ArcInboxRoute
   InviteTokenRoute: typeof InviteTokenRoute
   OauthAuthorizeRoute: typeof OauthAuthorizeRoute
   ArcIssuesIssueKeyRoute: typeof ArcIssuesIssueKeyRoute
+  ArcProjectsProjectIdRoute: typeof ArcProjectsProjectIdRoute
   ArcIssuesIndexRoute: typeof ArcIssuesIndexRoute
+  ArcProjectsIndexRoute: typeof ArcProjectsIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -608,11 +634,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminSingleSignOnRouteImport
       parentRoute: typeof AdminRoute
     }
-    '/arc/projects': {
-      id: '/arc/projects'
-      path: '/arc/projects'
-      fullPath: '/arc/projects'
-      preLoaderRoute: typeof ArcProjectsRouteImport
+    '/arc/inbox': {
+      id: '/arc/inbox'
+      path: '/arc/inbox'
+      fullPath: '/arc/inbox'
+      preLoaderRoute: typeof ArcInboxRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/invite/$token': {
@@ -697,6 +723,20 @@ declare module '@tanstack/react-router' {
       path: '/arc/issues/$issueKey'
       fullPath: '/arc/issues/$issueKey'
       preLoaderRoute: typeof ArcIssuesIssueKeyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/arc/projects/': {
+      id: '/arc/projects/'
+      path: '/arc/projects'
+      fullPath: '/arc/projects/'
+      preLoaderRoute: typeof ArcProjectsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/arc/projects/$projectId': {
+      id: '/arc/projects/$projectId'
+      path: '/arc/projects/$projectId'
+      fullPath: '/arc/projects/$projectId'
+      preLoaderRoute: typeof ArcProjectsProjectIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_app/teams/$teamKey/': {
@@ -841,11 +881,13 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRouteWithChildren,
   SignInRoute: SignInRoute,
   SignUpRoute: SignUpRoute,
-  ArcProjectsRoute: ArcProjectsRoute,
+  ArcInboxRoute: ArcInboxRoute,
   InviteTokenRoute: InviteTokenRoute,
   OauthAuthorizeRoute: OauthAuthorizeRoute,
   ArcIssuesIssueKeyRoute: ArcIssuesIssueKeyRoute,
+  ArcProjectsProjectIdRoute: ArcProjectsProjectIdRoute,
   ArcIssuesIndexRoute: ArcIssuesIndexRoute,
+  ArcProjectsIndexRoute: ArcProjectsIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -36,7 +36,7 @@ import styles from './arc-sidebar.module.css'
 export type ArcNavKey = 'inbox' | 'issues' | 'projects'
 
 const NAV = [
-  { key: 'inbox', label: 'Inbox', to: '/inbox', icon: InboxIcon },
+  { key: 'inbox', label: 'Inbox', to: '/arc/inbox', icon: InboxIcon },
   { key: 'issues', label: 'Issues', to: '/arc/issues', icon: Task01Icon },
   { key: 'projects', label: 'Projects', to: '/arc/projects', icon: Folder01Icon },
 ] as const

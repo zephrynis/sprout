@@ -11,7 +11,7 @@ import {
   IconTrashXFilled,
 } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, createFileRoute } from '@tanstack/react-router'
+import { Link, createFileRoute, redirect } from '@tanstack/react-router'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { PullRequestDetail } from '@/components/inbox/pull-request-detail'
 import { PullRequestHeader } from '@/components/inbox/pull-request-header'
@@ -57,6 +57,10 @@ import { cn } from '@/lib/utils'
 import { useUI } from '@/stores/ui'
 
 export const Route = createFileRoute('/_app/inbox')({
+  // The Arc trial's Inbox replaces this page.
+  beforeLoad: () => {
+    throw redirect({ to: '/arc/inbox', replace: true })
+  },
   component: InboxPage,
 })
 

@@ -62,7 +62,7 @@
 }
 .search > div > div > svg { width: 16px; height: 16px; }
 .search input { font-size: max(var(--text-sm), var(--text-field-floor, 0px)); }
-.search button { width: 24px !important; min-height: 24px; height: 24px; border-radius: 7px; }
+.search button { width: 24px !important; min-height: 24px; height: 24px; border-radius: 50%; }
 
 /* Filters never squeeze below their content: when search and filters don't fit on one line, the filters wrap below. */
 .filters { display: flex; min-width: min(100%, max-content); flex: 1; align-items: center; justify-content: space-between; gap: 8px; }
@@ -195,7 +195,7 @@
 .placeholderBar { height: 4px; border-radius: 99px; background: color-mix(in oklab, var(--border-strong) 38%, var(--surface)); }
 
 /* List */
-.listFrame { overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); }
+.listFrame { overflow: hidden; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); }
 .listHead,
 .row {
   display: grid;
@@ -250,7 +250,7 @@
   .header .viewToggleCompact button { min-width: 40px; min-height: 40px; }
   .search > div > div { min-height: 40px; padding-right: 0; }
   .search input { min-height: 40px; }
-  .search button { width: 40px !important; min-height: 40px; height: 40px; border-radius: 9px; }
+  .search button { width: 40px !important; min-height: 40px; height: 40px; border-radius: 10px; }
   /* Arc pulls the clear slot 8px into the padding; with no padding here that would push it past the field's edge. */
   .search span:has(> button) { margin-right: 0; }
   .toolbar .segments button { min-height: 40px !important; padding: 0 10px; }
