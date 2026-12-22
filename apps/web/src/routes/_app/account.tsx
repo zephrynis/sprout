@@ -30,8 +30,8 @@ const groups: SettingsNavGroup[] = [
   },
 ]
 
-/** Settings for your own account, whichever workspace is open. Has its own sidebar. */
-export const Route = createFileRoute('/account')({
+/** Settings for your own account, whichever workspace is open. */
+export const Route = createFileRoute('/_app/account')({
   beforeLoad: async ({ context, location }) => {
     const session = await context.queryClient.ensureQueryData(sessionQuery)
     if (!session) throw redirect({ to: '/sign-in', search: { redirect: location.href } })

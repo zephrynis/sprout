@@ -599,7 +599,7 @@ function IssueRefs({ title, issues }: { title: string; issues: IssueRef[] }) {
       <ul className={styles.refList}>
         {issues.map((ref) => (
           <li key={ref.key}>
-            <Link to="/arc/issues/$issueKey" params={{ issueKey: ref.key }} className={styles.ref} title={ref.title}>
+            <Link to="/issues/$issueKey" params={{ issueKey: ref.key }} className={styles.ref} title={ref.title}>
               <StatusGlyph status={ref.status} className={issueStyles.glyph} />
               <span className={styles.refKey}>{ref.key}</span>
               <span className={styles.refText}>{ref.title}</span>
@@ -962,7 +962,7 @@ export function ArcIssueDetailPage({ issueKey, onOpenNavigation }: { issueKey: s
     deleteIssue.mutate(undefined, {
       onSuccess: () => {
         setConfirmingDelete(false)
-        void navigate({ to: '/arc/issues' })
+        void navigate({ to: '/issues' })
       },
       onError: () => setDeleting(false),
     })
@@ -987,7 +987,7 @@ export function ArcIssueDetailPage({ issueKey, onOpenNavigation }: { issueKey: s
         }
         action={
           missing ? (
-            <Button size="sm" variant="secondary" onClick={() => void navigate({ to: '/arc/issues' })}>
+            <Button size="sm" variant="secondary" onClick={() => void navigate({ to: '/issues' })}>
               Back to issues
             </Button>
           ) : (
@@ -1017,7 +1017,7 @@ export function ArcIssueDetailPage({ issueKey, onOpenNavigation }: { issueKey: s
           <Icon icon={Menu01Icon} size={18} />
         </Button>
         <nav aria-label="Breadcrumb" className={styles.crumbs}>
-          <Link to="/arc/issues" className={styles.back}>
+          <Link to="/issues" className={styles.back}>
             <Icon icon={ArrowLeft01Icon} size={16} />
             <span>Issues</span>
           </Link>

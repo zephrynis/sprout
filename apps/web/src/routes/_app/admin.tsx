@@ -9,8 +9,8 @@ const pages: SettingsNavItem[] = [
   { title: 'People', to: '/admin/people', icon: IconUserFilled },
 ]
 
-/** Settings for the whole installation, for its administrators. Has its own sidebar. */
-export const Route = createFileRoute('/admin')({
+/** Settings for the whole installation, for its administrators. */
+export const Route = createFileRoute('/_app/admin')({
   beforeLoad: async ({ context, location }) => {
     const session = await context.queryClient.ensureQueryData(sessionQuery)
     if (!session) throw redirect({ to: '/sign-in', search: { redirect: location.href } })

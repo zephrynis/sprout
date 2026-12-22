@@ -1,3 +1,4 @@
+import { CreateTeamDialog } from '@/components/create-team-dialog'
 import {
   ArrowDown01Icon,
   Folder01Icon,
@@ -23,6 +24,7 @@ import { Icon } from '@/components/arc-v2/lib/icons'
 import { Tooltip } from '@/components/arc-v2/tooltip/tooltip'
 import { api, type Team } from '@/lib/api/client'
 import {
+  useJoinTeam,
   notificationsQuery,
   profileQuery,
   projectsQuery,
@@ -36,9 +38,9 @@ import styles from './arc-sidebar.module.css'
 export type ArcNavKey = 'inbox' | 'issues' | 'projects'
 
 const NAV = [
-  { key: 'inbox', label: 'Inbox', to: '/arc/inbox', icon: InboxIcon },
-  { key: 'issues', label: 'Issues', to: '/arc/issues', icon: Task01Icon },
-  { key: 'projects', label: 'Projects', to: '/arc/projects', icon: Folder01Icon },
+  { key: 'inbox', label: 'Inbox', to: '/inbox', icon: InboxIcon },
+  { key: 'issues', label: 'Issues', to: '/issues', icon: Task01Icon },
+  { key: 'projects', label: 'Projects', to: '/projects', icon: Folder01Icon },
 ] as const
 
 /** In the icon-only rail every row names itself in a tooltip; at full width the label is already visible. */
@@ -193,6 +195,11 @@ function AccountMenu() {
       <MenuItem icon={<Icon icon={UserCircleIcon} />} onSelect={() => void navigate({ to: '/account' })}>
         Account
       </MenuItem>
+      {session.isAdmin && (
+        <MenuItem icon={<Icon icon={Settings02Icon} />} onSelect={() => void navigate({ to: '/admin' })}>
+          Admin settings
+        </MenuItem>
+      )}
       <MenuItem icon={<Icon icon={Settings02Icon} />} onSelect={() => void navigate({ to: '/settings' })}>
         Workspace settings
       </MenuItem>
@@ -217,7 +224,8 @@ function Teams({ onNavigate, collapsed }: { onNavigate?: () => void; collapsed: 
   const projects = useQuery(projectsQuery).data ?? []
   const [open, setOpen] = useState(true)
   const joined = (teams.data ?? []).filter((team) => team.joined)
-  if (teams.isSuccess && joined.length === 0) return null
+  const [creating, setCreating] = useState(false)
+  const join = useJoinTeam()
 
   return (
     <section className={styles.section}>
@@ -230,7 +238,7 @@ function Teams({ onNavigate, collapsed }: { onNavigate?: () => void; collapsed: 
         Teams
         <Icon icon={ArrowDown01Icon} size={14} className={styles.sectionChevron} />
       </button>
-      {(open || collapsed) && (
+      <div className={styles.teamList} inert={!open && !collapsed}>
         <ul className={styles.list} aria-label={collapsed ? 'Teams' : undefined}>
           {teams.isPending
             ? Array.from({ length: 2 }, (_, index) => (
@@ -245,7 +253,7 @@ function Teams({ onNavigate, collapsed }: { onNavigate?: () => void; collapsed: 
                   <li key={team.id}>
                     <RailTip show={collapsed} label={team.name}>
                     <Link
-                      to="/teams/$teamKey/projects"
+                      to="/teams/$teamKey"
                       params={{ teamKey: team.key }}
                       className={styles.item}
                       aria-label={collapsed ? team.name : undefined}
@@ -263,8 +271,22 @@ function Teams({ onNavigate, collapsed }: { onNavigate?: () => void; collapsed: 
                   </li>
                 )
               })}
+          <li>
+            <ArcMenu trigger={<button className={styles.item} aria-label="Join or create a team">
+              <span aria-hidden="true">＋</span><span className={styles.itemLabel}>Join or create a team</span>
+            </button>}>
+              {teams.isError && <MenuItem onSelect={() => void teams.refetch()}>Retry loading teams</MenuItem>}
+              {teams.data?.filter(team => !team.joined).map(team => (
+                <MenuItem key={team.id} disabled={join.isPending} onSelect={() => join.mutate(team.id)}>
+                  Join {team.name}
+                </MenuItem>
+              ))}
+              <MenuItem onSelect={() => setCreating(true)}>Create new team</MenuItem>
+            </ArcMenu>
+          </li>
         </ul>
-      )}
+      </div>
+      <CreateTeamDialog open={creating} onOpenChange={setCreating} />
     </section>
   )
 }
@@ -279,7 +301,7 @@ export function ArcSidebar({
   collapsed = false,
   onToggleCollapsed,
 }: {
-  active: ArcNavKey
+  active: ArcNavKey | undefined
   onNavigate?: () => void
   collapsed?: boolean
   onToggleCollapsed?: () => void

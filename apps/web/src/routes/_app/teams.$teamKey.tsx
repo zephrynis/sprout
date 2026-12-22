@@ -41,5 +41,21 @@ function TeamLayout() {
       />
     )
   }
-  return <Outlet />
+  return (
+    <>
+      <nav aria-label="Team" className="flex shrink-0 gap-4 overflow-x-auto border-b px-4">
+        {([
+          ['Home', '/teams/$teamKey'],
+          ['Triage', '/teams/$teamKey/triage'],
+          ['Issues', '/teams/$teamKey/issues'],
+          ['Projects', '/teams/$teamKey/projects'],
+          ['Docs', '/teams/$teamKey/docs'],
+        ] as const).map(([label, to]) => (
+          <Link key={to} to={to} params={{ teamKey }} activeOptions={{ exact: true }}
+            className="border-b-2 border-transparent py-3 aria-current:border-current">{label}</Link>
+        ))}
+      </nav>
+      <Outlet />
+    </>
+  )
 }

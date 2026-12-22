@@ -106,7 +106,7 @@ function NewIssueForm({ initialStatus, onDone }: { initialStatus: IssueStatus; o
       {
         onSuccess: (issue) => {
           onDone()
-          void navigate({ to: '/arc/issues/$issueKey', params: { issueKey: issue.key } })
+          void navigate({ to: '/issues/$issueKey', params: { issueKey: issue.key } })
         },
       },
     )

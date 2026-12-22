@@ -80,3 +80,15 @@
   .sidebar { display: none; }
   .panel { border: 0; border-radius: 0; }
 }
+
+.screen {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .screen { animation: arrive var(--duration-standard) var(--ease-standard); }
+}
+@keyframes arrive { from { translate: 0 5px; } }

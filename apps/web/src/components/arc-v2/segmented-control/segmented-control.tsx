@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { LayoutGroup, motion, useReducedMotion, type Transition } from "motion/react";
+import { motion, useReducedMotion, type Transition } from "motion/react";
 import { motionTokensV2 as motionTokens } from "../lib/motion-tokens";
 import styles from "./segmented-control.module.css";
 
@@ -24,6 +24,25 @@ export default function SegmentedControl({ options, value, onValueChange, label,
   const reduced = useReducedMotion();
   const [keyboard, setKeyboard] = useState(false);
   const track = useRef<HTMLDivElement>(null);
+
+  // Measure in track coordinates so scrolling and page transitions don't move the highlight.
+  const indicator = useRef<HTMLSpanElement>(null);
+  const last = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    const current = indicator.current?.parentElement as HTMLButtonElement | null;
+    const previous = last.current;
+    last.current = current;
+    if (!previous || !current || previous === current || !previous.isConnected || reduced || indicatorTransition?.duration === 0) return;
+    const dx = previous.offsetLeft - current.offsetLeft;
+    const scale = previous.offsetWidth / Math.max(1, current.offsetWidth);
+    indicator.current?.animate([
+      { transform: `translateX(${dx}px) scaleX(${scale})` },
+      { transform: "none" },
+    ], {
+      duration: (indicatorTransition?.duration ?? motionTokens.duration.considered) * 1000,
+      easing: `cubic-bezier(${motionTokens.ease.standard.join(",")})`,
+    });
+  }, [value, reduced, indicatorTransition]);
 
   // When the options are wider than the container, the track scrolls inside itself. Edges fade only on the side with more to see.
   useLayoutEffect(() => {
@@ -68,11 +87,11 @@ export default function SegmentedControl({ options, value, onValueChange, label,
   };
 
   return <div className={`${styles.root} ${className ?? ""}`} role="group" aria-label={label} data-full-width={fullWidth || undefined}>
-    <LayoutGroup id={id}><motion.div ref={track} layoutScroll className={styles.track}>
+    <motion.div ref={track} layoutScroll className={styles.track}>
       {options.map((option, index) => <button key={option.value} id={`${id}-${option.value}`} className={styles.button} type="button" data-value={option.value} aria-pressed={value === option.value} tabIndex={index === selectedIndex ? 0 : -1} onClick={event => { setKeyboard(event.detail === 0); onValueChange(option.value); }} onKeyDown={onKeyDown} onPointerEnter={onOptionIntent ? () => onOptionIntent(option.value) : undefined} onFocus={onOptionIntent ? () => onOptionIntent(option.value) : undefined}>
-        {value === option.value && <motion.span className={styles.selection} layoutId={indicatorTransition?.duration === 0 ? undefined : "selection"} layoutDependency={value} transition={reduced || keyboard ? { duration: 0 } : indicatorTransition ?? motionTokens.spring.morph} aria-hidden="true" />}
+        {value === option.value && <span ref={indicator} className={styles.selection} style={{ transformOrigin: "left" }} aria-hidden="true" />}
         <span className={styles.label}>{option.label}{option.accessory}</span>
       </button>)}
-    </motion.div></LayoutGroup>
+    </motion.div>
   </div>;
 }

@@ -263,3 +263,8 @@
 @media (max-width: 767px) {
   .menuButton { display: inline-flex !important; }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .content { animation: reveal var(--duration-standard) var(--ease-standard); }
+}
+@keyframes reveal { from { translate: 0 5px; opacity: .75; } }

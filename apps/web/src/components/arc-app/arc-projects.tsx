@@ -1,3 +1,5 @@
+import { AnimatePresence, motion } from 'motion/react'
+import { rowMotion } from './row-motion'
 import {
   AlertCircleIcon,
   Folder01Icon,
@@ -98,7 +100,7 @@ function ProgressLine({ project }: { project: Project }) {
 function ProjectCard({ project }: { project: Project }) {
   const due = dueInfo(project)
   return (
-    <Link to="/arc/projects/$projectId" params={{ projectId: project.id }} className={styles.cardLink}>
+    <Link to="/projects/$projectId" params={{ projectId: project.id }} className={styles.cardLink}>
       <Card
         className={styles.card}
         title={project.name}
@@ -133,8 +135,8 @@ function ProjectCard({ project }: { project: Project }) {
 function ProjectRow({ project }: { project: Project }) {
   const due = dueInfo(project)
   return (
-    <li>
-      <Link to="/arc/projects/$projectId" params={{ projectId: project.id }} className={styles.row}>
+    <motion.li {...rowMotion}>
+      <Link to="/projects/$projectId" params={{ projectId: project.id }} className={styles.row}>
         <span className={styles.rowName}>
           <span className={styles.rowTitle}>{project.name}</span>
           {project.description.trim() && <span className={styles.rowDescription}>{project.description}</span>}
@@ -159,7 +161,7 @@ function ProjectRow({ project }: { project: Project }) {
           {due.date ?? <span className={styles.muted}>—</span>}
         </span>
       </Link>
-    </li>
+    </motion.li>
   )
 }
 
@@ -342,11 +344,13 @@ export function ArcProjectsPage({ onOpenNavigation }: { onOpenNavigation: () => 
     body = (
       // data-count lets the grid pick a column count that leaves no lone card on the last row.
       <ul className={styles.grid} data-count={visible.length}>
-        {visible.map((project) => (
-          <li key={project.id} className={styles.gridItem}>
-            <ProjectCard project={project} />
-          </li>
-        ))}
+        <AnimatePresence initial={false} mode="popLayout">
+          {visible.map((project) => (
+            <motion.li {...rowMotion} key={project.id} className={styles.gridItem}>
+              <ProjectCard project={project} />
+            </motion.li>
+          ))}
+        </AnimatePresence>
       </ul>
     )
   } else {
@@ -360,9 +364,11 @@ export function ArcProjectsPage({ onOpenNavigation }: { onOpenNavigation: () => 
           <span className={styles.alignEnd}>Target</span>
         </div>
         <ul className={styles.list}>
-          {visible.map((project) => (
-            <ProjectRow key={project.id} project={project} />
-          ))}
+          <AnimatePresence initial={false} mode="popLayout">
+            {visible.map((project) => (
+              <ProjectRow key={project.id} project={project} />
+            ))}
+          </AnimatePresence>
         </ul>
       </div>
     )
@@ -417,7 +423,7 @@ export function ArcProjectsPage({ onOpenNavigation }: { onOpenNavigation: () => 
         </div>
       </div>
 
-      <div className={styles.content}>{body}</div>
+      <div key={view + filter} className={styles.content}>{body}</div>
 
       <ArcNewProjectDialog open={creating} onOpenChange={setCreating} />
     </div>

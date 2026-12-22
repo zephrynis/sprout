@@ -1,3 +1,5 @@
+import { AnimatePresence, motion } from 'motion/react'
+import { rowMotion } from './row-motion'
 import {
   AlertCircleIcon,
   ArrowDown01Icon,
@@ -287,7 +289,7 @@ function IssueRow({ issue }: { issue: Issue }) {
   const due = issue.deadline ? formatDeadline(issue.deadline) : null
 
   return (
-    <li className={issueStyles.row} data-overdue={overdue || undefined}>
+    <motion.li {...rowMotion} className={issueStyles.row} data-overdue={overdue || undefined}>
       <span className={issueStyles.cellPriority}>
         <PriorityPicker value={issue.priority} onChange={(priority) => change({ priority })} />
       </span>
@@ -296,7 +298,7 @@ function IssueRow({ issue }: { issue: Issue }) {
         <StatusPicker value={issue.status} onChange={(status) => change({ status })} />
       </span>
       <span className={issueStyles.main}>
-        <Link to="/arc/issues/$issueKey" params={{ issueKey: issue.key }} className={issueStyles.issueTitle}>
+        <Link to="/issues/$issueKey" params={{ issueKey: issue.key }} className={issueStyles.issueTitle}>
           {issue.title}
         </Link>
         <span className={issueStyles.subline} aria-hidden="true">
@@ -312,7 +314,7 @@ function IssueRow({ issue }: { issue: Issue }) {
       <span className={issueStyles.cellAssignee}>
         <AssigneePicker value={issue.assignee} onChange={(assignee) => change({ assignee })} />
       </span>
-    </li>
+    </motion.li>
   )
 }
 
@@ -334,9 +336,11 @@ function Group({ status, issues, onCreate }: { status: IssueStatus; issues: Issu
         </Tooltip>
       </div>
       <ul className={issueStyles.rows}>
-        {issues.map((issue) => (
-          <IssueRow key={issue.key} issue={issue} />
-        ))}
+        <AnimatePresence initial={false} mode="popLayout">
+          {issues.map((issue) => (
+            <IssueRow key={issue.key} issue={issue} />
+          ))}
+        </AnimatePresence>
       </ul>
     </section>
   )
@@ -799,7 +803,7 @@ function NewIssueForm({
       {
         onSuccess: (issue) => {
           onDone()
-          void navigate({ to: '/arc/issues/$issueKey', params: { issueKey: issue.key } })
+          void navigate({ to: '/issues/$issueKey', params: { issueKey: issue.key } })
         },
       },
     )
@@ -1057,7 +1061,7 @@ export function ArcProjectDetailPage({ projectId, onOpenNavigation }: { projectI
         }
         action={
           missing ? (
-            <Button size="sm" variant="secondary" onClick={() => void navigate({ to: '/arc/projects' })}>
+            <Button size="sm" variant="secondary" onClick={() => void navigate({ to: '/projects' })}>
               All projects
             </Button>
           ) : (
@@ -1087,7 +1091,7 @@ export function ArcProjectDetailPage({ projectId, onOpenNavigation }: { projectI
           <Icon icon={Menu01Icon} size={18} />
         </Button>
         <nav aria-label="Breadcrumb" className={styles.crumbs}>
-          <Link to="/arc/projects" className={styles.back}>
+          <Link to="/projects" className={styles.back}>
             <Icon icon={ArrowLeft01Icon} size={16} />
             <span>Projects</span>
           </Link>

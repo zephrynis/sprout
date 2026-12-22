@@ -9,8 +9,8 @@ const pages: SettingsNavItem[] = [
   { title: 'Invites', to: '/settings/invites', icon: IconMailFilled },
 ]
 
-/** Settings for the workspace that is open. Has its own sidebar. */
-export const Route = createFileRoute('/settings')({
+/** Settings for the workspace that is open. */
+export const Route = createFileRoute('/_app/settings')({
   beforeLoad: async ({ context, location }) => {
     const session = await context.queryClient.ensureQueryData(sessionQuery)
     if (!session) throw redirect({ to: '/sign-in', search: { redirect: location.href } })

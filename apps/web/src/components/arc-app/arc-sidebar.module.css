@@ -181,3 +181,10 @@
 .sidebar[data-collapsed] .section { width: 100%; padding-top: 12px; border-top: 1px solid color-mix(in oklab, var(--border) 60%, transparent); }
 .sidebar[data-collapsed] .teamMark { margin: 0; }
 .sidebar[data-collapsed] .bottom { width: 100%; display: grid; justify-items: center; }
+
+.teamList { display: grid; grid-template-rows: 1fr; }
+.teamList[inert] { grid-template-rows: 0fr; }
+.teamList > ul { min-height: 0; overflow: clip; }
+@media (prefers-reduced-motion: no-preference) {
+  .teamList { transition: grid-template-rows var(--duration-standard) var(--ease-standard); }
+}

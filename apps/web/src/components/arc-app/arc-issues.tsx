@@ -1,3 +1,5 @@
+import { AnimatePresence, motion } from 'motion/react'
+import { rowMotion } from './row-motion'
 import { AlertCircleIcon, Cancel01Icon, Menu01Icon, PlusSignIcon, Search01Icon, Task01Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -94,7 +96,7 @@ function IssueRow({ issue }: { issue: Issue }) {
   const due = issue.deadline ? formatDeadline(issue.deadline) : null
 
   return (
-    <li className={styles.row} data-overdue={overdue || undefined}>
+    <motion.li {...rowMotion} className={styles.row} data-overdue={overdue || undefined}>
       <span className={styles.cellPriority}>
         <PriorityPicker value={issue.priority} onChange={(priority) => change({ priority })} />
       </span>
@@ -104,7 +106,7 @@ function IssueRow({ issue }: { issue: Issue }) {
       </span>
       <span className={styles.main}>
         {/* The link's ::after covers the whole row, so a click anywhere but the pickers opens the issue. */}
-        <Link to="/arc/issues/$issueKey" params={{ issueKey: issue.key }} className={styles.issueTitle}>
+        <Link to="/issues/$issueKey" params={{ issueKey: issue.key }} className={styles.issueTitle}>
           {issue.title}
         </Link>
         {/* Phones: the key and date move under the title. */}
@@ -125,7 +127,7 @@ function IssueRow({ issue }: { issue: Issue }) {
       <span className={styles.cellAssignee}>
         <AssigneePicker value={issue.assignee} onChange={(assignee) => change({ assignee })} />
       </span>
-    </li>
+    </motion.li>
   )
 }
 
@@ -146,9 +148,11 @@ function Group({ status, issues, onCreate }: { status: IssueStatus; issues: Issu
         </Tooltip>
       </div>
       <ul className={styles.rows}>
-        {issues.map((issue) => (
-          <IssueRow key={issue.key} issue={issue} />
-        ))}
+        <AnimatePresence initial={false} mode="popLayout">
+          {issues.map((issue) => (
+            <IssueRow key={issue.key} issue={issue} />
+          ))}
+        </AnimatePresence>
       </ul>
     </section>
   )

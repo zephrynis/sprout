@@ -1,3 +1,5 @@
+import { AnimatePresence, motion } from 'motion/react'
+import { rowMotion } from './row-motion'
 import {
   AlertCircleIcon,
   ArrowLeft01Icon,
@@ -186,7 +188,7 @@ function Row({
   onOpenIssue: () => void
 }) {
   return (
-    <li className={styles.row} data-unread={item.unread || undefined} data-selected={selected || undefined}>
+    <motion.li {...rowMotion} className={styles.row} data-unread={item.unread || undefined} data-selected={selected || undefined}>
       <button
         type="button"
         className={styles.rowButton}
@@ -233,7 +235,7 @@ function Row({
           Delete notification
         </ActionItem>
       </ActionMenu>
-    </li>
+    </motion.li>
   )
 }
 
@@ -382,7 +384,7 @@ function IssuePreview({
   const status = issue.data?.status ?? notification.issue.status
 
   const openIssue = (
-    <Link to="/arc/issues/$issueKey" params={{ issueKey: key }} className={styles.openIssue} data-arc-primary="">
+    <Link to="/issues/$issueKey" params={{ issueKey: key }} className={styles.openIssue} data-arc-primary="">
       <span>Open issue</span>
       <Icon icon={ArrowUpRight01Icon} size={16} />
     </Link>
@@ -623,7 +625,7 @@ export function ArcInboxPage({ onOpenNavigation }: { onOpenNavigation: () => voi
   function openIssue(item: InboxItem) {
     if (item.unread) setUnread(item.id, false)
     void navigate({
-      to: '/arc/issues/$issueKey',
+      to: '/issues/$issueKey',
       params: { issueKey: item.ref },
     })
   }
@@ -728,17 +730,19 @@ export function ArcInboxPage({ onOpenNavigation }: { onOpenNavigation: () => voi
   } else {
     list = (
       <ul className={styles.rows} aria-label="Notifications" onKeyDown={onListKeyDown}>
-        {visible.map((item) => (
-          <Row
-            key={item.id}
-            item={item}
-            selected={item.id === selectedId}
-            onOpen={() => open(item)}
-            onSetUnread={(unread) => setUnread(item.id, unread)}
-            onDelete={() => remove(item.id)}
-            onOpenIssue={() => openIssue(item)}
-          />
-        ))}
+        <AnimatePresence initial={false} mode="popLayout">
+          {visible.map((item) => (
+            <Row
+              key={item.id}
+              item={item}
+              selected={item.id === selectedId}
+              onOpen={() => open(item)}
+              onSetUnread={(unread) => setUnread(item.id, unread)}
+              onDelete={() => remove(item.id)}
+              onOpenIssue={() => openIssue(item)}
+            />
+          ))}
+        </AnimatePresence>
       </ul>
     )
   }
@@ -911,7 +915,7 @@ export function ArcInboxPage({ onOpenNavigation }: { onOpenNavigation: () => voi
 
       <div className={styles.split} style={{ '--list-width': `${listPanel.width}px` } as CSSProperties}>
         <section className={styles.listColumn} aria-label="Notifications">
-          <div className={styles.listFrame}>{list}</div>
+          <div key={show} className={styles.listFrame}>{list}</div>
           <div
             {...listPanel.handleProps}
             aria-label="Resize notification list"

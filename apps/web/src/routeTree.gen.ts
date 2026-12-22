@@ -10,39 +10,35 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
-import { Route as AccountRouteImport } from './routes/account'
-import { Route as AdminRouteImport } from './routes/admin'
-import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppAccountRouteImport } from './routes/_app/account'
+import { Route as AppAdminRouteImport } from './routes/_app/admin'
 import { Route as AppInboxRouteImport } from './routes/_app/inbox'
-import { Route as AccountIndexRouteImport } from './routes/account.index'
-import { Route as AccountAppearanceRouteImport } from './routes/account.appearance'
-import { Route as AccountConnectedAccountsRouteImport } from './routes/account.connected-accounts'
-import { Route as AccountGeneralRouteImport } from './routes/account.general'
-import { Route as AccountNotificationsRouteImport } from './routes/account.notifications'
-import { Route as AccountProfileRouteImport } from './routes/account.profile'
-import { Route as AccountSecurityRouteImport } from './routes/account.security'
-import { Route as AdminIndexRouteImport } from './routes/admin.index'
-import { Route as AdminPeopleRouteImport } from './routes/admin.people'
-import { Route as AdminSignInRouteImport } from './routes/admin.sign-in'
-import { Route as AdminSingleSignOnRouteImport } from './routes/admin.single-sign-on'
-import { Route as ArcInboxRouteImport } from './routes/arc.inbox'
+import { Route as AppSettingsRouteImport } from './routes/_app/settings'
+import { Route as ArcSplatRouteImport } from './routes/arc.$'
 import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as OauthAuthorizeRouteImport } from './routes/oauth.authorize'
-import { Route as SettingsIndexRouteImport } from './routes/settings.index'
-import { Route as SettingsInvitesRouteImport } from './routes/settings.invites'
-import { Route as SettingsMembersRouteImport } from './routes/settings.members'
+import { Route as AppAccountIndexRouteImport } from './routes/_app/account.index'
+import { Route as AppAccountAppearanceRouteImport } from './routes/_app/account.appearance'
+import { Route as AppAccountConnectedAccountsRouteImport } from './routes/_app/account.connected-accounts'
+import { Route as AppAccountGeneralRouteImport } from './routes/_app/account.general'
+import { Route as AppAccountNotificationsRouteImport } from './routes/_app/account.notifications'
+import { Route as AppAccountProfileRouteImport } from './routes/_app/account.profile'
+import { Route as AppAccountSecurityRouteImport } from './routes/_app/account.security'
+import { Route as AppAdminIndexRouteImport } from './routes/_app/admin.index'
+import { Route as AppAdminPeopleRouteImport } from './routes/_app/admin.people'
+import { Route as AppAdminSignInRouteImport } from './routes/_app/admin.sign-in'
+import { Route as AppAdminSingleSignOnRouteImport } from './routes/_app/admin.single-sign-on'
 import { Route as AppIssuesIndexRouteImport } from './routes/_app/issues.index'
 import { Route as AppIssuesIssueKeyRouteImport } from './routes/_app/issues.$issueKey'
 import { Route as AppProjectsIndexRouteImport } from './routes/_app/projects.index'
 import { Route as AppProjectsProjectIdRouteImport } from './routes/_app/projects.$projectId'
+import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings.index'
+import { Route as AppSettingsInvitesRouteImport } from './routes/_app/settings.invites'
+import { Route as AppSettingsMembersRouteImport } from './routes/_app/settings.members'
 import { Route as AppTeamsTeamKeyRouteImport } from './routes/_app/teams.$teamKey'
-import { Route as ArcIssuesIndexRouteImport } from './routes/arc.issues.index'
-import { Route as ArcIssuesIssueKeyRouteImport } from './routes/arc.issues.$issueKey'
-import { Route as ArcProjectsIndexRouteImport } from './routes/arc.projects.index'
-import { Route as ArcProjectsProjectIdRouteImport } from './routes/arc.projects.$projectId'
 import { Route as AppTeamsTeamKeyIndexRouteImport } from './routes/_app/teams.$teamKey.index'
 import { Route as AppTeamsTeamKeyDocsRouteImport } from './routes/_app/teams.$teamKey.docs'
 import { Route as AppTeamsTeamKeyIssuesRouteImport } from './routes/_app/teams.$teamKey.issues'
@@ -51,21 +47,6 @@ import { Route as AppTeamsTeamKeyTriageRouteImport } from './routes/_app/teams.$
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AccountRoute = AccountRouteImport.update({
-  id: '/account',
-  path: '/account',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminRoute = AdminRouteImport.update({
-  id: '/admin',
-  path: '/admin',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsRoute = SettingsRouteImport.update({
-  id: '/settings',
-  path: '/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SignInRoute = SignInRouteImport.update({
@@ -83,70 +64,29 @@ const AppIndexRoute = AppIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppAccountRoute = AppAccountRouteImport.update({
+  id: '/account',
+  path: '/account',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAdminRoute = AppAdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppInboxRoute = AppInboxRouteImport.update({
   id: '/inbox',
   path: '/inbox',
   getParentRoute: () => AppRoute,
 } as any)
-const AccountIndexRoute = AccountIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => AccountRoute,
+const AppSettingsRoute = AppSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => AppRoute,
 } as any)
-const AccountAppearanceRoute = AccountAppearanceRouteImport.update({
-  id: '/appearance',
-  path: '/appearance',
-  getParentRoute: () => AccountRoute,
-} as any)
-const AccountConnectedAccountsRoute =
-  AccountConnectedAccountsRouteImport.update({
-    id: '/connected-accounts',
-    path: '/connected-accounts',
-    getParentRoute: () => AccountRoute,
-  } as any)
-const AccountGeneralRoute = AccountGeneralRouteImport.update({
-  id: '/general',
-  path: '/general',
-  getParentRoute: () => AccountRoute,
-} as any)
-const AccountNotificationsRoute = AccountNotificationsRouteImport.update({
-  id: '/notifications',
-  path: '/notifications',
-  getParentRoute: () => AccountRoute,
-} as any)
-const AccountProfileRoute = AccountProfileRouteImport.update({
-  id: '/profile',
-  path: '/profile',
-  getParentRoute: () => AccountRoute,
-} as any)
-const AccountSecurityRoute = AccountSecurityRouteImport.update({
-  id: '/security',
-  path: '/security',
-  getParentRoute: () => AccountRoute,
-} as any)
-const AdminIndexRoute = AdminIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminPeopleRoute = AdminPeopleRouteImport.update({
-  id: '/people',
-  path: '/people',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminSignInRoute = AdminSignInRouteImport.update({
-  id: '/sign-in',
-  path: '/sign-in',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminSingleSignOnRoute = AdminSingleSignOnRouteImport.update({
-  id: '/single-sign-on',
-  path: '/single-sign-on',
-  getParentRoute: () => AdminRoute,
-} as any)
-const ArcInboxRoute = ArcInboxRouteImport.update({
-  id: '/arc/inbox',
-  path: '/arc/inbox',
+const ArcSplatRoute = ArcSplatRouteImport.update({
+  id: '/arc/$',
+  path: '/arc/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 const InviteTokenRoute = InviteTokenRouteImport.update({
@@ -159,20 +99,61 @@ const OauthAuthorizeRoute = OauthAuthorizeRouteImport.update({
   path: '/oauth/authorize',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsIndexRoute = SettingsIndexRouteImport.update({
+const AppAccountIndexRoute = AppAccountIndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => SettingsRoute,
+  getParentRoute: () => AppAccountRoute,
 } as any)
-const SettingsInvitesRoute = SettingsInvitesRouteImport.update({
-  id: '/invites',
-  path: '/invites',
-  getParentRoute: () => SettingsRoute,
+const AppAccountAppearanceRoute = AppAccountAppearanceRouteImport.update({
+  id: '/appearance',
+  path: '/appearance',
+  getParentRoute: () => AppAccountRoute,
 } as any)
-const SettingsMembersRoute = SettingsMembersRouteImport.update({
-  id: '/members',
-  path: '/members',
-  getParentRoute: () => SettingsRoute,
+const AppAccountConnectedAccountsRoute =
+  AppAccountConnectedAccountsRouteImport.update({
+    id: '/connected-accounts',
+    path: '/connected-accounts',
+    getParentRoute: () => AppAccountRoute,
+  } as any)
+const AppAccountGeneralRoute = AppAccountGeneralRouteImport.update({
+  id: '/general',
+  path: '/general',
+  getParentRoute: () => AppAccountRoute,
+} as any)
+const AppAccountNotificationsRoute = AppAccountNotificationsRouteImport.update({
+  id: '/notifications',
+  path: '/notifications',
+  getParentRoute: () => AppAccountRoute,
+} as any)
+const AppAccountProfileRoute = AppAccountProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
+  getParentRoute: () => AppAccountRoute,
+} as any)
+const AppAccountSecurityRoute = AppAccountSecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
+  getParentRoute: () => AppAccountRoute,
+} as any)
+const AppAdminIndexRoute = AppAdminIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminPeopleRoute = AppAdminPeopleRouteImport.update({
+  id: '/people',
+  path: '/people',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminSignInRoute = AppAdminSignInRouteImport.update({
+  id: '/sign-in',
+  path: '/sign-in',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminSingleSignOnRoute = AppAdminSingleSignOnRouteImport.update({
+  id: '/single-sign-on',
+  path: '/single-sign-on',
+  getParentRoute: () => AppAdminRoute,
 } as any)
 const AppIssuesIndexRoute = AppIssuesIndexRouteImport.update({
   id: '/issues/',
@@ -194,30 +175,25 @@ const AppProjectsProjectIdRoute = AppProjectsProjectIdRouteImport.update({
   path: '/projects/$projectId',
   getParentRoute: () => AppRoute,
 } as any)
+const AppSettingsIndexRoute = AppSettingsIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
+const AppSettingsInvitesRoute = AppSettingsInvitesRouteImport.update({
+  id: '/invites',
+  path: '/invites',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
+const AppSettingsMembersRoute = AppSettingsMembersRouteImport.update({
+  id: '/members',
+  path: '/members',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppTeamsTeamKeyRoute = AppTeamsTeamKeyRouteImport.update({
   id: '/teams/$teamKey',
   path: '/teams/$teamKey',
   getParentRoute: () => AppRoute,
-} as any)
-const ArcIssuesIndexRoute = ArcIssuesIndexRouteImport.update({
-  id: '/arc/issues/',
-  path: '/arc/issues/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ArcIssuesIssueKeyRoute = ArcIssuesIssueKeyRouteImport.update({
-  id: '/arc/issues/$issueKey',
-  path: '/arc/issues/$issueKey',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ArcProjectsIndexRoute = ArcProjectsIndexRouteImport.update({
-  id: '/arc/projects/',
-  path: '/arc/projects/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ArcProjectsProjectIdRoute = ArcProjectsProjectIdRouteImport.update({
-  id: '/arc/projects/$projectId',
-  path: '/arc/projects/$projectId',
-  getParentRoute: () => rootRouteImport,
 } as any)
 const AppTeamsTeamKeyIndexRoute = AppTeamsTeamKeyIndexRouteImport.update({
   id: '/',
@@ -247,38 +223,34 @@ const AppTeamsTeamKeyTriageRoute = AppTeamsTeamKeyTriageRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
-  '/account': typeof AccountRouteWithChildren
-  '/admin': typeof AdminRouteWithChildren
-  '/settings': typeof SettingsRouteWithChildren
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/account': typeof AppAccountRouteWithChildren
+  '/admin': typeof AppAdminRouteWithChildren
   '/inbox': typeof AppInboxRoute
-  '/account/appearance': typeof AccountAppearanceRoute
-  '/account/connected-accounts': typeof AccountConnectedAccountsRoute
-  '/account/general': typeof AccountGeneralRoute
-  '/account/notifications': typeof AccountNotificationsRoute
-  '/account/profile': typeof AccountProfileRoute
-  '/account/security': typeof AccountSecurityRoute
-  '/admin/people': typeof AdminPeopleRoute
-  '/admin/sign-in': typeof AdminSignInRoute
-  '/admin/single-sign-on': typeof AdminSingleSignOnRoute
-  '/arc/inbox': typeof ArcInboxRoute
+  '/settings': typeof AppSettingsRouteWithChildren
+  '/arc/$': typeof ArcSplatRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
-  '/settings/invites': typeof SettingsInvitesRoute
-  '/settings/members': typeof SettingsMembersRoute
-  '/account/': typeof AccountIndexRoute
-  '/admin/': typeof AdminIndexRoute
-  '/settings/': typeof SettingsIndexRoute
+  '/account/appearance': typeof AppAccountAppearanceRoute
+  '/account/connected-accounts': typeof AppAccountConnectedAccountsRoute
+  '/account/general': typeof AppAccountGeneralRoute
+  '/account/notifications': typeof AppAccountNotificationsRoute
+  '/account/profile': typeof AppAccountProfileRoute
+  '/account/security': typeof AppAccountSecurityRoute
+  '/admin/people': typeof AppAdminPeopleRoute
+  '/admin/sign-in': typeof AppAdminSignInRoute
+  '/admin/single-sign-on': typeof AppAdminSingleSignOnRoute
   '/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/projects/$projectId': typeof AppProjectsProjectIdRoute
+  '/settings/invites': typeof AppSettingsInvitesRoute
+  '/settings/members': typeof AppSettingsMembersRoute
   '/teams/$teamKey': typeof AppTeamsTeamKeyRouteWithChildren
-  '/arc/issues/$issueKey': typeof ArcIssuesIssueKeyRoute
-  '/arc/projects/$projectId': typeof ArcProjectsProjectIdRoute
+  '/account/': typeof AppAccountIndexRoute
+  '/admin/': typeof AppAdminIndexRoute
   '/issues/': typeof AppIssuesIndexRoute
   '/projects/': typeof AppProjectsIndexRoute
-  '/arc/issues/': typeof ArcIssuesIndexRoute
-  '/arc/projects/': typeof ArcProjectsIndexRoute
+  '/settings/': typeof AppSettingsIndexRoute
   '/teams/$teamKey/docs': typeof AppTeamsTeamKeyDocsRoute
   '/teams/$teamKey/issues': typeof AppTeamsTeamKeyIssuesRoute
   '/teams/$teamKey/projects': typeof AppTeamsTeamKeyProjectsRoute
@@ -289,32 +261,28 @@ export interface FileRoutesByTo {
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/inbox': typeof AppInboxRoute
-  '/account/appearance': typeof AccountAppearanceRoute
-  '/account/connected-accounts': typeof AccountConnectedAccountsRoute
-  '/account/general': typeof AccountGeneralRoute
-  '/account/notifications': typeof AccountNotificationsRoute
-  '/account/profile': typeof AccountProfileRoute
-  '/account/security': typeof AccountSecurityRoute
-  '/admin/people': typeof AdminPeopleRoute
-  '/admin/sign-in': typeof AdminSignInRoute
-  '/admin/single-sign-on': typeof AdminSingleSignOnRoute
-  '/arc/inbox': typeof ArcInboxRoute
+  '/arc/$': typeof ArcSplatRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
-  '/settings/invites': typeof SettingsInvitesRoute
-  '/settings/members': typeof SettingsMembersRoute
   '/': typeof AppIndexRoute
-  '/account': typeof AccountIndexRoute
-  '/admin': typeof AdminIndexRoute
-  '/settings': typeof SettingsIndexRoute
+  '/account/appearance': typeof AppAccountAppearanceRoute
+  '/account/connected-accounts': typeof AppAccountConnectedAccountsRoute
+  '/account/general': typeof AppAccountGeneralRoute
+  '/account/notifications': typeof AppAccountNotificationsRoute
+  '/account/profile': typeof AppAccountProfileRoute
+  '/account/security': typeof AppAccountSecurityRoute
+  '/admin/people': typeof AppAdminPeopleRoute
+  '/admin/sign-in': typeof AppAdminSignInRoute
+  '/admin/single-sign-on': typeof AppAdminSingleSignOnRoute
   '/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/projects/$projectId': typeof AppProjectsProjectIdRoute
-  '/arc/issues/$issueKey': typeof ArcIssuesIssueKeyRoute
-  '/arc/projects/$projectId': typeof ArcProjectsProjectIdRoute
+  '/settings/invites': typeof AppSettingsInvitesRoute
+  '/settings/members': typeof AppSettingsMembersRoute
+  '/account': typeof AppAccountIndexRoute
+  '/admin': typeof AppAdminIndexRoute
   '/issues': typeof AppIssuesIndexRoute
   '/projects': typeof AppProjectsIndexRoute
-  '/arc/issues': typeof ArcIssuesIndexRoute
-  '/arc/projects': typeof ArcProjectsIndexRoute
+  '/settings': typeof AppSettingsIndexRoute
   '/teams/$teamKey/docs': typeof AppTeamsTeamKeyDocsRoute
   '/teams/$teamKey/issues': typeof AppTeamsTeamKeyIssuesRoute
   '/teams/$teamKey/projects': typeof AppTeamsTeamKeyProjectsRoute
@@ -324,39 +292,35 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
-  '/account': typeof AccountRouteWithChildren
-  '/admin': typeof AdminRouteWithChildren
-  '/settings': typeof SettingsRouteWithChildren
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/_app/account': typeof AppAccountRouteWithChildren
+  '/_app/admin': typeof AppAdminRouteWithChildren
   '/_app/inbox': typeof AppInboxRoute
-  '/account/appearance': typeof AccountAppearanceRoute
-  '/account/connected-accounts': typeof AccountConnectedAccountsRoute
-  '/account/general': typeof AccountGeneralRoute
-  '/account/notifications': typeof AccountNotificationsRoute
-  '/account/profile': typeof AccountProfileRoute
-  '/account/security': typeof AccountSecurityRoute
-  '/admin/people': typeof AdminPeopleRoute
-  '/admin/sign-in': typeof AdminSignInRoute
-  '/admin/single-sign-on': typeof AdminSingleSignOnRoute
-  '/arc/inbox': typeof ArcInboxRoute
+  '/_app/settings': typeof AppSettingsRouteWithChildren
+  '/arc/$': typeof ArcSplatRoute
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
-  '/settings/invites': typeof SettingsInvitesRoute
-  '/settings/members': typeof SettingsMembersRoute
   '/_app/': typeof AppIndexRoute
-  '/account/': typeof AccountIndexRoute
-  '/admin/': typeof AdminIndexRoute
-  '/settings/': typeof SettingsIndexRoute
+  '/_app/account/appearance': typeof AppAccountAppearanceRoute
+  '/_app/account/connected-accounts': typeof AppAccountConnectedAccountsRoute
+  '/_app/account/general': typeof AppAccountGeneralRoute
+  '/_app/account/notifications': typeof AppAccountNotificationsRoute
+  '/_app/account/profile': typeof AppAccountProfileRoute
+  '/_app/account/security': typeof AppAccountSecurityRoute
+  '/_app/admin/people': typeof AppAdminPeopleRoute
+  '/_app/admin/sign-in': typeof AppAdminSignInRoute
+  '/_app/admin/single-sign-on': typeof AppAdminSingleSignOnRoute
   '/_app/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/_app/projects/$projectId': typeof AppProjectsProjectIdRoute
+  '/_app/settings/invites': typeof AppSettingsInvitesRoute
+  '/_app/settings/members': typeof AppSettingsMembersRoute
   '/_app/teams/$teamKey': typeof AppTeamsTeamKeyRouteWithChildren
-  '/arc/issues/$issueKey': typeof ArcIssuesIssueKeyRoute
-  '/arc/projects/$projectId': typeof ArcProjectsProjectIdRoute
+  '/_app/account/': typeof AppAccountIndexRoute
+  '/_app/admin/': typeof AppAdminIndexRoute
   '/_app/issues/': typeof AppIssuesIndexRoute
   '/_app/projects/': typeof AppProjectsIndexRoute
-  '/arc/issues/': typeof ArcIssuesIndexRoute
-  '/arc/projects/': typeof ArcProjectsIndexRoute
+  '/_app/settings/': typeof AppSettingsIndexRoute
   '/_app/teams/$teamKey/docs': typeof AppTeamsTeamKeyDocsRoute
   '/_app/teams/$teamKey/issues': typeof AppTeamsTeamKeyIssuesRoute
   '/_app/teams/$teamKey/projects': typeof AppTeamsTeamKeyProjectsRoute
@@ -367,12 +331,15 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
-    | '/account'
-    | '/admin'
-    | '/settings'
     | '/sign-in'
     | '/sign-up'
+    | '/account'
+    | '/admin'
     | '/inbox'
+    | '/settings'
+    | '/arc/$'
+    | '/invite/$token'
+    | '/oauth/authorize'
     | '/account/appearance'
     | '/account/connected-accounts'
     | '/account/general'
@@ -382,23 +349,16 @@ export interface FileRouteTypes {
     | '/admin/people'
     | '/admin/sign-in'
     | '/admin/single-sign-on'
-    | '/arc/inbox'
-    | '/invite/$token'
-    | '/oauth/authorize'
-    | '/settings/invites'
-    | '/settings/members'
-    | '/account/'
-    | '/admin/'
-    | '/settings/'
     | '/issues/$issueKey'
     | '/projects/$projectId'
+    | '/settings/invites'
+    | '/settings/members'
     | '/teams/$teamKey'
-    | '/arc/issues/$issueKey'
-    | '/arc/projects/$projectId'
+    | '/account/'
+    | '/admin/'
     | '/issues/'
     | '/projects/'
-    | '/arc/issues/'
-    | '/arc/projects/'
+    | '/settings/'
     | '/teams/$teamKey/docs'
     | '/teams/$teamKey/issues'
     | '/teams/$teamKey/projects'
@@ -409,6 +369,10 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-up'
     | '/inbox'
+    | '/arc/$'
+    | '/invite/$token'
+    | '/oauth/authorize'
+    | '/'
     | '/account/appearance'
     | '/account/connected-accounts'
     | '/account/general'
@@ -418,23 +382,15 @@ export interface FileRouteTypes {
     | '/admin/people'
     | '/admin/sign-in'
     | '/admin/single-sign-on'
-    | '/arc/inbox'
-    | '/invite/$token'
-    | '/oauth/authorize'
-    | '/settings/invites'
-    | '/settings/members'
-    | '/'
-    | '/account'
-    | '/admin'
-    | '/settings'
     | '/issues/$issueKey'
     | '/projects/$projectId'
-    | '/arc/issues/$issueKey'
-    | '/arc/projects/$projectId'
+    | '/settings/invites'
+    | '/settings/members'
+    | '/account'
+    | '/admin'
     | '/issues'
     | '/projects'
-    | '/arc/issues'
-    | '/arc/projects'
+    | '/settings'
     | '/teams/$teamKey/docs'
     | '/teams/$teamKey/issues'
     | '/teams/$teamKey/projects'
@@ -443,39 +399,35 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/_app'
-    | '/account'
-    | '/admin'
-    | '/settings'
     | '/sign-in'
     | '/sign-up'
+    | '/_app/account'
+    | '/_app/admin'
     | '/_app/inbox'
-    | '/account/appearance'
-    | '/account/connected-accounts'
-    | '/account/general'
-    | '/account/notifications'
-    | '/account/profile'
-    | '/account/security'
-    | '/admin/people'
-    | '/admin/sign-in'
-    | '/admin/single-sign-on'
-    | '/arc/inbox'
+    | '/_app/settings'
+    | '/arc/$'
     | '/invite/$token'
     | '/oauth/authorize'
-    | '/settings/invites'
-    | '/settings/members'
     | '/_app/'
-    | '/account/'
-    | '/admin/'
-    | '/settings/'
+    | '/_app/account/appearance'
+    | '/_app/account/connected-accounts'
+    | '/_app/account/general'
+    | '/_app/account/notifications'
+    | '/_app/account/profile'
+    | '/_app/account/security'
+    | '/_app/admin/people'
+    | '/_app/admin/sign-in'
+    | '/_app/admin/single-sign-on'
     | '/_app/issues/$issueKey'
     | '/_app/projects/$projectId'
+    | '/_app/settings/invites'
+    | '/_app/settings/members'
     | '/_app/teams/$teamKey'
-    | '/arc/issues/$issueKey'
-    | '/arc/projects/$projectId'
+    | '/_app/account/'
+    | '/_app/admin/'
     | '/_app/issues/'
     | '/_app/projects/'
-    | '/arc/issues/'
-    | '/arc/projects/'
+    | '/_app/settings/'
     | '/_app/teams/$teamKey/docs'
     | '/_app/teams/$teamKey/issues'
     | '/_app/teams/$teamKey/projects'
@@ -485,18 +437,11 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
-  AccountRoute: typeof AccountRouteWithChildren
-  AdminRoute: typeof AdminRouteWithChildren
-  SettingsRoute: typeof SettingsRouteWithChildren
   SignInRoute: typeof SignInRoute
   SignUpRoute: typeof SignUpRoute
-  ArcInboxRoute: typeof ArcInboxRoute
+  ArcSplatRoute: typeof ArcSplatRoute
   InviteTokenRoute: typeof InviteTokenRoute
   OauthAuthorizeRoute: typeof OauthAuthorizeRoute
-  ArcIssuesIssueKeyRoute: typeof ArcIssuesIssueKeyRoute
-  ArcProjectsProjectIdRoute: typeof ArcProjectsProjectIdRoute
-  ArcIssuesIndexRoute: typeof ArcIssuesIndexRoute
-  ArcProjectsIndexRoute: typeof ArcProjectsIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -506,27 +451,6 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof AppRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/account': {
-      id: '/account'
-      path: '/account'
-      fullPath: '/account'
-      preLoaderRoute: typeof AccountRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin': {
-      id: '/admin'
-      path: '/admin'
-      fullPath: '/admin'
-      preLoaderRoute: typeof AdminRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings': {
-      id: '/settings'
-      path: '/settings'
-      fullPath: '/settings'
-      preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sign-in': {
@@ -550,6 +474,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/account': {
+      id: '/_app/account'
+      path: '/account'
+      fullPath: '/account'
+      preLoaderRoute: typeof AppAccountRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/admin': {
+      id: '/_app/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AppAdminRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/inbox': {
       id: '/_app/inbox'
       path: '/inbox'
@@ -557,88 +495,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppInboxRouteImport
       parentRoute: typeof AppRoute
     }
-    '/account/': {
-      id: '/account/'
-      path: '/'
-      fullPath: '/account/'
-      preLoaderRoute: typeof AccountIndexRouteImport
-      parentRoute: typeof AccountRoute
+    '/_app/settings': {
+      id: '/_app/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof AppSettingsRouteImport
+      parentRoute: typeof AppRoute
     }
-    '/account/appearance': {
-      id: '/account/appearance'
-      path: '/appearance'
-      fullPath: '/account/appearance'
-      preLoaderRoute: typeof AccountAppearanceRouteImport
-      parentRoute: typeof AccountRoute
-    }
-    '/account/connected-accounts': {
-      id: '/account/connected-accounts'
-      path: '/connected-accounts'
-      fullPath: '/account/connected-accounts'
-      preLoaderRoute: typeof AccountConnectedAccountsRouteImport
-      parentRoute: typeof AccountRoute
-    }
-    '/account/general': {
-      id: '/account/general'
-      path: '/general'
-      fullPath: '/account/general'
-      preLoaderRoute: typeof AccountGeneralRouteImport
-      parentRoute: typeof AccountRoute
-    }
-    '/account/notifications': {
-      id: '/account/notifications'
-      path: '/notifications'
-      fullPath: '/account/notifications'
-      preLoaderRoute: typeof AccountNotificationsRouteImport
-      parentRoute: typeof AccountRoute
-    }
-    '/account/profile': {
-      id: '/account/profile'
-      path: '/profile'
-      fullPath: '/account/profile'
-      preLoaderRoute: typeof AccountProfileRouteImport
-      parentRoute: typeof AccountRoute
-    }
-    '/account/security': {
-      id: '/account/security'
-      path: '/security'
-      fullPath: '/account/security'
-      preLoaderRoute: typeof AccountSecurityRouteImport
-      parentRoute: typeof AccountRoute
-    }
-    '/admin/': {
-      id: '/admin/'
-      path: '/'
-      fullPath: '/admin/'
-      preLoaderRoute: typeof AdminIndexRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/people': {
-      id: '/admin/people'
-      path: '/people'
-      fullPath: '/admin/people'
-      preLoaderRoute: typeof AdminPeopleRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/sign-in': {
-      id: '/admin/sign-in'
-      path: '/sign-in'
-      fullPath: '/admin/sign-in'
-      preLoaderRoute: typeof AdminSignInRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/single-sign-on': {
-      id: '/admin/single-sign-on'
-      path: '/single-sign-on'
-      fullPath: '/admin/single-sign-on'
-      preLoaderRoute: typeof AdminSingleSignOnRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/arc/inbox': {
-      id: '/arc/inbox'
-      path: '/arc/inbox'
-      fullPath: '/arc/inbox'
-      preLoaderRoute: typeof ArcInboxRouteImport
+    '/arc/$': {
+      id: '/arc/$'
+      path: '/arc/$'
+      fullPath: '/arc/$'
+      preLoaderRoute: typeof ArcSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/invite/$token': {
@@ -655,26 +523,82 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OauthAuthorizeRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/settings/': {
-      id: '/settings/'
+    '/_app/account/': {
+      id: '/_app/account/'
       path: '/'
-      fullPath: '/settings/'
-      preLoaderRoute: typeof SettingsIndexRouteImport
-      parentRoute: typeof SettingsRoute
+      fullPath: '/account/'
+      preLoaderRoute: typeof AppAccountIndexRouteImport
+      parentRoute: typeof AppAccountRoute
     }
-    '/settings/invites': {
-      id: '/settings/invites'
-      path: '/invites'
-      fullPath: '/settings/invites'
-      preLoaderRoute: typeof SettingsInvitesRouteImport
-      parentRoute: typeof SettingsRoute
+    '/_app/account/appearance': {
+      id: '/_app/account/appearance'
+      path: '/appearance'
+      fullPath: '/account/appearance'
+      preLoaderRoute: typeof AppAccountAppearanceRouteImport
+      parentRoute: typeof AppAccountRoute
     }
-    '/settings/members': {
-      id: '/settings/members'
-      path: '/members'
-      fullPath: '/settings/members'
-      preLoaderRoute: typeof SettingsMembersRouteImport
-      parentRoute: typeof SettingsRoute
+    '/_app/account/connected-accounts': {
+      id: '/_app/account/connected-accounts'
+      path: '/connected-accounts'
+      fullPath: '/account/connected-accounts'
+      preLoaderRoute: typeof AppAccountConnectedAccountsRouteImport
+      parentRoute: typeof AppAccountRoute
+    }
+    '/_app/account/general': {
+      id: '/_app/account/general'
+      path: '/general'
+      fullPath: '/account/general'
+      preLoaderRoute: typeof AppAccountGeneralRouteImport
+      parentRoute: typeof AppAccountRoute
+    }
+    '/_app/account/notifications': {
+      id: '/_app/account/notifications'
+      path: '/notifications'
+      fullPath: '/account/notifications'
+      preLoaderRoute: typeof AppAccountNotificationsRouteImport
+      parentRoute: typeof AppAccountRoute
+    }
+    '/_app/account/profile': {
+      id: '/_app/account/profile'
+      path: '/profile'
+      fullPath: '/account/profile'
+      preLoaderRoute: typeof AppAccountProfileRouteImport
+      parentRoute: typeof AppAccountRoute
+    }
+    '/_app/account/security': {
+      id: '/_app/account/security'
+      path: '/security'
+      fullPath: '/account/security'
+      preLoaderRoute: typeof AppAccountSecurityRouteImport
+      parentRoute: typeof AppAccountRoute
+    }
+    '/_app/admin/': {
+      id: '/_app/admin/'
+      path: '/'
+      fullPath: '/admin/'
+      preLoaderRoute: typeof AppAdminIndexRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/people': {
+      id: '/_app/admin/people'
+      path: '/people'
+      fullPath: '/admin/people'
+      preLoaderRoute: typeof AppAdminPeopleRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/sign-in': {
+      id: '/_app/admin/sign-in'
+      path: '/sign-in'
+      fullPath: '/admin/sign-in'
+      preLoaderRoute: typeof AppAdminSignInRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/single-sign-on': {
+      id: '/_app/admin/single-sign-on'
+      path: '/single-sign-on'
+      fullPath: '/admin/single-sign-on'
+      preLoaderRoute: typeof AppAdminSingleSignOnRouteImport
+      parentRoute: typeof AppAdminRoute
     }
     '/_app/issues/': {
       id: '/_app/issues/'
@@ -704,40 +628,33 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppProjectsProjectIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/settings/': {
+      id: '/_app/settings/'
+      path: '/'
+      fullPath: '/settings/'
+      preLoaderRoute: typeof AppSettingsIndexRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/invites': {
+      id: '/_app/settings/invites'
+      path: '/invites'
+      fullPath: '/settings/invites'
+      preLoaderRoute: typeof AppSettingsInvitesRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/members': {
+      id: '/_app/settings/members'
+      path: '/members'
+      fullPath: '/settings/members'
+      preLoaderRoute: typeof AppSettingsMembersRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/teams/$teamKey': {
       id: '/_app/teams/$teamKey'
       path: '/teams/$teamKey'
       fullPath: '/teams/$teamKey'
       preLoaderRoute: typeof AppTeamsTeamKeyRouteImport
       parentRoute: typeof AppRoute
-    }
-    '/arc/issues/': {
-      id: '/arc/issues/'
-      path: '/arc/issues'
-      fullPath: '/arc/issues/'
-      preLoaderRoute: typeof ArcIssuesIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/arc/issues/$issueKey': {
-      id: '/arc/issues/$issueKey'
-      path: '/arc/issues/$issueKey'
-      fullPath: '/arc/issues/$issueKey'
-      preLoaderRoute: typeof ArcIssuesIssueKeyRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/arc/projects/': {
-      id: '/arc/projects/'
-      path: '/arc/projects'
-      fullPath: '/arc/projects/'
-      preLoaderRoute: typeof ArcProjectsIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/arc/projects/$projectId': {
-      id: '/arc/projects/$projectId'
-      path: '/arc/projects/$projectId'
-      fullPath: '/arc/projects/$projectId'
-      preLoaderRoute: typeof ArcProjectsProjectIdRouteImport
-      parentRoute: typeof rootRouteImport
     }
     '/_app/teams/$teamKey/': {
       id: '/_app/teams/$teamKey/'
@@ -777,6 +694,64 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface AppAccountRouteChildren {
+  AppAccountAppearanceRoute: typeof AppAccountAppearanceRoute
+  AppAccountConnectedAccountsRoute: typeof AppAccountConnectedAccountsRoute
+  AppAccountGeneralRoute: typeof AppAccountGeneralRoute
+  AppAccountNotificationsRoute: typeof AppAccountNotificationsRoute
+  AppAccountProfileRoute: typeof AppAccountProfileRoute
+  AppAccountSecurityRoute: typeof AppAccountSecurityRoute
+  AppAccountIndexRoute: typeof AppAccountIndexRoute
+}
+
+const AppAccountRouteChildren: AppAccountRouteChildren = {
+  AppAccountAppearanceRoute: AppAccountAppearanceRoute,
+  AppAccountConnectedAccountsRoute: AppAccountConnectedAccountsRoute,
+  AppAccountGeneralRoute: AppAccountGeneralRoute,
+  AppAccountNotificationsRoute: AppAccountNotificationsRoute,
+  AppAccountProfileRoute: AppAccountProfileRoute,
+  AppAccountSecurityRoute: AppAccountSecurityRoute,
+  AppAccountIndexRoute: AppAccountIndexRoute,
+}
+
+const AppAccountRouteWithChildren = AppAccountRoute._addFileChildren(
+  AppAccountRouteChildren,
+)
+
+interface AppAdminRouteChildren {
+  AppAdminPeopleRoute: typeof AppAdminPeopleRoute
+  AppAdminSignInRoute: typeof AppAdminSignInRoute
+  AppAdminSingleSignOnRoute: typeof AppAdminSingleSignOnRoute
+  AppAdminIndexRoute: typeof AppAdminIndexRoute
+}
+
+const AppAdminRouteChildren: AppAdminRouteChildren = {
+  AppAdminPeopleRoute: AppAdminPeopleRoute,
+  AppAdminSignInRoute: AppAdminSignInRoute,
+  AppAdminSingleSignOnRoute: AppAdminSingleSignOnRoute,
+  AppAdminIndexRoute: AppAdminIndexRoute,
+}
+
+const AppAdminRouteWithChildren = AppAdminRoute._addFileChildren(
+  AppAdminRouteChildren,
+)
+
+interface AppSettingsRouteChildren {
+  AppSettingsInvitesRoute: typeof AppSettingsInvitesRoute
+  AppSettingsMembersRoute: typeof AppSettingsMembersRoute
+  AppSettingsIndexRoute: typeof AppSettingsIndexRoute
+}
+
+const AppSettingsRouteChildren: AppSettingsRouteChildren = {
+  AppSettingsInvitesRoute: AppSettingsInvitesRoute,
+  AppSettingsMembersRoute: AppSettingsMembersRoute,
+  AppSettingsIndexRoute: AppSettingsIndexRoute,
+}
+
+const AppSettingsRouteWithChildren = AppSettingsRoute._addFileChildren(
+  AppSettingsRouteChildren,
+)
+
 interface AppTeamsTeamKeyRouteChildren {
   AppTeamsTeamKeyDocsRoute: typeof AppTeamsTeamKeyDocsRoute
   AppTeamsTeamKeyIssuesRoute: typeof AppTeamsTeamKeyIssuesRoute
@@ -798,7 +773,10 @@ const AppTeamsTeamKeyRouteWithChildren = AppTeamsTeamKeyRoute._addFileChildren(
 )
 
 interface AppRouteChildren {
+  AppAccountRoute: typeof AppAccountRouteWithChildren
+  AppAdminRoute: typeof AppAdminRouteWithChildren
   AppInboxRoute: typeof AppInboxRoute
+  AppSettingsRoute: typeof AppSettingsRouteWithChildren
   AppIndexRoute: typeof AppIndexRoute
   AppIssuesIssueKeyRoute: typeof AppIssuesIssueKeyRoute
   AppProjectsProjectIdRoute: typeof AppProjectsProjectIdRoute
@@ -808,7 +786,10 @@ interface AppRouteChildren {
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppAccountRoute: AppAccountRouteWithChildren,
+  AppAdminRoute: AppAdminRouteWithChildren,
   AppInboxRoute: AppInboxRoute,
+  AppSettingsRoute: AppSettingsRouteWithChildren,
   AppIndexRoute: AppIndexRoute,
   AppIssuesIssueKeyRoute: AppIssuesIssueKeyRoute,
   AppProjectsProjectIdRoute: AppProjectsProjectIdRoute,
@@ -819,75 +800,13 @@ const AppRouteChildren: AppRouteChildren = {
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 
-interface AccountRouteChildren {
-  AccountAppearanceRoute: typeof AccountAppearanceRoute
-  AccountConnectedAccountsRoute: typeof AccountConnectedAccountsRoute
-  AccountGeneralRoute: typeof AccountGeneralRoute
-  AccountNotificationsRoute: typeof AccountNotificationsRoute
-  AccountProfileRoute: typeof AccountProfileRoute
-  AccountSecurityRoute: typeof AccountSecurityRoute
-  AccountIndexRoute: typeof AccountIndexRoute
-}
-
-const AccountRouteChildren: AccountRouteChildren = {
-  AccountAppearanceRoute: AccountAppearanceRoute,
-  AccountConnectedAccountsRoute: AccountConnectedAccountsRoute,
-  AccountGeneralRoute: AccountGeneralRoute,
-  AccountNotificationsRoute: AccountNotificationsRoute,
-  AccountProfileRoute: AccountProfileRoute,
-  AccountSecurityRoute: AccountSecurityRoute,
-  AccountIndexRoute: AccountIndexRoute,
-}
-
-const AccountRouteWithChildren =
-  AccountRoute._addFileChildren(AccountRouteChildren)
-
-interface AdminRouteChildren {
-  AdminPeopleRoute: typeof AdminPeopleRoute
-  AdminSignInRoute: typeof AdminSignInRoute
-  AdminSingleSignOnRoute: typeof AdminSingleSignOnRoute
-  AdminIndexRoute: typeof AdminIndexRoute
-}
-
-const AdminRouteChildren: AdminRouteChildren = {
-  AdminPeopleRoute: AdminPeopleRoute,
-  AdminSignInRoute: AdminSignInRoute,
-  AdminSingleSignOnRoute: AdminSingleSignOnRoute,
-  AdminIndexRoute: AdminIndexRoute,
-}
-
-const AdminRouteWithChildren = AdminRoute._addFileChildren(AdminRouteChildren)
-
-interface SettingsRouteChildren {
-  SettingsInvitesRoute: typeof SettingsInvitesRoute
-  SettingsMembersRoute: typeof SettingsMembersRoute
-  SettingsIndexRoute: typeof SettingsIndexRoute
-}
-
-const SettingsRouteChildren: SettingsRouteChildren = {
-  SettingsInvitesRoute: SettingsInvitesRoute,
-  SettingsMembersRoute: SettingsMembersRoute,
-  SettingsIndexRoute: SettingsIndexRoute,
-}
-
-const SettingsRouteWithChildren = SettingsRoute._addFileChildren(
-  SettingsRouteChildren,
-)
-
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
-  AccountRoute: AccountRouteWithChildren,
-  AdminRoute: AdminRouteWithChildren,
-  SettingsRoute: SettingsRouteWithChildren,
   SignInRoute: SignInRoute,
   SignUpRoute: SignUpRoute,
-  ArcInboxRoute: ArcInboxRoute,
+  ArcSplatRoute: ArcSplatRoute,
   InviteTokenRoute: InviteTokenRoute,
   OauthAuthorizeRoute: OauthAuthorizeRoute,
-  ArcIssuesIssueKeyRoute: ArcIssuesIssueKeyRoute,
-  ArcProjectsProjectIdRoute: ArcProjectsProjectIdRoute,
-  ArcIssuesIndexRoute: ArcIssuesIndexRoute,
-  ArcProjectsIndexRoute: ArcProjectsIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
