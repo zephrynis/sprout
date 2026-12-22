@@ -296,6 +296,86 @@ describe('single sign-on providers', () => {
   })
 })
 
+describe('linked sign-ins', () => {
+  const linkable = async (browser: Client) => (await browser.get('/account/identities')).body
+
+  /** Links the provider to whoever `browser` is signed in as, returning from it in `returning`. */
+  async function link(browser: Client, slug: string, sub: string, returning = browser) {
+    const started = await browser.post('/account/identities/link', { provider: slug })
+    assert.equal(started.status, 200)
+    const authorize = new URL(started.body.redirectTo)
+    const code = `code-${++codes}`
+    provider.expect(code, { sub, nonce: authorize.searchParams.get('nonce') })
+    const path = `/auth/oidc/${slug}/callback?code=${code}&state=${authorize.searchParams.get('state')}`
+    return (await returning.get(path)).location
+  }
+
+  test('a provider can be linked, used to sign in, and unlinked', async () => {
+    const slug = (await addProvider('Linkable')).body.slug
+    const { client, session } = await signUpOwner('Lin')
+    assert.ok((await linkable(client)).available.some((row: { slug: string }) => row.slug === slug))
+
+    // No email in the claims: being signed in is what proves the account is theirs.
+    assert.equal(await link(client, slug, 'lin'), `/account/connected-accounts?linked=${slug}`)
+    const { identities, available } = await linkable(client)
+    assert.deepEqual(identities.map((row: { name: string }) => row.name), ['Linkable'])
+    assert.ok(!available.some((row: { slug: string }) => row.slug === slug))
+    // Linking again changes nothing.
+    await link(client, slug, 'lin')
+    assert.equal((await linkable(client)).identities.length, 1)
+
+    const elsewhere = createClient()
+    assert.equal(await sso(elsewhere, slug, { sub: 'lin' }), '/inbox')
+    assert.equal((await elsewhere.get('/auth/session')).body.user.id, session.user.id)
+
+    // Someone else can neither take the identity nor remove it.
+    const { client: other } = await signUpOwner('Oth')
+    assert.equal(await link(other, slug, 'lin'), '/account/connected-accounts?error=identity_taken')
+    assert.equal((await other.delete(`/account/identities/${identities[0].id}`)).status, 404)
+
+    assert.equal((await client.delete(`/account/identities/${identities[0].id}`)).status, 204)
+    assert.equal((await linkable(client)).identities.length, 0)
+  })
+
+  test('linking must be finished by the person who started it', async () => {
+    const { client } = await signUpOwner('Mal')
+    const { client: victim } = await signUpOwner('Vic')
+    assert.equal(await link(client, 'linkable', 'mal', victim), '/sign-in?error=sign_in_expired')
+    assert.equal((await linkable(victim)).identities.length, 0)
+
+    // Same browser, but signed in as someone else by the time the provider answers.
+    const started = await client.post('/account/identities/link', { provider: 'linkable' })
+    const authorize = new URL(started.body.redirectTo)
+    provider.expect('code-switch', { sub: 'mal', nonce: authorize.searchParams.get('nonce') })
+    const { email } = await signUpOwner('Second')
+    await client.post('/auth/sign-in', { email, password: PASSWORD })
+    const back = await client.get(`/auth/oidc/linkable/callback?code=code-switch&state=${authorize.searchParams.get('state')}`)
+    assert.equal(back.location, '/account/connected-accounts?error=sign_in_expired')
+    assert.equal((await linkable(client)).identities.length, 0)
+  })
+
+  test('the last way to sign in cannot be removed', async () => {
+    const browser = createClient()
+    await sso(browser, 'linkable', { sub: 'only-sso', email: uniqueEmail(), email_verified: true })
+    const [identity] = (await linkable(browser)).identities
+    const refused = await browser.delete(`/account/identities/${identity.id}`)
+    assert.equal(refused.body.error.code, 'last_sign_in_method')
+
+    // A password only counts while people may use one.
+    await browser.post('/account/password', { newPassword: PASSWORD })
+    await admin.patch('/admin/settings', { allowPasswordSignIn: false })
+    assert.equal((await browser.delete(`/account/identities/${identity.id}`)).status, 400)
+    await admin.patch('/admin/settings', { allowPasswordSignIn: true })
+    assert.equal((await browser.delete(`/account/identities/${identity.id}`)).status, 204)
+  })
+
+  test('an API token cannot see or change linked sign-ins', async () => {
+    const { token } = (await admin.post('/tokens', { name: 'Script' })).body
+    const response = await createClient().request('GET', '/account/identities', undefined, { Authorization: `Bearer ${token}` })
+    assert.equal(response.status, 403)
+  })
+})
+
 describe('encrypting client secrets', () => {
   const newKey = () => randomBytes(32).toString('base64')
   function useKeys(current?: string, previous?: string) {

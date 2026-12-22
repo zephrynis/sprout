@@ -71,6 +71,13 @@
       "when": 1797981573633,
       "tag": "0009_encrypted_client_secret",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797982286858,
+      "tag": "0010_link_identity",
+      "breakpoints": true
     }
   ]
 }

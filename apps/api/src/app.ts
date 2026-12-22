@@ -8,6 +8,7 @@ import { mcpRoutes } from './mcp.ts'
 import { adminRoutes } from './routes/admin.ts'
 import { accountRoutes, userRoutes } from './routes/account.ts'
 import { authRoutes } from './routes/auth.ts'
+import { identityRoutes } from './routes/identities.ts'
 import { issueRoutes } from './routes/issues.ts'
 import { notificationRoutes } from './routes/notifications.ts'
 import { oauthPublicRoutes, oauthSessionRoutes, wellKnownRoutes } from './routes/oauth.ts'
@@ -24,6 +25,7 @@ const signedIn = new Hono<AppEnv>()
   .route('/notifications', notificationRoutes)
   .route('/projects', projectRoutes)
   .route('/tokens', tokenRoutes)
+  .route('/account/identities', identityRoutes)
   .route('/account', accountRoutes)
   .route('/users', userRoutes)
   .route('/admin', adminRoutes)

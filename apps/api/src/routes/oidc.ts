@@ -9,6 +9,9 @@
  *
  * These are page navigations, not API calls, so problems are reported by redirecting to
  * the sign-in page with an `error` code for it to explain.
+ *
+ * Someone already signed in can use the same round trip to link a provider to their account
+ * (`POST /api/account/identities/link`). They return to their connected accounts instead.
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { and, eq, lt } from 'drizzle-orm'
@@ -17,7 +20,7 @@ import { Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { z } from 'zod'
-import { createSession, findInvite, hashToken } from '../auth.ts'
+import { createSession, findInvite, hashToken, readAuth } from '../auth.ts'
 import { readClientSecret } from '../client-secrets.ts'
 import { db } from '../db/client.ts'
 import { oidcLogins, oidcProviders, userIdentities, users, workspaceMembers } from '../db/schema.ts'
@@ -41,6 +44,7 @@ export type OidcErrorCode =
   | 'invite_required'
   | 'no_workspace'
   | 'too_many_attempts'
+  | 'identity_taken'
 
 class OidcError extends Error {
   readonly code: OidcErrorCode
@@ -249,6 +253,19 @@ async function resolveAccount(provider: Provider, identity: Identity, inviteToke
   })
 }
 
+/** Links an identity to the account of someone already signed in, who has just proved it is theirs. */
+async function linkIdentity(provider: Provider, identity: Identity, userId: string) {
+  await db
+    .insert(userIdentities)
+    .values({ userId, providerId: provider.id, subject: identity.subject })
+    .onConflictDoNothing()
+  const [linked] = await db
+    .select({ userId: userIdentities.userId })
+    .from(userIdentities)
+    .where(and(eq(userIdentities.providerId, provider.id), eq(userIdentities.subject, identity.subject)))
+  if (linked?.userId !== userId) throw new OidcError('identity_taken')
+}
+
 // ---------------------------------------------------------------------------
 // Routes
 
@@ -256,11 +273,14 @@ async function resolveAccount(provider: Provider, identity: Identity, inviteToke
 const safePath = (target: string | undefined | null) =>
   target && target.startsWith('/') && !target.startsWith('//') && !target.startsWith('/\\') ? target : null
 
-function fail(c: Context, code: OidcErrorCode) {
-  return c.redirect(`/sign-in?error=${code}`, 302)
+/** Where people manage their linked sign-ins, and return to after linking one. */
+const LINKED_PAGE = '/account/connected-accounts'
+
+function fail(c: Context, code: OidcErrorCode, page = '/sign-in') {
+  return c.redirect(`${page}?error=${code}`, 302)
 }
 
-async function enabledProvider(slug: string) {
+export async function enabledProvider(slug: string) {
   const [provider] = await db
     .select()
     .from(oidcProviders)
@@ -276,6 +296,43 @@ const cookieOptions = (c: Context, slug: string) => ({
   path: new URL(callbackUrl(c, slug)).pathname,
 })
 
+/**
+ * Records an attempt to sign in (or to link an identity) and returns the provider's address
+ * to send this browser to. Throws `OidcError` if the provider cannot be reached.
+ */
+export async function beginLogin(
+  c: Context,
+  provider: Provider,
+  attempt: Pick<typeof oidcLogins.$inferInsert, 'redirectTo' | 'inviteToken' | 'linkUserId'>,
+) {
+  const discovery = await discover(provider.issuer)
+  const state = randomBytes(32).toString('base64url')
+  const nonce = randomBytes(16).toString('base64url')
+  const codeVerifier = randomBytes(32).toString('base64url')
+  await db.delete(oidcLogins).where(lt(oidcLogins.expiresAt, new Date()))
+  await db.insert(oidcLogins).values({
+    ...attempt,
+    stateHash: hashToken(state),
+    providerId: provider.id,
+    codeVerifier,
+    nonce,
+    expiresAt: new Date(Date.now() + LOGIN_MINUTES * 60_000),
+  })
+  // Ties the attempt to this browser, so a link made by someone else cannot finish a sign-in here.
+  setCookie(c, LOGIN_COOKIE, state, { ...cookieOptions(c, provider.slug), maxAge: LOGIN_MINUTES * 60 })
+
+  const url = new URL(discovery.authorization_endpoint)
+  url.searchParams.set('response_type', 'code')
+  url.searchParams.set('client_id', provider.clientId)
+  url.searchParams.set('redirect_uri', callbackUrl(c, provider.slug))
+  url.searchParams.set('scope', provider.scopes)
+  url.searchParams.set('state', state)
+  url.searchParams.set('nonce', nonce)
+  url.searchParams.set('code_challenge', createHash('sha256').update(codeVerifier).digest('base64url'))
+  url.searchParams.set('code_challenge_method', 'S256')
+  return url.href
+}
+
 export const oidcRoutes = new Hono()
   .get('/:slug/start', async (c) => {
     // Each start stores a row and calls the provider, so it is not free to repeat.
@@ -287,40 +344,17 @@ export const oidcRoutes = new Hono()
     const provider = await enabledProvider(c.req.param('slug'))
     if (!provider) return fail(c, 'provider_unavailable')
 
-    let discovery: Discovery
     try {
-      discovery = await discover(provider.issuer)
+      const address = await beginLogin(c, provider, {
+        redirectTo: safePath(c.req.query('redirect')),
+        inviteToken: c.req.query('invite')?.slice(0, 200) ?? null,
+      })
+      return c.redirect(address, 302)
     } catch (error) {
-      console.error(`OIDC provider "${provider.slug}":`, error instanceof Error ? error.message : error)
+      if (!(error instanceof OidcError)) throw error
+      console.error(`OIDC provider "${provider.slug}":`, error.message)
       return fail(c, 'provider_unavailable')
     }
-
-    const state = randomBytes(32).toString('base64url')
-    const nonce = randomBytes(16).toString('base64url')
-    const codeVerifier = randomBytes(32).toString('base64url')
-    await db.delete(oidcLogins).where(lt(oidcLogins.expiresAt, new Date()))
-    await db.insert(oidcLogins).values({
-      stateHash: hashToken(state),
-      providerId: provider.id,
-      codeVerifier,
-      nonce,
-      redirectTo: safePath(c.req.query('redirect')),
-      inviteToken: c.req.query('invite')?.slice(0, 200) ?? null,
-      expiresAt: new Date(Date.now() + LOGIN_MINUTES * 60_000),
-    })
-    // Ties the attempt to this browser, so a link made by someone else cannot finish a sign-in here.
-    setCookie(c, LOGIN_COOKIE, state, { ...cookieOptions(c, provider.slug), maxAge: LOGIN_MINUTES * 60 })
-
-    const url = new URL(discovery.authorization_endpoint)
-    url.searchParams.set('response_type', 'code')
-    url.searchParams.set('client_id', provider.clientId)
-    url.searchParams.set('redirect_uri', callbackUrl(c, provider.slug))
-    url.searchParams.set('scope', provider.scopes)
-    url.searchParams.set('state', state)
-    url.searchParams.set('nonce', nonce)
-    url.searchParams.set('code_challenge', createHash('sha256').update(codeVerifier).digest('base64url'))
-    url.searchParams.set('code_challenge_method', 'S256')
-    return c.redirect(url.href, 302)
   })
 
   .get('/:slug/callback', async (c) => {
@@ -337,25 +371,35 @@ export const oidcRoutes = new Hono()
     if (!login || !provider || login.providerId !== provider.id || cookie !== state || login.expiresAt < new Date()) {
       return fail(c, 'sign_in_expired')
     }
+    const page = login.linkUserId ? LINKED_PAGE : undefined
+    if (login.linkUserId) {
+      // The person may have signed out, or in as someone else, while they were at the provider.
+      const auth = await readAuth(c)
+      if (!auth?.sessionId || auth.user.id !== login.linkUserId) return fail(c, 'sign_in_expired', page)
+    }
     // The person cancelled at the provider, or it turned them away.
-    if (c.req.query('error')) return fail(c, 'provider_denied')
+    if (c.req.query('error')) return fail(c, 'provider_denied', page)
     const code = c.req.query('code')
-    if (!code) return fail(c, 'sign_in_failed')
+    if (!code) return fail(c, 'sign_in_failed', page)
 
     try {
       const identity = await redeemCode(c, provider, login, code)
+      if (login.linkUserId) {
+        await linkIdentity(provider, identity, login.linkUserId)
+        return c.redirect(`${LINKED_PAGE}?linked=${encodeURIComponent(provider.slug)}`, 302)
+      }
       const account = await resolveAccount(provider, identity, login.inviteToken)
       await createSession(c, db, account.userId, account.workspaceId)
       return c.redirect(login.inviteToken ? '/inbox' : (safePath(login.redirectTo) ?? '/inbox'), 302)
     } catch (error) {
       if (error instanceof OidcError) {
         if (error.message !== error.code) console.error(`OIDC provider "${slug}":`, error.message)
-        return fail(c, error.code)
+        return fail(c, error.code, page)
       }
       // Two sign-ins at once for the same new person; the second finds the account on retry.
-      if (isUniqueViolation(error)) return fail(c, 'sign_in_failed')
+      if (isUniqueViolation(error)) return fail(c, 'sign_in_failed', page)
       // Signature, issuer, audience or expiry problems from the token check, or the provider being unreachable.
       console.error(`OIDC provider "${slug}":`, error)
-      return fail(c, 'sign_in_failed')
+      return fail(c, 'sign_in_failed', page)
     }
   })

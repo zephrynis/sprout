@@ -121,6 +121,8 @@ export const oidcLogins = pgTable('oidc_logins', {
   redirectTo: text(),
   /** Invite the person was following, so a new account joins that workspace. */
   inviteToken: text(),
+  /** Set when someone already signed in is linking the provider to their account, rather than signing in. */
+  linkUserId: uuid().references(() => users.id, { onDelete: 'cascade' }),
   expiresAt: timestamp({ withTimezone: true }).notNull(),
 })
 
