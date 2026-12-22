@@ -39,6 +39,8 @@ import { Route as AppIssuesIssueKeyRouteImport } from './routes/_app/issues.$iss
 import { Route as AppProjectsIndexRouteImport } from './routes/_app/projects.index'
 import { Route as AppProjectsProjectIdRouteImport } from './routes/_app/projects.$projectId'
 import { Route as AppTeamsTeamKeyRouteImport } from './routes/_app/teams.$teamKey'
+import { Route as ArcIssuesIndexRouteImport } from './routes/arc.issues.index'
+import { Route as ArcIssuesIssueKeyRouteImport } from './routes/arc.issues.$issueKey'
 import { Route as AppTeamsTeamKeyIndexRouteImport } from './routes/_app/teams.$teamKey.index'
 import { Route as AppTeamsTeamKeyDocsRouteImport } from './routes/_app/teams.$teamKey.docs'
 import { Route as AppTeamsTeamKeyIssuesRouteImport } from './routes/_app/teams.$teamKey.issues'
@@ -195,6 +197,16 @@ const AppTeamsTeamKeyRoute = AppTeamsTeamKeyRouteImport.update({
   path: '/teams/$teamKey',
   getParentRoute: () => AppRoute,
 } as any)
+const ArcIssuesIndexRoute = ArcIssuesIndexRouteImport.update({
+  id: '/arc/issues/',
+  path: '/arc/issues/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ArcIssuesIssueKeyRoute = ArcIssuesIssueKeyRouteImport.update({
+  id: '/arc/issues/$issueKey',
+  path: '/arc/issues/$issueKey',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppTeamsTeamKeyIndexRoute = AppTeamsTeamKeyIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -249,8 +261,10 @@ export interface FileRoutesByFullPath {
   '/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/projects/$projectId': typeof AppProjectsProjectIdRoute
   '/teams/$teamKey': typeof AppTeamsTeamKeyRouteWithChildren
+  '/arc/issues/$issueKey': typeof ArcIssuesIssueKeyRoute
   '/issues/': typeof AppIssuesIndexRoute
   '/projects/': typeof AppProjectsIndexRoute
+  '/arc/issues/': typeof ArcIssuesIndexRoute
   '/teams/$teamKey/docs': typeof AppTeamsTeamKeyDocsRoute
   '/teams/$teamKey/issues': typeof AppTeamsTeamKeyIssuesRoute
   '/teams/$teamKey/projects': typeof AppTeamsTeamKeyProjectsRoute
@@ -281,8 +295,10 @@ export interface FileRoutesByTo {
   '/settings': typeof SettingsIndexRoute
   '/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/projects/$projectId': typeof AppProjectsProjectIdRoute
+  '/arc/issues/$issueKey': typeof ArcIssuesIssueKeyRoute
   '/issues': typeof AppIssuesIndexRoute
   '/projects': typeof AppProjectsIndexRoute
+  '/arc/issues': typeof ArcIssuesIndexRoute
   '/teams/$teamKey/docs': typeof AppTeamsTeamKeyDocsRoute
   '/teams/$teamKey/issues': typeof AppTeamsTeamKeyIssuesRoute
   '/teams/$teamKey/projects': typeof AppTeamsTeamKeyProjectsRoute
@@ -319,8 +335,10 @@ export interface FileRoutesById {
   '/_app/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/_app/projects/$projectId': typeof AppProjectsProjectIdRoute
   '/_app/teams/$teamKey': typeof AppTeamsTeamKeyRouteWithChildren
+  '/arc/issues/$issueKey': typeof ArcIssuesIssueKeyRoute
   '/_app/issues/': typeof AppIssuesIndexRoute
   '/_app/projects/': typeof AppProjectsIndexRoute
+  '/arc/issues/': typeof ArcIssuesIndexRoute
   '/_app/teams/$teamKey/docs': typeof AppTeamsTeamKeyDocsRoute
   '/_app/teams/$teamKey/issues': typeof AppTeamsTeamKeyIssuesRoute
   '/_app/teams/$teamKey/projects': typeof AppTeamsTeamKeyProjectsRoute
@@ -357,8 +375,10 @@ export interface FileRouteTypes {
     | '/issues/$issueKey'
     | '/projects/$projectId'
     | '/teams/$teamKey'
+    | '/arc/issues/$issueKey'
     | '/issues/'
     | '/projects/'
+    | '/arc/issues/'
     | '/teams/$teamKey/docs'
     | '/teams/$teamKey/issues'
     | '/teams/$teamKey/projects'
@@ -389,8 +409,10 @@ export interface FileRouteTypes {
     | '/settings'
     | '/issues/$issueKey'
     | '/projects/$projectId'
+    | '/arc/issues/$issueKey'
     | '/issues'
     | '/projects'
+    | '/arc/issues'
     | '/teams/$teamKey/docs'
     | '/teams/$teamKey/issues'
     | '/teams/$teamKey/projects'
@@ -426,8 +448,10 @@ export interface FileRouteTypes {
     | '/_app/issues/$issueKey'
     | '/_app/projects/$projectId'
     | '/_app/teams/$teamKey'
+    | '/arc/issues/$issueKey'
     | '/_app/issues/'
     | '/_app/projects/'
+    | '/arc/issues/'
     | '/_app/teams/$teamKey/docs'
     | '/_app/teams/$teamKey/issues'
     | '/_app/teams/$teamKey/projects'
@@ -445,6 +469,8 @@ export interface RootRouteChildren {
   ArcProjectsRoute: typeof ArcProjectsRoute
   InviteTokenRoute: typeof InviteTokenRoute
   OauthAuthorizeRoute: typeof OauthAuthorizeRoute
+  ArcIssuesIssueKeyRoute: typeof ArcIssuesIssueKeyRoute
+  ArcIssuesIndexRoute: typeof ArcIssuesIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -659,6 +685,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTeamsTeamKeyRouteImport
       parentRoute: typeof AppRoute
     }
+    '/arc/issues/': {
+      id: '/arc/issues/'
+      path: '/arc/issues'
+      fullPath: '/arc/issues/'
+      preLoaderRoute: typeof ArcIssuesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/arc/issues/$issueKey': {
+      id: '/arc/issues/$issueKey'
+      path: '/arc/issues/$issueKey'
+      fullPath: '/arc/issues/$issueKey'
+      preLoaderRoute: typeof ArcIssuesIssueKeyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_app/teams/$teamKey/': {
       id: '/_app/teams/$teamKey/'
       path: '/'
@@ -804,6 +844,8 @@ const rootRouteChildren: RootRouteChildren = {
   ArcProjectsRoute: ArcProjectsRoute,
   InviteTokenRoute: InviteTokenRoute,
   OauthAuthorizeRoute: OauthAuthorizeRoute,
+  ArcIssuesIssueKeyRoute: ArcIssuesIssueKeyRoute,
+  ArcIssuesIndexRoute: ArcIssuesIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -1,6 +1,6 @@
 import { IconChevronRight, IconDots, IconTrashFilled } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
+import { Link, createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { IssueView } from '@/components/issues/issue-view'
 import { PageHeader } from '@/components/states'
@@ -22,7 +22,11 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { issueQuery, teamsQuery, useDeleteIssue } from '@/lib/api/queries'
 
+/** Arc UI trial: an issue now opens in the Arc issue screen (/arc/issues/$issueKey). */
 export const Route = createFileRoute('/_app/issues/$issueKey')({
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: '/arc/issues/$issueKey', params: { issueKey: params.issueKey }, replace: true })
+  },
   component: IssuePage,
 })
 

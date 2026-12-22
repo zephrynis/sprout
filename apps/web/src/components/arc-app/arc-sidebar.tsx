@@ -37,7 +37,7 @@ export type ArcNavKey = 'inbox' | 'issues' | 'projects'
 
 const NAV = [
   { key: 'inbox', label: 'Inbox', to: '/inbox', icon: InboxIcon },
-  { key: 'issues', label: 'Issues', to: '/issues', icon: Task01Icon },
+  { key: 'issues', label: 'Issues', to: '/arc/issues', icon: Task01Icon },
   { key: 'projects', label: 'Projects', to: '/arc/projects', icon: Folder01Icon },
 ] as const
 

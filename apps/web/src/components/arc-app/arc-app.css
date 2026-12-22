@@ -5,6 +5,8 @@
   --font-display: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   background: var(--background);
 }
+/* Native parts (scrollbars, date fields) follow the dark theme instead of drawing light. */
+:root[data-arc-v2][data-theme="dark"] { color-scheme: dark; }
 
 /* Arc's dark blue fill, oklch(60% .19 258), gives white 13px labels only ~4:1. One step deeper keeps the same hue and
    chroma and clears AA: 5.3:1 at rest, 4.6:1 on the lighter hover step. Covers every accent fill (primary buttons,
