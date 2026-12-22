@@ -1,72 +1,130 @@
+import { ArrowDown01Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useState, type FormEvent, type KeyboardEvent } from 'react'
-import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
-import type { IssueDraft } from '@/lib/api/client'
-import { teamsQuery, useCreateIssue } from '@/lib/api/queries'
-import { useUI } from '@/stores/ui'
+import { useId, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { Avatar } from '@/components/ui/avatar/avatar'
+import { Button } from '@/components/ui/button/button'
+import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
+import styles from '@/components/ui/form-dialog.module.css'
+import { Input } from '@/components/ui/input/input'
+import { Icon } from '@/components/ui/lib/icons'
+import { MenuCreateField, MultiMenu, NONE } from '@/components/ui/option-menu'
+import { Select } from '@/components/ui/select/select'
+import selectStyles from '@/components/ui/select/select.module.css'
+import { Textarea } from '@/components/ui/textarea/textarea'
+import type { Project } from '@/lib/api/client'
+import { labelsQuery, membersQuery, projectsQuery, teamsQuery, useCreateIssue, useCreateLabel } from '@/lib/api/queries'
+import type { IssuePriority, IssueStatus, Named } from '@/lib/types'
 import {
-  AssigneePicker,
-  LabelsPicker,
-  PriorityPicker,
-  ProjectPicker,
-  StatusPicker,
-  TeamPicker,
-} from './property-pickers'
+  ISSUE_STATUS_LABEL,
+  ISSUE_STATUS_ORDER,
+  PRIORITY_LABEL,
+  PRIORITY_ORDER,
+  PriorityGlyph,
+  StatusGlyph,
+} from './issue-meta'
 
-/** The app-wide "New issue" dialog. Open it with `useUI().openCreateIssue()`. */
-export function CreateIssueDialog() {
-  const defaults = useUI((state) => state.createIssue)
-  const close = useUI((state) => state.closeCreateIssue)
-
+/** The "New issue" dialog. Opens the new issue once it is created. */
+export function CreateIssueDialog({
+  open,
+  onOpenChange,
+  status,
+  initialTeamId,
+  project,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  initialTeamId?: string
+  /** Presets the status, for a group's "+" button. */
+  status?: IssueStatus
+  /** Files the issue under this project, which is then shown rather than asked. */
+  project?: Project
+}) {
   return (
-    <Dialog open={defaults !== null} onOpenChange={(open) => !open && close()}>
-      <DialogContent className="top-1/4 translate-y-0 gap-0 p-0 sm:max-w-2xl">
-        <DialogTitle className="px-4 pt-4 text-sm font-medium">New issue</DialogTitle>
-        <DialogDescription className="sr-only">
-          Give the issue a title, then choose its team, status, priority, assignee, labels and project.
-        </DialogDescription>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        title="New issue"
+        description={project ? `Filed under ${project.name}.` : 'Describe the work, then file it with a team.'}
+        className={styles.dialog}
+      >
         {/* Mounted only while open, so every opening starts from fresh state. */}
-        {defaults && <CreateIssueForm defaults={defaults} onDone={close} />}
+        {open && (
+          <CreateIssueForm
+            initialTeamId={initialTeamId}
+            initialStatus={status ?? 'todo'}
+            project={project}
+            onDone={() => onOpenChange(false)}
+          />
+        )}
       </DialogContent>
     </Dialog>
   )
 }
 
+function NewLabelField({ onCreated }: { onCreated: (label: Named) => void }) {
+  const createLabel = useCreateLabel()
+  return (
+    <MenuCreateField
+      placeholder="New label"
+      pending={createLabel.isPending}
+      error={createLabel.error}
+      onCreate={(name) => createLabel.mutate(name, { onSuccess: onCreated })}
+    />
+  )
+}
+
 function CreateIssueForm({
-  defaults,
+  initialStatus,
+  initialTeamId,
+  project,
   onDone,
 }: {
-  defaults: Partial<IssueDraft>
+  initialTeamId?: string
+  initialStatus: IssueStatus
+  project?: Project
   onDone: () => void
 }) {
-  const teams = (useQuery(teamsQuery).data ?? []).filter((team) => team.joined)
   const createIssue = useCreateIssue()
   const navigate = useNavigate()
-  const [draft, setDraft] = useState<Required<Omit<IssueDraft, 'teamId'>> & { teamId?: string }>({
-    title: '',
-    description: '',
-    status: 'todo',
-    priority: 'none',
-    assignee: null,
-    project: null,
-    labels: [],
-    // Drop undefined entries so a caller passing `{ status: undefined }` keeps the default above.
-    ...Object.fromEntries(Object.entries(defaults).filter(([, value]) => value !== undefined)),
-  })
-  const set = (patch: Partial<IssueDraft>) => setDraft((current) => ({ ...current, ...patch }))
+  const labelsId = useId()
+  const teams = (useQuery(teamsQuery).data ?? []).filter((team) => team.joined)
+  const members = useQuery(membersQuery).data ?? []
+  const projects = useQuery(projectsQuery).data ?? []
+  const knownLabels = useQuery(labelsQuery).data ?? []
 
-  // Default to the first team once teams have loaded, unless one was passed in or picked.
-  const teamId = draft.teamId ?? teams[0]?.id
-  const title = draft.title.trim()
-  const canSubmit = title !== '' && teamId !== undefined && !createIssue.isPending
+  const [title, setTitle] = useState('')
+  const [description, setDescription] = useState('')
+  const [pickedTeam, setPickedTeam] = useState<string>()
+  const [status, setStatus] = useState<IssueStatus>(initialStatus)
+  const [priority, setPriority] = useState<IssuePriority>('none')
+  const [assigneeId, setAssigneeId] = useState(NONE)
+  const [projectId, setProjectId] = useState(NONE)
+  const [labels, setLabels] = useState<Named[]>([])
+
+  // Unless one was picked: the page's team, else one of the project's own, else the first the user is in.
+  const projectTeam = project && teams.find((team) => project.teams.some((own) => own.id === team.id))
+  const teamId = pickedTeam ?? initialTeamId ?? projectTeam?.id ?? teams[0]?.id
+  const trimmed = title.trim()
+  const canSubmit = trimmed !== '' && teamId !== undefined && !createIssue.isPending
+  // Labels just created are shown before the label list refetches.
+  const allLabels = [...knownLabels, ...labels.filter((label) => !knownLabels.some((known) => known.id === label.id))]
 
   function submit(event?: FormEvent) {
     event?.preventDefault()
     if (!canSubmit) return
+    const assignee = members.find((member) => member.id === assigneeId)
+    const chosen = project ?? projects.find((candidate) => candidate.id === projectId)
     createIssue.mutate(
-      { ...draft, teamId, title },
+      {
+        teamId,
+        title: trimmed,
+        description,
+        status,
+        priority,
+        assignee: assignee ? { id: assignee.id, name: assignee.name } : null,
+        project: chosen ? { id: chosen.id, name: chosen.name } : null,
+        labels,
+      },
       {
         onSuccess: (issue) => {
           onDone()
@@ -76,56 +134,125 @@ function CreateIssueForm({
     )
   }
 
+  /** Ctrl or Cmd with Enter creates the issue from anywhere in the form. */
   function submitOnModEnter(event: KeyboardEvent) {
     if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return
-    // Enter in the title field also submits the form natively; without this the issue is created twice.
     event.preventDefault()
     submit()
   }
 
+  const labelSummary = labels.length === 0 ? 'No labels' : labels.map((label) => label.name).join(', ')
+
+  const labelsField = (
+    <div className={selectStyles.field}>
+      <label htmlFor={labelsId}>Labels</label>
+      <MultiMenu
+        label="Labels"
+        options={allLabels.map((label) => ({ value: label.id, label: label.name }))}
+        value={labels.map((label) => label.id)}
+        onChange={(ids) => setLabels(allLabels.filter((label) => ids.includes(label.id)))}
+        empty="No labels yet"
+        footer={<NewLabelField onCreated={(label) => setLabels((current) => [...current, label])} />}
+        trigger={
+          <button type="button" id={labelsId} className={selectStyles.trigger}>
+            <span className={styles.labelsValue} data-placeholder={labels.length === 0 || undefined}>
+              {labelSummary}
+            </span>
+            <Icon icon={ArrowDown01Icon} size={16} className={selectStyles.chevron} />
+          </button>
+        }
+      />
+    </div>
+  )
+
   return (
-    <form onSubmit={submit} onKeyDown={submitOnModEnter} className="flex flex-col">
-      <div className="flex flex-col gap-1 px-4 pt-2 pb-3">
-        <input
-          autoFocus
-          value={draft.title}
-          onChange={(event) => set({ title: event.target.value })}
-          placeholder="Issue title"
-          aria-label="Title"
-          className="bg-transparent text-lg font-medium outline-none placeholder:text-muted-foreground/70"
+    <form className={styles.form} onSubmit={submit} onKeyDown={submitOnModEnter}>
+      <Input
+        label="Title"
+        autoFocus
+        required
+        placeholder="Issue title"
+        value={title}
+        onChange={(event) => {
+          setTitle(event.target.value)
+          createIssue.reset()
+        }}
+      />
+      <Textarea
+        label="Description"
+        placeholder="Add a description"
+        rows={3}
+        value={description}
+        onChange={(event) => setDescription(event.target.value)}
+      />
+      <div className={styles.pair}>
+        <Select
+          label="Team"
+          value={teamId ?? ''}
+          placeholder="Loading teams"
+          onValueChange={setPickedTeam}
+          options={teams.map((team) => ({ value: team.id, label: team.name }))}
         />
-        <textarea
-          value={draft.description}
-          onChange={(event) => set({ description: event.target.value })}
-          placeholder="Add a description"
-          aria-label="Description"
-          className="field-sizing-content max-h-64 min-h-20 resize-none bg-transparent text-sm outline-none placeholder:text-muted-foreground/70"
+        <Select
+          label="Status"
+          value={status}
+          onValueChange={(value) => setStatus(value as IssueStatus)}
+          options={ISSUE_STATUS_ORDER.map((value) => ({
+            value,
+            label: ISSUE_STATUS_LABEL[value],
+            icon: <StatusGlyph status={value} />,
+          }))}
         />
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 px-4 pb-3">
-        {teamId && <TeamPicker variant="chip" value={teamId} onChange={(id) => set({ teamId: id })} />}
-        <StatusPicker variant="chip" value={draft.status} onChange={(status) => set({ status })} />
-        <PriorityPicker
-          variant="chip"
-          value={draft.priority}
-          onChange={(priority) => set({ priority })}
+      <div className={styles.pair}>
+        <Select
+          label="Priority"
+          value={priority}
+          onValueChange={(value) => setPriority(value as IssuePriority)}
+          options={PRIORITY_ORDER.map((value) => ({
+            value,
+            label: PRIORITY_LABEL[value],
+            icon: <PriorityGlyph priority={value} />,
+          }))}
         />
-        <AssigneePicker
-          variant="chip"
-          value={draft.assignee}
-          onChange={(assignee) => set({ assignee })}
+        <Select
+          label="Assignee"
+          value={assigneeId}
+          onValueChange={setAssigneeId}
+          options={[
+            { value: NONE, label: 'Unassigned' },
+            ...members.map((member) => ({
+              value: member.id,
+              label: member.name,
+              icon: <Avatar name={member.name} size="sm" className={styles.optionAvatar} />,
+            })),
+          ]}
         />
-        <LabelsPicker variant="chip" value={draft.labels} onChange={(labels) => set({ labels })} />
-        <ProjectPicker variant="chip" value={draft.project} onChange={(project) => set({ project })} />
       </div>
-      <div className="flex items-center justify-end gap-3 border-t px-4 py-3">
+      {project ? (
+        labelsField
+      ) : (
+        <div className={styles.pair}>
+          <Select
+            label="Project"
+            value={projectId}
+            onValueChange={setProjectId}
+            options={[{ value: NONE, label: 'No project' }, ...projects.map(({ id, name }) => ({ value: id, label: name }))]}
+          />
+          {labelsField}
+        </div>
+      )}
+      <div className={styles.footer}>
         {createIssue.isError && (
-          <p role="alert" className="mr-auto text-sm text-destructive">
+          <p role="alert" className={styles.error}>
             The issue could not be created. Try again.
           </p>
         )}
-        <Button type="submit" size="sm" disabled={!canSubmit}>
-          {createIssue.isPending ? 'Creating…' : 'Create issue'}
+        <Button type="button" variant="ghost" size="sm" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button type="submit" size="sm" data-primary="" disabled={!canSubmit} loading={createIssue.isPending}>
+          Create issue
         </Button>
       </div>
     </form>

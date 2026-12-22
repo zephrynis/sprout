@@ -1,7 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { ProjectsPage } from '@/components/projects/projects-page'
+import { useOpenNavigation } from '@/components/shell/app-shell'
 
-/** Every project in the workspace. */
 export const Route = createFileRoute('/_app/projects/')({
-  component: () => <ProjectsPage />,
+  component: Page,
 })
+
+function Page() {
+  return <ProjectsPage onOpenNavigation={useOpenNavigation()} />
+}

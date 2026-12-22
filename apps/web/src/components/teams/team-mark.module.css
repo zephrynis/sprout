@@ -1,0 +1,14 @@
+/* A team's initial in its own colour. */
+.mark {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  place-items: center;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--team) 22%, var(--background));
+  color: color-mix(in oklab, var(--team) 80%, white);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0;
+}

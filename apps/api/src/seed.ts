@@ -24,7 +24,7 @@ const DEMO_SLUG = 'sprout-demo'
 /** Every demo account signs in with this password. For local development only. */
 const DEMO_PASSWORD = 'sprout-demo'
 
-await migrate(db, { migrationsFolder: new URL('../drizzle', import.meta.url).pathname })
+await migrate(db, { migrationsFolder: (await import('node:url')).fileURLToPath(new URL('../drizzle', import.meta.url)) })
 
 const [existing] = await db
   .select({ id: workspaces.id })

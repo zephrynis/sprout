@@ -1,12 +1,8 @@
 import { IconUserPlus } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { CopyField } from '@/components/copy-field'
-import { PersonAvatar } from '@/components/inbox/detail-parts'
-import { Section, row } from '@/components/settings/settings-layout'
-import { ErrorState } from '@/components/states'
-import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
+import { ErrorState } from '@/components/ui/error-state'
+import { SkeletonBlock } from '@/components/ui/skeleton-block'
 import type { CreatedInvite } from '@/lib/api/client'
 import {
   invitesQuery,
@@ -16,6 +12,10 @@ import {
   useRevokeInvite,
 } from '@/lib/api/queries'
 import { useSession } from '@/lib/session'
+import { CopyField } from './copy-field'
+import { PersonAvatar } from './person-avatar'
+import { SettingsButton } from './settings-button'
+import { Section, row } from './settings-layout'
 
 export function Members() {
   const session = useSession()
@@ -29,9 +29,9 @@ export function Members() {
   return (
     <Section title="Members" description="Everyone who can see and work on this workspace.">
       {members.isPending ? (
-        <div aria-busy="true" aria-label="Loading members" className="flex flex-col gap-2">
-          <Skeleton className="h-12" />
-          <Skeleton className="h-12" />
+        <div className="flex flex-col gap-2">
+          <SkeletonBlock label="Loading members" className="h-12" />
+          <SkeletonBlock label="Loading members" className="h-12" />
         </div>
       ) : members.isError ? (
         <ErrorState title="Members could not be loaded" onRetry={() => members.refetch()} />
@@ -39,7 +39,7 @@ export function Members() {
         <ul className="rounded-lg border">
           {members.data.map((member) => (
             <li key={member.id} className={row}>
-              <PersonAvatar name={member.name} src={member.avatarUrl} className="size-7" />
+              <PersonAvatar name={member.name} src={member.avatarUrl} />
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium">
                   {member.name}
@@ -59,24 +59,24 @@ export function Members() {
                 member.role === 'member' &&
                 (confirming === member.id ? (
                   <>
-                    <Button
-                      variant="destructive"
-                      size="xs"
+                    <SettingsButton
+                      variant="danger"
+                      compact
                       disabled={removeMember.isPending}
                       onClick={() =>
                         removeMember.mutate(member.id, { onSettled: () => setConfirming(null) })
                       }
                     >
                       Confirm remove
-                    </Button>
-                    <Button variant="ghost" size="xs" onClick={() => setConfirming(null)}>
+                    </SettingsButton>
+                    <SettingsButton variant="ghost" compact onClick={() => setConfirming(null)}>
                       Cancel
-                    </Button>
+                    </SettingsButton>
                   </>
                 ) : (
-                  <Button variant="outline" size="xs" onClick={() => setConfirming(member.id)}>
+                  <SettingsButton compact onClick={() => setConfirming(member.id)}>
                     Remove
-                  </Button>
+                  </SettingsButton>
                 ))}
             </li>
           ))}
@@ -117,14 +117,15 @@ export function Invites() {
       title="Invite people"
       description="Anyone with an invite link can join this workspace until the link expires or you revoke it."
       action={
-        <Button
-          size="sm"
+        <SettingsButton
+          data-primary
+
           disabled={createInvite.isPending}
           onClick={() => createInvite.mutate(undefined, { onSuccess: setCreated })}
         >
           <IconUserPlus />
           {createInvite.isPending ? 'Creating…' : 'Create invite link'}
-        </Button>
+        </SettingsButton>
       }
     >
       {createInvite.isError && (
@@ -135,7 +136,7 @@ export function Invites() {
       {created && <NewInviteLink invite={created} />}
 
       {invites.isPending ? (
-        <Skeleton aria-busy="true" aria-label="Loading invite links" className="h-12" />
+        <SkeletonBlock label="Loading invite links" className="h-12" />
       ) : invites.isError ? (
         <ErrorState title="Invite links could not be loaded" onRetry={() => invites.refetch()} />
       ) : invites.data.length === 0 ? (
@@ -158,9 +159,8 @@ export function Invites() {
                   expires {expiryFormat.format(new Date(invite.expiresAt))}
                 </p>
               </div>
-              <Button
-                variant="outline"
-                size="xs"
+              <SettingsButton
+                compact
                 disabled={revokeInvite.isPending}
                 onClick={() => {
                   revokeInvite.mutate(invite.id)
@@ -168,7 +168,7 @@ export function Invites() {
                 }}
               >
                 Revoke
-              </Button>
+              </SettingsButton>
             </li>
           ))}
         </ul>

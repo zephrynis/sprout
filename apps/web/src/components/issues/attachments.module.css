@@ -1,0 +1,39 @@
+.list { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.chip {
+  display: inline-flex;
+  height: 28px;
+  max-width: 260px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: var(--text-xs);
+}
+.icon { flex: none; color: var(--text-muted); }
+.name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.size { flex: none; color: var(--text-muted); }
+.remove {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  margin-right: -6px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) { .remove:hover { background: var(--surface-muted); color: var(--foreground); } }
+
+/* Phones: the calendar is a bottom sheet over a dimmed page, full width with a 12px margin, so the whole month and
+   its controls are always on screen and within thumb reach. Arrows, Today, Clear and every day are 40px or more.
+   (The page fills the viewport at these widths and is the sheet's containing block.) */
+
+/* Phones */
+@container (max-width: 560px) {
+  .remove { width: 32px; height: 32px; margin-right: -10px; }
+}

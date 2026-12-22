@@ -1,0 +1,70 @@
+/* Issues. Same page frame as Projects: 24px gutters, 16px between bands.
+   Every rectangular surface and control has 10px corners; only avatars, glyph rings and label pills are round.
+   Layout responds to the panel's own width (container queries), since the sidebar takes a different share at each size. */
+
+/* Arc's own corner tokens (14px controls, 20px menus) apply to its buttons, menus, selects and tooltips. While this
+   screen is shown they are pinned to 10px on the root, so layers portalled to <body> follow too. */
+:root:has(.page) { --radius-control: 10px; --radius-panel: 10px; }
+
+.page {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  container-type: inline-size;
+  --gutter: 24px;
+  --page-inset: max(0px, (100cqw - var(--page-wide)) / 2);
+}
+
+/* Header (identical to Projects) */
+.header {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px calc(var(--page-inset) + var(--gutter)) 4px;
+}
+.header,
+.content {
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+.header { overflow: hidden; }
+.titleRow { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: 500;
+  letter-spacing: -.02em;
+  line-height: 1.3;
+}
+.titleCount { color: var(--text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.actions { display: flex; flex: none; align-items: center; gap: 8px; }
+.menuButton { display: none !important; margin-left: -6px; border-radius: 10px !important; }
+.newCompact { display: none !important; }
+
+/* Content */
+.content {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 calc(var(--page-inset) + var(--gutter)) var(--gutter);
+  scrollbar-color: var(--border-strong) transparent;
+}
+.state { height: 100%; justify-content: center; }
+@container (max-width: 560px) {
+  .header, .content { --gutter: 16px; }
+  .newWide { display: none !important; }
+  .newCompact { display: inline-flex !important; }
+  /* Phones: every control is a real 40px touch target, so header, toolbar and rows share one 40px rhythm. */
+  .header { min-height: 40px; padding-top: 8px; }
+  .menuButton, .newCompact { width: 40px !important; min-width: 40px; height: 40px !important; min-height: 40px; }
+  .menuButton { margin-left: -8px; }
+}
+
+/* Phones: the sidebar is in a drawer, so the header carries its menu button. */
+@media (max-width: 767px) {
+  .menuButton { display: inline-flex !important; }
+}

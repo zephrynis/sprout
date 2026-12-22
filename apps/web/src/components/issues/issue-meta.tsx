@@ -1,30 +1,116 @@
-import {
-  IconAlertSquareFilled,
-  IconAntennaBars3,
-  IconAntennaBars4,
-  IconAntennaBars5,
-  IconLineDashed,
-  type Icon,
-} from '@tabler/icons-react'
-import type { IssuePriority, IssueStatus } from '@/lib/inbox-data'
-import { cn } from '@/lib/utils'
+import { todayISO } from '@/lib/dates'
+import type { Issue, IssuePriority, IssueStatus } from '@/lib/types'
+import styles from './issue-meta.module.css'
 
-export const PRIORITY: Record<IssuePriority, { label: string; icon: Icon; className: string }> = {
-  none: { label: 'No priority', icon: IconLineDashed, className: 'text-muted-foreground' },
-  urgent: { label: 'Urgent', icon: IconAlertSquareFilled, className: 'text-orange-400' },
-  high: { label: 'High', icon: IconAntennaBars5, className: 'text-muted-foreground' },
-  medium: { label: 'Medium', icon: IconAntennaBars4, className: 'text-muted-foreground' },
-  low: { label: 'Low', icon: IconAntennaBars3, className: 'text-muted-foreground' },
+/**
+ * How issue statuses and priorities read: a label and a small 16px glyph. Colour comes from the glyph's `data-*`
+ * attribute in issue-meta.module.css, so every place that shows one stays in step.
+ */
+export const ISSUE_STATUS_LABEL: Record<IssueStatus, string> = {
+  backlog: 'Backlog',
+  todo: 'Todo',
+  in_progress: 'In progress',
+  done: 'Done',
 }
 
+export const PRIORITY_LABEL: Record<IssuePriority, string> = {
+  none: 'No priority',
+  urgent: 'Urgent',
+  high: 'High',
+  medium: 'Medium',
+  low: 'Low',
+}
+
+/** Workflow order, for menus. */
+export const ISSUE_STATUS_ORDER: IssueStatus[] = ['backlog', 'todo', 'in_progress', 'done']
+/** Order of groups in the list: active work first, finished work last. */
+export const ISSUE_GROUP_ORDER: IssueStatus[] = ['in_progress', 'todo', 'backlog', 'done']
 /** Menu order: no priority first, then most to least urgent. */
 export const PRIORITY_ORDER: IssuePriority[] = ['none', 'urgent', 'high', 'medium', 'low']
 
-/** Workflow order, used for menus. */
-export const STATUS_ORDER: IssueStatus[] = ['backlog', 'todo', 'in_progress', 'done']
+const glyphClass = (className?: string) => [styles.glyph, className].filter(Boolean).join(' ')
 
-/** Order of groups in an issue list: active work first, finished work last. */
-export const STATUS_GROUP_ORDER: IssueStatus[] = ['in_progress', 'todo', 'backlog', 'done']
+/** Status as a ring: dashed for backlog, open for todo, half full in progress, filled with a tick when done. */
+export function StatusGlyph({ status, className }: { status: IssueStatus; className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="16"
+      height="16"
+      aria-hidden="true"
+      className={glyphClass(className)}
+      data-issue-status={status}
+      fill="none"
+    >
+      {status === 'backlog' && (
+        <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" strokeDasharray="2.1 2.1" />
+      )}
+      {status === 'todo' && <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />}
+      {status === 'in_progress' && (
+        <>
+          <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />
+          <path d="M8 4.5a3.5 3.5 0 0 1 0 7z" fill="currentColor" />
+        </>
+      )}
+      {status === 'done' && (
+        <>
+          <circle cx="8" cy="8" r="6.75" fill="currentColor" />
+          <path
+            d="M5.4 8.2 7.2 10l3.4-3.6"
+            stroke="var(--surface-raised)"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </>
+      )}
+    </svg>
+  )
+}
+
+const BAR_LEVEL: Record<IssuePriority, number> = { none: 0, low: 1, medium: 2, high: 3, urgent: 3 }
+
+/** Priority as signal bars; urgent is a small filled square with an exclamation mark; none is three dashes. */
+export function PriorityGlyph({ priority, className }: { priority: IssuePriority; className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="16"
+      height="16"
+      aria-hidden="true"
+      className={glyphClass(className)}
+      data-issue-priority={priority}
+    >
+      {priority === 'urgent' ? (
+        <>
+          <rect x="1.75" y="1.75" width="12.5" height="12.5" rx="3" fill="currentColor" />
+          <rect x="7.2" y="4.2" width="1.6" height="5" rx=".8" fill="var(--surface-raised)" />
+          <rect x="7.2" y="10.4" width="1.6" height="1.6" rx=".8" fill="var(--surface-raised)" />
+        </>
+      ) : priority === 'none' ? (
+        [2, 6.5, 11].map((x) => <rect key={x} x={x} y="7.25" width="3" height="1.5" rx=".75" fill="currentColor" opacity=".7" />)
+      ) : (
+        [6, 9, 12].map((height, index) => (
+          <rect
+            key={height}
+            x={2 + index * 4.5}
+            y={13.5 - height}
+            width="3"
+            height={height}
+            rx="1"
+            fill="currentColor"
+            opacity={index < BAR_LEVEL[priority] ? 1 : 0.28}
+          />
+        ))
+      )}
+    </svg>
+  )
+}
+
+/** An open issue whose deadline has passed. */
+export function isOverdue(issue: { deadline: string | null; status: IssueStatus }) {
+  return issue.deadline !== null && issue.status !== 'done' && issue.deadline < todayISO()
+}
 
 const PRIORITY_RANK: Record<IssuePriority, number> = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
 
@@ -39,20 +125,9 @@ export function compareIssues(
   )
 }
 
-export function PriorityIcon({
-  priority,
-  className,
-}: {
-  priority: IssuePriority
-  className?: string
-}) {
-  const meta = PRIORITY[priority]
-  return (
-    <meta.icon
-      role="img"
-      aria-label={`Priority: ${meta.label}`}
-      title={meta.label}
-      className={cn('size-4 shrink-0', meta.className, className)}
-    />
-  )
+/** How many issues there are for each key, e.g. each status; an issue can count towards several, e.g. its labels. */
+export function countBy(issues: Issue[], keyOf: (issue: Issue) => string[]) {
+  const counts: Record<string, number> = {}
+  for (const issue of issues) for (const key of keyOf(issue)) counts[key] = (counts[key] ?? 0) + 1
+  return counts
 }

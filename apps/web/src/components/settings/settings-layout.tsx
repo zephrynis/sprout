@@ -1,37 +1,27 @@
-import { IconArrowLeft, IconHammer, type Icon } from '@tabler/icons-react'
-import { Link, Outlet, type LinkProps } from '@tanstack/react-router'
+import './settings.css'
 import type { ReactNode } from 'react'
-import {
-  Sidebar,
-  SidebarContent,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarGroupLabel,
-  SidebarHeader,
-  SidebarInset,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarProvider,
-  SidebarRail,
-  SidebarTrigger,
-} from '@/components/ui/sidebar'
+import { NavigationButton } from '@/components/shell/app-shell'
+import { Unavailable } from '@/components/ui/unavailable'
+import { ButtonLink } from '@/components/ui/button-link'
+import { Icon } from '@/components/ui/lib/icons'
+import { Select } from '@/components/ui/select/select'
+import type { IconSvgElement } from '@hugeicons/react'
+import { useLocation, useNavigate, Link, Outlet, type LinkProps } from '@tanstack/react-router'
 
 export interface SettingsNavItem {
   title: string
   to: LinkProps['to']
-  icon: Icon
+  icon: IconSvgElement
 }
 
-/**
- * The frame for a group of settings pages: its own sidebar listing the pages, in place of
- * the app's, with a way back. The current page renders beside it.
- */
 export interface SettingsNavGroup {
   /** Heads the group in the sidebar. */
   label: string
   items: SettingsNavItem[]
 }
+
+/** More tabs than this do not fit a phone, so narrow screens get a picker instead of a row that runs off the edge. */
+const MAX_NARROW_TABS = 3
 
 export function SettingsLayout({
   title,
@@ -44,57 +34,41 @@ export function SettingsLayout({
   subtitle?: string
   groups: SettingsNavGroup[]
 }) {
+  const path = useLocation({ select: location => location.pathname })
+  const navigate = useNavigate()
+  const items = groups.flatMap(group => group.items)
+  const hasPicker = items.length > MAX_NARROW_TABS
   return (
-    <SidebarProvider>
-      <Sidebar collapsible="icon">
-        <SidebarHeader>
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton asChild tooltip="Back to Sprout">
-                <Link to="/">
-                  <IconArrowLeft />
-                  <span>Back to Sprout</span>
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
-        </SidebarHeader>
-        <SidebarContent>
-          {groups.map((group) => (
-            <SidebarGroup key={group.label}>
-              <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  {group.items.map((item) => (
-                    <SidebarMenuItem key={item.title}>
-                      <SidebarMenuButton asChild tooltip={item.title}>
-                        <Link to={item.to} activeProps={{ 'data-active': true }}>
-                          <item.icon />
-                          <span>{item.title}</span>
-                        </Link>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  ))}
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
-          ))}
-        </SidebarContent>
-        <SidebarRail />
-      </Sidebar>
-      <SidebarInset className="h-svh min-w-0 overflow-hidden">
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4 text-sm">
-          <SidebarTrigger className="-ml-1" />
-          <h1 className="font-medium">{title}</h1>
-          {subtitle && <span className="truncate text-muted-foreground">{subtitle}</span>}
-        </header>
-        <div className="flex-1 overflow-y-auto">
-          <div className="mx-auto flex w-full max-w-2xl flex-col gap-10 p-6">
-            <Outlet />
-          </div>
+    <div className="settings">
+      <header>
+        <NavigationButton />
+        <h1 className="shrink-0 font-medium">{title}</h1>
+        {subtitle && <span className="truncate text-muted-foreground">{subtitle}</span>}
+      </header>
+      {/* Only one of these two shows at a time; settings.css picks by the width available. */}
+      <nav aria-label={title} data-has-picker={hasPicker || undefined}>
+        {items.map(item => (
+          <Link key={item.title} to={item.to}>
+            <Icon icon={item.icon} size={16} />{item.title}
+          </Link>
+        ))}
+      </nav>
+      {hasPicker && (
+        <div className="settings-picker">
+          <Select
+            label="Settings section"
+            value={items.find(item => item.to === path)?.to ?? ''}
+            onValueChange={to => void navigate({ to })}
+            options={items.map(item => ({ value: item.to ?? '', label: item.title, icon: <Icon icon={item.icon} size={16} /> }))}
+          />
         </div>
-      </SidebarInset>
-    </SidebarProvider>
+      )}
+      <div key={path} className="flex-1 overflow-y-auto">
+        <div className="settings-body">
+          <Outlet />
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -113,7 +87,7 @@ export function Section({
 }) {
   return (
     <section className="flex flex-col gap-4">
-      <div className="flex items-start gap-4">
+      <div className="settings-heading">
         <div className="flex flex-1 flex-col gap-1">
           <h2 className="text-base font-medium">{title}</h2>
           <p className="text-sm text-muted-foreground">{description}</p>
@@ -126,19 +100,37 @@ export function Section({
 }
 
 /** Class for a row in a bordered list of people, links, providers and the like. */
-export const row = 'flex min-h-12 items-center gap-3 border-b px-3 py-2 text-sm last:border-b-0'
+export const row = 'settings-row'
 
-/** Stand-in for a settings page that has a place in the sidebar but has not been built yet. */
-export function SettingsPlaceholder({ title, description }: { title: string; description: string }) {
+/** A settings page with no options yet: says what applies today and links to the page that has related ones. */
+export function SettingsPlaceholder({
+  title,
+  description,
+  icon,
+  state,
+  detail,
+  link,
+}: {
+  title: string
+  description: string
+  icon: IconSvgElement
+  /** What is true today, e.g. "Sprout uses a dark theme". */
+  state: string
+  detail: string
+  link: { to: LinkProps['to']; label: string }
+}) {
   return (
     <Section title={title} description={description}>
-      <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed p-8 text-center">
-        <IconHammer aria-hidden="true" className="size-5 text-muted-foreground" />
-        <p className="text-sm font-medium">Not built yet</p>
-        <p className="max-w-sm text-sm text-muted-foreground">
-          This page has a place in the settings, but there is nothing to change here for now.
-        </p>
-      </div>
+      <Unavailable
+        icon={icon}
+        title={state}
+        description={detail}
+        action={
+          <ButtonLink data-primary to={link.to} className="settings-link">
+            {link.label}
+          </ButtonLink>
+        }
+      />
     </Section>
   )
 }

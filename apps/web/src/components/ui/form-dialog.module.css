@@ -1,0 +1,87 @@
+/* The frame shared by every form dialog (New issue, New project, Create a team, SSO provider): one 16px rhythm,
+   fields in pairs that stack only on very narrow phones.
+   10px corners like every other surface on the Issues screens.
+   When the form outgrows the screen only the fields scroll: the header (title and Close) stays at the top and the
+   actions at the bottom, both opaque, each set off by a hairline. Arc's dialog is header then body; the dialog
+   itself stops scrolling and the body takes the scroll, with a thin dark scrollbar. */
+.dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(calc(100vw - 32px), 560px);
+  overflow: hidden;
+  border-radius: 10px;
+  font-family: var(--font-body);
+  letter-spacing: var(--tracking-body);
+}
+.dialog > div:first-child {
+  flex: none;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-subtle, var(--border));
+  background: var(--surface-raised);
+}
+.dialog > div:last-child {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* Tabbing to a field scrolls it clear of the pinned footer. */
+  scroll-padding-block: 16px 92px;
+  padding-top: 16px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+/* Arc's small buttons round to one pixel under the control radius; Close, Cancel and Create use the 10px token. */
+.dialog.dialog button { border-radius: 10px; }
+.form { display: grid; gap: 16px; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+/* The actions stay pinned to the dialog's bottom edge while the fields scroll, so Create is never below the fold.
+   The negative margins reach the dialog's edges through the body's padding (Arc's --space-6: 24px, 20px on phones).
+   Sticky offsets are measured inside the scroller's padding, so `bottom` cancels that padding too: the footer then
+   pins to the dialog's real bottom edge (nothing scrolls visibly beneath it) and, fully scrolled, sits at its natural
+   place one form gap (16px) below the last field instead of covering it. */
+.footer {
+  position: sticky;
+  bottom: calc(-1 * var(--space-6));
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0 calc(-1 * var(--space-6)) calc(-1 * var(--space-6));
+  padding: 12px var(--space-6) calc(12px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border-subtle, var(--border));
+  background: var(--surface-raised);
+}
+/* Fields fade out as they pass under the footer instead of being cut mid-letter. The fade is exactly as tall as the
+   form's gap, so at the end of the scroll it covers only empty space. */
+.footer::before {
+  position: absolute;
+  inset: auto 0 100%;
+  height: 16px;
+  margin-bottom: 1px;
+  background: linear-gradient(to top, var(--surface-raised), transparent);
+  content: "";
+  pointer-events: none;
+}
+.error { margin: 0 auto 0 0; color: var(--danger); font-size: var(--text-sm); }
+.optionAvatar { width: 18px; height: 18px; font-size: 8px; }
+.labelsValue { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.labelsValue[data-placeholder] { color: var(--text-muted); }
+
+/* Phones: a tighter rhythm so a whole form fits a tall phone, and every control (fields, pickers, close, Cancel and
+   Create) a 44px touch target. */
+@media (max-width: 560px) {
+  .dialog { max-height: calc(100dvh - 24px); }
+  .form { gap: 14px; }
+  .footer::before { height: 14px; }
+  .form input,
+  .form button { min-height: 44px; }
+  .form textarea { min-height: 88px; }
+  .footer button { min-width: 88px; }
+  /* Arc's close button in the dialog header. */
+  .dialog > div:first-child button { width: 44px !important; min-width: 44px; height: 44px !important; min-height: 44px; margin: -10px -10px 0 0; }
+}
+@media (max-width: 359px) {
+  .pair { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+}

@@ -1,6 +1,15 @@
+import { InboxIcon } from '@hugeicons/core-free-icons'
 import { createFileRoute } from '@tanstack/react-router'
-import { ComingSoon } from '@/components/coming-soon'
+import { TeamPlaceholder } from '@/components/teams/team-placeholder'
 
 export const Route = createFileRoute('/_app/teams/$teamKey/triage')({
-  component: () => <ComingSoon title="Triage" />,
+  component: () => (
+    <TeamPlaceholder
+      title="Triage"
+      icon={InboxIcon}
+      state="No triage queue yet"
+      detail="New issues go straight to this team's issue list."
+      link={{ to: '/teams/$teamKey/issues', label: 'View issues' }}
+    />
+  ),
 })

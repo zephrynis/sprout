@@ -14,5 +14,5 @@ function TeamIssuesPage() {
   const team = findTeam(useQuery(teamsQuery).data, teamKey)
   if (!team) return null
   // Keyed so search and filters reset when moving between teams.
-  return <IssuesPage key={team.id} teamId={team.id} />
+  return <IssuesPage key={team.id} team={team} />
 }

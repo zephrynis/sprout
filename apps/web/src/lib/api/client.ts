@@ -10,7 +10,7 @@ import type {
   IssuePriority,
   IssueStatus,
   Named,
-} from '@/lib/inbox-data'
+} from '@/lib/types'
 
 export type { Named }
 
@@ -312,7 +312,7 @@ interface WireEvent extends WireReply {
   replies: WireReply[]
 }
 
-type WireIssue = Omit<Issue, 'kind' | 'activity' | 'linkedPullRequests' | 'blockedBy' | 'blocking' | 'related'> & {
+type WireIssue = Omit<Issue, 'activity' | 'linkedPullRequests' | 'blockedBy' | 'blocking' | 'related'> & {
   /** Present on a single issue; omitted from lists. */
   activity?: WireEvent[]
 }
@@ -364,7 +364,6 @@ function toEvent(event: WireEvent): ActivityEvent {
 
 function toIssue(issue: WireIssue): Issue {
   return {
-    kind: 'issue',
     key: issue.key,
     teamId: issue.teamId,
     title: issue.title,

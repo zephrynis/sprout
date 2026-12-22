@@ -1,0 +1,30 @@
+/* Whole-window messages outside the app's layout: page not found, and the last-resort error. */
+.page {
+  display: flex;
+  min-height: 100svh;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow-wrap: anywhere;
+  /* As on the sign-in pages: the foundation's own accent. */
+  --accent: oklch(60% .19 258);
+}
+.page > section { max-width: 420px; }
+
+.crash {
+  display: flex;
+  max-width: 420px;
+  flex: 1;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+:root .page.page.page :is(a, button) {
+  min-height: 38px;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+@media (max-width: 479px) {
+  :root .page.page.page :is(a, button) { min-height: 44px; }
+}

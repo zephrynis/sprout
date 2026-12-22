@@ -1,0 +1,31 @@
+/* Arc's checkbox in a 16px box, level with the first line of its label. */
+.toggle { --control-height-md: 16px; }
+:root .toggle.toggle [role="checkbox"] {
+  min-height: 16px;
+  margin-top: 2px;
+  border-radius: 4px;
+}
+/* A wider target than the box itself. */
+.toggle [role="checkbox"]::after {
+  position: absolute;
+  inset: -8px -12px;
+  content: "";
+}
+:root .toggle.toggle [role="checkbox"] > span {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+}
+:root .toggle.toggle [role="checkbox"][data-state="unchecked"] > span {
+  background: color-mix(in oklab, var(--border-strong) 30%, transparent);
+}
+.toggle svg {
+  width: 16px;
+  height: 16px;
+}
+.toggle > div > div { margin-left: 12px; }
+.toggle label,
+.toggle label + span {
+  font-size: var(--text-sm);
+  line-height: calc(1.25 / 0.875);
+}

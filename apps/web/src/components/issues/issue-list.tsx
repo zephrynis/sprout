@@ -1,112 +1,206 @@
-import { IconPlus } from '@tabler/icons-react'
+import { PlusSignIcon } from '@hugeicons/core-free-icons'
 import { Link } from '@tanstack/react-router'
-import { ISSUE_STATUS } from '@/components/inbox/subject-state'
-import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
+import { AnimatePresence, motion } from 'motion/react'
+import { Icon } from '@/components/ui/lib/icons'
+import { rowMotion } from '@/components/ui/row-motion'
+import { Tooltip } from '@/components/ui/tooltip/tooltip'
 import type { IssuePatch } from '@/lib/api/client'
 import { useUpdateListedIssue } from '@/lib/api/queries'
-import type { Issue, IssueStatus } from '@/lib/inbox-data'
-import { formatDeadline } from '@/lib/reference-data'
-import { cn } from '@/lib/utils'
-import { STATUS_GROUP_ORDER, compareIssues } from './issue-meta'
-import { AssigneePicker, PriorityPicker, StatusPicker } from './property-pickers'
+import { formatDeadline } from '@/lib/dates'
+import type { Issue, IssueStatus } from '@/lib/types'
+import styles from './issue-list.module.css'
+import { ISSUE_GROUP_ORDER, ISSUE_STATUS_LABEL, StatusGlyph, compareIssues, isOverdue } from './issue-meta'
+import { AssigneePicker, PriorityPicker, StatusPicker } from './issue-pickers'
+
+/**
+ * At most two labels on a row; the rest are summed up as "+N" with every name in its tooltip.
+ * Narrower panels show only the first label (cut short if long) and count the others, so the stylesheet switches
+ * between the wide "+N" and the compact one.
+ */
+function Labels({ labels }: { labels: Issue['labels'] }) {
+  if (labels.length === 0) return <span className={styles.labels} />
+  const shown = labels.slice(0, 2)
+  const rest = labels.length - shown.length
+  const names = labels.map((label) => label.name).join(', ')
+  return (
+    <span className={styles.labels} title={names}>
+      {/* Read out whole whatever the width; the chips below are only the visible summary. */}
+      <span className={styles.srOnly}>Labels: {names}</span>
+      {shown.map((label, index) => (
+        <span key={label.id} className={styles.label} data-extra={index > 0 || undefined} aria-hidden="true">
+          {label.name}
+        </span>
+      ))}
+      {rest > 0 && (
+        <span className={styles.label} data-more="wide" aria-hidden="true">
+          +{rest}
+        </span>
+      )}
+      {labels.length > 1 && (
+        <span className={styles.label} data-more="compact" aria-hidden="true">
+          +{labels.length - 1}
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** Phones: the first label and a count of the rest, on the line under the title. */
+function SublineLabel({ labels }: { labels: Issue['labels'] }) {
+  const [first] = labels
+  if (!first) return null
+  return (
+    <span className={styles.sublineLabels} title={labels.map((label) => label.name).join(', ')}>
+      <span className={styles.sublineLabel}>{first.name}</span>
+      {labels.length > 1 && <span className={styles.sublineMore}>+{labels.length - 1}</span>}
+    </span>
+  )
+}
 
 function IssueRow({ issue }: { issue: Issue }) {
   const update = useUpdateListedIssue()
   const change = (patch: IssuePatch) => update.mutate({ key: issue.key, patch })
+  const overdue = isOverdue(issue)
+  const due = issue.deadline ? formatDeadline(issue.deadline) : null
+
   return (
-    <li className="relative flex h-10 items-center gap-1.5 border-b border-border/60 px-3 text-sm hover:bg-accent/40">
-      <PriorityPicker variant="icon" value={issue.priority} onChange={(priority) => change({ priority })} />
-      <span className="w-16 shrink-0 text-muted-foreground tabular-nums max-sm:hidden">
-        {issue.key}
+    <motion.li {...rowMotion} className={styles.row} data-overdue={overdue || undefined}>
+      <span className={styles.cellPriority}>
+        <PriorityPicker value={issue.priority} onChange={(priority) => change({ priority })} />
       </span>
-      <StatusPicker variant="icon" value={issue.status} onChange={(status) => change({ status })} />
-      {/* The link's ::after covers the whole row, so clicking anywhere else on it opens the issue. */}
-      <Link
-        to="/issues/$issueKey"
-        params={{ issueKey: issue.key }}
-        className="ml-1 min-w-0 flex-1 truncate font-medium outline-none after:absolute after:inset-0 focus-visible:underline"
-      >
-        {issue.title}
-      </Link>
-      <div className="flex shrink-0 items-center gap-1.5 max-lg:hidden">
-        {issue.labels.map((label) => (
-          <span
-            key={label.id}
-            className="inline-flex h-5 items-center rounded-full border px-2 text-xs text-muted-foreground"
-          >
-            {label.name}
-          </span>
-        ))}
-      </div>
-      {issue.deadline && (
-        <span className="shrink-0 text-xs text-muted-foreground max-md:hidden">
-          {formatDeadline(issue.deadline)}
+      <span className={styles.key}>{issue.key}</span>
+      <span className={styles.cellStatus}>
+        <StatusPicker value={issue.status} onChange={(status) => change({ status })} />
+      </span>
+      <span className={styles.main}>
+        {/* The link's ::after covers the whole row, so a click anywhere but the pickers opens the issue. */}
+        <Link to="/issues/$issueKey" params={{ issueKey: issue.key }} className={styles.issueTitle}>
+          {issue.title}
+        </Link>
+        {/* Phones: the key and date move under the title. */}
+        <span className={styles.subline} aria-hidden="true">
+          <span className={styles.sublineKey}>{issue.key}</span>
+          <SublineLabel labels={issue.labels} />
+          {due && <span className={styles.sublineDue}>{overdue ? `Overdue · ${due}` : due}</span>}
         </span>
-      )}
-      <AssigneePicker variant="icon" value={issue.assignee} onChange={(assignee) => change({ assignee })} />
-    </li>
+      </span>
+      <Labels labels={issue.labels} />
+      <span className={styles.due}>
+        {due && (
+          <span title={overdue ? `Overdue, due ${due}` : `Due ${due}`}>
+            {due}
+          </span>
+        )}
+      </span>
+      <span className={styles.cellAssignee}>
+        <AssigneePicker value={issue.assignee} onChange={(assignee) => change({ assignee })} />
+      </span>
+    </motion.li>
   )
 }
 
-/** Issues grouped by status, each row linking to the issue. */
+function Group({
+  status,
+  issues,
+  heading: Heading,
+  onCreate,
+}: {
+  status: IssueStatus
+  issues: Issue[]
+  heading: 'h2' | 'h3'
+  onCreate: () => void
+}) {
+  const label = ISSUE_STATUS_LABEL[status]
+  return (
+    <section className={styles.group} aria-labelledby={`group-${status}`}>
+      <div className={styles.groupHead}>
+        <StatusGlyph status={status} />
+        <Heading id={`group-${status}`} className={styles.groupTitle}>
+          {label}
+        </Heading>
+        <span className={styles.groupCount}>{issues.length}</span>
+        <Tooltip content={`New issue in ${label}`}>
+          <button type="button" className={styles.groupAdd} aria-label={`New issue in ${label}`} onClick={onCreate}>
+            <Icon icon={PlusSignIcon} size={16} />
+          </button>
+        </Tooltip>
+      </div>
+      <ul className={styles.rows}>
+        <AnimatePresence initial={false} mode="popLayout">
+          {issues.map((issue) => (
+            <IssueRow key={issue.key} issue={issue} />
+          ))}
+        </AnimatePresence>
+      </ul>
+    </section>
+  )
+}
+
+/** Issues in status groups: active work first, and the most urgent first within a group. */
 export function IssueList({
   issues,
+  heading = 'h2',
   onCreate,
 }: {
   issues: Issue[]
-  /** Called with the group's status when its "+" button is pressed. */
+  /** Level of the group headings, to suit the page around the list. */
+  heading?: 'h2' | 'h3'
+  /** Called by a group's "+" button. */
   onCreate: (status: IssueStatus) => void
 }) {
+  const groups = ISSUE_GROUP_ORDER.map((status) => ({
+    status,
+    issues: issues.filter((issue) => issue.status === status).sort(compareIssues),
+  })).filter((group) => group.issues.length > 0)
   return (
-    <div className="flex-1 overflow-y-auto">
-      {STATUS_GROUP_ORDER.map((status) => {
-        const group = issues.filter((issue) => issue.status === status).sort(compareIssues)
-        if (group.length === 0) return null
-        const meta = ISSUE_STATUS[status]
-        return (
-          <section key={status} aria-label={meta.label}>
-            <div className="sticky top-0 z-10 flex h-9 items-center gap-2 border-b bg-muted px-4 text-sm">
-              <meta.icon aria-hidden="true" className={cn('size-4 shrink-0', meta.className)} />
-              <h2 className="font-medium">{meta.label}</h2>
-              <span className="text-muted-foreground tabular-nums">{group.length}</span>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={`New issue in ${meta.label}`}
-                onClick={() => onCreate(status)}
-                className="ml-auto text-muted-foreground"
-              >
-                <IconPlus />
-              </Button>
-            </div>
-            <ul>
-              {group.map((issue) => (
-                <IssueRow key={issue.key} issue={issue} />
-              ))}
-            </ul>
-          </section>
-        )
-      })}
+    <div className={styles.groups}>
+      {groups.map((group) => (
+        <Group
+          key={group.status}
+          status={group.status}
+          issues={group.issues}
+          heading={heading}
+          onCreate={() => onCreate(group.status)}
+        />
+      ))}
     </div>
   )
 }
 
-/** Placeholder rows shown while an issue list loads. */
-export function IssueListSkeleton() {
+/** Placeholder rows; `groups` is how many to draw in each group. */
+export function IssueListLoading({ groups = [4, 3] }: { groups?: number[] }) {
   return (
-    <div aria-busy="true" aria-label="Loading issues" className="flex-1 overflow-hidden">
-      <div className="flex h-9 items-center border-b bg-muted px-4">
-        <Skeleton className="h-3.5 w-28 bg-foreground/10" />
-      </div>
-      {Array.from({ length: 6 }, (_, index) => (
-        <div key={index} className="flex h-10 items-center gap-2.5 border-b border-border/60 px-4">
-          <Skeleton className="size-4" />
-          <Skeleton className="h-3.5 w-14 max-sm:hidden" />
-          <Skeleton className="size-4 rounded-full" />
-          {/* Varying widths read as text rather than a solid block. */}
-          <Skeleton className="h-3.5" style={{ width: `${30 + ((index * 17) % 35)}%` }} />
-          <Skeleton className="ml-auto size-5 rounded-full" />
+    <div className={styles.groups} aria-busy="true" aria-label="Loading issues">
+      {groups.map((rows, group) => (
+        <div key={group} className={styles.group} aria-hidden="true">
+          <div className={styles.groupHead}>
+            <span className={styles.placeholderDot} />
+            <span className={styles.placeholder} style={{ width: 88 }} />
+          </div>
+          <ul className={styles.rows}>
+            {Array.from({ length: rows }, (_, index) => (
+              <li key={index} className={`${styles.row} ${styles.rowPlaceholder}`}>
+                <span className={styles.cellPriority}>
+                  <span className={styles.placeholderDot} />
+                </span>
+                <span className={styles.key}>
+                  <span className={styles.placeholder} style={{ width: 44 }} />
+                </span>
+                <span className={styles.cellStatus}>
+                  <span className={styles.placeholderDot} />
+                </span>
+                {/* Varying widths read as titles rather than one solid block. */}
+                <span className={styles.main}>
+                  <span className={styles.placeholder} style={{ width: `${38 + ((index * 23 + group * 11) % 34)}%` }} />
+                </span>
+                <span className={styles.labels} />
+                <span className={styles.due} />
+                <span className={styles.cellAssignee}>
+                  <span className={styles.placeholderAvatar} />
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
       ))}
     </div>

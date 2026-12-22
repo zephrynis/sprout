@@ -1,0 +1,137 @@
+.settings {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  container: settings / inline-size;
+  --gutter: 24px;
+  --page-inset: max(0px, (100cqw - var(--page-form)) / 2);
+  --field-radius: 12px;
+  --field-surface: var(--surface-raised);
+}
+.settings > header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 20px calc(var(--page-inset) + var(--gutter)) 4px;
+}
+.settings h1 {
+  font-size: var(--text-xl);
+  letter-spacing: -.02em;
+  line-height: 1.3;
+}
+.settings > nav {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 12px calc(var(--page-inset) + var(--gutter)) 16px;
+  border-bottom: 1px solid var(--border);
+}
+.settings nav a {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  color: var(--text-secondary);
+  font-weight: 500;
+  transition: background var(--duration-standard) var(--ease-standard), color .15s;
+}
+.settings nav a:hover { background: var(--surface-muted); color: var(--foreground); }
+.settings nav a[aria-current] {
+  color: color-mix(in oklab, var(--link-accent) 75%, var(--foreground));
+  background: var(--accent-subtle);
+}
+/* The section picker that replaces a long row of tabs when it would not fit. */
+.settings-picker {
+  display: none;
+  flex: none;
+  padding: 12px calc(var(--page-inset) + var(--gutter)) 16px;
+  border-bottom: 1px solid var(--border);
+}
+.settings-picker label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.settings-picker button { max-width: 360px; font-weight: 500; }
+@container settings (max-width: 799px) {
+  .settings > nav[data-has-picker] { display: none; }
+  .settings-picker { display: block; }
+}
+@container settings (max-width: 479px) {
+  /* Three text-only tabs fit side by side on a phone. */
+  .settings > nav { gap: 2px; }
+  .settings > nav a { min-height: 40px; padding: 8px 10px; }
+  .settings > nav svg { display: none; }
+  .settings-picker button { max-width: none; min-height: 44px; }
+}
+/* Shares its left and right edges with the title and tabs. */
+.settings-body {
+  display: grid;
+  gap: 32px;
+  grid-template-columns: minmax(0,1fr);
+  max-width: var(--page-form);
+  margin-left: var(--page-inset);
+  padding: 32px var(--gutter) 60px;
+}
+.settings-heading { display: flex; align-items: start; gap: 16px; }
+.settings-heading h2 { font-size: var(--text-lg); letter-spacing: -.015em; }
+.settings-heading p { line-height: 1.55; }
+.settings-body .rounded-lg.border {
+  border-radius: 12px;
+  background: var(--surface-raised);
+}
+.settings-body .border-dashed {
+  padding: 32px 16px;
+  border-color: var(--border-strong);
+}
+.settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 16px;
+  align-items: center;
+  min-height: 54px;
+}
+.settings-row > .flex-1 { min-width: 120px; }
+.settings-row + .settings-row { border-top: 1px solid var(--border); }
+.settings-row:hover { background: var(--surface-muted); }
+.settings-row:first-child { border-top-left-radius: inherit; border-top-right-radius: inherit; }
+.settings-row:last-child { border-bottom-left-radius: inherit; border-bottom-right-radius: inherit; }
+.settings input:not([type=file],[type=checkbox],[type=hidden]) {
+  background: var(--surface);
+  color: var(--foreground);
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  min-height: 36px;
+  min-width: 0;
+}
+@media (max-width: 767px) {
+  .settings { --gutter: 16px; }
+  .settings > header { padding-top: 8px; gap: 4px 10px; }
+  .settings-body { padding-top: 20px; }
+  .settings-heading { flex-direction: column; gap: 10px; }
+  .settings-row { padding: 10px; gap: 8px; }
+  .settings-row > .flex-1 { min-width: 110px; }
+  .settings input { font-size: 16px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .settings-body { animation: settings-in var(--duration-standard) var(--ease-standard); }
+}
+@keyframes settings-in { from { opacity: 0; transform: translateY(4px); } }
+
+.settings nav a:focus-visible { outline: 2px solid var(--link-accent); }
+.settings .settings-row p { overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) {
+  .settings nav a { transition: none; }
+}
+
+/* The link button on a placeholder page, level with the other buttons here. */
+:root .settings a.settings-link { min-height: 30px; font-size: var(--text-sm); }
+@media (max-width: 767px) { :root .settings a.settings-link { min-height: 36px; } }

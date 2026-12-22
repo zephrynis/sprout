@@ -1,82 +1,69 @@
+import { ArrowDown01Icon } from '@hugeicons/core-free-icons'
+import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useState, type FormEvent, type KeyboardEvent } from 'react'
-import { AssigneePicker, DatePicker, OptionPicker, TeamsPicker } from '@/components/issues/property-pickers'
-import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button/button'
+import { DatePicker } from '@/components/ui/date-picker/date-picker'
+import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
+import { Input } from '@/components/ui/input/input'
+import { Icon } from '@/components/ui/lib/icons'
+import { MultiMenu, NONE } from '@/components/ui/option-menu'
+import { Select } from '@/components/ui/select/select'
+import selectStyles from '@/components/ui/select/select.module.css'
+import { Textarea } from '@/components/ui/textarea/textarea'
 import { ApiError, type ProjectStatus } from '@/lib/api/client'
-import { useCreateProject } from '@/lib/api/queries'
-import type { Named } from '@/lib/inbox-data'
-import { PROJECT_STATUS, PROJECT_STATUS_ORDER } from './project-meta'
+import { membersQuery, teamsQuery, useCreateProject } from '@/lib/api/queries'
+import { toISODate } from '@/lib/dates'
+import { STATUS, STATUS_ORDER } from './project-meta'
+import styles from '@/components/ui/form-dialog.module.css'
 
-export function ProjectStatusPicker({
-  value,
-  onChange,
-  variant,
-}: {
-  value: ProjectStatus
-  onChange: (status: ProjectStatus) => void
-  variant?: 'row' | 'chip'
-}) {
-  const current = PROJECT_STATUS[value]
-  return (
-    <OptionPicker
-      label="Status"
-      variant={variant}
-      value={value}
-      onChange={(status) => onChange(status as ProjectStatus)}
-      options={PROJECT_STATUS_ORDER.map((status) => {
-        const meta = PROJECT_STATUS[status]
-        return { value: status, label: meta.label, icon: <meta.icon className={meta.className} /> }
-      })}
-    >
-      <current.icon className={current.className} />
-      <span className="truncate">{current.label}</span>
-    </OptionPicker>
-  )
-}
-
-/** The "New project" dialog. Opens the new project's page once it is created. */
-export function CreateProjectDialog({
-  open,
-  onOpenChange,
-  teamId,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  /** The team the project starts out belonging to, when opened from a team's page. */
-  teamId?: string
-}) {
+/** The "New project" dialog. Opens the new project once it is created. */
+export function CreateProjectDialog({ open, onOpenChange, initialTeamId }: { initialTeamId?: string; open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="top-1/4 translate-y-0 gap-0 p-0 sm:max-w-xl">
-        <DialogTitle className="px-4 pt-4 text-sm font-medium">New project</DialogTitle>
-        <DialogDescription className="sr-only">
-          Give the project a name, then optionally a description, teams, status, lead and target date.
-        </DialogDescription>
+      <DialogContent
+        title="New project"
+        description="Group issues from any team around one goal."
+        className={styles.dialog}
+        // While the calendar is open, Escape closes just the calendar.
+        onEscapeKeyDown={(event) => {
+          if (document.querySelector('[popover]:popover-open')) event.preventDefault()
+        }}
+      >
         {/* Mounted only while open, so every opening starts from fresh state. */}
-        {open && <CreateProjectForm teamId={teamId} onDone={() => onOpenChange(false)} />}
+        {open && <CreateProjectForm initialTeamId={initialTeamId} onDone={() => onOpenChange(false)} />}
       </DialogContent>
     </Dialog>
   )
 }
 
-function CreateProjectForm({ teamId, onDone }: { teamId?: string; onDone: () => void }) {
+function CreateProjectForm({ initialTeamId, onDone }: { initialTeamId?: string; onDone: () => void }) {
   const createProject = useCreateProject()
   const navigate = useNavigate()
+  const members = useQuery(membersQuery).data ?? []
+  const teams = useQuery(teamsQuery).data ?? []
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [status, setStatus] = useState<ProjectStatus>('planned')
-  const [lead, setLead] = useState<Named | null>(null)
-  const [targetDate, setTargetDate] = useState<string | null>(null)
-  const [teamIds, setTeamIds] = useState<string[]>(teamId ? [teamId] : [])
+  const [leadId, setLeadId] = useState(NONE)
+  const [teamIds, setTeamIds] = useState<string[]>(initialTeamId ? [initialTeamId] : [])
+  const [targetDate, setTargetDate] = useState<Date | undefined>()
   const trimmed = name.trim()
   const canSubmit = trimmed !== '' && !createProject.isPending
 
   function submit(event?: FormEvent) {
     event?.preventDefault()
     if (!canSubmit) return
+    const lead = members.find((member) => member.id === leadId)
     createProject.mutate(
-      { name: trimmed, description, status, lead, targetDate, teamIds },
+      {
+        name: trimmed,
+        description,
+        status,
+        lead: lead ? { id: lead.id, name: lead.name } : null,
+        targetDate: targetDate ? toISODate(targetDate) : null,
+        teamIds,
+      },
       {
         onSuccess: (project) => {
           onDone()
@@ -86,59 +73,89 @@ function CreateProjectForm({ teamId, onDone }: { teamId?: string; onDone: () => 
     )
   }
 
-  /** Ctrl or Cmd with Enter creates the project from anywhere in the form, as in the new-issue dialog. */
+  /** Ctrl or Cmd with Enter creates the project from anywhere in the form. */
   function submitOnModEnter(event: KeyboardEvent) {
     if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return
-    // Enter in the name field also submits the form natively; without this it would be created twice.
     event.preventDefault()
     submit()
   }
 
+  const error = createProject.isError
+    ? createProject.error instanceof ApiError && createProject.error.status === 409
+      ? createProject.error.message
+      : 'The project could not be created. Try again.'
+    : undefined
+
   return (
-    <form onSubmit={submit} onKeyDown={submitOnModEnter} className="flex flex-col">
-      <div className="flex flex-col gap-1 px-4 pt-2 pb-3">
-        <input
-          autoFocus
-          value={name}
-          onChange={(event) => {
-            setName(event.target.value)
-            createProject.reset()
-          }}
-          maxLength={60}
-          placeholder="Project name"
-          aria-label="Name"
-          className="bg-transparent text-lg font-medium outline-none placeholder:text-muted-foreground/70"
+    <form className={styles.form} onSubmit={submit} onKeyDown={submitOnModEnter}>
+      <Input
+        label="Name"
+        autoFocus
+        required
+        maxLength={60}
+        placeholder="Project name"
+        value={name}
+        onChange={(event) => {
+          setName(event.target.value)
+          createProject.reset()
+        }}
+        error={error}
+      />
+      <Textarea
+        label="Description"
+        placeholder="What is this project for?"
+        rows={3}
+        value={description}
+        onChange={(event) => setDescription(event.target.value)}
+      />
+      <div className={styles.pair}>
+        <Select
+          label="Status"
+          value={status}
+          onValueChange={(value) => setStatus(value as ProjectStatus)}
+          options={STATUS_ORDER.map((value) => ({ value, label: STATUS[value].label }))}
         />
-        <textarea
-          value={description}
-          onChange={(event) => setDescription(event.target.value)}
-          placeholder="What is this project for?"
-          aria-label="Description"
-          className="field-sizing-content max-h-64 min-h-16 resize-none bg-transparent text-sm outline-none placeholder:text-muted-foreground/70"
+        <Select
+          label="Lead"
+          value={leadId}
+          onValueChange={setLeadId}
+          options={[{ value: NONE, label: 'No lead' }, ...members.map((member) => ({ value: member.id, label: member.name }))]}
         />
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 px-4 pb-3">
-        <TeamsPicker variant="chip" value={teamIds} onChange={setTeamIds} />
-        <ProjectStatusPicker variant="chip" value={status} onChange={setStatus} />
-        <AssigneePicker variant="chip" label="Lead" emptyLabel="No lead" value={lead} onChange={setLead} />
-        <DatePicker
-          variant="chip"
-          label="Target date"
-          emptyLabel="No target date"
-          value={targetDate}
-          onChange={setTargetDate}
-        />
-      </div>
-      <div className="flex items-center justify-end gap-3 border-t px-4 py-3">
-        {createProject.isError && (
-          <p role="alert" className="mr-auto text-sm text-destructive">
-            {createProject.error instanceof ApiError && createProject.error.status === 409
-              ? createProject.error.message
-              : 'The project could not be created. Try again.'}
-          </p>
+      <div className={styles.pair}>
+        {initialTeamId ? (
+          <div className={selectStyles.field}>
+            <span>Teams</span>
+            <MultiMenu
+              label="Teams"
+              options={teams.map(team => ({ value: team.id, label: team.name }))}
+              value={teamIds}
+              onChange={setTeamIds}
+              empty="No teams"
+              trigger={
+                <button type="button" className={selectStyles.trigger} aria-label="Teams">
+                  <span className="truncate">{teams.filter(team => teamIds.includes(team.id)).map(team => team.name).join(', ') || 'No team'}</span>
+                  <Icon icon={ArrowDown01Icon} size={16} className={selectStyles.chevron} />
+                </button>
+              }
+            />
+          </div>
+        ) : (
+          <Select
+            label="Team"
+            value={teamIds[0] ?? NONE}
+            onValueChange={id => setTeamIds(id === NONE ? [] : [id])}
+            options={[{ value: NONE, label: 'No team' }, ...teams.map((team) => ({ value: team.id, label: team.name }))]}
+          />
         )}
-        <Button type="submit" size="sm" disabled={!canSubmit}>
-          {createProject.isPending ? 'Creating…' : 'Create project'}
+        <DatePicker floating label="Target date" placeholder="No date" value={targetDate} onChange={setTargetDate} />
+      </div>
+      <div className={styles.footer}>
+        <Button type="button" variant="ghost" size="sm" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button type="submit" size="sm" data-primary="" disabled={!canSubmit} loading={createProject.isPending}>
+          Create project
         </Button>
       </div>
     </form>

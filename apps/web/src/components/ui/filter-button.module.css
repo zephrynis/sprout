@@ -1,0 +1,51 @@
+/* A filter is a quiet outlined button until it narrows the list; then it becomes the page's one selected pill
+   (the same navy fill and blue label as the sidebar row and the Projects filter chip).
+   Used by the toolbars of Issues, a project and the Inbox. */
+.button {
+  display: inline-flex;
+  height: 36px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.chevron { flex: none; color: var(--text-muted); transition: transform var(--duration-fast) var(--ease-enter); }
+.button[data-state="open"] .chevron { transform: rotate(180deg); }
+.button[data-state="open"] { border-color: var(--border-strong); background: var(--surface-muted); color: var(--foreground); }
+.button[data-active] {
+  border-color: transparent;
+  background: color-mix(in oklab, var(--control-on) 14%, var(--surface));
+  color: var(--link-accent);
+}
+.button[data-active] .chevron { color: color-mix(in oklab, var(--link-accent) 70%, var(--text-muted)); }
+.count {
+  display: inline-grid;
+  min-width: 18px;
+  height: 18px;
+  place-items: center;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: color-mix(in oklab, var(--control-on) 22%, var(--surface));
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+@media (hover: hover) and (pointer: fine) {
+  .button:hover:not([data-active]) { border-color: var(--border-strong); background: var(--surface-muted); color: var(--foreground); }
+  .button[data-active]:hover { background: color-mix(in oklab, var(--control-on) 20%, var(--surface)); }
+}
+.button:focus-visible { outline: 2px solid var(--link-accent); outline-offset: 1px; }
+@container (max-width: 560px) {
+  .button { height: 40px; min-width: 0; flex: 1 1 0; justify-content: center; padding: 0 8px; }
+  .button > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+  /* Room for the longest label ("Assignee") and its count: no chevron. */
+  .chevron { display: none; }
+}

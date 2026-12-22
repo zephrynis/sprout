@@ -1,10 +1,8 @@
-import { Outlet, createFileRoute, redirect } from '@tanstack/react-router'
-import { AppSidebar } from '@/components/app-sidebar'
-import { CreateIssueDialog } from '@/components/issues/create-issue-dialog'
-import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
+import { Outlet, useLocation, createFileRoute, redirect } from '@tanstack/react-router'
+import { AppShell } from '@/components/shell/app-shell'
 import { sessionQuery } from '@/lib/api/queries'
 
-/** Layout for every signed-in page: the sidebar, the app-wide bar and app-wide dialogs. */
+/** Layout for every signed-in page: the persistent shell. */
 export const Route = createFileRoute('/_app')({
   beforeLoad: async ({ context, location }) => {
     if (!(await context.queryClient.ensureQueryData(sessionQuery))) {
@@ -16,16 +14,12 @@ export const Route = createFileRoute('/_app')({
 })
 
 function AppLayout() {
+  const path = useLocation({ select: location => location.pathname })
+  const section = path.split('/')[1]
+  const active = section === 'inbox' || section === 'issues' || section === 'projects' ? section : undefined
   return (
-    <SidebarProvider>
-      <AppSidebar />
-      <SidebarInset className="h-svh min-w-0 overflow-hidden">
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
-          <SidebarTrigger className="-ml-1" />
-        </header>
-        <Outlet />
-      </SidebarInset>
-      <CreateIssueDialog />
-    </SidebarProvider>
+    <AppShell active={active}>
+      <Outlet />
+    </AppShell>
   )
 }

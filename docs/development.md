@@ -48,7 +48,8 @@ The web app has no automated tests yet. The [CI workflow](../.github/workflows/c
 ```
 apps/web                 React single-page app
   src/routes             File-based routes
-  src/components         App components; ui/ holds the shadcn/ui primitives
+  src/components         App components, one folder per feature; ui/ holds the shared ones (see its README)
+  src/index.css          Theme: Tailwind setup and Sprout's changes to ui/foundation.css
   src/lib/api            client.ts calls the API; queries.ts wraps it in query hooks
 apps/api                 HTTP API
   src/routes             Endpoints: auth, teams, issues, reference lists, API tokens

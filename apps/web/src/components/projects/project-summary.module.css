@@ -1,0 +1,28 @@
+/* Summary line: status, lead, target and progress at a glance. Read-only; the properties column edits them. */
+.summary {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+.item { display: inline-flex; min-width: 0; align-items: center; gap: 8px; white-space: nowrap; }
+.item [data-muted] { color: var(--text-muted); }
+.item[data-overdue] { color: color-mix(in oklab, var(--danger) 72%, var(--text-secondary)); }
+.item[data-overdue] .icon { color: color-mix(in oklab, var(--danger) 70%, var(--text-muted)); }
+.icon { flex: none; color: var(--text-muted); }
+.avatar { flex: none; width: 28px !important; height: 28px !important; font-size: 11px; }
+.progress { gap: 10px; }
+.bar { width: 96px; }
+.count { color: var(--text-secondary); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+
+:root .statusBadge { --badge-height: 24px; --badge-pad: 9px; --badge-dot: 6px; font-size: 12px; }
+.statusBadge[data-status="cancelled"] { opacity: .75; }
+
+/* Narrow panels: one column. The properties become a card under the description; the summary line would only
+   repeat it, so it steps aside. */
+@container (max-width: 820px) {
+  .summary { display: none; }
+}

@@ -1,11 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
-import { useState, type FormEvent } from 'react'
-import { AuthLayout, Field, validateEmail } from '@/components/auth-layout'
-import { SsoButtons } from '@/components/sso-buttons'
-import { Button } from '@/components/ui/button'
+import { useRef, useState, type FormEvent } from 'react'
+import { AuthButton, AuthLink } from '@/components/auth/auth-button'
+import { AuthLayout } from '@/components/auth/auth-layout'
+import styles from '@/components/auth/auth-layout.module.css'
+import { SsoButtons } from '@/components/auth/sso-buttons'
+import { Field } from '@/components/ui/field'
 import { ApiError, api } from '@/lib/api/client'
 import { authConfigQuery, inviteQuery, sessionQuery } from '@/lib/api/queries'
+import { validateEmail } from '@/lib/validate-email'
 
 const MIN_PASSWORD_LENGTH = 8
 
@@ -37,6 +40,9 @@ function SignUpPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [step, setStep] = useState<'account' | 'workspace'>('account')
+  const logo = useRef<HTMLDivElement>(null)
+  /** Where the logo sat on the first step, so the shorter second step keeps it there. */
+  const [logoTop, setLogoTop] = useState<number>()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -71,6 +77,7 @@ function SignUpPage() {
       return
     }
     setSubmitted(false)
+    if (logo.current) setLogoTop(logo.current.getBoundingClientRect().top + window.scrollY)
     setStep('workspace')
   }
 
@@ -115,9 +122,7 @@ function SignUpPage() {
         description="New accounts here are by invitation. Ask someone for an invite link to their workspace."
         footer={footer}
       >
-        <Button asChild variant="outline" size="lg">
-          <Link to="/sign-in">Go to sign in</Link>
-        </Button>
+        <AuthLink to="/sign-in">Go to sign in</AuthLink>
       </AuthLayout>
     )
   }
@@ -144,11 +149,12 @@ function SignUpPage() {
             : "Step 1 of 2. You'll set up your workspace next."
         }
         footer={footer}
+        logoRef={logo}
       >
         <SsoButtons providers={providers} invite={inviteToken} divider />
         {/* noValidate: the form shows its own messages instead of the browser's pop-ups. */}
         {/* Keyed so each step mounts fresh inputs; otherwise React reuses them and autoFocus is skipped. */}
-        <form key="account" onSubmit={submitAccount} noValidate className="flex flex-col gap-4">
+        <form key="account" onSubmit={submitAccount} noValidate className={`${styles.step} flex flex-col gap-4`}>
           <Field
             label="Name"
             autoComplete="name"
@@ -175,13 +181,13 @@ function SignUpPage() {
             hint={`At least ${MIN_PASSWORD_LENGTH} characters.`}
           />
           {signUpError}
-          <Button type="submit" size="lg" disabled={signUp.isPending}>
+          <AuthButton type="submit" primary disabled={signUp.isPending}>
             {inviteToken === undefined
               ? 'Continue'
               : signUp.isPending
                 ? 'Creating account…'
                 : 'Create account and join'}
-          </Button>
+          </AuthButton>
         </form>
       </AuthLayout>
     )
@@ -190,10 +196,11 @@ function SignUpPage() {
   return (
     <AuthLayout
       title="Name your workspace"
-      description="Step 2 of 2. A workspace holds your teams, issues and projects."
+      description="Step 2 of 2. It holds your teams and their work."
       footer={footer}
+      logoTop={logoTop}
     >
-      <form key="workspace" onSubmit={submitWorkspace} noValidate className="flex flex-col gap-4">
+      <form key="workspace" onSubmit={submitWorkspace} noValidate className={`${styles.step} flex flex-col gap-4`}>
         <Field
           label="Workspace name"
           autoComplete="organization"
@@ -206,10 +213,8 @@ function SignUpPage() {
         />
         {signUpError}
         <div className="flex gap-2">
-          <Button
+          <AuthButton
             type="button"
-            variant="outline"
-            size="lg"
             disabled={signUp.isPending}
             onClick={() => {
               setSubmitted(false)
@@ -217,10 +222,10 @@ function SignUpPage() {
             }}
           >
             Back
-          </Button>
-          <Button type="submit" size="lg" disabled={signUp.isPending} className="flex-1">
+          </AuthButton>
+          <AuthButton type="submit" primary disabled={signUp.isPending} className="flex-1">
             {signUp.isPending ? 'Creating workspace…' : 'Create workspace'}
-          </Button>
+          </AuthButton>
         </div>
       </form>
     </AuthLayout>

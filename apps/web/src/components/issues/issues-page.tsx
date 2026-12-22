@@ -1,99 +1,147 @@
-import { IconChevronRight, IconCircleDotFilled, IconPlus, IconSearch } from '@tabler/icons-react'
+import { AlertCircleIcon, Menu01Icon, PlusSignIcon, Search01Icon, Task01Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
-import { EmptyState, ErrorState, PageHeader } from '@/components/states'
-import { TeamIcon } from '@/components/team-icon'
-import { Button } from '@/components/ui/button'
-import { issuesQuery, teamsQuery } from '@/lib/api/queries'
-import type { IssueStatus } from '@/lib/inbox-data'
-import { useUI } from '@/stores/ui'
-import {
-  IssueFilterMenu,
-  NO_FILTERS,
-  activeFilterCount,
-  filterIssues,
-  useIssueFilters,
-} from './issue-filters'
-import { IssueList, IssueListSkeleton } from './issue-list'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Button } from '@/components/ui/button/button'
+import { EmptyState } from '@/components/ui/empty-state/empty-state'
+import { Icon } from '@/components/ui/lib/icons'
+import { Tooltip } from '@/components/ui/tooltip/tooltip'
+import type { Team } from '@/lib/api/client'
+import { issuesQuery } from '@/lib/api/queries'
+import type { IssueStatus } from '@/lib/types'
+import { CreateIssueDialog } from './create-issue-dialog'
+import { IssueToolbar, useIssueFilters } from './issue-filters'
+import { IssueList, IssueListLoading } from './issue-list'
+import styles from './issues-page.module.css'
 
-/** A list of issues with search, filters and a New issue button: one team's, or the whole workspace's. */
-export function IssuesPage({ teamId }: { teamId?: string }) {
-  const team = useQuery(teamsQuery).data?.find((candidate) => candidate.id === teamId)
-  const issues = useQuery(issuesQuery(teamId))
-  const openCreateIssue = useUI((state) => state.openCreateIssue)
-  const [filters, setFilters] = useIssueFilters()
+/** Every issue in the workspace, or in one team, grouped by status, with search and filters. */
+export function IssuesPage({ onOpenNavigation, team }: { onOpenNavigation?: () => void; team?: Team }) {
+  const issues = useQuery(issuesQuery(team?.id))
+  const [creating, setCreating] = useState<{ status?: IssueStatus } | null>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
 
-  const create = (status?: IssueStatus) => openCreateIssue({ teamId, status })
-  const visible = filterIssues(issues.data ?? [], filters)
-  const narrowed = filters.text.trim() !== '' || activeFilterCount(filters) > 0
+  // "/" jumps to search, as on Projects.
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
+      if (target?.closest('input, textarea, [contenteditable="true"], [role="menu"], [role="dialog"]')) return
+      event.preventDefault()
+      searchRef.current?.focus()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const all = useMemo(() => issues.data ?? [], [issues.data])
+  const filters = useIssueFilters(all)
+
+  const newIssue = (
+    <>
+      <Button size="sm" data-primary="" className={styles.newWide} onClick={() => setCreating({})}>
+        <Icon icon={PlusSignIcon} size={16} />
+        New issue
+      </Button>
+      <Tooltip content="New issue">
+        <Button
+          size="sm"
+          iconOnly
+          data-primary=""
+          className={styles.newCompact}
+          aria-label="New issue"
+          onClick={() => setCreating({})}
+        >
+          <Icon icon={PlusSignIcon} size={16} />
+        </Button>
+      </Tooltip>
+    </>
+  )
+
+  let body
+  if (issues.isPending) {
+    body = <IssueListLoading />
+  } else if (issues.isError) {
+    body = (
+      <EmptyState
+        className={styles.state}
+        icon={<Icon icon={AlertCircleIcon} size={20} />}
+        title="Issues could not be loaded"
+        description="Check your connection, then try again."
+        action={
+          <Button size="sm" variant="secondary" onClick={() => void issues.refetch()}>
+            Try again
+          </Button>
+        }
+      />
+    )
+  } else if (all.length === 0) {
+    body = (
+      <EmptyState
+        className={styles.state}
+        icon={<Icon icon={Task01Icon} size={20} />}
+        title={team ? `${team.name} has no issues yet` : 'No issues yet'}
+        description={team ? 'Create the first issue for this team.' : 'Issues from every team appear here. Create the first one to get started.'}
+        action={
+          <Button size="sm" data-primary="" onClick={() => setCreating({})}>
+            <Icon icon={PlusSignIcon} size={16} />
+            New issue
+          </Button>
+        }
+      />
+    )
+  } else if (filters.visible.length === 0) {
+    body = (
+      <EmptyState
+        className={styles.state}
+        icon={<Icon icon={Search01Icon} size={20} />}
+        title="No issues match"
+        description={filters.query.trim() ? `Nothing matches “${filters.query.trim()}” with these filters.` : 'Try fewer filters.'}
+        action={
+          <Button size="sm" variant="secondary" onClick={filters.clearAll}>
+            Clear search and filters
+          </Button>
+        }
+      />
+    )
+  } else {
+    body = <IssueList issues={filters.visible} onCreate={(status) => setCreating({ status })} />
+  }
 
   return (
-    <>
-      <PageHeader>
-        <h1 className="flex min-w-0 items-center gap-1.5">
-          {team && (
-            <>
-              <TeamIcon team={team} />
-              <span className="truncate text-muted-foreground">{team.name}</span>
-              <IconChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-            </>
+    <div className={styles.page}>
+      <header className={styles.header}>
+        <div className={styles.titleRow}>
+          {onOpenNavigation && (
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              className={styles.menuButton}
+              aria-label="Open navigation"
+              onClick={onOpenNavigation}
+            >
+              <Icon icon={Menu01Icon} size={18} />
+            </Button>
           )}
-          <span className="font-medium">{teamId ? 'Issues' : 'All issues'}</span>
-        </h1>
-        {issues.isSuccess && (
-          <span className="text-muted-foreground tabular-nums">{visible.length}</span>
-        )}
-        <div className="ml-auto flex items-center gap-2">
-          <label className="flex h-7 items-center gap-1.5 rounded-md border px-2 text-muted-foreground focus-within:border-ring max-sm:hidden">
-            <IconSearch aria-hidden="true" className="size-3.5" />
-            <input
-              value={filters.text}
-              onChange={(event) => setFilters({ ...filters, text: event.target.value })}
-              placeholder="Search issues"
-              aria-label="Search issues"
-              className="w-40 bg-transparent text-foreground outline-none placeholder:text-muted-foreground"
-            />
-          </label>
-          <IssueFilterMenu filters={filters} onChange={setFilters} />
-          <Button size="sm" onClick={() => create()}>
-            <IconPlus />
-            <span className="max-sm:hidden">New issue</span>
-          </Button>
+          <h1 className={styles.title}>Issues</h1>
+          {issues.isSuccess && (
+            <span className={styles.titleCount} aria-live="polite">
+              {filters.narrowed ? `${filters.visible.length} of ${all.length}` : all.length}
+            </span>
+          )}
         </div>
-      </PageHeader>
+        <div className={styles.actions}>{newIssue}</div>
+      </header>
 
-      {issues.isPending ? (
-        <IssueListSkeleton />
-      ) : issues.isError ? (
-        <ErrorState title="Issues could not be loaded" onRetry={() => issues.refetch()} />
-      ) : issues.data.length === 0 ? (
-        <EmptyState
-          icon={IconCircleDotFilled}
-          title="No issues yet"
-          description={
-            team
-              ? `Issues are how ${team.name} tracks its work. Create the first one to get started.`
-              : 'Issues from every team appear here. Create the first one to get started.'
-          }
-          action={
-            <Button size="sm" onClick={() => create()}>
-              <IconPlus />
-              New issue
-            </Button>
-          }
-        />
-      ) : visible.length === 0 ? (
-        <EmptyState
-          title="No issues match"
-          description={narrowed ? 'Try a different search or fewer filters.' : undefined}
-          action={
-            <Button variant="outline" size="sm" onClick={() => setFilters(NO_FILTERS)}>
-              Clear search and filters
-            </Button>
-          }
-        />
-      ) : (
-        <IssueList issues={visible} onCreate={create} />
-      )}
-    </>
+      <IssueToolbar issues={all} state={filters} searchLabel="Search issues" searchRef={searchRef} />
+
+      <div className={styles.content}>{body}</div>
+
+      <CreateIssueDialog
+        initialTeamId={team?.id}
+        open={creating !== null}
+        status={creating?.status}
+        onOpenChange={(open) => !open && setCreating(null)}
+      />
+    </div>
   )
 }

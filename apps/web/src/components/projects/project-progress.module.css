@@ -1,0 +1,9 @@
+/* Progress bar (Arc's Progress, drawn like the Projects cards): restrained blue on a track that clearly reads empty,
+   green once finished, grey when cancelled. */
+.progress { display: flex; min-width: 0; align-items: center; }
+.bar { min-width: 0; flex: 1; }
+.bar > div:last-child { height: 4px; background: color-mix(in oklab, var(--foreground) 16%, var(--surface)); }
+.bar > div:last-child > span { background: color-mix(in oklab, var(--link-accent) 78%, var(--surface)); }
+.progress[data-status="completed"] .bar > div:last-child > span,
+.bar[data-complete] > div:last-child > span { background: var(--success); }
+.progress[data-status="cancelled"] .bar > div:last-child > span { background: color-mix(in oklab, var(--foreground) 40%, var(--surface)); }

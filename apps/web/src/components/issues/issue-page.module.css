@@ -1,0 +1,227 @@
+/* One issue. Same page frame as Issues and Projects (10px corners, hairline borders, one navy accent family).
+   Wide panels: the writing column (title, description, activity) beside a 300px properties column.
+   Narrow panels: properties become a card between the description and the activity, so status and assignee stay
+   within reach on a phone. Layout follows the panel's own width (container queries). */
+/* Arc's corner tokens pinned to 10px while this screen is shown (on the root, so portalled menus and dialogs follow). */
+:root:has(.page) { --radius-control: 10px; --radius-panel: 10px; }
+
+.page {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  container-type: inline-size;
+  --gutter: 40px;
+  --page-inset: max(0px, (100cqw - var(--page-detail)) / 2);
+  /* Touch targets: 32px rows with a fine pointer, 40px on phones and touch screens. */
+  --hit: 32px;
+}
+@media (pointer: coarse) { .page { --hit: 40px; } }
+
+/* Header: back to Issues, the team, and the issue key as the page's name. */
+.header {
+  display: flex;
+  min-height: 52px;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 8px calc(var(--page-inset) + 12px) 8px calc(var(--page-inset) + 16px);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.menuButton { display: none !important; margin-left: -6px; border-radius: 10px !important; }
+.crumbs { display: flex; min-width: 0; flex: 1; align-items: center; gap: 6px; font-size: var(--text-sm); }
+.back {
+  display: inline-flex;
+  min-height: var(--hit);
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: -4px;
+  padding: 0 10px 0 6px;
+  border-radius: 10px;
+  color: var(--text-secondary);
+  font-weight: 500;
+  text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.back svg { color: var(--text-muted); }
+.crumbSep { flex: none; color: var(--border-strong); }
+.crumbTeam { display: inline-flex; min-width: 0; align-items: center; gap: 8px; color: var(--text-secondary); }
+.crumbTeamName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crumbKey {
+  flex: none;
+  color: var(--foreground);
+  font-size: var(--text-base);
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+/* Issue actions. */
+.iconButton {
+  display: grid;
+  width: var(--hit);
+  height: var(--hit);
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.iconButton[data-state="open"] { background: var(--surface-muted); color: var(--foreground); }
+@media (hover: hover) and (pointer: fine) {
+  .back:hover { background: var(--surface-muted); color: var(--foreground); }
+  .iconButton:hover { background: var(--surface-muted); color: var(--foreground); }
+}
+.dangerItem,
+.dangerItem [aria-hidden] { color: var(--danger); }
+
+/* Scroll area and grid */
+.scroll {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.layout {
+  display: grid;
+  max-width: var(--page-detail);
+  margin-left: var(--page-inset);
+  min-height: 100%;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-rows: auto 1fr;
+  grid-template-areas: "head side" "activity side";
+}
+.head,
+.activity {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: calc(760px + 2 * var(--gutter));
+  justify-self: center;
+  padding-inline: var(--gutter);
+}
+.head { display: grid; grid-area: head; gap: 8px; align-content: start; padding-top: 36px; }
+.activity { grid-area: activity; padding-top: 28px; padding-bottom: 48px; }
+.side { grid-area: side; border-left: 1px solid var(--border-subtle); }
+.sideInner { position: sticky; top: 0; display: grid; gap: 28px; padding: 24px 20px 32px; --property-label: 76px; }
+
+.state { height: 100%; justify-content: center; }
+.alert {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 16px calc(var(--page-inset) + var(--gutter)) 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in oklab, var(--danger) 36%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--danger) 8%, var(--surface));
+  color: color-mix(in oklab, var(--danger) 80%, var(--foreground));
+  font-size: var(--text-sm);
+}
+.alert svg { flex: none; }
+
+/* Title and description */
+.title {
+  color: var(--foreground);
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 600;
+  letter-spacing: -.018em;
+  line-height: 1.3;
+}
+.description {
+  min-height: 76px;
+  color: color-mix(in oklab, var(--foreground) 88%, var(--surface));
+  font-size: var(--text-base);
+  line-height: 1.6;
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), min-height var(--duration-fast) var(--ease-standard);
+}
+/* No description yet: just the one-line prompt at rest, so Activity follows closely; focusing it opens a
+   writing-sized field. */
+.description:placeholder-shown:not(:focus) { min-height: 0; }
+@media (prefers-reduced-motion: reduce) { .description { transition: none; } }
+.back:focus-visible,
+.iconButton:focus-visible { outline: 2px solid var(--link-accent); outline-offset: -1px; }
+
+/* Activity */
+.activityHead { display: flex; align-items: baseline; gap: 8px; margin-bottom: 16px; padding-top: 24px; border-top: 1px solid var(--border-subtle); }
+.sectionTitle { margin: 0; font-size: var(--text-base); font-weight: 550; }
+.sectionCount { color: var(--text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+
+.newComment { margin-top: 4px; padding-left: 40px; }
+
+/* Loading */
+.placeholder {
+  display: block;
+  height: 12px;
+  border-radius: 99px;
+  background: color-mix(in oklab, var(--border-strong) 62%, var(--surface));
+  animation: placeholder-pulse 1.6s var(--ease-standard) infinite;
+}
+.head .placeholder + .placeholder { margin-top: 8px; }
+.placeholderRow { display: grid; grid-template-columns: 76px 1fr; gap: 8px; align-items: center; min-height: 32px; }
+@keyframes placeholder-pulse { 50% { opacity: .7; } }
+@media (prefers-reduced-motion: reduce) { .placeholder { animation: none; } }
+
+/* Delete confirmation */
+.confirm { width: min(calc(100vw - 32px), 400px); border-radius: 10px; font-family: var(--font-body); }
+.confirmError { margin: 0 0 12px; color: var(--danger); font-size: var(--text-sm); }
+.confirmActions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; }
+/* Arc's small buttons round to one pixel under the control radius; every non-circular control here uses 10px. */
+.confirm button { border-radius: 10px !important; }
+
+/* Medium panels: a narrower properties column and tighter gutters. */
+/* (A container query cannot restyle the container itself, so the variables are set on its children.) */
+@container (max-width: 1040px) {
+  .header, .scroll { --gutter: 28px; }
+  .layout { grid-template-columns: minmax(0, 1fr) 272px; }
+}
+
+/* Narrow panels: one column. Properties become a card under the description. */
+@container (max-width: 760px) {
+  .header, .scroll { --gutter: 24px; }
+  /* The last row takes any spare height, so the title block and the card never stretch. */
+  .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; grid-template-areas: "head" "side" "activity"; }
+  .side { align-self: start; }
+  .head { padding-top: 24px; }
+  .side {
+    box-sizing: border-box;
+    width: calc(100% - 2 * var(--gutter));
+    max-width: 760px;
+    justify-self: center;
+    margin-top: 20px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-raised);
+  }
+  .sideInner { position: static; gap: 20px; padding: 14px 16px 16px; }
+  /* Two columns of properties where there is room for them. */
+  .side .properties { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
+  .activity { padding-top: 24px; }
+  .activityHead { padding-top: 0; border-top: 0; }
+}
+
+/* Phones */
+@container (max-width: 560px) {
+  .header, .scroll { --gutter: 16px; --hit: 40px; }
+  .description { min-height: 72px; }
+  .header { min-height: 56px; padding: 8px 8px 8px 12px; gap: 4px; }
+  .crumbTeam, .crumbTeamSep { display: none; }
+  .head { padding-top: 16px; }
+  .title { font-size: 1.375rem; }
+  .side .properties { grid-template-columns: minmax(0, 1fr); }
+  .sideInner { --property-label: 84px; }
+  .newComment { padding-left: 0; }
+  .confirmActions :global(button) { min-height: 40px; }
+}
+
+/* Phones: the sidebar is in a drawer, so the header carries its menu button. */
+@media (max-width: 767px) {
+  .menuButton { display: inline-flex !important; width: 40px !important; min-width: 40px; height: 40px !important; min-height: 40px; }
+}

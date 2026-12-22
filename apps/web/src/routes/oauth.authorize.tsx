@@ -1,10 +1,10 @@
 import { IconPlugConnected } from '@tabler/icons-react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Link, createFileRoute, redirect } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useState } from 'react'
-import { AuthLayout } from '@/components/auth-layout'
-import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
+import { AuthButton, AuthLink } from '@/components/auth/auth-button'
+import { AuthLayout } from '@/components/auth/auth-layout'
+import { SkeletonBlock } from '@/components/ui/skeleton-block'
 import { ApiError, api, type ConnectRequest } from '@/lib/api/client'
 import { sessionQuery, workspacesQuery } from '@/lib/api/queries'
 import { useSession } from '@/lib/session'
@@ -78,7 +78,7 @@ function AuthorizePage() {
   if (check.isPending) {
     return (
       <AuthLayout title="Connecting an app" description="This only takes a moment.">
-        <Skeleton aria-busy="true" aria-label="Checking the request" className="h-9" />
+        <SkeletonBlock label="Checking the request" className="h-9" />
       </AuthLayout>
     )
   }
@@ -91,13 +91,9 @@ function AuthorizePage() {
         description={refused ? check.error.message : 'Check your connection and try again.'}
       >
         {refused ? (
-          <Button asChild variant="outline" size="lg">
-            <Link to="/">Go to Sprout</Link>
-          </Button>
+          <AuthLink to="/">Go to Sprout</AuthLink>
         ) : (
-          <Button variant="outline" size="lg" onClick={() => check.refetch()}>
-            Try again
-          </Button>
+          <AuthButton onClick={() => check.refetch()}>Try again</AuthButton>
         )}
       </AuthLayout>
     )
@@ -158,23 +154,17 @@ function AuthorizePage() {
         )}
 
         <div className="flex gap-2">
-          <Button
-            variant="outline"
-            size="lg"
-            className="flex-1"
-            disabled={approve.isPending || leaving}
-            onClick={deny}
-          >
+          <AuthButton className="flex-1" disabled={approve.isPending || leaving} onClick={deny}>
             Cancel
-          </Button>
-          <Button
-            size="lg"
+          </AuthButton>
+          <AuthButton
+            primary
             className="flex-1"
             disabled={!workspaceId || approve.isPending || leaving}
             onClick={() => approve.mutate()}
           >
             {approve.isPending || leaving ? 'Connecting…' : 'Allow'}
-          </Button>
+          </AuthButton>
         </div>
         <p className="text-center text-xs text-muted-foreground">
           You can disconnect it at any time in account settings, under Security & access.

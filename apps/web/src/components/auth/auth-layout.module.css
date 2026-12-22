@@ -1,0 +1,139 @@
+/* Sign-in, sign-up, invite and OAuth approval.
+   One centred surface on the page background, in the same hairline-bordered panel as the app shell. */
+
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  min-height: 100svh;
+  padding: 24px;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-body);
+  letter-spacing: var(--tracking-body);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+  max-width: 380px;
+  padding: 32px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--accent-subtle);
+  color: var(--link-accent);
+}
+
+.title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.description {
+  margin: 4px 0 0;
+  font-size: var(--text-sm, 14px);
+  color: var(--text-muted);
+  text-wrap: balance;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.footer {
+  margin: 0;
+  text-align: center;
+  font-size: var(--text-sm, 14px);
+  color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .card {
+    animation: rise var(--duration-standard, 240ms) var(--ease-standard, ease-out) both;
+  }
+  .card > * {
+    animation: rise var(--duration-standard, 240ms) var(--ease-standard, ease-out) both;
+  }
+  .card > :nth-child(2) { animation-delay: 40ms; }
+  .card > :nth-child(3) { animation-delay: 80ms; }
+  /* A new step fades in under a heading that stays put. */
+  .step { animation: step-in var(--duration-standard, 240ms) var(--ease-standard, ease-out) both; }
+}
+
+@keyframes step-in { from { opacity: 0; } }
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+/* A later step of the same flow: the logo stays at the height it had on the step before (see AuthLayout).
+   33px is the card's own padding and border above the logo. */
+.page[data-anchored] { align-items: start; padding-top: calc(var(--logo-top) - 33px); }
+
+/* Phones: the card becomes the whole screen. */
+@media (max-width: 479px) {
+  .page {
+    place-items: stretch;
+    padding: 0;
+  }
+  .card {
+    max-width: none;
+    min-height: 100svh;
+    justify-content: center;
+    padding: 48px 24px 32px;
+    border: 0;
+    border-radius: 0;
+  }
+  .page[data-anchored] { align-items: stretch; padding-top: 0; }
+  .page[data-anchored] .card { justify-content: flex-start; padding-top: var(--logo-top); }
+}
+
+.page {
+  /* These pages keep the foundation's own accent; the deeper one is for white labels on solid fills, which they lack. */
+  --accent: oklch(60% .19 258);
+  --accent-subtle: color-mix(in oklab, oklch(60% .19 258) 22%, transparent);
+  --field-height: 38px;
+  --field-surface: var(--surface-raised);
+  overflow-wrap: anywhere;
+}
+.page select {
+  width: 100%;
+  min-height: 38px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  color: var(--foreground);
+  font-size: var(--text-field);
+}
+.footer a { color: var(--link-accent); }
+@media (max-width: 479px) {
+  .page select { font-size: 16px; }
+}

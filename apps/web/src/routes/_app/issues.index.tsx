@@ -1,7 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { IssuesPage } from '@/components/issues/issues-page'
+import { useOpenNavigation } from '@/components/shell/app-shell'
 
-/** Every issue in the workspace, across teams. */
 export const Route = createFileRoute('/_app/issues/')({
-  component: () => <IssuesPage />,
+  component: Page,
 })
+
+function Page() {
+  return <IssuesPage onOpenNavigation={useOpenNavigation()} />
+}

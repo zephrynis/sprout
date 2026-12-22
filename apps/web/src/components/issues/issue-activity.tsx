@@ -1,0 +1,145 @@
+import {
+  ArrowTurnBackwardIcon,
+  CheckmarkCircle02Icon,
+  Comment01Icon,
+  PlusSignCircleIcon,
+  Tag01Icon,
+  UserIcon,
+} from '@hugeicons/core-free-icons'
+import { useState } from 'react'
+import { Avatar } from '@/components/ui/avatar/avatar'
+import { Icon } from '@/components/ui/lib/icons'
+import type { ActivityEvent, ActivityType, Attachment, IssueStatus } from '@/lib/types'
+import { AttachmentList } from './attachments'
+import { CommentComposer } from './comment-composer'
+import styles from './issue-activity.module.css'
+import { ISSUE_STATUS_LABEL, StatusGlyph } from './issue-meta'
+
+const STATUS_BY_LABEL = Object.fromEntries(
+  Object.entries(ISSUE_STATUS_LABEL).map(([status, label]) => [label.toLowerCase(), status as IssueStatus]),
+)
+
+const EVENT: Record<ActivityType, { icon: typeof UserIcon; describe: (event: ActivityEvent) => string }> = {
+  created: { icon: PlusSignCircleIcon, describe: () => 'created the issue' },
+  assigned: {
+    icon: UserIcon,
+    describe: (event) =>
+      event.target === event.actor ? 'self-assigned the issue' : `assigned the issue to ${event.target ?? 'someone'}`,
+  },
+  status_changed: { icon: CheckmarkCircle02Icon, describe: (event) => `moved it to ${event.target ?? 'a new status'}` },
+  labeled: { icon: Tag01Icon, describe: (event) => `added the label ${event.target ?? ''}`.trimEnd() },
+  commented: { icon: Comment01Icon, describe: () => 'commented' },
+}
+
+function Comment({
+  event,
+  onReply,
+}: {
+  event: ActivityEvent
+  onReply: (body: string, attachments: Attachment[]) => void
+}) {
+  const [replying, setReplying] = useState(false)
+  const replies = event.replies ?? []
+
+  return (
+    <article className={styles.comment} aria-label={`Comment by ${event.actor}`}>
+      <header className={styles.commentHead}>
+        <span className={styles.actor}>{event.actor}</span>
+        <span className={styles.time}>{event.time}</span>
+      </header>
+      {event.body && <p className={styles.commentBody}>{event.body}</p>}
+      <AttachmentList attachments={event.attachments} className={styles.files} />
+
+      {replies.length > 0 && (
+        <ul className={styles.replies} aria-label="Replies">
+          {replies.map((reply) => (
+            <li key={reply.id} className={styles.reply}>
+              <Avatar name={reply.actor} size="sm" className={styles.replyAvatar} />
+              <div className={styles.replyMain}>
+                <div className={styles.commentHead}>
+                  <span className={styles.actor}>{reply.actor}</span>
+                  <span className={styles.time}>{reply.time}</span>
+                </div>
+                {reply.body && <p className={styles.commentBody}>{reply.body}</p>}
+                <AttachmentList attachments={reply.attachments} className={styles.files} />
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className={styles.replyArea}>
+        {replying ? (
+          <CommentComposer
+            autoFocus
+            placeholder={`Reply to ${event.actor}`}
+            submitLabel="Reply"
+            onCancel={() => setReplying(false)}
+            onSubmit={(body, attachments) => {
+              onReply(body, attachments)
+              setReplying(false)
+            }}
+          />
+        ) : (
+          <button type="button" className={styles.replyButton} onClick={() => setReplying(true)}>
+            <Icon icon={ArrowTurnBackwardIcon} size={14} />
+            Reply
+          </button>
+        )}
+      </div>
+    </article>
+  )
+}
+
+/** The issue's history, oldest first: changes as quiet one-line events, comments as cards. */
+export function IssueActivity({
+  events,
+  onReply,
+}: {
+  events: ActivityEvent[]
+  onReply: (eventId: string, body: string, attachments: Attachment[]) => void
+}) {
+  if (events.length === 0) return <p className={styles.muted}>No activity yet.</p>
+  return (
+    <ol className={styles.timeline}>
+      {events.map((event) => {
+        const meta = EVENT[event.type]
+        // Anything with text is a comment and can be replied to.
+        if (event.body) {
+          return (
+            <li key={event.id} className={styles.entry} data-kind="comment">
+              <span className={styles.entryMark}>
+                <Avatar name={event.actor} size="sm" className={styles.entryAvatar} />
+              </span>
+              <Comment
+                event={event}
+                onReply={(body, attachments) => onReply(event.id, body, attachments)}
+              />
+            </li>
+          )
+        }
+        const status = event.type === 'status_changed' ? STATUS_BY_LABEL[event.target?.toLowerCase() ?? ''] : undefined
+        return (
+          <li key={event.id} className={styles.entry}>
+            <span className={styles.entryMark}>
+              <span className={styles.entryIcon}>
+                {status ? (
+                  <StatusGlyph status={status} />
+                ) : (
+                  <Icon icon={meta.icon} size={14} />
+                )}
+              </span>
+            </span>
+            <div className={styles.eventMain}>
+              <p className={styles.eventLine}>
+                <span className={styles.actor}>{event.actor}</span> <span className={styles.eventText}>{meta.describe(event)}</span>
+                <span className={styles.time}>{event.time}</span>
+              </p>
+              <AttachmentList attachments={event.attachments} />
+            </div>
+          </li>
+        )
+      })}
+    </ol>
+  )
+}

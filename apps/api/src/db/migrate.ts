@@ -1,7 +1,7 @@
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { db, pool } from './client.ts'
 
-const migrationsFolder = new URL('../../drizzle', import.meta.url).pathname
+const migrationsFolder = (await import('node:url')).fileURLToPath(new URL('../../drizzle', import.meta.url))
 
 /** Any fixed number: every Sprout instance asks Postgres for the same lock by using it. */
 const MIGRATION_LOCK = 7_776_877

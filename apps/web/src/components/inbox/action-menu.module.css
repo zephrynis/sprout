@@ -1,0 +1,24 @@
+/* Menus */
+.menu {
+  font-family: var(--font-body);
+  letter-spacing: var(--tracking-body);
+}
+:root .menu[role="menu"] {
+  min-width: 200px;
+}
+.item[data-highlighted] {
+  background: var(--surface-muted);
+}
+.item[data-danger] {
+  color: color-mix(in oklab, var(--danger) 78%, var(--foreground));
+}
+.item[data-danger] > span:first-child {
+  color: inherit;
+}
+.label {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
