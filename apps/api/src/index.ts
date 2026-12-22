@@ -2,6 +2,7 @@ import { serve } from '@hono/node-server'
 import { app } from './app.ts'
 import { encryptStoredClientSecrets } from './client-secrets.ts'
 import { reencryptConnectionSecrets } from './connections/credentials.ts'
+import { startDailyChecks } from './connections/daily-check.ts'
 import { pool } from './db/client.ts'
 import { runMigrations } from './db/migrate.ts'
 import { secretKeys } from './secrets.ts'
@@ -35,6 +36,7 @@ if (keys) {
     'SPROUT_SECRET_KEY is not set, so integrations are off and single sign-on client secrets are stored unencrypted. See docs/deployment.md.',
   )
 }
+startDailyChecks()
 
 const port = Number(process.env.PORT ?? 3000)
 const server = serve({ fetch: app.fetch, port }, (info) => {
