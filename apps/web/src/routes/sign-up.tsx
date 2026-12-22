@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
+import styles from '@/components/arc-public/arc-public.module.css'
 import { AuthLayout, Field, validateEmail } from '@/components/auth-layout'
 import { SsoButtons } from '@/components/sso-buttons'
 import { Button } from '@/components/ui/button'
@@ -37,6 +38,9 @@ function SignUpPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [step, setStep] = useState<'account' | 'workspace'>('account')
+  const logo = useRef<HTMLDivElement>(null)
+  /** Where the logo sat on the first step, so the shorter second step keeps it there. */
+  const [logoTop, setLogoTop] = useState<number>()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -71,6 +75,7 @@ function SignUpPage() {
       return
     }
     setSubmitted(false)
+    if (logo.current) setLogoTop(logo.current.getBoundingClientRect().top + window.scrollY)
     setStep('workspace')
   }
 
@@ -144,11 +149,12 @@ function SignUpPage() {
             : "Step 1 of 2. You'll set up your workspace next."
         }
         footer={footer}
+        logoRef={logo}
       >
         <SsoButtons providers={providers} invite={inviteToken} divider />
         {/* noValidate: the form shows its own messages instead of the browser's pop-ups. */}
         {/* Keyed so each step mounts fresh inputs; otherwise React reuses them and autoFocus is skipped. */}
-        <form key="account" onSubmit={submitAccount} noValidate className="flex flex-col gap-4">
+        <form key="account" onSubmit={submitAccount} noValidate className={`${styles.step} flex flex-col gap-4`}>
           <Field
             label="Name"
             autoComplete="name"
@@ -190,10 +196,11 @@ function SignUpPage() {
   return (
     <AuthLayout
       title="Name your workspace"
-      description="Step 2 of 2. A workspace holds your teams, issues and projects."
+      description="Step 2 of 2. It holds your teams and their work."
       footer={footer}
+      logoTop={logoTop}
     >
-      <form key="workspace" onSubmit={submitWorkspace} noValidate className="flex flex-col gap-4">
+      <form key="workspace" onSubmit={submitWorkspace} noValidate className={`${styles.step} flex flex-col gap-4`}>
         <Field
           label="Workspace name"
           autoComplete="organization"

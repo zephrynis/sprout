@@ -491,14 +491,21 @@ function Sessions() {
                       </span>
                     )}
                   </p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {session.current
-                      ? 'Active now'
-                      : session.lastActiveAt
-                        ? `Last active ${ago(session.lastActiveAt)}`
-                        : 'Last activity unknown'}
-                    {' · '}signed in {ago(session.createdAt)}
-                    {session.ipAddress && ` · ${session.ipAddress}`}
+                  {/* Two lines on phones; elsewhere each fact stays whole, so a tight row wraps between facts. */}
+                  <p className="text-xs text-muted-foreground">
+                    <span className="inline-block max-sm:block">
+                      {session.current
+                        ? 'Active now'
+                        : session.lastActiveAt
+                          ? `Last active ${ago(session.lastActiveAt)}`
+                          : 'Last activity unknown'}
+                      <span className="max-sm:hidden"> ·</span>
+                    </span>{' '}
+                    <span className="inline-block">
+                      signed in {ago(session.createdAt)}
+                      {session.ipAddress && ' ·'}
+                    </span>{' '}
+                    {session.ipAddress && <span className="inline-block">{session.ipAddress}</span>}
                   </p>
                 </div>
                 {!session.current && (

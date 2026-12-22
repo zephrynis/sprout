@@ -1,6 +1,9 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { Link, Outlet, createRootRouteWithContext } from '@tanstack/react-router'
-import { EmptyState, ErrorState } from '@/components/states'
+import { Search01Icon } from '@hugeicons/core-free-icons'
+import { EmptyState } from '@/components/arc-v2/empty-state/empty-state'
+import { Icon } from '@/components/arc-v2/lib/icons'
+import { ErrorState } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import styles from '@/components/arc-public/arc-public.module.css'
 
@@ -27,11 +30,12 @@ function NotFound() {
   return (
     <div data-arc-v2="" data-theme="dark" className={styles.standalone}>
       <EmptyState
+        icon={<Icon icon={Search01Icon} size={20} />}
         title="Page not found"
-        description="There is nothing at this address."
+        description="This page does not exist, or its address has changed."
         action={
-          <Button asChild variant="outline" size="sm">
-            <Link to="/">Go to Sprout</Link>
+          <Button data-arc-primary asChild variant="outline" size="sm">
+            <Link to="/">Go to inbox</Link>
           </Button>
         }
       />

@@ -20,7 +20,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
   - The creator chooses the team's ID (2 to 10 letters and digits, unique in the workspace). It prefixes issue keys and appears in the team's address, such as `/teams/ENG/issues`. It cannot be changed afterwards.
 - [x] Profile menu in the sidebar footer
 - [x] Sidebar navigation — **REQUIRED**
-  - Every item is a real link with its own address. Pages that are not built yet show a "not built yet" placeholder.
+  - Every item is a real link with its own address. Pages that are not built yet say so and link to the page that covers the need today.
   - Teams load from the API, with loading, empty and error states.
   - Inbox shows a count of unread notifications.
 - [~] Page header

@@ -289,7 +289,7 @@ function ProviderDialog({ provider, onClose }: { provider: OidcProvider | null; 
           document.getElementById('sso-provider-name')?.focus()
         }}
         title={provider ? `Edit ${provider.name}` : 'Add a single sign-on provider'}
-        description="Create a client (sometimes called an application) for Sprout at your provider, then enter its details here."
+        description="Create a client (or application) for Sprout at your provider, then enter its details here."
       >
         <form onSubmit={submit} noValidate className={styles.form}>
           <Input
@@ -331,7 +331,7 @@ function ProviderDialog({ provider, onClose }: { provider: OidcProvider | null; 
             label="Scopes"
             value={scopes}
             onChange={(event) => setScopes(event.target.value)}
-            description="Separated by spaces. Sprout needs the person's email and name."
+            description="Separated by spaces. Sprout needs email and name."
             error={submitted ? errors.scopes : undefined}
           />
           {provider && (

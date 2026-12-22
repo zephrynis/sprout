@@ -14,7 +14,7 @@ import { Textarea } from '@/components/arc-v2/textarea/textarea'
 import { ApiError, type ProjectStatus } from '@/lib/api/client'
 import { membersQuery, teamsQuery, useCreateProject } from '@/lib/api/queries'
 import { STATUS, STATUS_ORDER } from './arc-project-meta'
-import styles from './arc-new-project-dialog.module.css'
+import styles from './arc-new-issue-dialog.module.css'
 
 const NONE = 'none'
 
@@ -31,6 +31,10 @@ export function ArcNewProjectDialog({ open, onOpenChange, initialTeamId }: { ini
         title="New project"
         description="Group issues from any team around one goal."
         className={styles.dialog}
+        // While the calendar is open, Escape closes just the calendar.
+        onEscapeKeyDown={(event) => {
+          if (document.querySelector('[popover]:popover-open')) event.preventDefault()
+        }}
       >
         {/* Mounted only while open, so every opening starts from fresh state. */}
         {open && <NewProjectForm initialTeamId={initialTeamId} onDone={() => onOpenChange(false)} />}
@@ -150,7 +154,7 @@ function NewProjectForm({ initialTeamId, onDone }: { initialTeamId?: string; onD
             options={[{ value: NONE, label: 'No team' }, ...teams.map((team) => ({ value: team.id, label: team.name }))]}
           />
         )}
-        <DatePicker label="Target date" placeholder="No target date" value={targetDate} onChange={setTargetDate} />
+        <DatePicker floating label="Target date" placeholder="No date" value={targetDate} onChange={setTargetDate} />
       </div>
       <div className={styles.footer}>
         <Button type="button" variant="ghost" size="sm" onClick={onDone}>

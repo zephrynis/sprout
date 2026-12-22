@@ -1,20 +1,41 @@
-import type { Icon } from '@tabler/icons-react'
-import { IconHammer } from '@tabler/icons-react'
+import type { IconSvgElement } from '@hugeicons/react'
+import { Link, useParams } from '@tanstack/react-router'
+import { Unavailable } from '@/components/arc-app/arc-unavailable'
+import { Button } from '@/components/ui/button'
 import styles from './arc-team.module.css'
 
-/** Stand-in for a team page that is in the navigation but not built yet. */
-export function TeamPlaceholder({ title, icon: IconComponent = IconHammer }: { title: string; icon?: Icon }) {
+/** A team page with no content yet: says where that work lives today and links there. */
+export function TeamPlaceholder({
+  title,
+  icon,
+  state,
+  detail,
+  link,
+}: {
+  title: string
+  icon: IconSvgElement
+  /** What is true today, e.g. "No triage queue yet". */
+  state: string
+  detail: string
+  link: { to: '/teams/$teamKey/issues' | '/teams/$teamKey/projects'; label: string }
+}) {
+  const { teamKey } = useParams({ from: '/_app/teams/$teamKey' })
   return (
     <section className={styles.page} aria-labelledby="team-placeholder-title">
       <header className={styles.header}>
         <h1 id="team-placeholder-title" className={styles.title}>{title}</h1>
       </header>
       <div className={styles.state}>
-        <span className={styles.stateIcon} aria-hidden="true">
-          <IconComponent size={20} />
-        </span>
-        <p className={styles.stateTitle}>{`${title} is not built yet`}</p>
-        <p className={styles.stateText}>This page has a place in the navigation, but nothing to show for now.</p>
+        <Unavailable
+          icon={icon}
+          title={state}
+          description={detail}
+          action={
+            <Button data-arc-primary asChild variant="outline" size="sm">
+              <Link to={link.to} params={{ teamKey }}>{link.label}</Link>
+            </Button>
+          }
+        />
       </div>
     </section>
   )

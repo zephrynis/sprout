@@ -92,7 +92,11 @@
   }
   .card > :nth-child(2) { animation-delay: 40ms; }
   .card > :nth-child(3) { animation-delay: 80ms; }
+  /* A new step fades in under a heading that stays put. */
+  .step { animation: step-in var(--duration-standard, 240ms) var(--ease-standard, ease-out) both; }
 }
+
+@keyframes step-in { from { opacity: 0; } }
 
 @keyframes rise {
   from {
@@ -100,6 +104,10 @@
     translate: 0 6px;
   }
 }
+
+/* A later step of the same flow: the logo stays at the height it had on the step before (see AuthLayout).
+   33px is the card's own padding and border above the logo. */
+.page[data-anchored] { align-items: start; padding-top: calc(var(--logo-top) - 33px); }
 
 /* Phones: the card becomes the whole screen. */
 @media (max-width: 479px) {
@@ -115,6 +123,8 @@
     border: 0;
     border-radius: 0;
   }
+  .page[data-anchored] { align-items: stretch; padding-top: 0; }
+  .page[data-anchored] .card { justify-content: flex-start; padding-top: var(--logo-top); }
 }
 
 .page, .standalone {
@@ -150,8 +160,15 @@
   color: color-mix(in oklab, var(--link-accent) 70%, var(--foreground));
 }
 .page [data-slot=button]:hover:not(:disabled), .standalone [data-slot=button]:hover { filter: brightness(1.2); }
+.standalone > section { max-width: 420px; }
+/* The app's blue action; its own rule needs attributes on <html> that only the app shell sets. */
+.standalone [data-arc-primary] {
+  background: color-mix(in oklab, var(--accent) 32%, var(--surface));
+  border-color: color-mix(in oklab, var(--link-accent) 42%, var(--surface));
+  color: color-mix(in oklab, var(--link-accent) 70%, var(--foreground));
+}
 .page a:not([data-slot]) { color: var(--link-accent); }
 @media (max-width: 479px) {
   .page input, .page select { font-size: 16px; }
-  .page [data-slot=button] { min-height: 44px; }
+  .page [data-slot=button], .standalone [data-slot=button] { min-height: 44px; }
 }

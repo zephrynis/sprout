@@ -38,3 +38,14 @@
   .popover { width: calc(100vw - 8px); padding-inline: 3px; }
   .footer { margin-inline: 8px; }
 }
+
+/* In the top layer the script places it against the trigger, so the offsets above do not apply. */
+:root .popover[popover] {
+  position: fixed;
+  right: auto;
+  max-height: calc(100dvh - 16px);
+  margin: 0;
+  overflow: auto;
+  color: var(--foreground);
+  translate: none;
+}

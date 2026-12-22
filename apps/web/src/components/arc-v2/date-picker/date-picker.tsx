@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "../button/button";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ButtonHTMLAttributes, FocusEvent, KeyboardEvent } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { Variants } from "motion/react";
@@ -24,6 +24,8 @@ export interface DatePickerProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
   format?: Intl.DateTimeFormatOptions;
   /** Adds a Today button to the calendar header. */
   showToday?: boolean;
+  /** Shows the calendar in the browser's top layer, placed wherever it fits on screen. For use inside a dialog, whose edges would otherwise clip it. */
+  floating?: boolean;
 }
 
 const monthStart = (date: Date) => new Date(date.getFullYear(), date.getMonth(), 1);
@@ -36,7 +38,7 @@ const crossfade: Variants = {
 };
 const instantFade: Variants = { enter: { opacity: 1 }, center: { opacity: 1 }, exit: { opacity: 0, transition: { duration: 0 } } };
 
-export function DatePicker({ label, value, onChange, description, placeholder = "Select a date", minDate, maxDate, disabledDates, locale = "en-US", format = { month: "short", day: "numeric", year: "numeric" }, showToday, id, className, disabled, ...buttonProps }: DatePickerProps) {
+export function DatePicker({ label, value, onChange, description, placeholder = "Select a date", minDate, maxDate, disabledDates, locale = "en-US", format = { month: "short", day: "numeric", year: "numeric" }, showToday, floating, id, className, disabled, ...buttonProps }: DatePickerProps) {
   const generatedId = useId();
   const controlId = id ?? generatedId;
   const hintId = description ? `${controlId}-description` : undefined;
@@ -56,6 +58,29 @@ export function DatePicker({ label, value, onChange, description, placeholder = 
     document.addEventListener("pointerdown", onPointerDown);
     return () => { document.removeEventListener("pointerdown", onPointerDown); window.clearTimeout(closeTimer.current); };
   }, []);
+
+  /** Runs before the focus effect below: a popover cannot take focus until it is showing. */
+  useLayoutEffect(() => {
+    const popover = popoverRef.current;
+    const trigger = triggerRef.current;
+    if (!open || !floating || !popover || !trigger) return;
+    if (!popover.matches(":popover-open")) popover.showPopover();
+    const place = () => {
+      const box = trigger.getBoundingClientRect();
+      const gap = 8;
+      const below = box.bottom + gap;
+      const fitsBelow = below + popover.offsetHeight + gap <= window.innerHeight;
+      // Above, it hangs from its bottom edge, so a month with more weeks grows upwards. It never leaves the screen.
+      const above = Math.max(gap, Math.min(window.innerHeight - box.top + gap, window.innerHeight - popover.offsetHeight - gap));
+      popover.style.top = fitsBelow ? `${below}px` : "auto";
+      popover.style.bottom = fitsBelow ? "auto" : `${above}px`;
+      popover.style.left = `${Math.max(gap, Math.min(box.left, window.innerWidth - popover.offsetWidth - gap))}px`;
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => { window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
+  }, [open, floating]);
 
   /** Opening moves focus to the day that owns the tab stop, so arrows work at once; a pointer open shows no ring. */
   useEffect(() => {
@@ -101,7 +126,7 @@ export function DatePicker({ label, value, onChange, description, placeholder = 
         <Icon icon={ArrowDown01Icon} size={16} className={styles.chevron} />
       </button>
       <AnimatePresence>
-        {open && <motion.div ref={popoverRef} className={styles.popover} role="dialog" aria-label={`${label} calendar`} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } }}
+        {open && <motion.div ref={popoverRef} popover={floating ? "manual" : undefined} className={styles.popover} role="dialog" aria-label={`${label} calendar`} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } }}
           initial={reduce ? { opacity: 0 } : { opacity: 0, y: -4, scale: .98 }}
           animate={{ opacity: 1, y: 0, scale: 1, transition: reduce ? instant : { ...spring.snappy, opacity: { duration: duration.fast, ease: ease.enter } } }}
           exit={{ opacity: 0, ...(reduce ? {} : { y: -6, scale: .97 }), transition: { duration: reduce ? 0 : motionTokens.duration.exit, ease: ease.standard } }}>

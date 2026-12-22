@@ -76,29 +76,8 @@
   letter-spacing: -.02em;
   line-height: 1.3;
 }
-.state {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 24px;
-  text-align: center;
-}
-.stateIcon {
-  display: grid;
-  width: 44px;
-  height: 44px;
-  place-items: center;
-  margin-bottom: 4px;
-  border-radius: 12px;
-  color: var(--text-muted);
-  background: color-mix(in oklab, var(--foreground) 6%, transparent);
-}
-.stateTitle { margin: 0; font-size: var(--text-base, 15px); font-weight: 500; }
-.stateText { margin: 0; max-width: 36ch; color: var(--text-muted); font-size: var(--text-sm); line-height: 1.5; }
+/* Directly under the heading, on the same left edge and as wide as a settings page's column. */
+.state { max-width: 800px; padding: 12px 24px 24px; }
 
 @keyframes rise {
   from { opacity: 0; transform: translateY(6px); }
@@ -111,6 +90,7 @@
 
 @container (max-width: 560px) {
   .header { padding: 8px 16px 4px; }
+  .state { padding: 8px 16px 24px; }
   /* Reserve the height of Projects' compact view switcher across team tabs. */
   .outlet > * > header { min-height: 60px; }
 }
