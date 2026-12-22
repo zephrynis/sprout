@@ -45,7 +45,7 @@ app.kubernetes.io/component: {{ .component }}
 {{- printf "%s:%s" .image.repository (default .root.Chart.AppVersion .image.tag) }}
 {{- end }}
 
-{{/* Name of the Secret this chart creates (database password and connection string). */}}
+{{/* Name of the Secret this chart creates (database password, connection string and encryption key). */}}
 {{- define "sprout.secretName" -}}
 {{- include "sprout.fullname" . }}
 {{- end }}

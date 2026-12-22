@@ -24,6 +24,11 @@ services:
       # The address people open Sprout at, e.g. https://sprout.example.com. Needed for
       # connecting apps to the MCP server when a proxy in front terminates TLS.
       PUBLIC_URL: ${PUBLIC_URL:-}
+      # Encrypts stored secrets. Create one with `openssl rand -base64 32` and keep a copy
+      # away from the database backups. See docs/deployment.md.
+      SPROUT_SECRET_KEY: ${SPROUT_SECRET_KEY:-}
+      # Only while changing the key: the old one.
+      SPROUT_SECRET_KEY_PREVIOUS: ${SPROUT_SECRET_KEY_PREVIOUS:-}
     depends_on:
       - db
     restart: unless-stopped

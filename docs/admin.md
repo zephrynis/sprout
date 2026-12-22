@@ -46,7 +46,7 @@ Accounts created this way have no password. The person can set one under **Accou
 
 - Set `PUBLIC_URL` (see [Deployment](deployment.md)) when a proxy in front of Sprout terminates TLS, so the redirect URI Sprout shows and sends uses `https`.
 - The issuer must use `https` in production.
-- The client secret is stored in the database as entered, and is never shown again in the interface. Protect database backups accordingly.
+- The client secret is never shown again in the interface. Set an [encryption key](deployment.md#encryption-key) to have it encrypted in the database. This release also still keeps an unencrypted copy there, so protect database backups accordingly.
 - Removing a provider unlinks everyone's identity at it. Their accounts and data stay, and they are re-linked by verified email if the provider is added again.
 - Signing out of Sprout does not sign the person out of the provider.
 - There is no mapping from provider groups to workspaces or roles yet.

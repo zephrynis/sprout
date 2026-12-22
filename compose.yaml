@@ -26,6 +26,8 @@ services:
     environment:
       DATABASE_URL: postgres://sprout:sprout@db:5432/sprout
       PORT: "3000"
+      # Development only: this key is public. It decodes to "development-only-key-not-secret!".
+      SPROUT_SECRET_KEY: ZGV2ZWxvcG1lbnQtb25seS1rZXktbm90LXNlY3JldCE=
     volumes:
       - .:/repo
       - /repo/node_modules

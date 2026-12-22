@@ -70,6 +70,23 @@ externalDatabase:
 
 The API creates and updates its tables itself when it starts, so the database only needs to exist and be empty.
 
+## Encryption key
+
+Sprout encrypts the secrets it stores, such as single sign-on client secrets, if you give it a key. The [deployment guide](../../docs/deployment.md#encryption-key) explains what it protects, how to change it and why to back it up. Create a Secret and point the chart at it:
+
+```sh
+kubectl -n sprout create secret generic sprout-encryption --from-literal=secret-key="$(openssl rand -base64 32)"
+```
+
+```yaml
+encryption:
+  existingSecret: sprout-encryption
+```
+
+To change the key, put the old one in the same Secret as `secret-key-previous` and the new one in `secret-key`, then restart the API: `kubectl -n sprout rollout restart deploy/sprout-api`. Pods only read the Secret when they start.
+
+Setting `encryption.key` (and `encryption.previousKey`) works too, but keeps the key in your values.
+
 ## Values
 
 | Key | Default | Purpose |
@@ -84,6 +101,8 @@ The API creates and updates its tables itself when it starts, so the database on
 | `web.service.type`, `web.service.port` | `ClusterIP`, `80` | How the web service is exposed |
 | `ingress.*` | disabled | Ingress host, class, annotations and TLS |
 | `publicUrl` | from the ingress host | The address people open Sprout at; set it when TLS is terminated outside this chart's ingress. Used for MCP sign-in links |
+| `encryption.key`, `.previousKey` | empty | Key that encrypts stored secrets, and the old one while changing it |
+| `encryption.existingSecret`, `.existingSecretKey`, `.existingSecretPreviousKey` | empty, `secret-key`, `secret-key-previous` | Read those keys from a Secret you manage |
 | `postgresql.enabled` | `true` | Run the bundled database |
 | `postgresql.auth.username`, `.database`, `.password` | `sprout`, `sprout`, generated | Bundled database credentials |
 | `postgresql.persistence.size`, `.storageClass` | `8Gi`, cluster default | Bundled database volume |

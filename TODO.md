@@ -160,7 +160,9 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
   - Still missing: Client ID Metadata Documents (the newer alternative to registration).
 - [x] Administrators and installation-wide settings (sign-up, password sign-in)
 - [x] Single sign-on with OpenID Connect: discovery, PKCE, account linking by verified email, account creation
-  - Still missing: mapping provider groups to workspaces and roles, signing out at the provider, SAML, encrypting the client secret at rest.
+  - Still missing: mapping provider groups to workspaces and roles, signing out at the provider, SAML.
+- [~] Encrypting stored secrets with a key from the environment, which can be changed ([docs/deployment.md](docs/deployment.md#encryption-key))
+  - Used for single sign-on client secrets. Still missing: removing the unencrypted copy, which has to wait for the release after this one, and showing in admin settings whether a key is set.
 - [ ] An account removed from its only workspace cannot sign in again until it is invited elsewhere
 - [x] Rate limiting for sign-in, sign-up, password checks and app registration (counted in memory, per API instance)
 - [ ] Sign-in hardening: email verification, password reset

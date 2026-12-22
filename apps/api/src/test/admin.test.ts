@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, test } from 'node:test'
+import { after, afterEach, before, describe, test } from 'node:test'
+import { eq } from 'drizzle-orm'
 import { SignJWT, exportJWK, generateKeyPair } from 'jose'
 import { type Client, PASSWORD, closeDatabase, createClient, signUpInvited, signUpOwner, uniqueEmail } from './helpers.ts'
+
+// Loaded after the helpers, which choose the test database.
+const { encryptStoredClientSecrets } = await import('../client-secrets.ts')
+const { db } = await import('../db/client.ts')
+const { oidcProviders } = await import('../db/schema.ts')
 
 /**
  * A stand-in OpenID Connect provider: serves discovery and keys, and hands out an ID token
@@ -14,6 +21,7 @@ async function startProvider() {
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256', use: 'sig' }
   const pending = new Map<string, Record<string, unknown>>()
   let issuer = ''
+  let receivedSecret: string | null = null
 
   const server: Server = createServer(async (request, response) => {
     const json = (body: unknown, status = 200) => {
@@ -34,6 +42,8 @@ async function startProvider() {
       for await (const chunk of request) body += chunk
       const claims = pending.get(new URLSearchParams(body).get('code') ?? '')
       if (!claims || !request.headers.authorization?.startsWith('Basic ')) return json({ error: 'invalid_grant' }, 400)
+      const credentials = Buffer.from(request.headers.authorization.slice('Basic '.length), 'base64').toString()
+      receivedSecret = decodeURIComponent(credentials.split(':')[1])
       const idToken = await new SignJWT(claims)
         .setProtectedHeader({ alg: 'RS256', kid: 'test' })
         .setIssuer(issuer)
@@ -52,6 +62,8 @@ async function startProvider() {
     issuer,
     /** Queues the claims the provider will vouch for when Sprout redeems `code`. */
     expect: (code: string, claims: Record<string, unknown>) => pending.set(code, claims),
+    /** The client secret Sprout last sent. */
+    receivedSecret: () => receivedSecret,
     stop: () => new Promise((resolve) => server.close(resolve)),
   }
 }
@@ -281,5 +293,131 @@ describe('single sign-on providers', () => {
     assert.equal((await createClient().get('/auth/oidc/second/start')).location, '/sign-in?error=provider_unavailable')
     assert.equal((await createClient().get('/auth/oidc/nope/start')).location, '/sign-in?error=provider_unavailable')
     assert.equal((await createClient().get('/auth/config')).body.providers.length, 1)
+  })
+})
+
+describe('encrypting client secrets', () => {
+  const newKey = () => randomBytes(32).toString('base64')
+  function useKeys(current?: string, previous?: string) {
+    delete process.env.SPROUT_SECRET_KEY
+    delete process.env.SPROUT_SECRET_KEY_PREVIOUS
+    if (current) process.env.SPROUT_SECRET_KEY = current
+    if (previous) process.env.SPROUT_SECRET_KEY_PREVIOUS = previous
+  }
+  afterEach(() => useKeys())
+
+  const stored = async (id: string) => (await db.select().from(oidcProviders).where(eq(oidcProviders.id, id)))[0]
+  const store = (id: string, values: Partial<typeof oidcProviders.$inferInsert>) =>
+    db.update(oidcProviders).set(values).where(eq(oidcProviders.id, id))
+  /** The client secret the provider receives when someone signs in. */
+  async function secretSentBy(slug: string) {
+    const landed = await sso(createClient(), slug, { sub: uniqueEmail(), email: uniqueEmail(), email_verified: true })
+    assert.equal(landed, '/inbox')
+    return provider.receivedSecret()
+  }
+
+  test('without a key, single sign-on works and nothing is encrypted', async () => {
+    const { id, slug } = (await addProvider('No key', { clientSecret: 'plain-secret' })).body
+    assert.equal(await encryptStoredClientSecrets(), 0)
+    assert.equal((await stored(id)).clientSecretEncrypted, null)
+    assert.equal(await secretSentBy(slug), 'plain-secret')
+  })
+
+  test('secrets from before the key was set are encrypted at startup, once', async () => {
+    const { id, slug } = (await addProvider('Existing', { clientSecret: 'existing-secret' })).body
+    useKeys(newKey())
+    assert.ok((await encryptStoredClientSecrets()) >= 1)
+    const { clientSecret, clientSecretEncrypted } = await stored(id)
+    // The previous version still reads the plain column during an upgrade.
+    assert.equal(clientSecret, 'existing-secret')
+    assert.match(clientSecretEncrypted!, /^v1\./)
+    assert.ok(!clientSecretEncrypted!.includes('existing-secret'))
+
+    assert.equal(await encryptStoredClientSecrets(), 0)
+    assert.equal((await stored(id)).clientSecretEncrypted, clientSecretEncrypted)
+
+    // Only the encrypted copy can give the right answer now.
+    await store(id, { clientSecret: 'not-this-one' })
+    assert.equal(await secretSentBy(slug), 'existing-secret')
+  })
+
+  test('adding a provider or changing its secret writes both copies', async () => {
+    useKeys(newKey())
+    const { id, slug } = (await addProvider('Both', { clientSecret: 'first-secret' })).body
+    const before = await stored(id)
+    assert.equal(before.clientSecret, 'first-secret')
+    assert.match(before.clientSecretEncrypted!, /^v1\./)
+
+    // Changing something else leaves the secret alone.
+    await admin.patch(`/admin/providers/${id}`, { name: 'Both copies' })
+    assert.equal((await stored(id)).clientSecretEncrypted, before.clientSecretEncrypted)
+
+    await admin.patch(`/admin/providers/${id}`, { clientSecret: 'second-secret' })
+    assert.equal((await stored(id)).clientSecret, 'second-secret')
+    assert.equal(await secretSentBy(slug), 'second-secret')
+
+    // Changed while no key is set: the encrypted copy must not linger with the old secret.
+    useKeys()
+    await admin.patch(`/admin/providers/${id}`, { clientSecret: 'third-secret' })
+    assert.equal((await stored(id)).clientSecretEncrypted, null)
+  })
+
+  test('changing the key re-encrypts everything, after which the old key is not needed', async () => {
+    const [first, second] = [newKey(), newKey()]
+    useKeys(first)
+    const { id, slug } = (await addProvider('Rotated', { clientSecret: 'rotated-secret' })).body
+    await encryptStoredClientSecrets()
+    const old = (await stored(id)).clientSecretEncrypted
+
+    useKeys(second, first)
+    assert.equal(await secretSentBy(slug), 'rotated-secret')
+    assert.ok((await encryptStoredClientSecrets()) >= 1)
+    assert.notEqual((await stored(id)).clientSecretEncrypted, old)
+
+    useKeys(second)
+    assert.equal(await encryptStoredClientSecrets(), 0)
+    await store(id, { clientSecret: 'not-this-one' })
+    assert.equal(await secretSentBy(slug), 'rotated-secret')
+  })
+
+  test('sign-in keeps working with a lost key or a damaged copy, and startup repairs it', async () => {
+    useKeys(newKey())
+    const { id, slug } = (await addProvider('Repaired', { clientSecret: 'repaired-secret' })).body
+    const other = (await addProvider('Other', { clientSecret: 'other-secret' })).body
+
+    useKeys(newKey())
+    assert.equal(await secretSentBy(slug), 'repaired-secret')
+    await encryptStoredClientSecrets()
+
+    // Another provider's encrypted secret, copied into this row.
+    await store(id, { clientSecretEncrypted: (await stored(other.id)).clientSecretEncrypted })
+    assert.equal(await secretSentBy(slug), 'repaired-secret')
+    assert.equal(await encryptStoredClientSecrets(), 1)
+
+    // The previous version changed the secret, and only knows the plain column.
+    await store(id, { clientSecret: 'newer-secret' })
+    assert.equal(await encryptStoredClientSecrets(), 1)
+    assert.equal(await secretSentBy(slug), 'newer-secret')
+  })
+
+  test('no response contains a client secret, encrypted or not', async () => {
+    useKeys(newKey())
+    const secret = 'find-me-if-you-can'
+    const created = await addProvider('Searched', { clientSecret: secret })
+    const address = `/admin/providers/${created.body.id}`
+    const responses = [
+      created,
+      await admin.get('/admin/providers'),
+      await admin.patch(address, { clientSecret: secret }),
+      await admin.patch(address, {}),
+      await admin.post(`${address}/test`),
+      await createClient().get('/auth/config'),
+      await createClient().get(`/auth/oidc/${created.body.slug}/start`),
+    ]
+    const encrypted = (await stored(created.body.id)).clientSecretEncrypted!
+    for (const response of responses) {
+      const text = JSON.stringify(response)
+      assert.ok(!text.includes(secret) && !text.includes(encrypted) && !/clientSecret/i.test(text), text)
+    }
   })
 })

@@ -57,6 +57,20 @@ api:
 # somewhere else or you expose Sprout without this chart's ingress.
 publicUrl: ""
 
+# -- The key that encrypts secrets stored in the database, such as single sign-on client
+# secrets: 32 random bytes in base64, from `openssl rand -base64 32`. Without one Sprout still
+# runs, but stores them unencrypted. The chart never generates it, because losing or replacing it
+# makes the encrypted secrets unreadable. Keep a copy away from your database backups.
+encryption:
+  key: ""
+  # Only while changing the key: the old one.
+  previousKey: ""
+  # Or read them from a Secret you manage, which keeps them out of values files.
+  existingSecret: ""
+  existingSecretKey: secret-key
+  # The key in that Secret holding the old one. It may be missing from the Secret.
+  existingSecretPreviousKey: secret-key-previous
+
 # -- Expose the web service outside the cluster.
 # Sprout's session cookie is marked Secure, so sign-in only works over HTTPS:
 # configure `tls` (or terminate TLS in front of the ingress).

@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto'
 import { and, eq, ne } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { type AppEnv, requireAdmin } from '../auth.ts'
+import { clientSecretColumns } from '../client-secrets.ts'
 import { db } from '../db/client.ts'
 import { oidcProviders, users } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
@@ -38,9 +40,17 @@ const adminBody = z.object({ isAdmin: z.boolean() })
 
 type Provider = typeof oidcProviders.$inferSelect
 
-/** A provider as administrators see it. The client secret is never sent back. */
-const providerBody = (c: Parameters<typeof callbackUrl>[0], { clientSecret: _secret, ...provider }: Provider) => ({
-  ...provider,
+/** A provider as administrators see it. Fields are named one by one so a secret is never sent back. */
+const providerBody = (c: Parameters<typeof callbackUrl>[0], provider: Provider) => ({
+  id: provider.id,
+  slug: provider.slug,
+  name: provider.name,
+  issuer: provider.issuer,
+  clientId: provider.clientId,
+  scopes: provider.scopes,
+  enabled: provider.enabled,
+  createAccounts: provider.createAccounts,
+  createdAt: provider.createdAt,
   /** The address to register with the provider as the redirect URI. */
   callbackUrl: callbackUrl(c, provider.slug),
 })
@@ -111,9 +121,11 @@ export const adminRoutes = new Hono<AppEnv>()
     let slug = base
     for (let n = 2; taken.has(slug); n++) slug = `${base}-${n}`
 
+    // Chosen here rather than by the database, because the encrypted secret is bound to it.
+    const id = randomUUID()
     const [provider] = await db
       .insert(oidcProviders)
-      .values({ ...input, issuer, slug })
+      .values({ ...input, ...clientSecretColumns(id, input.clientSecret), id, issuer, slug })
       .returning()
     return c.json(providerBody(c, provider), 201)
   })
@@ -126,7 +138,10 @@ export const adminRoutes = new Hono<AppEnv>()
     if (Object.keys(changes).length === 0) return c.json(providerBody(c, provider))
     const [updated] = await db
       .update(oidcProviders)
-      .set(changes)
+      .set({
+        ...changes,
+        ...(changes.clientSecret === undefined ? {} : clientSecretColumns(provider.id, changes.clientSecret)),
+      })
       .where(eq(oidcProviders.id, provider.id))
       .returning()
     return c.json(providerBody(c, updated))

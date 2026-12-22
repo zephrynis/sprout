@@ -17,6 +17,33 @@ If a proxy in front of Sprout terminates TLS, also set `PUBLIC_URL` to the addre
 
 This serves Sprout on port 8080. Put a reverse proxy that terminates TLS in front of it.
 
+## Encryption key
+
+Sprout encrypts the secrets it stores with a key you provide, so that a copy of the database does not reveal them. For now these are the client secrets of [single sign-on](admin.md#single-sign-on-openid-connect) providers.
+
+Create a key and set it as `SPROUT_SECRET_KEY` for the API, for example in the `.env` file next to `compose.prod.yaml`:
+
+```sh
+openssl rand -base64 32
+```
+
+- **Without a key, Sprout runs normally**, but stores these secrets unencrypted.
+- **Existing secrets are encrypted** the next time the API starts. You do not need to enter them again.
+- **Back the key up separately from the database.** Together they reveal the secrets, and if the key is lost, what it encrypted cannot be read.
+- A key that is not 32 bytes in base64 stops the API from starting, with a message saying so.
+
+This protects database copies and backups. It does not protect against someone who controls the running API, which has to be able to decrypt.
+
+> **In this release, the unencrypted client secret is still stored beside the encrypted one**, because the previous version of Sprout reads it while an upgrade is under way. A later release will remove it. Until then, protect database backups as before.
+
+### Changing the key
+
+1. Move the current value to `SPROUT_SECRET_KEY_PREVIOUS` and set a new `SPROUT_SECRET_KEY`.
+2. Restart the API. It encrypts everything again with the new key as it starts.
+3. Once every API instance has restarted and its log says so, remove `SPROUT_SECRET_KEY_PREVIOUS`.
+
+Keep the old key for as long as you keep database backups made with it.
+
 ## Upgrading
 
 Run the new version. The API applies any database migrations as it starts, before it accepts requests, and several API instances starting together take turns. Migrations only ever add to the database, so the previous version keeps working while the new one rolls out. There is nothing to run by hand.

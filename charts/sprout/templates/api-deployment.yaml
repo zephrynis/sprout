@@ -45,6 +45,34 @@ spec:
                 secretKeyRef:
                   name: {{ include "sprout.databaseUrlSecretName" . }}
                   key: {{ include "sprout.databaseUrlSecretKey" . }}
+            {{- with .Values.encryption }}
+            {{- if .existingSecret }}
+            - name: SPROUT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .existingSecret }}
+                  key: {{ .existingSecretKey }}
+            - name: SPROUT_SECRET_KEY_PREVIOUS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .existingSecret }}
+                  key: {{ .existingSecretPreviousKey }}
+                  optional: true
+            {{- else if .key }}
+            - name: SPROUT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sprout.secretName" $ }}
+                  key: secret-key
+            {{- if .previousKey }}
+            - name: SPROUT_SECRET_KEY_PREVIOUS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sprout.secretName" $ }}
+                  key: secret-key-previous
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.api.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

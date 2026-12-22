@@ -18,6 +18,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { z } from 'zod'
 import { createSession, findInvite, hashToken } from '../auth.ts'
+import { readClientSecret } from '../client-secrets.ts'
 import { db } from '../db/client.ts'
 import { oidcLogins, oidcProviders, userIdentities, users, workspaceMembers } from '../db/schema.ts'
 import { LIMITS, addressOf, countAttempt } from '../rate-limit.ts'
@@ -151,12 +152,13 @@ async function redeemCode(
     Accept: 'application/json',
   }
   // Providers accept the client secret in a header by default; a few only take it in the form.
+  const clientSecret = readClientSecret(provider)
   const methods = discovery.token_endpoint_auth_methods_supported
   if (methods && !methods.includes('client_secret_basic') && methods.includes('client_secret_post')) {
     form.set('client_id', provider.clientId)
-    form.set('client_secret', provider.clientSecret)
+    form.set('client_secret', clientSecret)
   } else {
-    const credentials = `${encodeURIComponent(provider.clientId)}:${encodeURIComponent(provider.clientSecret)}`
+    const credentials = `${encodeURIComponent(provider.clientId)}:${encodeURIComponent(clientSecret)}`
     headers.Authorization = `Basic ${Buffer.from(credentials).toString('base64')}`
   }
 

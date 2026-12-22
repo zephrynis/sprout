@@ -80,7 +80,10 @@ export const oidcProviders = pgTable('oidc_providers', {
   /** The provider's issuer address; its settings are discovered from there. */
   issuer: text().notNull(),
   clientId: text().notNull(),
+  /** Plain text, kept for one more release because the previous version reads it. See client-secrets.ts. */
   clientSecret: text().notNull(),
+  /** Null until the API has started with an encryption key. */
+  clientSecretEncrypted: text(),
   scopes: text().notNull().default('openid email profile'),
   enabled: boolean().notNull().default(true),
   /** Whether someone with no Sprout account yet gets one on first sign-in. */

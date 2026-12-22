@@ -1,0 +1,1 @@
+ALTER TABLE "oidc_providers" ADD COLUMN "client_secret_encrypted" text;
