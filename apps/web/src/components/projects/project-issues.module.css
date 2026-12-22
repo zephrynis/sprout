@@ -1,0 +1,19 @@
+/* Issues section: a heading over the Issues screen's toolbar and groups. */
+.issues { display: grid; gap: 0; }
+.issuesHead { display: flex; align-items: baseline; gap: 8px; padding-top: 24px; border-top: 1px solid var(--border-subtle); }
+.sectionTitle { margin: 0; font-size: var(--text-base); font-weight: 550; }
+.sectionCount { color: var(--text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+/* The Issues toolbar without its page gutters (this column has its own). */
+.toolbar.toolbar { padding: 12px 0 16px; overflow: visible; }
+.sectionState { padding-block: 40px; border: 1px dashed var(--border); border-radius: 10px; margin-top: 16px; }
+
+/* Narrow panels: the properties card sits right above, so no rule is needed between them. */
+@container (max-width: 820px) {
+  .issuesHead { padding-top: 0; border-top: 0; }
+}
+
+/* Phones */
+@container (max-width: 560px) {
+  /* The rows' phone layout supplies its own spacing; the toolbar keeps the Issues screen's phone sizes. */
+  .toolbar.toolbar { padding-block: 12px; }
+}

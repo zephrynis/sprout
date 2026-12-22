@@ -1,0 +1,44 @@
+/* A page's properties column: labelled rows whose value is usually a button that opens a menu.
+   The page sets --hit (row height) and --property-label (label column width). */
+.section { display: grid; gap: 8px; min-width: 0; }
+.heading { margin: 0; color: var(--text-muted); font-size: var(--text-xs); font-weight: 500; letter-spacing: .01em; }
+.list { display: grid; gap: 2px; margin: 0; }
+.row { display: grid; min-height: var(--hit); grid-template-columns: var(--property-label, 76px) minmax(0, 1fr); align-items: center; gap: 8px; }
+.row[data-align="top"] { align-items: start; }
+.row[data-align="top"] .label { padding-top: calc((var(--hit) - 18px) / 2); }
+.label { color: var(--text-muted); font-size: var(--text-sm); line-height: 18px; }
+.value { display: flex; min-width: 0; margin: 0; }
+
+.button,
+.static {
+  box-sizing: border-box;
+  display: flex;
+  width: calc(100% + 8px);
+  min-width: 0;
+  min-height: var(--hit);
+  align-items: center;
+  gap: 8px;
+  margin-left: -8px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.static { cursor: default; }
+.button[data-state="open"] { border-color: transparent; background: var(--surface-muted); }
+@media (hover: hover) and (pointer: fine) {
+  .button:hover { border-color: transparent; background: var(--surface-muted); }
+}
+.button:focus-visible { outline: 2px solid var(--link-accent); outline-offset: -1px; }
+.text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.text[data-muted] { color: var(--text-muted); }
+.icon { flex: none; color: var(--text-muted); }
+/* 28px like the list's avatars; the negative inline margins keep the name in line with the text of the other rows. */
+.avatar { flex: none; width: 28px; height: 28px; margin-inline: -6px; font-size: 11px; }
+.unassigned { flex: none; width: 28px; height: 28px; margin-inline: -6px; }

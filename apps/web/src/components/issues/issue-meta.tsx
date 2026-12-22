@@ -1,9 +1,10 @@
-import type { IssuePriority, IssueStatus } from '@/lib/types'
+import { todayISO } from '@/lib/dates'
+import type { Issue, IssuePriority, IssueStatus } from '@/lib/types'
+import styles from './issue-meta.module.css'
 
 /**
- * How issue statuses and priorities read in Arc: a label and a small 16px glyph drawn for this screen.
- * Colour comes from the glyph's `data-*` attribute in arc-issues.module.css, so every place that shows one
- * (rows, group heads, menus, the New issue dialog) stays in step.
+ * How issue statuses and priorities read: a label and a small 16px glyph. Colour comes from the glyph's `data-*`
+ * attribute in issue-meta.module.css, so every place that shows one stays in step.
  */
 export const ISSUE_STATUS_LABEL: Record<IssueStatus, string> = {
   backlog: 'Backlog',
@@ -24,8 +25,10 @@ export const PRIORITY_LABEL: Record<IssuePriority, string> = {
 export const ISSUE_STATUS_ORDER: IssueStatus[] = ['backlog', 'todo', 'in_progress', 'done']
 /** Order of groups in the list: active work first, finished work last. */
 export const ISSUE_GROUP_ORDER: IssueStatus[] = ['in_progress', 'todo', 'backlog', 'done']
-/** Menu order: no priority first, then most to least urgent (as in the rest of Sprout). */
+/** Menu order: no priority first, then most to least urgent. */
 export const PRIORITY_ORDER: IssuePriority[] = ['none', 'urgent', 'high', 'medium', 'low']
+
+const glyphClass = (className?: string) => [styles.glyph, className].filter(Boolean).join(' ')
 
 /** Status as a ring: dashed for backlog, open for todo, half full in progress, filled with a tick when done. */
 export function StatusGlyph({ status, className }: { status: IssueStatus; className?: string }) {
@@ -35,7 +38,7 @@ export function StatusGlyph({ status, className }: { status: IssueStatus; classN
       width="16"
       height="16"
       aria-hidden="true"
-      className={className}
+      className={glyphClass(className)}
       data-issue-status={status}
       fill="none"
     >
@@ -75,7 +78,7 @@ export function PriorityGlyph({ priority, className }: { priority: IssuePriority
       width="16"
       height="16"
       aria-hidden="true"
-      className={className}
+      className={glyphClass(className)}
       data-issue-priority={priority}
     >
       {priority === 'urgent' ? (
@@ -104,11 +107,6 @@ export function PriorityGlyph({ priority, className }: { priority: IssuePriority
   )
 }
 
-function todayISO() {
-  const now = new Date()
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-}
-
 /** An open issue whose deadline has passed. */
 export function isOverdue(issue: { deadline: string | null; status: IssueStatus }) {
   return issue.deadline !== null && issue.status !== 'done' && issue.deadline < todayISO()
@@ -125,4 +123,11 @@ export function compareIssues(
     PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] ||
     Number(b.key.split('-')[1]) - Number(a.key.split('-')[1])
   )
+}
+
+/** How many issues there are for each key, e.g. each status; an issue can count towards several, e.g. its labels. */
+export function countBy(issues: Issue[], keyOf: (issue: Issue) => string[]) {
+  const counts: Record<string, number> = {}
+  for (const issue of issues) for (const key of keyOf(issue)) counts[key] = (counts[key] ?? 0) + 1
+  return counts
 }

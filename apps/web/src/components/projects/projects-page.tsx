@@ -1,5 +1,3 @@
-import { AnimatePresence, motion } from 'motion/react'
-import { rowMotion } from '@/components/ui/row-motion'
 import {
   AlertCircleIcon,
   Folder01Icon,
@@ -12,6 +10,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
+import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Badge } from '@/components/ui/badge/badge'
@@ -20,6 +19,7 @@ import { Card } from '@/components/ui/card/card'
 import { EmptyState } from '@/components/ui/empty-state/empty-state'
 import { Icon } from '@/components/ui/lib/icons'
 import { Progress } from '@/components/ui/progress/progress'
+import { rowMotion } from '@/components/ui/row-motion'
 import { SearchField } from '@/components/ui/search-field/search-field'
 import SegmentedControl from '@/components/ui/segmented-control/segmented-control'
 import { Skeleton } from '@/components/ui/skeleton/skeleton'
@@ -29,7 +29,7 @@ import type { Project, ProjectStatus, Team } from '@/lib/api/client'
 import { projectsQuery, teamProjectsQuery } from '@/lib/api/queries'
 import { formatDeadline } from '@/lib/dates'
 import { CreateProjectDialog } from './create-project-dialog'
-import { STATUS, STATUS_ORDER } from './project-meta'
+import { STATUS, STATUS_ORDER, isProjectOverdue, percentOf } from './project-meta'
 import styles from './projects-page.module.css'
 
 type Filter = 'all' | 'active' | 'planned' | 'completed'
@@ -46,22 +46,12 @@ const FILTERS: { value: Filter; label: string; match: (status: ProjectStatus) =>
 
 const VIEW_KEY = 'sprout.arc.projects.view'
 
-function todayISO() {
-  const now = new Date()
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-}
-
 /** "Due Dec 12", or "Overdue · Dec 2" for an open project past its date. */
 function dueInfo(project: Project) {
   if (!project.targetDate) return { text: 'No target date', overdue: false, date: null }
-  const open = project.status === 'in_progress' || project.status === 'planned'
-  const overdue = open && project.targetDate < todayISO()
+  const overdue = isProjectOverdue(project)
   const date = formatDeadline(project.targetDate)
   return { text: overdue ? `Overdue · ${date}` : `Due ${date}`, overdue, date }
-}
-
-function progressOf(project: Project) {
-  return project.issueCount === 0 ? 0 : Math.round((project.doneCount / project.issueCount) * 100)
 }
 
 function StatusBadge({ status }: { status: ProjectStatus }) {
@@ -84,7 +74,7 @@ function ProgressLine({ project }: { project: Project }) {
   return (
     <div className={styles.progress} data-status={project.status}>
       <Progress
-        value={progressOf(project)}
+        value={percentOf(project)}
         label={undefined}
         aria-label={`${project.name} progress`}
         aria-valuetext={
@@ -191,7 +181,7 @@ function LoadingList() {
   )
 }
 
-/** Arc version of the Projects screen: every project in the workspace, as cards or a list. */
+/** Every project in the workspace, or in one team, as cards or a list. */
 export function ProjectsPage({ onOpenNavigation, team }: { onOpenNavigation?: () => void; team?: Team }) {
   const projects = useQuery(team ? teamProjectsQuery(team.id) : projectsQuery)
   const [creating, setCreating] = useState(false)
@@ -206,7 +196,7 @@ export function ProjectsPage({ onOpenNavigation, team }: { onOpenNavigation?: ()
     window.localStorage.setItem(VIEW_KEY, view)
   }, [view])
 
-  // "/" jumps to search, as in the rest of Sprout's lists.
+  // "/" jumps to search, as on Issues.
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null
@@ -431,4 +421,3 @@ export function ProjectsPage({ onOpenNavigation, team }: { onOpenNavigation?: ()
     </div>
   )
 }
-

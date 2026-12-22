@@ -1,67 +1,42 @@
-import { AnimatePresence, motion } from 'motion/react'
-import { rowMotion } from '@/components/ui/row-motion'
 import {
   AlertCircleIcon,
-  ArrowLeft01Icon,
-  ArrowUpRight01Icon,
   Cancel01Icon,
   Delete02Icon,
   InboxCheckIcon,
   InboxIcon,
-  Mail01Icon,
   MailOpen01Icon,
   Menu01Icon,
   MoreHorizontalIcon,
   PlusSignIcon,
   Search01Icon,
 } from '@hugeicons/core-free-icons'
-import * as Menu from '@radix-ui/react-dropdown-menu'
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { Link, useNavigate } from '@tanstack/react-router'
-import { useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
-import { Avatar } from '@/components/ui/avatar/avatar'
+import { useNavigate } from '@tanstack/react-router'
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { CreateIssueDialog } from '@/components/issues/create-issue-dialog'
 import { Button } from '@/components/ui/button/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
-import menuStyles from '@/components/ui/dropdown-menu/dropdown-menu.module.css'
 import { EmptyState } from '@/components/ui/empty-state/empty-state'
+import { FilterButton } from '@/components/ui/filter-button'
 import { Icon } from '@/components/ui/lib/icons'
+import { MultiMenu } from '@/components/ui/option-menu'
 import SegmentedControl from '@/components/ui/segmented-control/segmented-control'
 import { Tooltip } from '@/components/ui/tooltip/tooltip'
 import { useResizableWidth } from '@/hooks/use-resizable-width'
-import { NotFoundError, type IssueNotification } from '@/lib/api/client'
 import {
   issueQuery,
   notificationsQuery,
-  teamsQuery,
   useDeleteNotification,
   useDeleteNotifications,
   useMarkAllNotificationsRead,
   useSetNotificationRead,
 } from '@/lib/api/queries'
-import { NOTIFICATION_TYPES, type Issue, type IssueStatus } from '@/lib/types'
-import { currentUserName } from '@/lib/session'
-import { ISSUE_STATUS_LABEL, PRIORITY_LABEL, PriorityGlyph, StatusGlyph } from '@/components/issues/issue-meta'
-import { FilterButton, MultiMenu } from '@/components/issues/issue-menus'
-import { CreateIssueDialog } from '@/components/issues/create-issue-dialog'
-import issueStyles from '@/components/issues/issues-page.module.css'
+import type { Issue } from '@/lib/types'
+import { ActionItem, ActionMenu, ActionSeparator } from './action-menu'
 import styles from './inbox-page.module.css'
-
-/** One row in the list: an issue notification from the API, shaped for display. */
-interface InboxItem {
-  id: string
-  type: IssueNotification['type']
-  actor: string
-  /** What happened, phrased to follow the actor's name ("commented", "moved to Done"). */
-  verb: string
-  /** Issue key. */
-  ref: string
-  title: string
-  time: string
-  unread: boolean
-  status?: IssueStatus
-  /** Text written by the actor, when there is some (comments): the row's preview line. */
-  excerpt?: string
-}
+import { IssuePreview } from './issue-preview'
+import { NotificationList, NotificationListLoading } from './notification-list'
+import { NOTIFICATION_TYPES, findComment, verbFor, type InboxItem } from './notifications'
 
 type Show = 'all' | 'unread'
 
@@ -72,479 +47,7 @@ const isPhone = () => typeof window !== 'undefined' && window.matchMedia(PHONE_Q
 /** Issues fetched to show comment text in the list; the rest show it once opened. */
 const EXCERPT_FETCH_LIMIT = 24
 
-function verbFor(notification: IssueNotification) {
-  if (notification.type === 'assignment') return 'assigned you'
-  if (notification.type === 'status') return `moved it to ${notification.target ?? 'a new status'}`
-  return notification.isReply ? 'replied' : 'commented'
-}
-
-/**
- * The comment a notification points at. Notifications carry no event id on the client, so this is the latest comment
- * (or reply, for replies) by the same person on the issue: the one that most likely triggered it.
- */
-function findComment(issue: Issue | undefined, notification: Pick<IssueNotification, 'actor' | 'isReply'>) {
-  if (!issue) return undefined
-  if (notification.isReply) {
-    for (let index = issue.activity.length - 1; index >= 0; index--) {
-      const parent = issue.activity[index]
-      const replies = parent.replies ?? []
-      for (let r = replies.length - 1; r >= 0; r--) {
-        if (replies[r].actor === notification.actor) return { body: replies[r].body, parent }
-      }
-    }
-    return undefined
-  }
-  for (let index = issue.activity.length - 1; index >= 0; index--) {
-    const event = issue.activity[index]
-    if (event.type === 'commented' && event.actor === notification.actor && event.body) return { body: event.body }
-  }
-  return undefined
-}
-
-/* Small pieces */
-
-function ActionMenu({ label, children, trigger }: { label: string; children: ReactNode; trigger: ReactNode }) {
-  return (
-    <Menu.Root>
-      <Tooltip content={label}>
-        <Menu.Trigger asChild>{trigger}</Menu.Trigger>
-      </Tooltip>
-      <Menu.Portal>
-        <Menu.Content
-          className={`${menuStyles.menu} ${styles.menu}`}
-          align="end"
-          sideOffset={6}
-          collisionPadding={12}
-          loop
-        >
-          {children}
-        </Menu.Content>
-      </Menu.Portal>
-    </Menu.Root>
-  )
-}
-
-function ActionItem({
-  icon,
-  children,
-  onSelect,
-  disabled,
-  danger,
-}: {
-  icon: ReactNode
-  children: ReactNode
-  onSelect: () => void
-  disabled?: boolean
-  danger?: boolean
-}) {
-  return (
-    <Menu.Item
-      className={`${menuStyles.item} ${styles.menuItem}`}
-      data-danger={danger || undefined}
-      onSelect={onSelect}
-      disabled={disabled}
-    >
-      <span className={menuStyles.icon} aria-hidden="true">
-        {icon}
-      </span>
-      <span className={styles.menuLabel}>{children}</span>
-    </Menu.Item>
-  )
-}
-
-/** A quiet square icon button with a tooltip, for the preview's top bar. */
-function BarButton({ label, icon, onClick }: { label: string; icon: typeof Mail01Icon; onClick: () => void }) {
-  return (
-    <Tooltip content={label}>
-      <button type="button" className={styles.iconButton} aria-label={label} onClick={onClick}>
-        <Icon icon={icon} size={16} />
-      </button>
-    </Tooltip>
-  )
-}
-
-function ItemGlyph({ item }: { item: InboxItem }) {
-  return item.status ? <StatusGlyph status={item.status} className={`${issueStyles.glyph} ${styles.rowGlyph}`} /> : null
-}
-
-/* List */
-
-function Row({
-  item,
-  selected,
-  onOpen,
-  onSetUnread,
-  onDelete,
-  onOpenIssue,
-}: {
-  item: InboxItem
-  selected: boolean
-  onOpen: () => void
-  onSetUnread: (unread: boolean) => void
-  onDelete: () => void
-  onOpenIssue: () => void
-}) {
-  return (
-    <motion.li {...rowMotion} className={styles.row} data-unread={item.unread || undefined} data-selected={selected || undefined}>
-      <button
-        type="button"
-        className={styles.rowButton}
-        aria-current={selected || undefined}
-        aria-label={`${item.unread ? 'Unread: ' : ''}${item.actor} ${item.verb}, ${item.ref} ${item.title}, ${item.time === 'now' ? 'just now' : `${item.time} ago`}`}
-        onClick={onOpen}
-        onDoubleClick={onOpenIssue}
-      >
-        <span className={styles.unreadDot} aria-hidden="true" />
-        <Avatar name={item.actor} size="sm" className={styles.rowAvatar} aria-hidden="true" />
-        <span className={styles.rowBody}>
-          <span className={styles.rowTop}>
-            <span className={styles.rowEvent}>
-              <span className={styles.rowActor}>{item.actor}</span> {item.verb}
-            </span>
-            <span className={styles.rowTime}>{item.time}</span>
-          </span>
-          <span className={styles.rowSubject}>
-            <ItemGlyph item={item} />
-            <span className={styles.rowRef}>{item.ref}</span>
-            <span className={styles.rowTitle}>{item.title}</span>
-          </span>
-          {item.excerpt && <span className={styles.rowExcerpt}>{item.excerpt}</span>}
-        </span>
-      </button>
-      <ActionMenu
-        label="Notification actions"
-        trigger={
-          <button type="button" className={styles.rowMore} aria-label={`Actions for ${item.ref}`}>
-            <Icon icon={MoreHorizontalIcon} size={16} />
-          </button>
-        }
-      >
-        <ActionItem icon={<Icon icon={ArrowUpRight01Icon} size={16} />} onSelect={onOpenIssue}>
-          Open issue
-        </ActionItem>
-        <ActionItem
-          icon={<Icon icon={item.unread ? MailOpen01Icon : Mail01Icon} size={16} />}
-          onSelect={() => onSetUnread(!item.unread)}
-        >
-          {item.unread ? 'Mark as read' : 'Mark as unread'}
-        </ActionItem>
-        <ActionItem icon={<Icon icon={Delete02Icon} size={16} />} onSelect={onDelete} danger>
-          Delete notification
-        </ActionItem>
-      </ActionMenu>
-    </motion.li>
-  )
-}
-
-function LoadingRows() {
-  return (
-    <ul className={styles.rows} aria-busy="true" aria-label="Loading notifications">
-      {[72, 58, 80, 64, 50].map((width, index) => (
-        <li key={index} className={`${styles.row} ${styles.rowPlaceholder}`} aria-hidden="true">
-          <span className={styles.rowButton}>
-            <span className={styles.unreadDot} />
-            <span className={styles.placeholderAvatar} />
-            <span className={styles.rowBody}>
-              <span className={styles.rowTop}>
-                <span className={styles.placeholder} style={{ width: `${width - 18}%` }} />
-              </span>
-              <span className={styles.placeholder} style={{ width: `${width}%` }} />
-              {index % 2 === 0 && <span className={styles.placeholder} style={{ width: `${width + 10}%` }} />}
-            </span>
-          </span>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-/** Moves focus between rows with the arrow keys, Home and End, as in a listbox. */
-function onListKeyDown(event: KeyboardEvent<HTMLUListElement>) {
-  const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End', 'j', 'k']
-  if (!keys.includes(event.key) || event.altKey || event.metaKey || event.ctrlKey) return
-  const target = event.target as HTMLElement
-  if (!target.classList.contains(styles.rowButton)) return
-  const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(`.${styles.rowButton}`))
-  const index = buttons.indexOf(target)
-  const next =
-    event.key === 'Home'
-      ? 0
-      : event.key === 'End'
-        ? buttons.length - 1
-        : event.key === 'ArrowDown' || event.key === 'j'
-          ? Math.min(buttons.length - 1, index + 1)
-          : Math.max(0, index - 1)
-  event.preventDefault()
-  buttons[next]?.focus()
-}
-
-/* Preview */
-
-function PreviewBar({ onBack, children, actions }: { onBack: () => void; children: ReactNode; actions: ReactNode }) {
-  return (
-    <div className={styles.previewBar}>
-      <button type="button" className={styles.back} onClick={onBack} aria-label="Back to inbox">
-        <Icon icon={ArrowLeft01Icon} size={16} />
-        <span className={styles.backText}>Inbox</span>
-      </button>
-      <div className={styles.previewCrumb}>{children}</div>
-      <div className={styles.previewActions}>{actions}</div>
-    </div>
-  )
-}
-
-function EventHeader({ actor, verb, time }: { actor: string; verb: string; time: string }) {
-  return (
-    <div className={styles.event}>
-      <Avatar name={actor} size="sm" className={styles.eventAvatar} />
-      <p className={styles.eventText}>
-        <span className={styles.eventActor}>{actor}</span> {verb}
-        <span className={styles.eventTime}> · {time === 'now' ? 'just now' : `${time} ago`}</span>
-      </p>
-    </div>
-  )
-}
-
-function describeEvent(event: Issue['activity'][number]) {
-  switch (event.type) {
-    case 'created':
-      return 'created the issue'
-    case 'assigned':
-      if (!event.target) return 'changed the assignee'
-      return event.target === currentUserName() ? 'assigned you' : `assigned ${event.target}`
-    case 'status_changed':
-      return `moved it to ${event.target ?? 'a new status'}`
-    case 'labeled':
-      return event.target ? `added ${event.target}` : 'changed the labels'
-    case 'commented':
-      return 'commented'
-    default:
-      return 'updated the issue'
-  }
-}
-
-/** The last few things that happened on the issue, newest first, so the pane shows the conversation around the event. */
-function RecentActivity({ issue }: { issue: Issue }) {
-  const events = issue.activity.slice(-4).reverse()
-  if (events.length === 0) return null
-  const more = issue.activity.length - events.length
-  return (
-    <section className={styles.recent} aria-labelledby="inbox-recent">
-      <h3 id="inbox-recent" className={styles.recentTitle}>
-        Recent activity
-      </h3>
-      <ol className={styles.recentList}>
-        {events.map((event) => (
-          <li key={event.id} className={styles.recentItem}>
-            <Avatar name={event.actor} size="sm" className={styles.metaAvatar} />
-            <span className={styles.recentText}>
-              <span className={styles.recentLine}>
-                <span className={styles.recentActor}>{event.actor}</span> {describeEvent(event)}
-                {(event.replies?.length ?? 0) > 0 && (
-                  <span className={styles.recentTime}>
-                    {' '}
-                    · {event.replies!.length} {event.replies!.length === 1 ? 'reply' : 'replies'}
-                  </span>
-                )}
-              </span>
-              {event.body && <span className={styles.recentBody}>{event.body}</span>}
-            </span>
-            <span className={styles.recentTime}>{event.time}</span>
-          </li>
-        ))}
-      </ol>
-      {more > 0 && (
-        <p className={styles.recentMore}>
-          {more} earlier {more === 1 ? 'event' : 'events'} on the issue page
-        </p>
-      )}
-    </section>
-  )
-}
-
-function IssuePreview({
-  notification,
-  onBack,
-  onMarkUnread,
-  onDelete,
-}: {
-  notification: IssueNotification
-  onBack: () => void
-  onMarkUnread: () => void
-  onDelete: () => void
-}) {
-  const key = notification.issue.key
-  const issue = useQuery(issueQuery(key))
-  const team = useQuery(teamsQuery).data?.find((candidate) => candidate.id === issue.data?.teamId)
-  const comment = notification.type === 'comment' ? findComment(issue.data, notification) : undefined
-  const missing = issue.error instanceof NotFoundError
-  const status = issue.data?.status ?? notification.issue.status
-
-  const openIssue = (
-    <Link to="/issues/$issueKey" params={{ issueKey: key }} className={styles.openIssue} data-primary="">
-      <span>Open issue</span>
-      <Icon icon={ArrowUpRight01Icon} size={16} />
-    </Link>
-  )
-
-  let event: ReactNode
-  if (notification.type === 'comment') {
-    event = (
-      <>
-        <EventHeader
-          actor={notification.actor}
-          verb={notification.isReply ? 'replied' : 'commented'}
-          time={notification.time}
-        />
-        {comment?.parent && (
-          <p className={styles.replyTo}>
-            In reply to <span className={styles.replyToName}>{comment.parent.actor}</span>
-            {comment.parent.body && <span className={styles.replyToBody}>: {comment.parent.body}</span>}
-          </p>
-        )}
-        {comment ? (
-          <blockquote className={styles.quote}>{comment.body}</blockquote>
-        ) : issue.isPending ? (
-          <div className={styles.quote} aria-hidden="true">
-            <span className={styles.placeholder} style={{ width: '86%' }} />
-            <span className={styles.placeholder} style={{ width: '60%' }} />
-          </div>
-        ) : null}
-      </>
-    )
-  } else if (notification.type === 'status') {
-    const target = notification.target
-    const targetStatus = Object.entries(ISSUE_STATUS_LABEL).find(([, label]) => label === target)?.[0] as
-      IssueStatus | undefined
-    event = (
-      <>
-        <EventHeader actor={notification.actor} verb="changed the status" time={notification.time} />
-        <p className={styles.change}>
-          {targetStatus && <StatusGlyph status={targetStatus} className={issueStyles.glyph} />}
-          <span>Moved to {target ?? 'a new status'}</span>
-        </p>
-      </>
-    )
-  } else {
-    event = <EventHeader actor={notification.actor} verb="assigned this issue to you" time={notification.time} />
-  }
-
-  return (
-    <>
-      <PreviewBar
-        onBack={onBack}
-        actions={
-          <>
-            <BarButton label="Mark as unread" icon={Mail01Icon} onClick={onMarkUnread} />
-            <BarButton label="Delete notification" icon={Delete02Icon} onClick={onDelete} />
-            {!missing && openIssue}
-          </>
-        }
-      >
-        <StatusGlyph status={status} className={issueStyles.glyph} />
-        {team && <span className={styles.crumbTeam}>{team.name}</span>}
-        {team && (
-          <span className={styles.crumbSep} aria-hidden="true">
-            /
-          </span>
-        )}
-        <span className={styles.crumbKey}>{key}</span>
-      </PreviewBar>
-
-      <div className={styles.previewScroll}>
-        <article className={styles.previewBody} aria-label={`${key}: ${notification.issue.title}`}>
-          <section className={styles.eventBlock} aria-label="What happened">
-            {event}
-          </section>
-
-          {missing ? (
-            <div className={styles.previewNote}>
-              <Icon icon={Search01Icon} size={16} />
-              <p>This issue no longer exists. It may have been deleted.</p>
-            </div>
-          ) : issue.isError ? (
-            <div className={styles.previewNote} role="alert">
-              <Icon icon={AlertCircleIcon} size={16} />
-              <p>The issue could not be loaded.</p>
-              <Button size="sm" variant="secondary" onClick={() => void issue.refetch()}>
-                Try again
-              </Button>
-            </div>
-          ) : (
-            <section className={styles.issue} aria-label="Issue">
-              <h2 className={styles.issueTitle}>{issue.data?.title ?? notification.issue.title}</h2>
-              {issue.data ? (
-                <>
-                  <dl className={styles.meta}>
-                    <div className={styles.metaItem}>
-                      <dt>Status</dt>
-                      <dd>
-                        <StatusGlyph status={issue.data.status} className={issueStyles.glyph} />
-                        {ISSUE_STATUS_LABEL[issue.data.status]}
-                      </dd>
-                    </div>
-                    <div className={styles.metaItem}>
-                      <dt>Priority</dt>
-                      <dd>
-                        <PriorityGlyph priority={issue.data.priority} className={issueStyles.glyph} />
-                        {PRIORITY_LABEL[issue.data.priority]}
-                      </dd>
-                    </div>
-                    <div className={styles.metaItem}>
-                      <dt>Assignee</dt>
-                      <dd>
-                        {issue.data.assignee ? (
-                          <>
-                            <Avatar name={issue.data.assignee.name} size="sm" className={styles.metaAvatar} />
-                            {issue.data.assignee.name}
-                          </>
-                        ) : (
-                          'Unassigned'
-                        )}
-                      </dd>
-                    </div>
-                    {issue.data.project && (
-                      <div className={styles.metaItem}>
-                        <dt>Project</dt>
-                        <dd>{issue.data.project.name}</dd>
-                      </div>
-                    )}
-                  </dl>
-                  {issue.data.labels.length > 0 && (
-                    <ul className={styles.labels} aria-label="Labels">
-                      {issue.data.labels.map((label) => (
-                        <li key={label.id} className={styles.label}>
-                          {label.name}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {issue.data.description ? (
-                    <p className={styles.description}>{issue.data.description}</p>
-                  ) : (
-                    <p className={styles.descriptionEmpty}>No description.</p>
-                  )}
-                  <RecentActivity issue={issue.data} />
-                </>
-              ) : (
-                <div className={styles.issueLoading} aria-busy="true" aria-label="Loading issue">
-                  <span className={styles.placeholder} style={{ width: '70%' }} />
-                  <span className={styles.placeholder} style={{ width: '92%' }} />
-                  <span className={styles.placeholder} style={{ width: '84%' }} />
-                </div>
-              )}
-              <div className={styles.issueFooter}>{openIssue}</div>
-            </section>
-          )}
-        </article>
-      </div>
-    </>
-  )
-}
-
-/* Page */
-
-/** Arc version of the Inbox: notifications on the left, the selected one previewed on the right. */
+/** The inbox: notifications on the left, the selected one previewed on the right. */
 export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }) {
   const navigate = useNavigate()
   // The list is exactly what the API returns: the same query (and so the same unread count) as the sidebar and drawer.
@@ -568,7 +71,7 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
     max: 720,
   })
 
-  const issueNotifications = notifications.data ?? []
+  const issueNotifications = useMemo(() => notifications.data ?? [], [notifications.data])
 
   // Comment text for the list's preview lines comes from each issue's activity. Shares the cache with the preview pane
   // and the issue page, so opening one of these is instant.
@@ -607,8 +110,7 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
         : undefined,
   }))
 
-  const selectedIssue = issueNotifications.find((item) => item.id === selectedId)
-  const selected = selectedIssue
+  const selected = issueNotifications.find((item) => item.id === selectedId)
 
   function setUnread(id: string, unread: boolean) {
     setRead.mutate({ id, read: !unread })
@@ -672,7 +174,7 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
 
   let list: ReactNode
   if (loading) {
-    list = <LoadingRows />
+    list = <NotificationListLoading />
   } else if (failed) {
     list = (
       <EmptyState
@@ -726,33 +228,26 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
     )
   } else {
     list = (
-      <ul className={styles.rows} aria-label="Notifications" onKeyDown={onListKeyDown}>
-        <AnimatePresence initial={false} mode="popLayout">
-          {visible.map((item) => (
-            <Row
-              key={item.id}
-              item={item}
-              selected={item.id === selectedId}
-              onOpen={() => open(item)}
-              onSetUnread={(unread) => setUnread(item.id, unread)}
-              onDelete={() => remove(item.id)}
-              onOpenIssue={() => openIssue(item)}
-            />
-          ))}
-        </AnimatePresence>
-      </ul>
+      <NotificationList
+        items={visible}
+        selectedId={selectedId}
+        onOpen={open}
+        onOpenIssue={openIssue}
+        onSetUnread={setUnread}
+        onDelete={remove}
+      />
     )
   }
 
   let preview: ReactNode
-  if (selectedIssue) {
+  if (selected) {
     preview = (
       <IssuePreview
-        key={selectedIssue.id}
-        notification={selectedIssue}
+        key={selected.id}
+        notification={selected}
         onBack={() => setSelectedId(null)}
-        onMarkUnread={() => setUnread(selectedIssue.id, true)}
-        onDelete={() => remove(selectedIssue.id)}
+        onMarkUnread={() => setUnread(selected.id, true)}
+        onDelete={() => remove(selected.id)}
       />
     )
   } else {
@@ -825,7 +320,7 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
             >
               Mark all as read
             </ActionItem>
-            <Menu.Separator className={menuStyles.separator} />
+            <ActionSeparator />
             <ActionItem
               icon={<Icon icon={Delete02Icon} size={16} />}
               onSelect={deleteAllRead}

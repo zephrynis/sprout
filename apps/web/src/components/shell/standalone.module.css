@@ -23,6 +23,7 @@
 :root .page.page.page :is(a, button) {
   min-height: 38px;
   font-size: 0.8rem;
+  line-height: 1.5;
 }
 @media (max-width: 479px) {
   :root .page.page.page :is(a, button) { min-height: 44px; }

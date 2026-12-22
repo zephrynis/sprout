@@ -1,13 +1,5 @@
 /** Types shared by the issue, inbox and project screens. The API client converts responses into these shapes. */
 
-export type NotificationType = 'assignment' | 'comment' | 'status'
-
-export const NOTIFICATION_TYPES: { value: NotificationType; label: string }[] = [
-  { value: 'assignment', label: 'Assignments' },
-  { value: 'comment', label: 'Comments' },
-  { value: 'status', label: 'Status changes' },
-]
-
 /** A person, label or project: something referred to by id and shown by name. */
 export interface Named {
   id: string
@@ -64,6 +56,7 @@ export interface Issue {
 }
 
 export type PullRequestState = 'draft' | 'open' | 'merged' | 'closed'
+
 export type ActivityType = 'created' | 'assigned' | 'status_changed' | 'labeled' | 'commented'
 
 /** A reply in the thread under a comment. */

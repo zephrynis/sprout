@@ -22,7 +22,7 @@ export function NavigationButton() {
 
 const COLLAPSED_KEY = 'sprout.arc.sidebar.collapsed'
 
-/** Full-screen Arc app layout: a sidebar on the page background and the screen in an inset panel. On phones the sidebar moves into a drawer. */
+/** The full-screen app layout: a sidebar on the page background and the screen in an inset panel. On phones the sidebar moves into a drawer. */
 export function AppShell({
   active,
   children,

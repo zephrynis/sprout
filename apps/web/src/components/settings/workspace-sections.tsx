@@ -119,7 +119,7 @@ export function Invites() {
       action={
         <SettingsButton
           data-primary
-         
+
           disabled={createInvite.isPending}
           onClick={() => createInvite.mutate(undefined, { onSuccess: setCreated })}
         >
@@ -160,7 +160,6 @@ export function Invites() {
                 </p>
               </div>
               <SettingsButton
-               
                 compact
                 disabled={revokeInvite.isPending}
                 onClick={() => {

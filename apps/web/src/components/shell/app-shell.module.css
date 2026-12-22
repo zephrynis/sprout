@@ -1,4 +1,4 @@
-/* Arc app shell, after Arc's own screens: the sidebar sits on the page background and the screen in a hairline-bordered inset panel. */
+/* The app shell: the sidebar sits on the page background and the screen in a hairline-bordered inset panel. */
 .shell {
   display: grid;
   --sidebar-width: 240px;
@@ -20,7 +20,7 @@
   flex-direction: column;
   overflow: hidden;
 }
-/* Folded to Arc's icon rail. */
+/* Folded to an icon rail. */
 .shell[data-collapsed] { --sidebar-width: 56px; }
 @media (prefers-reduced-motion: reduce) { .shell { transition: none; } }
 

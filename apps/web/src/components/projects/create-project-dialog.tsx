@@ -1,7 +1,4 @@
 import { ArrowDown01Icon } from '@hugeicons/core-free-icons'
-import { Icon } from '@/components/ui/lib/icons'
-import selectStyles from '@/components/ui/select/select.module.css'
-import { MultiMenu } from '@/components/issues/issue-menus'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useState, type FormEvent, type KeyboardEvent } from 'react'
@@ -9,21 +6,18 @@ import { Button } from '@/components/ui/button/button'
 import { DatePicker } from '@/components/ui/date-picker/date-picker'
 import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
 import { Input } from '@/components/ui/input/input'
+import { Icon } from '@/components/ui/lib/icons'
+import { MultiMenu, NONE } from '@/components/ui/option-menu'
 import { Select } from '@/components/ui/select/select'
+import selectStyles from '@/components/ui/select/select.module.css'
 import { Textarea } from '@/components/ui/textarea/textarea'
 import { ApiError, type ProjectStatus } from '@/lib/api/client'
 import { membersQuery, teamsQuery, useCreateProject } from '@/lib/api/queries'
+import { toISODate } from '@/lib/dates'
 import { STATUS, STATUS_ORDER } from './project-meta'
 import styles from '@/components/ui/form-dialog.module.css'
 
-const NONE = 'none'
-
-/** A local calendar date as `YYYY-MM-DD`, the shape the API stores target dates in. */
-function toISODate(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-}
-
-/** The "New project" dialog, built from Arc's dialog and fields. Opens the new project once it is created. */
+/** The "New project" dialog. Opens the new project once it is created. */
 export function CreateProjectDialog({ open, onOpenChange, initialTeamId }: { initialTeamId?: string; open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

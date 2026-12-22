@@ -1,4 +1,4 @@
-/* Projects, Arc style. One spacing rhythm: 24px page gutters, 16px between bands, 12px between cards, 8px inside controls.
+/* Projects. One spacing rhythm: 24px page gutters, 16px between bands, 12px between cards, 8px inside controls.
    Layout responds to the panel's own width (container queries), since the sidebar takes a different share at each size. */
 .page {
   display: flex;

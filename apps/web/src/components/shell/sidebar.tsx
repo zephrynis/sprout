@@ -17,11 +17,12 @@ import * as Menu from '@radix-ui/react-dropdown-menu'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { TeamMark } from '@/components/teams/team-mark'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import menuStyles from '@/components/ui/dropdown-menu/dropdown-menu.module.css'
 import { Icon } from '@/components/ui/lib/icons'
 import { Tooltip } from '@/components/ui/tooltip/tooltip'
-import { api, type Team } from '@/lib/api/client'
+import { api } from '@/lib/api/client'
 import {
   useJoinTeam,
   notificationsQuery,
@@ -52,7 +53,7 @@ function RailTip({ show, label, children }: { show: boolean; label: string; chil
   )
 }
 
-/** A menu built from Radix and Arc's dropdown stylesheet, so a custom trigger (workspace, account) opens a real Arc menu. */
+/** A dropdown menu with its own trigger (workspace, account, teams), styled like every other menu. */
 function SidebarMenu({
   trigger,
   children,
@@ -213,14 +214,6 @@ function AccountMenu() {
   )
 }
 
-function TeamMark({ team }: { team: Pick<Team, 'name' | 'color'> }) {
-  return (
-    <span className={styles.teamMark} style={{ ['--team' as string]: team.color }} aria-hidden="true">
-      {team.name.slice(0, 1).toUpperCase()}
-    </span>
-  )
-}
-
 function Teams({ onCreateTeam, onNavigate, collapsed }: { onCreateTeam: () => void; onNavigate?: () => void; collapsed: boolean }) {
   const teams = useQuery(teamsQuery)
   const projects = useQuery(projectsQuery).data ?? []
@@ -262,7 +255,7 @@ function Teams({ onCreateTeam, onNavigate, collapsed }: { onCreateTeam: () => vo
                       aria-label={collapsed ? team.name : undefined}
                       onClick={onNavigate}
                     >
-                      <TeamMark team={team} />
+                      <TeamMark team={team} className={styles.teamMark} />
                       <span className={styles.itemLabel}>{team.name}</span>
                       {count > 0 && (
                         <span className={styles.count} aria-label={`${count} projects`}>
@@ -300,8 +293,8 @@ function Teams({ onCreateTeam, onNavigate, collapsed }: { onCreateTeam: () => vo
 }
 
 /**
- * Arc sidebar: workspace switcher, the workspace's pages, the teams you are in, and your account.
- * With `onToggleCollapsed` it can fold to an icon-only rail (`collapsed`), as in Arc's App Rail.
+ * Workspace switcher, the workspace's pages, the teams you are in, and your account.
+ * With `onToggleCollapsed` it can fold to an icon-only rail (`collapsed`).
  */
 export function Sidebar({
   onCreateTeam,

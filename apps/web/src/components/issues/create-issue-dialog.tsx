@@ -5,11 +5,14 @@ import { useId, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Button } from '@/components/ui/button/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
+import styles from '@/components/ui/form-dialog.module.css'
 import { Input } from '@/components/ui/input/input'
 import { Icon } from '@/components/ui/lib/icons'
+import { MenuCreateField, MultiMenu, NONE } from '@/components/ui/option-menu'
 import { Select } from '@/components/ui/select/select'
 import selectStyles from '@/components/ui/select/select.module.css'
 import { Textarea } from '@/components/ui/textarea/textarea'
+import type { Project } from '@/lib/api/client'
 import { labelsQuery, membersQuery, projectsQuery, teamsQuery, useCreateIssue, useCreateLabel } from '@/lib/api/queries'
 import type { IssuePriority, IssueStatus, Named } from '@/lib/types'
 import {
@@ -20,33 +23,39 @@ import {
   PriorityGlyph,
   StatusGlyph,
 } from './issue-meta'
-import { MenuCreateField, MultiMenu } from './issue-menus'
-import issueStyles from './issues-page.module.css'
-import styles from '@/components/ui/form-dialog.module.css'
 
-const NONE = 'none'
-
-/**
- * The "New issue" dialog, built from Arc's dialog and fields. Same fields as Sprout's own (title, description, team,
- * status, priority, assignee, project, labels); opens the new issue once it is created.
- * `status` presets the status, for a group's "+" button.
- */
+/** The "New issue" dialog. Opens the new issue once it is created. */
 export function CreateIssueDialog({
   open,
   onOpenChange,
   status,
   initialTeamId,
+  project,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   initialTeamId?: string
+  /** Presets the status, for a group's "+" button. */
   status?: IssueStatus
+  /** Files the issue under this project, which is then shown rather than asked. */
+  project?: Project
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent title="New issue" description="Describe the work, then file it with a team." className={styles.dialog}>
+      <DialogContent
+        title="New issue"
+        description={project ? `Filed under ${project.name}.` : 'Describe the work, then file it with a team.'}
+        className={styles.dialog}
+      >
         {/* Mounted only while open, so every opening starts from fresh state. */}
-        {open && <CreateIssueForm initialTeamId={initialTeamId} initialStatus={status ?? 'todo'} onDone={() => onOpenChange(false)} />}
+        {open && (
+          <CreateIssueForm
+            initialTeamId={initialTeamId}
+            initialStatus={status ?? 'todo'}
+            project={project}
+            onDone={() => onOpenChange(false)}
+          />
+        )}
       </DialogContent>
     </Dialog>
   )
@@ -64,7 +73,17 @@ function NewLabelField({ onCreated }: { onCreated: (label: Named) => void }) {
   )
 }
 
-function CreateIssueForm({ initialStatus, initialTeamId, onDone }: { initialTeamId?: string; initialStatus: IssueStatus; onDone: () => void }) {
+function CreateIssueForm({
+  initialStatus,
+  initialTeamId,
+  project,
+  onDone,
+}: {
+  initialTeamId?: string
+  initialStatus: IssueStatus
+  project?: Project
+  onDone: () => void
+}) {
   const createIssue = useCreateIssue()
   const navigate = useNavigate()
   const labelsId = useId()
@@ -82,8 +101,9 @@ function CreateIssueForm({ initialStatus, initialTeamId, onDone }: { initialTeam
   const [projectId, setProjectId] = useState(NONE)
   const [labels, setLabels] = useState<Named[]>([])
 
-  // Default to the first team once teams have loaded, unless one was picked.
-  const teamId = pickedTeam ?? initialTeamId ?? teams[0]?.id
+  // Unless one was picked: the page's team, else one of the project's own, else the first the user is in.
+  const projectTeam = project && teams.find((team) => project.teams.some((own) => own.id === team.id))
+  const teamId = pickedTeam ?? initialTeamId ?? projectTeam?.id ?? teams[0]?.id
   const trimmed = title.trim()
   const canSubmit = trimmed !== '' && teamId !== undefined && !createIssue.isPending
   // Labels just created are shown before the label list refetches.
@@ -93,7 +113,7 @@ function CreateIssueForm({ initialStatus, initialTeamId, onDone }: { initialTeam
     event?.preventDefault()
     if (!canSubmit) return
     const assignee = members.find((member) => member.id === assigneeId)
-    const project = projects.find((candidate) => candidate.id === projectId)
+    const chosen = project ?? projects.find((candidate) => candidate.id === projectId)
     createIssue.mutate(
       {
         teamId,
@@ -102,7 +122,7 @@ function CreateIssueForm({ initialStatus, initialTeamId, onDone }: { initialTeam
         status,
         priority,
         assignee: assignee ? { id: assignee.id, name: assignee.name } : null,
-        project: project ? { id: project.id, name: project.name } : null,
+        project: chosen ? { id: chosen.id, name: chosen.name } : null,
         labels,
       },
       {
@@ -122,6 +142,28 @@ function CreateIssueForm({ initialStatus, initialTeamId, onDone }: { initialTeam
   }
 
   const labelSummary = labels.length === 0 ? 'No labels' : labels.map((label) => label.name).join(', ')
+
+  const labelsField = (
+    <div className={selectStyles.field}>
+      <label htmlFor={labelsId}>Labels</label>
+      <MultiMenu
+        label="Labels"
+        options={allLabels.map((label) => ({ value: label.id, label: label.name }))}
+        value={labels.map((label) => label.id)}
+        onChange={(ids) => setLabels(allLabels.filter((label) => ids.includes(label.id)))}
+        empty="No labels yet"
+        footer={<NewLabelField onCreated={(label) => setLabels((current) => [...current, label])} />}
+        trigger={
+          <button type="button" id={labelsId} className={selectStyles.trigger}>
+            <span className={styles.labelsValue} data-placeholder={labels.length === 0 || undefined}>
+              {labelSummary}
+            </span>
+            <Icon icon={ArrowDown01Icon} size={16} className={selectStyles.chevron} />
+          </button>
+        }
+      />
+    </div>
+  )
 
   return (
     <form className={styles.form} onSubmit={submit} onKeyDown={submitOnModEnter}>
@@ -158,7 +200,7 @@ function CreateIssueForm({ initialStatus, initialTeamId, onDone }: { initialTeam
           options={ISSUE_STATUS_ORDER.map((value) => ({
             value,
             label: ISSUE_STATUS_LABEL[value],
-            icon: <StatusGlyph status={value} className={issueStyles.glyph} />,
+            icon: <StatusGlyph status={value} />,
           }))}
         />
       </div>
@@ -170,7 +212,7 @@ function CreateIssueForm({ initialStatus, initialTeamId, onDone }: { initialTeam
           options={PRIORITY_ORDER.map((value) => ({
             value,
             label: PRIORITY_LABEL[value],
-            icon: <PriorityGlyph priority={value} className={issueStyles.glyph} />,
+            icon: <PriorityGlyph priority={value} />,
           }))}
         />
         <Select
@@ -187,33 +229,19 @@ function CreateIssueForm({ initialStatus, initialTeamId, onDone }: { initialTeam
           ]}
         />
       </div>
-      <div className={styles.pair}>
-        <Select
-          label="Project"
-          value={projectId}
-          onValueChange={setProjectId}
-          options={[{ value: NONE, label: 'No project' }, ...projects.map((project) => ({ value: project.id, label: project.name }))]}
-        />
-        <div className={selectStyles.field}>
-          <label htmlFor={labelsId}>Labels</label>
-          <MultiMenu
-            label="Labels"
-            options={allLabels.map((label) => ({ value: label.id, label: label.name }))}
-            value={labels.map((label) => label.id)}
-            onChange={(ids) => setLabels(allLabels.filter((label) => ids.includes(label.id)))}
-            empty="No labels yet"
-            footer={<NewLabelField onCreated={(label) => setLabels((current) => [...current, label])} />}
-            trigger={
-              <button type="button" id={labelsId} className={selectStyles.trigger}>
-                <span className={styles.labelsValue} data-placeholder={labels.length === 0 || undefined}>
-                  {labelSummary}
-                </span>
-                <Icon icon={ArrowDown01Icon} size={16} className={selectStyles.chevron} />
-              </button>
-            }
+      {project ? (
+        labelsField
+      ) : (
+        <div className={styles.pair}>
+          <Select
+            label="Project"
+            value={projectId}
+            onValueChange={setProjectId}
+            options={[{ value: NONE, label: 'No project' }, ...projects.map(({ id, name }) => ({ value: id, label: name }))]}
           />
+          {labelsField}
         </div>
-      </div>
+      )}
       <div className={styles.footer}>
         {createIssue.isError && (
           <p role="alert" className={styles.error}>

@@ -1,4 +1,4 @@
-/* One issue, Arc style. Same page frame as Issues and Projects (10px corners, hairline borders, one navy accent family).
+/* One issue. Same page frame as Issues and Projects (10px corners, hairline borders, one navy accent family).
    Wide panels: the writing column (title, description, activity) beside a 300px properties column.
    Narrow panels: properties become a card between the description and the activity, so status and assignee stay
    within reach on a phone. Layout follows the panel's own width (container queries). */
@@ -55,21 +55,8 @@
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
 }
-.teamMark {
-  display: grid;
-  width: 18px;
-  height: 18px;
-  flex: none;
-  place-items: center;
-  border-radius: 6px;
-  background: color-mix(in oklab, var(--team) 22%, var(--background));
-  color: color-mix(in oklab, var(--team) 80%, white);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0;
-}
 
-/* Square icon buttons (issue actions, attach). */
+/* Issue actions. */
 .iconButton {
   display: grid;
   width: var(--hit);
@@ -119,7 +106,7 @@
 .head { display: grid; grid-area: head; gap: 8px; align-content: start; padding-top: 36px; }
 .activity { grid-area: activity; padding-top: 28px; padding-bottom: 48px; }
 .side { grid-area: side; border-left: 1px solid var(--border-subtle); }
-.sideInner { position: sticky; top: 0; display: grid; gap: 28px; padding: 24px 20px 32px; }
+.sideInner { position: sticky; top: 0; display: grid; gap: 28px; padding: 24px 20px 32px; --property-label: 76px; }
 
 .state { height: 100%; justify-content: center; }
 .alert {
@@ -136,29 +123,7 @@
 }
 .alert svg { flex: none; }
 
-/* Title and description: plain text until hovered or focused, then a quiet field. */
-.editable {
-  box-sizing: border-box;
-  display: block;
-  width: calc(100% + 22px);
-  margin: 0 -11px;
-  padding: 6px 10px;
-  overflow: hidden;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  letter-spacing: inherit;
-  resize: none;
-  outline: none;
-  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
-}
-.editable::placeholder { color: var(--text-muted); }
-.editable:focus { border-color: var(--border-strong); background: var(--surface-raised); }
-@media (hover: hover) and (pointer: fine) {
-  .editable:hover:not(:focus) { background: color-mix(in oklab, var(--surface-muted) 60%, var(--surface)); }
-}
+/* Title and description */
 .title {
   color: var(--foreground);
   font-family: var(--font-display);
@@ -178,255 +143,15 @@
    writing-sized field. */
 .description:placeholder-shown:not(:focus) { min-height: 0; }
 @media (prefers-reduced-motion: reduce) { .description { transition: none; } }
-
-/* Properties column */
-.sideSection { display: grid; gap: 8px; min-width: 0; }
-.sideHeading { margin: 0; color: var(--text-muted); font-size: var(--text-xs); font-weight: 500; letter-spacing: .01em; }
-.props { display: grid; gap: 2px; margin: 0; }
-.prop { display: grid; min-height: var(--hit); grid-template-columns: 76px minmax(0, 1fr); align-items: center; gap: 8px; }
-.prop[data-align="top"] { align-items: start; }
-.prop[data-align="top"] .propLabel { padding-top: calc((var(--hit) - 18px) / 2); }
-.propLabel { color: var(--text-muted); font-size: var(--text-sm); line-height: 18px; }
-.propValue { display: flex; min-width: 0; margin: 0; }
-
-.propButton,
-.propStatic,
-.deadline button[aria-haspopup="dialog"] {
-  box-sizing: border-box;
-  display: flex;
-  width: calc(100% + 8px);
-  min-width: 0;
-  min-height: var(--hit);
-  align-items: center;
-  gap: 8px;
-  margin-left: -8px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--foreground);
-  font: inherit;
-  font-size: var(--text-sm);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-standard);
-}
-.propStatic { cursor: default; }
-.propButton[data-state="open"],
-.deadline.deadline button[aria-expanded="true"] { border-color: transparent; background: var(--surface-muted); }
-@media (hover: hover) and (pointer: fine) {
-  .propButton:hover,
-  .deadline button[aria-haspopup="dialog"]:hover:not(:disabled) { border-color: transparent; background: var(--surface-muted); }
-}
-.propButton:focus-visible,
-.deadline button[aria-haspopup="dialog"]:focus-visible,
-.ref:focus-visible,
 .back:focus-visible,
-.iconButton:focus-visible,
-.replyButton:focus-visible { outline: 2px solid var(--link-accent); outline-offset: -1px; }
-.propText { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.propText[data-muted] { color: var(--text-muted); }
-.propIcon { flex: none; color: var(--text-muted); }
-/* 28px like the list's avatars; the negative inline margins keep the name in line with the text of the other rows. */
-.propAvatar { flex: none; width: 28px; height: 28px; margin-inline: -6px; font-size: 11px; }
-.propUnassigned { flex: none; width: 28px; height: 28px; margin-inline: -6px; }
-.labelsButton { flex-wrap: wrap; gap: 6px; padding-block: 5px; }
-.labelPill {
-  display: inline-flex;
-  height: 22px;
-  max-width: 100%;
-  align-items: center;
-  padding: 0 8px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 99px;
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.deadlineField { display: flex; flex: 1; min-width: 0; }
-/* Deadline: Arc's date picker, dressed as a property row. Its label is read out but not shown. */
-.deadline { width: 100%; gap: 0; }
-.deadline > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.deadline button[aria-haspopup="dialog"] > svg:first-child { color: var(--text-muted); }
-.deadline button[aria-haspopup="dialog"] > svg:last-child { display: none; }
-/* The same quiet red as an overdue date in the list. */
-.deadline button[data-overdue] { color: color-mix(in oklab, var(--danger) 72%, var(--text-secondary)); }
-.deadline button[data-overdue] > svg:first-child { color: color-mix(in oklab, var(--danger) 70%, var(--text-muted)); }
-/* The calendar opens leftwards from the row, into the writing column, so it is never cut off at the panel's edge. */
-.deadline [role="dialog"] { right: -8px; left: auto; z-index: 30; translate: none; }
-
-.refs { display: grid; gap: 12px; }
-.refGroup { display: grid; gap: 2px; }
-.refTitle { margin: 0 0 2px; color: var(--text-secondary); font-size: var(--text-xs); font-weight: 500; }
-.refList { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
-.ref {
-  display: flex;
-  min-height: var(--hit);
-  align-items: center;
-  gap: 8px;
-  margin-inline: -8px;
-  padding: 0 8px;
-  border-radius: 10px;
-  color: var(--foreground);
-  font-size: var(--text-sm);
-  text-decoration: none;
-}
-a.ref { transition: background-color var(--duration-fast) var(--ease-standard); }
-@media (hover: hover) and (pointer: fine) { a.ref:hover { background: var(--surface-muted); } }
-.refKey { flex: none; color: var(--text-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-.refText { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prIcon { flex: none; color: var(--text-muted); }
-.prIcon[data-pr-state="open"] { color: color-mix(in oklab, var(--success) 85%, var(--text-secondary)); }
-.prIcon[data-pr-state="merged"] { color: color-mix(in oklab, var(--link-accent) 88%, var(--text-secondary)); }
-.prIcon[data-pr-state="closed"] { color: color-mix(in oklab, var(--danger) 62%, var(--text-secondary)); }
-
-.muted { margin: 0; color: var(--text-muted); font-size: var(--text-sm); line-height: var(--leading-body); }
+.iconButton:focus-visible { outline: 2px solid var(--link-accent); outline-offset: -1px; }
 
 /* Activity */
 .activityHead { display: flex; align-items: baseline; gap: 8px; margin-bottom: 16px; padding-top: 24px; border-top: 1px solid var(--border-subtle); }
 .sectionTitle { margin: 0; font-size: var(--text-base); font-weight: 550; }
 .sectionCount { color: var(--text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 
-.timeline { display: grid; margin: 0; padding: 0; list-style: none; }
-.entry { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 12px; padding-bottom: 14px; }
-/* The thread line joins each entry to the next. */
-.entry:not(:last-child)::before {
-  position: absolute;
-  top: 30px;
-  bottom: 2px;
-  left: 13.5px;
-  width: 1px;
-  background: var(--border);
-  content: "";
-}
-.entry[data-kind="comment"] { padding-bottom: 18px; }
-.entryMark { display: grid; height: 28px; place-items: center; }
-.entryIcon {
-  display: grid;
-  width: 24px;
-  height: 24px;
-  box-sizing: border-box;
-  place-items: center;
-  border: 1px solid var(--border);
-  border-radius: 50%;
-  background: var(--surface);
-  color: var(--text-muted);
-}
-.entryAvatar { width: 28px; height: 28px; font-size: 11px; }
-.eventMain { display: grid; min-width: 0; gap: 6px; padding-top: 4px; }
-.eventLine { margin: 0; color: var(--text-secondary); font-size: var(--text-sm); line-height: 20px; }
-.actor { color: var(--foreground); font-weight: 500; }
-.eventText { color: var(--text-secondary); }
-.time { color: var(--text-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.time::before { margin: 0 6px; content: "·"; }
-
-.comment {
-  min-width: 0;
-  padding: 10px 14px 6px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-raised);
-}
-.commentHead { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; font-size: var(--text-sm); line-height: 20px; }
-.commentHead .time::before { margin: 0 6px 0 0; }
-.commentBody {
-  margin: 4px 0 0;
-  color: color-mix(in oklab, var(--foreground) 92%, var(--surface));
-  font-size: var(--text-base);
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-  white-space: pre-line;
-}
-.replies { display: grid; gap: 12px; margin: 12px -14px 0; padding: 12px 14px 0; border-top: 1px solid var(--border-subtle); list-style: none; }
-.reply { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; }
-.replyAvatar { width: 22px; height: 22px; font-size: 10px; }
-.replyMain { min-width: 0; }
-.replyArea { margin-top: 4px; }
-.replyArea:has(form) { margin: 10px -8px 8px; }
-.replyButton {
-  display: inline-flex;
-  min-height: 28px;
-  align-items: center;
-  gap: 6px;
-  margin-left: -8px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: var(--text-xs);
-  font-weight: 500;
-  cursor: pointer;
-}
-@media (hover: hover) and (pointer: fine) { .replyButton:hover { background: var(--surface-muted); color: var(--foreground); } }
-
-.attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.comment .attachments { margin-top: 8px; }
-.attachment {
-  display: inline-flex;
-  height: 28px;
-  max-width: 260px;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-  font-size: var(--text-xs);
-}
-.attachmentIcon { flex: none; color: var(--text-muted); }
-.attachmentName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.attachmentSize { flex: none; color: var(--text-muted); }
-.attachmentRemove {
-  display: grid;
-  width: 20px;
-  height: 20px;
-  margin-right: -6px;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-@media (hover: hover) and (pointer: fine) { .attachmentRemove:hover { background: var(--surface-muted); color: var(--foreground); } }
-
 .newComment { margin-top: 4px; padding-left: 40px; }
-.composer {
-  display: grid;
-  gap: 4px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-raised);
-  transition: border-color var(--duration-fast) var(--ease-standard);
-}
-.composer:focus-within { border-color: var(--border-strong); }
-.composer > .attachments { padding: 10px 12px 0; }
-.composerInput {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 56px;
-  max-height: 320px;
-  padding: 10px 12px 0;
-  border: 0;
-  background: transparent;
-  color: var(--foreground);
-  font: inherit;
-  font-size: var(--text-field);
-  line-height: 1.5;
-  resize: none;
-  outline: none;
-  scrollbar-width: thin;
-}
-.composerInput::placeholder { color: var(--text-muted); }
-.composerBar { display: flex; align-items: center; gap: 6px; padding: 4px 6px 6px; }
-.composerSpacer { flex: 1; }
-.composerButton { min-height: var(--hit) !important; }
 
 /* Loading */
 .placeholder {
@@ -446,53 +171,7 @@ a.ref { transition: background-color var(--duration-fast) var(--ease-standard); 
 .confirmError { margin: 0 0 12px; color: var(--danger); font-size: var(--text-sm); }
 .confirmActions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; }
 /* Arc's small buttons round to one pixel under the control radius; every non-circular control here uses 10px. */
-.confirm button,
-.composerButton { border-radius: 10px !important; }
-
-/* Deadline calendar. Its month arrows, Today and Clear are controls, so 10px corners like every other one. The
-   placement (flip above, or shift and scroll when neither side has room) is set from the component; see
-   useCalendarFit. */
-.deadline [role="dialog"] button:not([data-date]) { border-radius: 10px; }
-/* The chosen day is a deep navy disc (the primary button's family) rather than the full accent blue, which reads
-   as the brightest thing on the page. White numbers on it stay above 7:1. */
-.deadline [role="dialog"] {
-  --accent: color-mix(in oklab, oklch(53% .19 258) 58%, var(--surface-raised));
-  --accent-strong: color-mix(in oklab, oklch(53% .19 258) 68%, var(--surface-raised));
-}
-.deadline [role="dialog"][data-fit="above"] { top: auto; bottom: calc(100% + 8px); transform-origin: 22px calc(100% + 8px); }
-.deadline [role="dialog"][data-fit="scroll"] { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
-
-/* Phones: the calendar is a bottom sheet over a dimmed page, full width with a 12px margin, so the whole month and
-   its controls are always on screen and within thumb reach. Arrows, Today, Clear and every day are 40px or more.
-   (The page fills the viewport at these widths and is the sheet's containing block.) */
-@media (max-width: 560px) {
-  .deadline [role="dialog"] {
-    position: fixed;
-    inset: auto 12px calc(12px + env(safe-area-inset-bottom, 0px)) 12px;
-    z-index: 60;
-    width: auto;
-    max-height: calc(100dvh - 24px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 16px;
-    translate: none;
-    transform-origin: 50% 100%;
-  }
-  /* The scrim under the sheet; a press on it is outside the picker, so it closes the calendar. */
-  .deadlineField:has([role="dialog"])::before {
-    content: "";
-    position: fixed;
-    inset: 0;
-    z-index: 59;
-    background: oklch(8% 0 0 / .55);
-    animation: scrim-in var(--duration-fast, 150ms) var(--ease-standard, ease) both;
-  }
-  @keyframes scrim-in { from { opacity: 0; } }
-  .deadline [role="dialog"] > section { width: 100%; }
-  .deadline [role="dialog"] button[aria-label$=" month"] { width: 40px !important; min-width: 40px; height: 40px !important; min-height: 40px; }
-  .deadline [role="dialog"] button:not([data-date]) { min-height: 40px; }
-  .deadline [role="dialog"] [data-date] { min-height: 40px; }
-}
+.confirm button { border-radius: 10px !important; }
 
 /* Medium panels: a narrower properties column and tighter gutters. */
 /* (A container query cannot restyle the container itself, so the variables are set on its children.) */
@@ -520,7 +199,7 @@ a.ref { transition: background-color var(--duration-fast) var(--ease-standard); 
   }
   .sideInner { position: static; gap: 20px; padding: 14px 16px 16px; }
   /* Two columns of properties where there is room for them. */
-  .props { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
+  .side .properties { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
   .activity { padding-top: 24px; }
   .activityHead { padding-top: 0; border-top: 0; }
 }
@@ -533,12 +212,9 @@ a.ref { transition: background-color var(--duration-fast) var(--ease-standard); 
   .crumbTeam, .crumbTeamSep { display: none; }
   .head { padding-top: 16px; }
   .title { font-size: 1.375rem; }
-  .props { grid-template-columns: minmax(0, 1fr); }
-  .prop { grid-template-columns: 84px minmax(0, 1fr); }
+  .side .properties { grid-template-columns: minmax(0, 1fr); }
+  .sideInner { --property-label: 84px; }
   .newComment { padding-left: 0; }
-  .entry { column-gap: 10px; }
-  .replyButton { min-height: 40px; font-size: var(--text-sm); }
-  .attachmentRemove { width: 32px; height: 32px; margin-right: -10px; }
   .confirmActions :global(button) { min-height: 40px; }
 }
 

@@ -1,0 +1,83 @@
+.date button[aria-haspopup="dialog"] {
+  box-sizing: border-box;
+  display: flex;
+  width: calc(100% + 8px);
+  min-width: 0;
+  min-height: var(--hit);
+  align-items: center;
+  gap: 8px;
+  margin-left: -8px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.date.date button[aria-expanded="true"] { border-color: transparent; background: var(--surface-muted); }
+@media (hover: hover) and (pointer: fine) {
+  .date button[aria-haspopup="dialog"]:hover:not(:disabled) { border-color: transparent; background: var(--surface-muted); }
+}
+.date button[aria-haspopup="dialog"]:focus-visible { outline: 2px solid var(--link-accent); outline-offset: -1px; }
+
+.field { display: flex; flex: 1; min-width: 0; }
+/* Arc's date picker, dressed as a property row. Its label is read out but not shown. */
+.date { width: 100%; gap: 0; }
+.date > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.date button[aria-haspopup="dialog"] > svg:first-child { color: var(--text-muted); }
+.date button[aria-haspopup="dialog"] > svg:last-child { display: none; }
+/* The same quiet red as an overdue date in the list. */
+.date button[data-overdue] { color: color-mix(in oklab, var(--danger) 72%, var(--text-secondary)); }
+.date button[data-overdue] > svg:first-child { color: color-mix(in oklab, var(--danger) 70%, var(--text-muted)); }
+/* The calendar opens leftwards from the row, into the writing column, so it is never cut off at the panel's edge.
+   A page whose properties sit on the left sets --calendar-left and --calendar-right instead. */
+.date [role="dialog"] { right: var(--calendar-right, -8px); left: var(--calendar-left, auto); z-index: 30; translate: none; }
+
+/* The calendar's month arrows, Today and Clear are controls, so 10px corners like every other one. The
+   placement (flip above, or shift and scroll when neither side has room) is set from the component; see
+   use-calendar-fit.ts. */
+.date [role="dialog"] button:not([data-date]) { border-radius: 10px; }
+/* The chosen day is a deep navy disc (the primary button's family) rather than the full accent blue, which reads
+   as the brightest thing on the page. White numbers on it stay above 7:1. */
+.date [role="dialog"] {
+  --accent: color-mix(in oklab, oklch(53% .19 258) 58%, var(--surface-raised));
+  --accent-strong: color-mix(in oklab, oklch(53% .19 258) 68%, var(--surface-raised));
+}
+.date [role="dialog"][data-fit="above"] { top: auto; bottom: calc(100% + 8px); transform-origin: 22px calc(100% + 8px); }
+.date [role="dialog"][data-fit="scroll"] { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+
+/* Phones: the calendar is a bottom sheet over a dimmed page, full width with a 12px margin, so the whole month and
+   its controls are always on screen and within thumb reach. Arrows, Today, Clear and every day are 40px or more.
+   (The page fills the viewport at these widths and is the sheet's containing block.) */
+@media (max-width: 560px) {
+  .date [role="dialog"] {
+    position: fixed;
+    inset: auto 12px calc(12px + env(safe-area-inset-bottom, 0px)) 12px;
+    z-index: 60;
+    width: auto;
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 16px;
+    translate: none;
+    transform-origin: 50% 100%;
+  }
+  /* The scrim under the sheet; a press on it is outside the picker, so it closes the calendar. */
+  .field:has([role="dialog"])::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 59;
+    background: oklch(8% 0 0 / .55);
+    animation: scrim-in var(--duration-fast, 150ms) var(--ease-standard, ease) both;
+  }
+  @keyframes scrim-in { from { opacity: 0; } }
+  .date [role="dialog"] > section { width: 100%; }
+  .date [role="dialog"] button[aria-label$=" month"] { width: 40px !important; min-width: 40px; height: 40px !important; min-height: 40px; }
+  .date [role="dialog"] button:not([data-date]) { min-height: 40px; }
+  .date [role="dialog"] [data-date] { min-height: 40px; }
+}

@@ -1,4 +1,4 @@
-/* Arc app sidebar, after Arc's screens: 32px rows, 10px radius, 13px labels, the soft accent pill for the current page. */
+/* The app's sidebar: 32px rows, 10px radius, 13px labels, the soft accent pill for the current page. */
 .sidebar {
   --sb-hover: var(--surface-muted);
   /* The app's global focus ring sits 2px outside the box, where the scrolling nav clips its sides. Inside the sidebar
@@ -75,12 +75,10 @@
 .workspace[data-state="open"],
 .account[data-state="open"] { background: var(--surface-muted); color: var(--foreground); }
 
-/* Current page: Arc v2's sidebar treatment. Soft accent fill, accent label and icon. */
+/* Current page: soft accent fill, accent label and icon. */
 .item[data-active] { background: var(--accent-soft); color: var(--link-accent); }
 .item[data-active] .itemIcon { color: var(--link-accent); }
 .item[data-active] .count { color: var(--text-secondary); }
-
-
 
 /* Workspace switcher */
 .workspace { height: 40px; gap: 10px; padding: 0 8px; color: var(--foreground); }
@@ -103,20 +101,7 @@
 .sectionChevron { transition: transform var(--duration-fast) var(--ease-standard); }
 .sectionHead[aria-expanded="false"] .sectionChevron { transform: rotate(-90deg); }
 
-.teamMark {
-  display: grid;
-  width: 18px;
-  height: 18px;
-  flex: none;
-  margin-left: -1px;
-  place-items: center;
-  border-radius: 6px;
-  background: color-mix(in oklab, var(--team) 22%, var(--background));
-  color: color-mix(in oklab, var(--team) 80%, white);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0;
-}
+.teamMark { margin-left: -1px; }
 
 .itemPlaceholder { display: flex; height: 32px; align-items: center; gap: 10px; padding: 0 12px; }
 .itemPlaceholder span { height: 10px; border-radius: 99px; background: var(--surface-muted); }
@@ -132,7 +117,7 @@
 
 /* Menus: Arc's dropdown surface. Its gliding highlight lives inside Arc's own DropdownMenu, so rows here highlight in place. */
 .menu { font-family: var(--font-body); letter-spacing: var(--tracking-body); }
-/* At least as wide as the sidebar row that opened it (beats Arc's own v2 min-width). */
+/* At least as wide as the sidebar row that opened it (beats the kit's own min-width). */
 :root .menu[role="menu"] { min-width: max(220px, var(--radix-dropdown-menu-trigger-width)); }
 .menuItem[data-highlighted] { background: var(--surface-muted); }
 .menuLabel { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -2,7 +2,7 @@ import { Outlet, useLocation, createFileRoute, redirect } from '@tanstack/react-
 import { AppShell } from '@/components/shell/app-shell'
 import { sessionQuery } from '@/lib/api/queries'
 
-/** Layout for every signed-in page: the persistent Arc shell. */
+/** Layout for every signed-in page: the persistent shell. */
 export const Route = createFileRoute('/_app')({
   beforeLoad: async ({ context, location }) => {
     if (!(await context.queryClient.ensureQueryData(sessionQuery))) {

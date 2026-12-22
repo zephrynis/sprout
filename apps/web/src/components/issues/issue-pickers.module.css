@@ -1,0 +1,41 @@
+/* A glyph-only button for a row's priority, status or assignee. */
+.cellButton {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.cellButton:focus-visible { outline: 2px solid var(--link-accent); outline-offset: 1px; }
+.cellButton[data-state="open"] { background: var(--surface-muted); }
+@media (hover: hover) and (pointer: fine) {
+  .cellButton:hover { background: var(--surface-muted); }
+}
+/* Avatars are 28px with 11px initials; the round button round them is 32px (40px on phones). */
+.assigneeButton { width: 32px; height: 32px; border-radius: 99px; }
+.avatar { width: 28px; height: 28px; font-size: 11px; }
+
+/* Unassigned: a muted person in a hairline circle, the same 28px as an avatar. */
+.unassigned {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  box-sizing: border-box;
+  place-items: center;
+  border: 1px dashed var(--border-strong);
+  border-radius: 50%;
+  color: var(--text-muted);
+}
+@container (max-width: 560px) {
+  .cellButton { width: 40px; height: 40px; border-radius: 10px; }
+  .assigneeButton { border-radius: 99px; }
+}
