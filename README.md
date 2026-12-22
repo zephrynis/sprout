@@ -77,7 +77,7 @@ Serve Sprout over HTTPS: sign-in does not work over plain HTTP anywhere except l
 
 | Area | Technology |
 | --- | --- |
-| Web app | React, TypeScript, Vite, TanStack Router and Query, Tailwind CSS, shadcn/ui |
+| Web app | React, TypeScript, Vite, TanStack Router and Query, Tailwind CSS, [Arc](https://uiarc.dev) components |
 | API | Hono on Node.js, TypeScript, Zod |
 | Database | PostgreSQL with Drizzle ORM |
 | Deployment | Docker, Caddy, Helm |
