@@ -44,6 +44,14 @@
 }
 .tab[aria-current="page"]::after { transform: scaleX(1); }
 
+.outlet {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  container-type: inline-size;
+}
+
 /* Stand-in pages (home, docs, triage) */
 .page {
   display: flex;
@@ -54,10 +62,10 @@
 }
 .header {
   display: flex;
-  min-height: 40px;
   align-items: center;
   gap: 8px;
   padding: 20px 24px 4px;
+  min-height: 56px;
 }
 .title {
   margin: 0;
@@ -100,9 +108,10 @@
   .page, .tab, .tab::after { animation: none; transition: none; }
 }
 
-@media (max-width: 640px) {
-  .tabs { padding: 0 16px; }
-  .header { padding: 16px 16px 4px; }
+@container (max-width: 560px) {
+  .header { padding: 8px 16px 4px; }
+  /* Reserve the height of Projects' compact view switcher across team tabs. */
+  .outlet > * > header { min-height: 60px; }
 }
 
 .identity {
@@ -114,20 +123,11 @@
   font-weight: 500;
 }
 @media (max-width: 767px) {
-  .identity { padding: 4px 16px; }
+  .tabs { padding: 0 16px; }
+  .identity { padding: 8px 16px 4px; }
   .tab { padding: 0 7px; }
 }
 
 .loading { padding: 24px; }
 .loading > div { background: var(--surface-muted); }
-.notice {
-  --muted-foreground: var(--text-muted);
-  flex: none;
-  align-self: center;
-  margin: auto 16px;
-  padding: 32px;
-  background: var(--surface-raised);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-}
 @media (prefers-reduced-motion: reduce) { .loading > div { animation: none; } }

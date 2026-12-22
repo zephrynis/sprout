@@ -1,11 +1,11 @@
 import {
-  IconAdjustmentsFilled,
-  IconBellFilled,
-  IconLink,
-  IconPaletteFilled,
-  IconShieldLockFilled,
-  IconUserFilled,
-} from '@tabler/icons-react'
+  Settings02Icon,
+  Notification02Icon,
+  Link01Icon,
+  PaintBoardIcon,
+  Shield01Icon,
+  UserIcon,
+} from '@hugeicons/core-free-icons'
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { SettingsLayout, type SettingsNavGroup } from '@/components/settings/settings-layout'
 import { sessionQuery } from '@/lib/api/queries'
@@ -15,17 +15,17 @@ const groups: SettingsNavGroup[] = [
   {
     label: 'Preferences',
     items: [
-      { title: 'General', to: '/account/general', icon: IconAdjustmentsFilled },
-      { title: 'Appearance', to: '/account/appearance', icon: IconPaletteFilled },
-      { title: 'Notifications', to: '/account/notifications', icon: IconBellFilled },
+      { title: 'General', to: '/account/general', icon: Settings02Icon },
+      { title: 'Appearance', to: '/account/appearance', icon: PaintBoardIcon },
+      { title: 'Notifications', to: '/account/notifications', icon: Notification02Icon },
     ],
   },
   {
     label: 'Account',
     items: [
-      { title: 'Profile', to: '/account/profile', icon: IconUserFilled },
-      { title: 'Connected accounts', to: '/account/connected-accounts', icon: IconLink },
-      { title: 'Security & access', to: '/account/security', icon: IconShieldLockFilled },
+      { title: 'Profile', to: '/account/profile', icon: UserIcon },
+      { title: 'Connected accounts', to: '/account/connected-accounts', icon: Link01Icon },
+      { title: 'Security & access', to: '/account/security', icon: Shield01Icon },
     ],
   },
 ]

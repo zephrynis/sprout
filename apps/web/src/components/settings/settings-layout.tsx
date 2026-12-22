@@ -1,12 +1,15 @@
 import './settings.css'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
-import { IconHammer, type Icon } from '@tabler/icons-react'
-import { Link, Outlet, type LinkProps } from '@tanstack/react-router'
+import { IconHammer } from '@tabler/icons-react'
+import { NavigationButton } from '@/components/arc-app/arc-shell'
+import { Icon } from '@/components/arc-v2/lib/icons'
+import type { IconSvgElement } from '@hugeicons/react'
+import { useLocation, Link, Outlet, type LinkProps } from '@tanstack/react-router'
 
 export interface SettingsNavItem {
   title: string
   to: LinkProps['to']
-  icon: Icon
+  icon: IconSvgElement
 }
 
 export interface SettingsNavGroup {
@@ -26,6 +29,7 @@ export function SettingsLayout({
   subtitle?: string
   groups: SettingsNavGroup[]
 }) {
+  const path = useLocation({ select: location => location.pathname })
   const nav = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const bar = nav.current
@@ -34,22 +38,27 @@ export function SettingsLayout({
     revealActive()
     const observer = new ResizeObserver(revealActive)
     observer.observe(bar)
+    for (const tab of bar.children) observer.observe(tab)
+    void document.fonts.ready.then(() => {
+      if (bar.isConnected) revealActive()
+    })
     return () => observer.disconnect()
-  }, [])
+  }, [path])
   return (
     <div className="arc-settings">
       <header>
+        <NavigationButton />
         <h1 className="shrink-0 font-medium">{title}</h1>
         {subtitle && <span className="truncate text-muted-foreground">{subtitle}</span>}
       </header>
       <nav ref={nav} aria-label={title}>
         {groups.flatMap(group => group.items.map(item => (
           <Link key={item.title} to={item.to}>
-            <item.icon size={16} />{item.title}
+            <Icon icon={item.icon} size={16} />{item.title}
           </Link>
         )))}
       </nav>
-      <div className="flex-1 overflow-y-auto">
+      <div key={path} className="flex-1 overflow-y-auto">
         <div className="settings-body">
           <Outlet />
         </div>

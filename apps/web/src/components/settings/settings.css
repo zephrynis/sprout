@@ -19,7 +19,7 @@
 .arc-settings > header {
   display: flex;
   gap: 10px;
-  align-items: baseline;
+  align-items: center;
   padding: 20px var(--gutter) 4px;
 }
 .arc-settings h1 {
@@ -84,26 +84,19 @@
 .settings-row:hover { background: var(--surface-muted); }
 .settings-row:first-child { border-top-left-radius: inherit; border-top-right-radius: inherit; }
 .settings-row:last-child { border-bottom-left-radius: inherit; border-bottom-right-radius: inherit; }
-.settings-dialog[data-slot] {
-  background: var(--surface-raised);
-  color: var(--foreground);
-  border: 1px solid var(--border-strong);
-  border-radius: 16px;
-  padding: 22px;
-}
-:is(.arc-settings,.settings-dialog) [data-slot="button"] {
+.arc-settings [data-slot="button"] {
   border-radius: 9px;
   min-height: 30px;
   font-size: var(--text-sm);
   cursor: pointer;
 }
-:is(.arc-settings,.settings-dialog) [data-variant="outline"] {
+.arc-settings [data-variant="outline"] {
   color: var(--text-secondary);
   background: transparent;
   border-color: var(--border-strong);
 }
-:is(.arc-settings,.settings-dialog) [data-variant="outline"]:hover { background: var(--surface-muted); }
-:is(.arc-settings,.settings-dialog) input:not([type=file],[type=checkbox],[type=hidden]) {
+.arc-settings [data-variant="outline"]:hover { background: var(--surface-muted); }
+.arc-settings input:not([type=file],[type=checkbox],[type=hidden]) {
   background: var(--surface);
   color: var(--foreground);
   border-radius: 10px;
@@ -111,29 +104,40 @@
   min-height: 36px;
   min-width: 0;
 }
-:is(.arc-settings,.settings-dialog) [data-slot=checkbox][aria-checked=true] { background: var(--accent); border-color: var(--accent); color: white; }
+.arc-settings [data-slot=checkbox][aria-checked=true] { background: var(--accent); border-color: var(--accent); color: white; }
 @media (max-width: 767px) {
   .arc-settings { --gutter: 16px; }
-  .arc-settings > header { padding-top: 4px; flex-wrap: wrap; gap: 4px 10px; }
+  .arc-settings > header { padding-top: 8px; gap: 4px 10px; }
   .settings-body { padding-top: 20px; }
   .settings-heading { flex-direction: column; gap: 10px; }
   .settings-row { padding: 10px; gap: 8px; }
   .settings-row > .flex-1 { min-width: 110px; }
-  :is(.arc-settings,.settings-dialog) [data-slot="button"] { min-height: 36px; }
-  :is(.arc-settings,.settings-dialog) input { font-size: 16px; }
+  .arc-settings [data-slot="button"] { min-height: 36px; }
+  .arc-settings input { font-size: 16px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .settings-body { animation: settings-in var(--duration-standard) var(--ease-standard); }
 }
 @keyframes settings-in { from { opacity: 0; transform: translateY(4px); } }
 
-.arc-settings nav a { scroll-margin-inline: var(--gutter); }
+.arc-settings nav a { scroll-margin-inline: 16px; }
 .arc-settings nav a:focus-visible { outline: 2px solid var(--link-accent); }
 .arc-settings [data-slot=avatar-fallback] { background: var(--surface-muted); color: var(--text-secondary); }
 .arc-settings .settings-row p { overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) {
-  .arc-settings nav a, .settings-dialog[data-slot], .arc-settings [data-slot=skeleton] {
+  .arc-settings nav a, .arc-settings [data-slot=skeleton] {
     animation: none;
     transition: none;
   }
+}
+
+/* Keep the provider checkboxes square inside the phone form's large button targets. */
+.settings-dialog [data-slot=checkbox][role=checkbox] {
+  min-height: 16px;
+  border-radius: 4px;
+}
+.settings-dialog [data-slot=checkbox][aria-checked=true] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
 }

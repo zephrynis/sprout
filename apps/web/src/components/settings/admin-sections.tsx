@@ -1,21 +1,16 @@
 import { IconPlus } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
-import { Field } from '@/components/auth-layout'
 import { CopyField } from '@/components/copy-field'
 import { PersonAvatar } from '@/components/inbox/detail-parts'
 import { Section, row } from '@/components/settings/settings-layout'
-import { ErrorState } from '@/components/states'
+import { ErrorState } from '@/components/arc-app/arc-error-state'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Dialog, DialogContent } from '@/components/arc-v2/dialog/dialog'
+import { Input } from '@/components/arc-v2/input/input'
+import styles from '@/components/arc-app/arc-new-issue-dialog.module.css'
+import { Button as ArcButton } from '@/components/arc-v2/button/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ApiError, type InstanceSettings, type OidcProvider } from '@/lib/api/client'
 import {
@@ -268,18 +263,18 @@ function ProviderDialog({ provider, onClose }: { provider: OidcProvider | null; 
   if (created) {
     return (
       <Dialog open onOpenChange={(open) => !open && onClose()}>
-        <DialogContent className="settings-dialog sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{created.name} was added</DialogTitle>
-            <DialogDescription>
-              One step left: at the provider, add this address to the client&apos;s allowed redirect
-              URIs. Sign-in will not work until you do.
-            </DialogDescription>
-          </DialogHeader>
-          <CopyField label="Redirect URI" value={created.callbackUrl} />
-          <DialogFooter>
-            <Button data-arc-primary onClick={onClose}>Done</Button>
-          </DialogFooter>
+        <DialogContent
+          key="added"
+          className={`${styles.dialog} settings-dialog`}
+          title={`${created.name} was added`}
+          description="One step left: at the provider, add this address to the client's allowed redirect URIs. Sign-in will not work until you do."
+        >
+          <div className={styles.form}>
+            <CopyField label="Redirect URI" value={created.callbackUrl} />
+            <div className={styles.footer}>
+              <ArcButton size="sm" data-arc-primary="" onClick={onClose}>Done</ArcButton>
+            </div>
+          </div>
         </DialogContent>
       </Dialog>
     )
@@ -287,54 +282,51 @@ function ProviderDialog({ provider, onClose }: { provider: OidcProvider | null; 
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="settings-dialog max-h-[90svh] overflow-y-auto sm:max-w-md">
-        <form onSubmit={submit} noValidate className="flex flex-col gap-4">
-          <DialogHeader>
-            <DialogTitle>{provider ? `Edit ${provider.name}` : 'Add a single sign-on provider'}</DialogTitle>
-            <DialogDescription>
-              Create a client (sometimes called an application) for Sprout at your provider, then
-              enter its details here.
-            </DialogDescription>
-          </DialogHeader>
-          <Field
+      <DialogContent
+        className={`${styles.dialog} settings-dialog`}
+        title={provider ? `Edit ${provider.name}` : 'Add a single sign-on provider'}
+        description="Create a client (sometimes called an application) for Sprout at your provider, then enter its details here."
+      >
+        <form onSubmit={submit} noValidate className={styles.form}>
+          <Input
             label="Name"
             value={name}
             onChange={(event) => setName(event.target.value)}
             maxLength={60}
             placeholder="e.g. Company SSO"
-            hint={`Shown on the sign-in button: "Continue with ${name.trim() || '…'}".`}
+            description={`Shown on the sign-in button: "Continue with ${name.trim() || '…'}".`}
             error={submitted ? errors.name : undefined}
           />
-          <Field
+          <Input
             label="Issuer"
             type="url"
             value={issuer}
             onChange={(event) => setIssuer(event.target.value)}
             placeholder="https://id.example.com/realms/main"
-            hint="Sprout reads the rest of the provider's settings from here."
+            description="Sprout reads the rest of the provider's settings from here."
             error={submitted ? errors.issuer : undefined}
           />
-          <Field
+          <Input
             label="Client ID"
             value={clientId}
             onChange={(event) => setClientId(event.target.value)}
             autoComplete="off"
             error={submitted ? errors.clientId : undefined}
           />
-          <Field
+          <Input
             label="Client secret"
             type="password"
             value={clientSecret}
             onChange={(event) => setClientSecret(event.target.value)}
             autoComplete="off"
-            hint={provider ? 'Leave empty to keep the current secret.' : undefined}
+            description={provider ? 'Leave empty to keep the current secret.' : undefined}
             error={submitted ? errors.clientSecret : undefined}
           />
-          <Field
+          <Input
             label="Scopes"
             value={scopes}
             onChange={(event) => setScopes(event.target.value)}
-            hint="Separated by spaces. Sprout needs the person's email and name."
+            description="Separated by spaces. Sprout needs the person's email and name."
             error={submitted ? errors.scopes : undefined}
           />
           {provider && (
@@ -361,14 +353,14 @@ function ProviderDialog({ provider, onClose }: { provider: OidcProvider | null; 
               {messageOf(save.error, 'The provider could not be saved. Try again.')}
             </p>
           )}
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
+          <div className={styles.footer}>
+            <ArcButton size="sm" type="button" variant="ghost" onClick={onClose}>
               Cancel
-            </Button>
-            <Button data-arc-primary type="submit" disabled={save.isPending}>
+            </ArcButton>
+            <ArcButton size="sm" data-arc-primary="" type="submit" disabled={save.isPending}>
               {save.isPending ? 'Saving…' : provider ? 'Save changes' : 'Add provider'}
-            </Button>
-          </DialogFooter>
+            </ArcButton>
+          </div>
         </form>
       </DialogContent>
     </Dialog>

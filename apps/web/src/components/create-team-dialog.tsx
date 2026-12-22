@@ -1,8 +1,9 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
-import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
+import { Dialog, DialogContent } from '@/components/arc-v2/dialog/dialog'
+import { Input } from '@/components/arc-v2/input/input'
+import styles from '@/components/arc-app/arc-new-issue-dialog.module.css'
+import { Button } from '@/components/arc-v2/button/button'
 import { ApiError } from '@/lib/api/client'
 import { useCreateTeam } from '@/lib/api/queries'
 
@@ -59,68 +60,52 @@ export function CreateTeamDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-sm">
-        <form onSubmit={handleSubmit} className="grid gap-4">
-          <DialogHeader>
-            <DialogTitle>Create a team</DialogTitle>
-            <DialogDescription>
-              Each team gets its own home, triage, issues, projects and docs.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-2">
-            <label htmlFor="team-name" className="text-sm font-medium">
-              Team name
-            </label>
-            <Input
-              id="team-name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="e.g. Platform"
-              autoComplete="off"
-              autoFocus
-            />
-          </div>
-          <div className="grid gap-2">
-            <label htmlFor="team-key" className="text-sm font-medium">
-              Team ID
-            </label>
-            <Input
-              id="team-key"
-              value={key}
-              // Upper-case as you type, and drop anything that is not a letter or digit.
-              onChange={(event) => {
-                setEditedKey(event.target.value.replace(/[^a-z0-9]/gi, '').toUpperCase())
-                // A "that ID is taken" message no longer applies once the ID changes.
-                createTeam.reset()
-              }}
-              placeholder="e.g. PLT"
-              autoComplete="off"
-              maxLength={10}
-              aria-invalid={keyError ? true : undefined}
-              aria-describedby="team-key-help"
-              className="font-mono"
-            />
-            <p
-              id="team-key-help"
-              className={keyError ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}
-            >
-              {keyError ??
-                `Used in issue numbers, such as ${keyValid ? key : 'PLT'}-12, and in the team's address. It cannot be changed later.`}
-            </p>
-          </div>
+      <DialogContent
+        title="Create a team"
+        description="Each team gets its own home, triage, issues, projects and docs."
+        className={styles.dialog}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          document.getElementById('team-name')?.focus()
+        }}
+      >
+        <form onSubmit={handleSubmit} className={styles.form}>
+          <Input
+            label="Team name"
+            id="team-name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="e.g. Platform"
+            autoComplete="off"
+          />
+          <Input
+            label="Team ID"
+            id="team-key"
+            value={key}
+            onChange={(event) => {
+              setEditedKey(event.target.value.replace(/[^a-z0-9]/gi, '').toUpperCase())
+              createTeam.reset()
+            }}
+            placeholder="e.g. PLT"
+            autoComplete="off"
+            maxLength={10}
+            error={keyError}
+            description={keyError ? undefined : `Used in issue numbers, such as ${keyValid ? key : 'PLT'}-12, and in the team's address. It cannot be changed later.`}
+            className="font-mono"
+          />
           {createTeam.isError && !keyError && (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="text-sm text-[var(--danger)]">
               The team could not be created. Try again.
             </p>
           )}
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>
+          <div className={styles.footer}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => handleOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!trimmedName || !keyValid || createTeam.isPending}>
+            <Button size="sm" data-arc-primary="" type="submit" disabled={!trimmedName || !keyValid || createTeam.isPending}>
               {createTeam.isPending ? 'Creating…' : 'Create team'}
             </Button>
-          </DialogFooter>
+          </div>
         </form>
       </DialogContent>
     </Dialog>

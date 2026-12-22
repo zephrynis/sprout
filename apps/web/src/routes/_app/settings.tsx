@@ -1,12 +1,12 @@
-import { IconMailFilled, IconUserFilled } from '@tabler/icons-react'
+import { Mail01Icon, UserIcon } from '@hugeicons/core-free-icons'
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { SettingsLayout, type SettingsNavItem } from '@/components/settings/settings-layout'
 import { sessionQuery } from '@/lib/api/queries'
 import { useSession } from '@/lib/session'
 
 const pages: SettingsNavItem[] = [
-  { title: 'Members', to: '/settings/members', icon: IconUserFilled },
-  { title: 'Invites', to: '/settings/invites', icon: IconMailFilled },
+  { title: 'Members', to: '/settings/members', icon: UserIcon },
+  { title: 'Invites', to: '/settings/invites', icon: Mail01Icon },
 ]
 
 /** Settings for the workspace that is open. */

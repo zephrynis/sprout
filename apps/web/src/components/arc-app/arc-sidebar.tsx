@@ -1,4 +1,3 @@
-import { CreateTeamDialog } from '@/components/create-team-dialog'
 import {
   ArrowDown01Icon,
   Folder01Icon,
@@ -17,7 +16,7 @@ import {
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { useState, type ReactElement, type ReactNode } from 'react'
+import { useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { Avatar } from '@/components/arc-v2/avatar/avatar'
 import menuStyles from '@/components/arc-v2/dropdown-menu/dropdown-menu.module.css'
 import { Icon } from '@/components/arc-v2/lib/icons'
@@ -57,11 +56,13 @@ function RailTip({ show, label, children }: { show: boolean; label: string; chil
 function ArcMenu({
   trigger,
   children,
+  onCloseAutoFocus,
   align = 'start',
   side = 'bottom',
 }: {
   trigger: ReactNode
   children: ReactNode
+  onCloseAutoFocus?: (event: Event) => void
   align?: 'start' | 'end'
   side?: 'top' | 'bottom'
 }) {
@@ -70,6 +71,7 @@ function ArcMenu({
       <Menu.Trigger asChild>{trigger}</Menu.Trigger>
       <Menu.Portal>
         <Menu.Content
+          onCloseAutoFocus={onCloseAutoFocus}
           className={`${menuStyles.menu} ${styles.menu}`}
           side={side}
           align={align}
@@ -219,12 +221,12 @@ function TeamMark({ team }: { team: Pick<Team, 'name' | 'color'> }) {
   )
 }
 
-function Teams({ onNavigate, collapsed }: { onNavigate?: () => void; collapsed: boolean }) {
+function Teams({ onCreateTeam, onNavigate, collapsed }: { onCreateTeam: () => void; onNavigate?: () => void; collapsed: boolean }) {
   const teams = useQuery(teamsQuery)
   const projects = useQuery(projectsQuery).data ?? []
   const [open, setOpen] = useState(true)
   const joined = (teams.data ?? []).filter((team) => team.joined)
-  const [creating, setCreating] = useState(false)
+  const openingDialog = useRef(false)
   const join = useJoinTeam()
 
   return (
@@ -256,6 +258,7 @@ function Teams({ onNavigate, collapsed }: { onNavigate?: () => void; collapsed: 
                       to="/teams/$teamKey"
                       params={{ teamKey: team.key }}
                       className={styles.item}
+                      activeProps={{ 'data-active': true }}
                       aria-label={collapsed ? team.name : undefined}
                       onClick={onNavigate}
                     >
@@ -272,7 +275,10 @@ function Teams({ onNavigate, collapsed }: { onNavigate?: () => void; collapsed: 
                 )
               })}
           <li>
-            <ArcMenu trigger={<button className={styles.item} aria-label="Join or create a team">
+            <ArcMenu onCloseAutoFocus={(event) => {
+              if (openingDialog.current) event.preventDefault()
+              openingDialog.current = false
+            }} trigger={<button className={styles.item} aria-label="Join or create a team">
               <span aria-hidden="true">＋</span><span className={styles.itemLabel}>Join or create a team</span>
             </button>}>
               {teams.isError && <MenuItem onSelect={() => void teams.refetch()}>Retry loading teams</MenuItem>}
@@ -281,12 +287,14 @@ function Teams({ onNavigate, collapsed }: { onNavigate?: () => void; collapsed: 
                   Join {team.name}
                 </MenuItem>
               ))}
-              <MenuItem onSelect={() => setCreating(true)}>Create new team</MenuItem>
+              <MenuItem onSelect={() => {
+                openingDialog.current = true
+                onCreateTeam()
+              }}>Create new team</MenuItem>
             </ArcMenu>
           </li>
         </ul>
       </div>
-      <CreateTeamDialog open={creating} onOpenChange={setCreating} />
     </section>
   )
 }
@@ -296,11 +304,13 @@ function Teams({ onNavigate, collapsed }: { onNavigate?: () => void; collapsed: 
  * With `onToggleCollapsed` it can fold to an icon-only rail (`collapsed`), as in Arc's App Rail.
  */
 export function ArcSidebar({
+  onCreateTeam,
   active,
   onNavigate,
   collapsed = false,
   onToggleCollapsed,
 }: {
+  onCreateTeam: () => void
   active: ArcNavKey | undefined
   onNavigate?: () => void
   collapsed?: boolean
@@ -357,7 +367,7 @@ export function ArcSidebar({
           })}
         </ul>
 
-        <Teams onNavigate={onNavigate} collapsed={collapsed} />
+        <Teams onCreateTeam={onCreateTeam} onNavigate={onNavigate} collapsed={collapsed} />
       </nav>
 
       <div className={styles.bottom}>

@@ -1,12 +1,12 @@
-import { IconKeyFilled, IconLockFilled, IconUserFilled } from '@tabler/icons-react'
+import { Key01Icon, LockIcon, UserIcon } from '@hugeicons/core-free-icons'
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { SettingsLayout, type SettingsNavItem } from '@/components/settings/settings-layout'
 import { sessionQuery } from '@/lib/api/queries'
 
 const pages: SettingsNavItem[] = [
-  { title: 'Sign-in and sign-up', to: '/admin/sign-in', icon: IconLockFilled },
-  { title: 'Single sign-on', to: '/admin/single-sign-on', icon: IconKeyFilled },
-  { title: 'People', to: '/admin/people', icon: IconUserFilled },
+  { title: 'Sign-in and sign-up', to: '/admin/sign-in', icon: LockIcon },
+  { title: 'Single sign-on', to: '/admin/single-sign-on', icon: Key01Icon },
+  { title: 'People', to: '/admin/people', icon: UserIcon },
 ]
 
 /** Settings for the whole installation, for its administrators. */

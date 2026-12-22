@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
-import { Link, Outlet, createFileRoute } from '@tanstack/react-router'
-import { EmptyState, ErrorState } from '@/components/states'
+import { useLocation, Link, Outlet, createFileRoute } from '@tanstack/react-router'
+import { NavigationButton } from '@/components/arc-app/arc-shell'
+import { ErrorState } from '@/components/arc-app/arc-error-state'
+import { EmptyState } from '@/components/arc-v2/empty-state/empty-state'
 import styles from '@/components/arc-team/arc-team.module.css'
 import { TeamIcon } from '@/components/team-icon'
 import { Button } from '@/components/ui/button'
@@ -20,34 +22,41 @@ export function findTeam(teams: Team[] | undefined, teamKey: string) {
 
 function TeamLayout() {
   const { teamKey } = Route.useParams()
+  const path = useLocation({ select: location => location.pathname })
   const teams = useQuery(teamsQuery)
 
-  if (teams.isPending) {
+  if (!teams.data) {
     return (
-      <div aria-busy="true" aria-label="Loading team" className={styles.loading}>
-        <Skeleton className="h-4 w-40" />
-      </div>
+      <>
+        <div className="pl-4 md:hidden"><NavigationButton /></div>
+        {teams.isError ? <ErrorState onRetry={() => teams.refetch()} /> : (
+          <div aria-busy="true" aria-label="Loading team" className={styles.loading}>
+            <Skeleton className="h-4 w-40" />
+          </div>
+        )}
+      </>
     )
   }
-  if (teams.isError) return <ErrorState className={styles.notice} onRetry={() => teams.refetch()} />
   const team = findTeam(teams.data, teamKey)
   if (!team) {
     return (
-      <EmptyState
-        className={styles.notice}
-        title="Team not found"
-        description="This team does not exist, or you no longer have access to it."
-        action={
-          <Button data-arc-primary asChild variant="outline" size="sm">
-            <Link to="/inbox">Go to inbox</Link>
-          </Button>
-        }
-      />
+      <>
+        <div className="pl-4 md:hidden"><NavigationButton /></div>
+        <EmptyState
+          title="Team not found"
+          description="This team does not exist, or you no longer have access to it."
+          action={
+            <Button data-arc-primary asChild variant="outline" size="sm">
+              <Link to="/inbox">Go to inbox</Link>
+            </Button>
+          }
+        />
+      </>
     )
   }
   return (
     <>
-      <div className={styles.identity}><TeamIcon team={team} /><span className="truncate">{team.name}</span></div>
+      <div className={styles.identity}><NavigationButton /><TeamIcon team={team} /><span className="truncate">{team.name}</span></div>
       <nav aria-label="Team" className={styles.tabs}>
         {([
           ['Home', '/teams/$teamKey'],
@@ -59,7 +68,7 @@ function TeamLayout() {
           <Link key={to} to={to} params={{ teamKey }} activeOptions={{ exact: true }} className={styles.tab}>{label}</Link>
         ))}
       </nav>
-      <Outlet />
+      <div key={path} className={styles.outlet}><Outlet /></div>
     </>
   )
 }
