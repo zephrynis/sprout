@@ -8,6 +8,7 @@ import { mcpRoutes } from './mcp.ts'
 import { adminRoutes } from './routes/admin.ts'
 import { accountRoutes, userRoutes } from './routes/account.ts'
 import { authRoutes } from './routes/auth.ts'
+import { authorizeRoutes, connectRoutes } from './routes/connect.ts'
 import { connectionRoutes } from './routes/connections.ts'
 import { identityRoutes } from './routes/identities.ts'
 import { integrationRoutes } from './routes/integrations.ts'
@@ -30,6 +31,7 @@ const signedIn = new Hono<AppEnv>()
   .route('/account/identities', identityRoutes)
   .route('/account', accountRoutes)
   .route('/users', userRoutes)
+  .route('/connections', authorizeRoutes)
   .route('/connections', connectionRoutes)
   .route('/admin/integrations', integrationRoutes)
   .route('/admin', adminRoutes)
@@ -62,6 +64,7 @@ export const app = new Hono()
   .use(csrf())
   .get('/api/health', (c) => c.json({ ok: true }))
   .route('/api/auth', authRoutes)
+  .route('/api/connect', connectRoutes)
   .route('/api/mcp', mcpRoutes(signedIn))
   .route('/api', signedIn)
   .notFound((c) => c.json(errorBody('not_found', 'No such endpoint.'), 404))
