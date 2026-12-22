@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { ComingSoon } from '@/components/coming-soon'
+import { TeamPlaceholder } from '@/components/arc-team/team-placeholder'
 
 export const Route = createFileRoute('/_app/teams/$teamKey/triage')({
-  component: () => <ComingSoon title="Triage" />,
+  component: () => <TeamPlaceholder title="Triage" />,
 })

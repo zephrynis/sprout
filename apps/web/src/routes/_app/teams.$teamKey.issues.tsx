@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { IssuesPage } from '@/components/issues/issues-page'
+import { ArcIssuesPage } from '@/components/arc-app/arc-issues'
 import { teamsQuery } from '@/lib/api/queries'
 import { findTeam } from './teams.$teamKey'
 
@@ -14,5 +14,5 @@ function TeamIssuesPage() {
   const team = findTeam(useQuery(teamsQuery).data, teamKey)
   if (!team) return null
   // Keyed so search and filters reset when moving between teams.
-  return <IssuesPage key={team.id} teamId={team.id} />
+  return <ArcIssuesPage key={team.id} team={team} />
 }

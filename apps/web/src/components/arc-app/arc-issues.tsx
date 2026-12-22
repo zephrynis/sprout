@@ -10,7 +10,7 @@ import { Icon } from '@/components/arc-v2/lib/icons'
 import { SearchField } from '@/components/arc-v2/search-field/search-field'
 import { Tooltip } from '@/components/arc-v2/tooltip/tooltip'
 import { compareIssues } from '@/components/issues/issue-meta'
-import type { IssuePatch } from '@/lib/api/client'
+import type { IssuePatch, Team } from '@/lib/api/client'
 import { issuesQuery, labelsQuery, membersQuery, useUpdateListedIssue } from '@/lib/api/queries'
 import type { Issue, IssueStatus } from '@/lib/inbox-data'
 import { formatDeadline } from '@/lib/reference-data'
@@ -198,8 +198,8 @@ function LoadingList() {
 }
 
 /** Arc version of the Issues screen: every issue in the workspace, grouped by status, with search and filters. */
-export function ArcIssuesPage({ onOpenNavigation }: { onOpenNavigation: () => void }) {
-  const issues = useQuery(issuesQuery())
+export function ArcIssuesPage({ onOpenNavigation, team }: { onOpenNavigation?: () => void; team?: Team }) {
+  const issues = useQuery(issuesQuery(team?.id))
   const members = useQuery(membersQuery).data ?? []
   const labels = useQuery(labelsQuery).data ?? []
   const [creating, setCreating] = useState<{ status?: IssueStatus } | null>(null)
@@ -288,8 +288,8 @@ export function ArcIssuesPage({ onOpenNavigation }: { onOpenNavigation: () => vo
       <EmptyState
         className={styles.state}
         icon={<Icon icon={Task01Icon} size={20} />}
-        title="No issues yet"
-        description="Issues from every team appear here. Create the first one to get started."
+        title={team ? `${team.name} has no issues yet` : 'No issues yet'}
+        description={team ? 'Create the first issue for this team.' : 'Issues from every team appear here. Create the first one to get started.'}
         action={
           <Button size="sm" data-arc-primary="" onClick={() => setCreating({})}>
             <Icon icon={PlusSignIcon} size={16} />
@@ -338,16 +338,18 @@ export function ArcIssuesPage({ onOpenNavigation }: { onOpenNavigation: () => vo
     <div className={styles.page}>
       <header className={styles.header}>
         <div className={styles.titleRow}>
-          <Button
-            variant="ghost"
-            size="sm"
-            iconOnly
-            className={styles.menuButton}
-            aria-label="Open navigation"
-            onClick={onOpenNavigation}
-          >
-            <Icon icon={Menu01Icon} size={18} />
-          </Button>
+          {onOpenNavigation && (
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              className={styles.menuButton}
+              aria-label="Open navigation"
+              onClick={onOpenNavigation}
+            >
+              <Icon icon={Menu01Icon} size={18} />
+            </Button>
+          )}
           <h1 className={styles.title}>Issues</h1>
           {issues.isSuccess && (
             <span className={styles.titleCount} aria-live="polite">
@@ -408,6 +410,7 @@ export function ArcIssuesPage({ onOpenNavigation }: { onOpenNavigation: () => vo
       <div className={styles.content}>{body}</div>
 
       <ArcNewIssueDialog
+        initialTeamId={team?.id}
         open={creating !== null}
         status={creating?.status}
         onOpenChange={(open) => !open && setCreating(null)}

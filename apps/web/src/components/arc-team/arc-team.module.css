@@ -1,0 +1,133 @@
+/* Team pages, Arc style. 24px page gutters like the other Arc screens. Motion is a short fade and rise on entry,
+   switched off under prefers-reduced-motion. */
+
+/* Team tab bar (rendered by the team layout route) */
+.tabs {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--border);
+  scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar { display: none; }
+.tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 10px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  text-decoration: none;
+  border-radius: 10px 10px 0 0;
+  transition: color 160ms ease, background-color 160ms ease;
+}
+.tab:hover { color: var(--foreground); background: color-mix(in oklab, var(--foreground) 5%, transparent); }
+.tab:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: -2px; }
+.tab[aria-current="page"] { color: var(--foreground); }
+/* The selected tab's underline slides in from the centre instead of appearing. */
+.tab::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--link-accent, var(--accent));
+  transform: scaleX(0);
+  transition: transform 220ms cubic-bezier(.2, .7, .2, 1);
+}
+.tab[aria-current="page"]::after { transform: scaleX(1); }
+
+/* Stand-in pages (home, docs, triage) */
+.page {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  animation: rise 360ms cubic-bezier(.2, .7, .2, 1) both;
+}
+.header {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  gap: 8px;
+  padding: 20px 24px 4px;
+}
+.title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: 500;
+  letter-spacing: -.02em;
+  line-height: 1.3;
+}
+.state {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+}
+.stateIcon {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  margin-bottom: 4px;
+  border-radius: 12px;
+  color: var(--text-muted);
+  background: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+.stateTitle { margin: 0; font-size: var(--text-base, 15px); font-weight: 500; }
+.stateText { margin: 0; max-width: 36ch; color: var(--text-muted); font-size: var(--text-sm); line-height: 1.5; }
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page, .tab, .tab::after { animation: none; transition: none; }
+}
+
+@media (max-width: 640px) {
+  .tabs { padding: 0 16px; }
+  .header { padding: 16px 16px 4px; }
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 24px 4px;
+  font-size: var(--text-lg);
+  font-weight: 500;
+}
+@media (max-width: 767px) {
+  .identity { padding: 4px 16px; }
+  .tab { padding: 0 7px; }
+}
+
+.loading { padding: 24px; }
+.loading > div { background: var(--surface-muted); }
+.notice {
+  --muted-foreground: var(--text-muted);
+  flex: none;
+  align-self: center;
+  margin: auto 16px;
+  padding: 32px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+@media (prefers-reduced-motion: reduce) { .loading > div { animation: none; } }

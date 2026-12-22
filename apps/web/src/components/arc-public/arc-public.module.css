@@ -1,0 +1,157 @@
+@import '../arc-v2/foundation-v2.scoped.css';
+
+/* Arc public screens: sign-in, sign-up, invite, OAuth approval and the global not-found and error states.
+   One centred surface on the page background, in the same hairline-bordered panel as the app shell. */
+
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  min-height: 100svh;
+  padding: 24px;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-body);
+  letter-spacing: var(--tracking-body);
+}
+
+.standalone {
+  display: flex;
+  min-height: 100svh;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-body);
+  letter-spacing: var(--tracking-body);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+  max-width: 380px;
+  padding: 32px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--accent-subtle);
+  color: var(--link-accent);
+}
+
+.title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.description {
+  margin: 4px 0 0;
+  font-size: var(--text-sm, 14px);
+  color: var(--muted-foreground);
+  text-wrap: balance;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.footer {
+  margin: 0;
+  text-align: center;
+  font-size: var(--text-sm, 14px);
+  color: var(--muted-foreground);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .card {
+    animation: rise var(--duration-standard, 240ms) var(--ease-standard, ease-out) both;
+  }
+  .card > * {
+    animation: rise var(--duration-standard, 240ms) var(--ease-standard, ease-out) both;
+  }
+  .card > :nth-child(2) { animation-delay: 40ms; }
+  .card > :nth-child(3) { animation-delay: 80ms; }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+/* Phones: the card becomes the whole screen. */
+@media (max-width: 479px) {
+  .page {
+    place-items: stretch;
+    padding: 0;
+  }
+  .card {
+    max-width: none;
+    min-height: 100svh;
+    justify-content: center;
+    padding: 48px 24px 32px;
+    border: 0;
+    border-radius: 0;
+  }
+}
+
+.page, .standalone {
+  --font-body: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --muted-foreground: var(--text-muted);
+  --muted: var(--surface-muted);
+  --ring: var(--link-accent);
+  --destructive: var(--danger);
+  color-scheme: dark;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.standalone { align-items: center; justify-content: center; padding: 16px; }
+.standalone > div {
+  max-width: 420px;
+  padding: 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.page input, .page select, .page [data-slot=button], .standalone [data-slot=button] {
+  border-radius: 10px;
+  min-height: 38px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-raised);
+  color: var(--foreground);
+}
+.page input, .page select { width: 100%; font-size: var(--text-field); }
+.page [data-slot=button], .standalone [data-slot=button] { cursor: pointer; }
+.page [data-variant=default] {
+  background: color-mix(in oklab, var(--accent) 32%, var(--surface));
+  border-color: color-mix(in oklab, var(--link-accent) 42%, var(--surface));
+  color: color-mix(in oklab, var(--link-accent) 70%, var(--foreground));
+}
+.page [data-slot=button]:hover:not(:disabled), .standalone [data-slot=button]:hover { filter: brightness(1.2); }
+.page a:not([data-slot]) { color: var(--link-accent); }
+@media (max-width: 479px) {
+  .page input, .page select { font-size: 16px; }
+  .page [data-slot=button] { min-height: 44px; }
+}

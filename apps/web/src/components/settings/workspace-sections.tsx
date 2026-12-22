@@ -118,6 +118,7 @@ export function Invites() {
       description="Anyone with an invite link can join this workspace until the link expires or you revoke it."
       action={
         <Button
+          data-arc-primary
           size="sm"
           disabled={createInvite.isPending}
           onClick={() => createInvite.mutate(undefined, { onSuccess: setCreated })}

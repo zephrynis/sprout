@@ -35,16 +35,18 @@ export function ArcNewIssueDialog({
   open,
   onOpenChange,
   status,
+  initialTeamId,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  initialTeamId?: string
   status?: IssueStatus
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent title="New issue" description="Describe the work, then file it with a team." className={styles.dialog}>
         {/* Mounted only while open, so every opening starts from fresh state. */}
-        {open && <NewIssueForm initialStatus={status ?? 'todo'} onDone={() => onOpenChange(false)} />}
+        {open && <NewIssueForm initialTeamId={initialTeamId} initialStatus={status ?? 'todo'} onDone={() => onOpenChange(false)} />}
       </DialogContent>
     </Dialog>
   )
@@ -62,7 +64,7 @@ function NewLabelField({ onCreated }: { onCreated: (label: Named) => void }) {
   )
 }
 
-function NewIssueForm({ initialStatus, onDone }: { initialStatus: IssueStatus; onDone: () => void }) {
+function NewIssueForm({ initialStatus, initialTeamId, onDone }: { initialTeamId?: string; initialStatus: IssueStatus; onDone: () => void }) {
   const createIssue = useCreateIssue()
   const navigate = useNavigate()
   const labelsId = useId()
@@ -81,7 +83,7 @@ function NewIssueForm({ initialStatus, onDone }: { initialStatus: IssueStatus; o
   const [labels, setLabels] = useState<Named[]>([])
 
   // Default to the first team once teams have loaded, unless one was picked.
-  const teamId = pickedTeam ?? teams[0]?.id
+  const teamId = pickedTeam ?? initialTeamId ?? teams[0]?.id
   const trimmed = title.trim()
   const canSubmit = trimmed !== '' && teamId !== undefined && !createIssue.isPending
   // Labels just created are shown before the label list refetches.

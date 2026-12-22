@@ -62,10 +62,3 @@ export function ErrorState({
     </div>
   )
 }
-
-/** The bar at the top of a page, under the app-wide bar. */
-export function PageHeader({ children }: { children: ReactNode }) {
-  return (
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4 text-sm">{children}</header>
-  )
-}

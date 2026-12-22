@@ -1,8 +1,9 @@
 import { IconSeedlingFilled } from '@tabler/icons-react'
 import { useId, type ComponentProps, type ReactNode } from 'react'
 import { Input } from '@/components/ui/input'
+import styles from '@/components/arc-public/arc-public.module.css'
 
-/** The centred card that the sign-in and sign-up pages share. */
+/** The centred card that the sign-in, sign-up, invite and OAuth pages share. */
 export function AuthLayout({
   title,
   description,
@@ -16,19 +17,19 @@ export function AuthLayout({
   footer?: ReactNode
 }) {
   return (
-    <main className="flex min-h-svh flex-col items-center justify-center gap-6 p-6">
-      <div className="flex w-full max-w-sm flex-col gap-6">
-        <div className="flex flex-col items-center gap-3 text-center">
-          <div className="flex size-10 items-center justify-center rounded-xl bg-sidebar-primary text-sidebar-primary-foreground">
+    <main data-arc-v2="" data-theme="dark" className={styles.page}>
+      <div className={styles.card}>
+        <div className={styles.header}>
+          <div className={styles.mark}>
             <IconSeedlingFilled aria-hidden="true" className="size-5" />
           </div>
-          <div className="flex flex-col gap-1">
-            <h1 className="text-xl font-semibold">{title}</h1>
-            <p className="text-sm text-muted-foreground">{description}</p>
+          <div>
+            <h1 className={styles.title}>{title}</h1>
+            <p className={styles.description}>{description}</p>
           </div>
         </div>
-        {children}
-        {footer && <p className="text-center text-sm text-muted-foreground">{footer}</p>}
+        <div className={styles.body}>{children}</div>
+        {footer && <p className={styles.footer}>{footer}</p>}
       </div>
     </main>
   )

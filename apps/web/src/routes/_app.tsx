@@ -1,9 +1,8 @@
 import { Outlet, useLocation, createFileRoute, redirect } from '@tanstack/react-router'
 import { ArcShell } from '@/components/arc-app/arc-shell'
-import { CreateIssueDialog } from '@/components/issues/create-issue-dialog'
 import { sessionQuery } from '@/lib/api/queries'
 
-/** Layout for every signed-in page: the sidebar, the app-wide bar and app-wide dialogs. */
+/** Layout for every signed-in page: the persistent Arc shell. */
 export const Route = createFileRoute('/_app')({
   beforeLoad: async ({ context, location }) => {
     if (!(await context.queryClient.ensureQueryData(sessionQuery))) {
@@ -21,7 +20,6 @@ function AppLayout() {
   return (
     <ArcShell active={active}>
       <Outlet />
-      <CreateIssueDialog />
     </ArcShell>
   )
 }

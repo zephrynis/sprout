@@ -129,7 +129,7 @@ export function Providers() {
       title="Single sign-on"
       description="Let people sign in through an identity provider that supports OpenID Connect, such as Keycloak, Authentik, Okta, Microsoft Entra ID or Google."
       action={
-        <Button size="sm" onClick={() => setEditing('new')}>
+        <Button data-arc-primary size="sm" onClick={() => setEditing('new')}>
           <IconPlus />
           Add provider
         </Button>
@@ -268,7 +268,7 @@ function ProviderDialog({ provider, onClose }: { provider: OidcProvider | null; 
   if (created) {
     return (
       <Dialog open onOpenChange={(open) => !open && onClose()}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="settings-dialog sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{created.name} was added</DialogTitle>
             <DialogDescription>
@@ -278,7 +278,7 @@ function ProviderDialog({ provider, onClose }: { provider: OidcProvider | null; 
           </DialogHeader>
           <CopyField label="Redirect URI" value={created.callbackUrl} />
           <DialogFooter>
-            <Button onClick={onClose}>Done</Button>
+            <Button data-arc-primary onClick={onClose}>Done</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -287,7 +287,7 @@ function ProviderDialog({ provider, onClose }: { provider: OidcProvider | null; 
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-md">
+      <DialogContent className="settings-dialog max-h-[90svh] overflow-y-auto sm:max-w-md">
         <form onSubmit={submit} noValidate className="flex flex-col gap-4">
           <DialogHeader>
             <DialogTitle>{provider ? `Edit ${provider.name}` : 'Add a single sign-on provider'}</DialogTitle>
@@ -365,7 +365,7 @@ function ProviderDialog({ provider, onClose }: { provider: OidcProvider | null; 
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={save.isPending}>
+            <Button data-arc-primary type="submit" disabled={save.isPending}>
               {save.isPending ? 'Saving…' : provider ? 'Save changes' : 'Add provider'}
             </Button>
           </DialogFooter>

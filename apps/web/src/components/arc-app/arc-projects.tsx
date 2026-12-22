@@ -25,8 +25,8 @@ import SegmentedControl from '@/components/arc-v2/segmented-control/segmented-co
 import { Skeleton } from '@/components/arc-v2/skeleton/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/arc-v2/toggle-group/toggle-group'
 import { Tooltip } from '@/components/arc-v2/tooltip/tooltip'
-import type { Project, ProjectStatus } from '@/lib/api/client'
-import { projectsQuery } from '@/lib/api/queries'
+import type { Project, ProjectStatus, Team } from '@/lib/api/client'
+import { projectsQuery, teamProjectsQuery } from '@/lib/api/queries'
 import { formatDeadline } from '@/lib/reference-data'
 import { ArcNewProjectDialog } from './arc-new-project-dialog'
 import { STATUS, STATUS_ORDER } from './arc-project-meta'
@@ -192,8 +192,8 @@ function LoadingList() {
 }
 
 /** Arc version of the Projects screen: every project in the workspace, as cards or a list. */
-export function ArcProjectsPage({ onOpenNavigation }: { onOpenNavigation: () => void }) {
-  const projects = useQuery(projectsQuery)
+export function ArcProjectsPage({ onOpenNavigation, team }: { onOpenNavigation?: () => void; team?: Team }) {
+  const projects = useQuery(team ? teamProjectsQuery(team.id) : projectsQuery)
   const [creating, setCreating] = useState(false)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
@@ -305,8 +305,8 @@ export function ArcProjectsPage({ onOpenNavigation }: { onOpenNavigation: () => 
       <EmptyState
         className={styles.state}
         icon={<Icon icon={Folder01Icon} size={20} />}
-        title="No projects yet"
-        description="A project groups issues from any team around one goal, and shows how far along it is."
+        title={team ? `${team.name} has no projects yet` : 'No projects yet'}
+        description={team ? 'Projects created here belong to this team. A project also appears here when it contains an issue from this team.' : 'A project groups issues from any team around one goal, and shows how far along it is.'}
         action={
           <Button size="sm" data-arc-primary="" onClick={() => setCreating(true)}>
             <Icon icon={PlusSignIcon} size={16} />
@@ -378,16 +378,18 @@ export function ArcProjectsPage({ onOpenNavigation }: { onOpenNavigation: () => 
     <div className={styles.page}>
       <header className={styles.header}>
         <div className={styles.titleRow}>
-          <Button
-            variant="ghost"
-            size="sm"
-            iconOnly
-            className={styles.menuButton}
-            aria-label="Open navigation"
-            onClick={onOpenNavigation}
-          >
-            <Icon icon={Menu01Icon} size={18} />
-          </Button>
+          {onOpenNavigation && (
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              className={styles.menuButton}
+              aria-label="Open navigation"
+              onClick={onOpenNavigation}
+            >
+              <Icon icon={Menu01Icon} size={18} />
+            </Button>
+          )}
           <h1 className={styles.title}>Projects</h1>
           {projects.isSuccess && <span className={styles.titleCount}>{sorted.length}</span>}
         </div>
@@ -425,7 +427,7 @@ export function ArcProjectsPage({ onOpenNavigation }: { onOpenNavigation: () => 
 
       <div key={view + filter} className={styles.content}>{body}</div>
 
-      <ArcNewProjectDialog open={creating} onOpenChange={setCreating} />
+      <ArcNewProjectDialog initialTeamId={team?.id} open={creating} onOpenChange={setCreating} />
     </div>
   )
 }

@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, Outlet, createFileRoute } from '@tanstack/react-router'
 import { EmptyState, ErrorState } from '@/components/states'
+import styles from '@/components/arc-team/arc-team.module.css'
+import { TeamIcon } from '@/components/team-icon'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { Team } from '@/lib/api/client'
@@ -22,19 +24,21 @@ function TeamLayout() {
 
   if (teams.isPending) {
     return (
-      <div aria-busy="true" aria-label="Loading team" className="flex h-12 items-center border-b px-4">
+      <div aria-busy="true" aria-label="Loading team" className={styles.loading}>
         <Skeleton className="h-4 w-40" />
       </div>
     )
   }
-  if (teams.isError) return <ErrorState onRetry={() => teams.refetch()} />
-  if (!findTeam(teams.data, teamKey)) {
+  if (teams.isError) return <ErrorState className={styles.notice} onRetry={() => teams.refetch()} />
+  const team = findTeam(teams.data, teamKey)
+  if (!team) {
     return (
       <EmptyState
+        className={styles.notice}
         title="Team not found"
         description="This team does not exist, or you no longer have access to it."
         action={
-          <Button asChild variant="outline" size="sm">
+          <Button data-arc-primary asChild variant="outline" size="sm">
             <Link to="/inbox">Go to inbox</Link>
           </Button>
         }
@@ -43,7 +47,8 @@ function TeamLayout() {
   }
   return (
     <>
-      <nav aria-label="Team" className="flex shrink-0 gap-4 overflow-x-auto border-b px-4">
+      <div className={styles.identity}><TeamIcon team={team} /><span className="truncate">{team.name}</span></div>
+      <nav aria-label="Team" className={styles.tabs}>
         {([
           ['Home', '/teams/$teamKey'],
           ['Triage', '/teams/$teamKey/triage'],
@@ -51,8 +56,7 @@ function TeamLayout() {
           ['Projects', '/teams/$teamKey/projects'],
           ['Docs', '/teams/$teamKey/docs'],
         ] as const).map(([label, to]) => (
-          <Link key={to} to={to} params={{ teamKey }} activeOptions={{ exact: true }}
-            className="border-b-2 border-transparent py-3 aria-current:border-current">{label}</Link>
+          <Link key={to} to={to} params={{ teamKey }} activeOptions={{ exact: true }} className={styles.tab}>{label}</Link>
         ))}
       </nav>
       <Outlet />

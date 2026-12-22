@@ -1,3 +1,7 @@
+import { ArrowDown01Icon } from '@hugeicons/core-free-icons'
+import { Icon } from '@/components/arc-v2/lib/icons'
+import selectStyles from '@/components/arc-v2/select/select.module.css'
+import { MultiMenu } from './arc-issue-menus'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useState, type FormEvent, type KeyboardEvent } from 'react'
@@ -20,7 +24,7 @@ function toISODate(date: Date) {
 }
 
 /** The "New project" dialog, built from Arc's dialog and fields. Opens the new project once it is created. */
-export function ArcNewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function ArcNewProjectDialog({ open, onOpenChange, initialTeamId }: { initialTeamId?: string; open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -29,13 +33,13 @@ export function ArcNewProjectDialog({ open, onOpenChange }: { open: boolean; onO
         className={styles.dialog}
       >
         {/* Mounted only while open, so every opening starts from fresh state. */}
-        {open && <NewProjectForm onDone={() => onOpenChange(false)} />}
+        {open && <NewProjectForm initialTeamId={initialTeamId} onDone={() => onOpenChange(false)} />}
       </DialogContent>
     </Dialog>
   )
 }
 
-function NewProjectForm({ onDone }: { onDone: () => void }) {
+function NewProjectForm({ initialTeamId, onDone }: { initialTeamId?: string; onDone: () => void }) {
   const createProject = useCreateProject()
   const navigate = useNavigate()
   const members = useQuery(membersQuery).data ?? []
@@ -44,7 +48,7 @@ function NewProjectForm({ onDone }: { onDone: () => void }) {
   const [description, setDescription] = useState('')
   const [status, setStatus] = useState<ProjectStatus>('planned')
   const [leadId, setLeadId] = useState(NONE)
-  const [teamId, setTeamId] = useState(NONE)
+  const [teamIds, setTeamIds] = useState<string[]>(initialTeamId ? [initialTeamId] : [])
   const [targetDate, setTargetDate] = useState<Date | undefined>()
   const trimmed = name.trim()
   const canSubmit = trimmed !== '' && !createProject.isPending
@@ -60,7 +64,7 @@ function NewProjectForm({ onDone }: { onDone: () => void }) {
         status,
         lead: lead ? { id: lead.id, name: lead.name } : null,
         targetDate: targetDate ? toISODate(targetDate) : null,
-        teamIds: teamId === NONE ? [] : [teamId],
+        teamIds,
       },
       {
         onSuccess: (project) => {
@@ -121,12 +125,31 @@ function NewProjectForm({ onDone }: { onDone: () => void }) {
         />
       </div>
       <div className={styles.pair}>
-        <Select
-          label="Team"
-          value={teamId}
-          onValueChange={setTeamId}
-          options={[{ value: NONE, label: 'No team' }, ...teams.map((team) => ({ value: team.id, label: team.name }))]}
-        />
+        {initialTeamId ? (
+          <div className={selectStyles.field}>
+            <span>Teams</span>
+            <MultiMenu
+              label="Teams"
+              options={teams.map(team => ({ value: team.id, label: team.name }))}
+              value={teamIds}
+              onChange={setTeamIds}
+              empty="No teams"
+              trigger={
+                <button type="button" className={selectStyles.trigger} aria-label="Teams">
+                  <span className="truncate">{teams.filter(team => teamIds.includes(team.id)).map(team => team.name).join(', ') || 'No team'}</span>
+                  <Icon icon={ArrowDown01Icon} size={16} className={selectStyles.chevron} />
+                </button>
+              }
+            />
+          </div>
+        ) : (
+          <Select
+            label="Team"
+            value={teamIds[0] ?? NONE}
+            onValueChange={id => setTeamIds(id === NONE ? [] : [id])}
+            options={[{ value: NONE, label: 'No team' }, ...teams.map((team) => ({ value: team.id, label: team.name }))]}
+          />
+        )}
         <DatePicker label="Target date" placeholder="No target date" value={targetDate} onChange={setTargetDate} />
       </div>
       <div className={styles.footer}>

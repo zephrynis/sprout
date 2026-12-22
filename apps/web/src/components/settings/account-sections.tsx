@@ -73,7 +73,7 @@ function FormFooter({
 }) {
   return (
     <div className="flex items-center gap-3">
-      <Button type="submit" size="sm" disabled={pending || disabled}>
+      <Button data-arc-primary type="submit" size="sm" disabled={pending || disabled}>
         {pending ? pendingLabel : label}
       </Button>
       {error ? (
@@ -617,7 +617,7 @@ function ApiTokens({ workspace }: { workspace: string }) {
           aria-label="Token name"
           className="h-8 flex-1"
         />
-        <Button type="submit" size="sm" disabled={!name.trim() || createToken.isPending}>
+        <Button data-arc-primary type="submit" size="sm" disabled={!name.trim() || createToken.isPending}>
           <IconKeyFilled />
           {createToken.isPending ? 'Creating…' : 'Create token'}
         </Button>
