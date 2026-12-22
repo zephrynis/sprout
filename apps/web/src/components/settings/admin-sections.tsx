@@ -284,11 +284,16 @@ function ProviderDialog({ provider, onClose }: { provider: OidcProvider | null; 
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         className={`${styles.dialog} settings-dialog`}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          document.getElementById('sso-provider-name')?.focus()
+        }}
         title={provider ? `Edit ${provider.name}` : 'Add a single sign-on provider'}
         description="Create a client (sometimes called an application) for Sprout at your provider, then enter its details here."
       >
         <form onSubmit={submit} noValidate className={styles.form}>
           <Input
+            id="sso-provider-name"
             label="Name"
             value={name}
             onChange={(event) => setName(event.target.value)}

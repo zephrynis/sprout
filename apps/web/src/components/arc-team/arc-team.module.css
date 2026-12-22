@@ -13,6 +13,7 @@
 }
 .tabs::-webkit-scrollbar { display: none; }
 .tab {
+  --focus-outline-offset: -3px;
   position: relative;
   display: inline-flex;
   align-items: center;

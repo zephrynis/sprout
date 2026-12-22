@@ -1,9 +1,11 @@
+import { Search01Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { useLocation, Link, Outlet, createFileRoute } from '@tanstack/react-router'
 import { NavigationButton } from '@/components/arc-app/arc-shell'
 import { ErrorState } from '@/components/arc-app/arc-error-state'
 import { EmptyState } from '@/components/arc-v2/empty-state/empty-state'
 import styles from '@/components/arc-team/arc-team.module.css'
+import { Icon } from '@/components/arc-v2/lib/icons'
 import { TeamIcon } from '@/components/team-icon'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -29,7 +31,9 @@ function TeamLayout() {
     return (
       <>
         <div className="pl-4 md:hidden"><NavigationButton /></div>
-        {teams.isError ? <ErrorState onRetry={() => teams.refetch()} /> : (
+        {teams.isError ? (
+          <div className="m-auto w-full"><ErrorState onRetry={() => teams.refetch()} /></div>
+        ) : (
           <div aria-busy="true" aria-label="Loading team" className={styles.loading}>
             <Skeleton className="h-4 w-40" />
           </div>
@@ -43,6 +47,8 @@ function TeamLayout() {
       <>
         <div className="pl-4 md:hidden"><NavigationButton /></div>
         <EmptyState
+          className="m-auto"
+          icon={<Icon icon={Search01Icon} size={20} />}
           title="Team not found"
           description="This team does not exist, or you no longer have access to it."
           action={
