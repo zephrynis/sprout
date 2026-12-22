@@ -9,6 +9,7 @@ import { adminRoutes } from './routes/admin.ts'
 import { accountRoutes, userRoutes } from './routes/account.ts'
 import { authRoutes } from './routes/auth.ts'
 import { identityRoutes } from './routes/identities.ts'
+import { integrationRoutes } from './routes/integrations.ts'
 import { issueRoutes } from './routes/issues.ts'
 import { notificationRoutes } from './routes/notifications.ts'
 import { oauthPublicRoutes, oauthSessionRoutes, wellKnownRoutes } from './routes/oauth.ts'
@@ -28,6 +29,7 @@ const signedIn = new Hono<AppEnv>()
   .route('/account/identities', identityRoutes)
   .route('/account', accountRoutes)
   .route('/users', userRoutes)
+  .route('/admin/integrations', integrationRoutes)
   .route('/admin', adminRoutes)
   .route('/oauth', oauthSessionRoutes)
   .route('/', workspaceRoutes)
