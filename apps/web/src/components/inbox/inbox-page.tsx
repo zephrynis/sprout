@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { rowMotion } from './row-motion'
+import { rowMotion } from '@/components/ui/row-motion'
 import {
   AlertCircleIcon,
   ArrowLeft01Icon,
@@ -19,14 +19,14 @@ import * as Menu from '@radix-ui/react-dropdown-menu'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
-import { Avatar } from '@/components/arc-v2/avatar/avatar'
-import { Button } from '@/components/arc-v2/button/button'
-import { Dialog, DialogContent } from '@/components/arc-v2/dialog/dialog'
-import menuStyles from '@/components/arc-v2/dropdown-menu/dropdown-menu.module.css'
-import { EmptyState } from '@/components/arc-v2/empty-state/empty-state'
-import { Icon } from '@/components/arc-v2/lib/icons'
-import SegmentedControl from '@/components/arc-v2/segmented-control/segmented-control'
-import { Tooltip } from '@/components/arc-v2/tooltip/tooltip'
+import { Avatar } from '@/components/ui/avatar/avatar'
+import { Button } from '@/components/ui/button/button'
+import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
+import menuStyles from '@/components/ui/dropdown-menu/dropdown-menu.module.css'
+import { EmptyState } from '@/components/ui/empty-state/empty-state'
+import { Icon } from '@/components/ui/lib/icons'
+import SegmentedControl from '@/components/ui/segmented-control/segmented-control'
+import { Tooltip } from '@/components/ui/tooltip/tooltip'
 import { useResizableWidth } from '@/hooks/use-resizable-width'
 import { NotFoundError, type IssueNotification } from '@/lib/api/client'
 import {
@@ -38,13 +38,13 @@ import {
   useMarkAllNotificationsRead,
   useSetNotificationRead,
 } from '@/lib/api/queries'
-import { NOTIFICATION_TYPES, type Issue, type IssueStatus } from '@/lib/inbox-data'
+import { NOTIFICATION_TYPES, type Issue, type IssueStatus } from '@/lib/types'
 import { currentUserName } from '@/lib/session'
-import { ISSUE_STATUS_LABEL, PRIORITY_LABEL, PriorityGlyph, StatusGlyph } from './arc-issue-meta'
-import { FilterButton, MultiMenu } from './arc-issue-menus'
-import { ArcNewIssueDialog } from './arc-new-issue-dialog'
-import issueStyles from './arc-issues.module.css'
-import styles from './arc-inbox.module.css'
+import { ISSUE_STATUS_LABEL, PRIORITY_LABEL, PriorityGlyph, StatusGlyph } from '@/components/issues/issue-meta'
+import { FilterButton, MultiMenu } from '@/components/issues/issue-menus'
+import { CreateIssueDialog } from '@/components/issues/create-issue-dialog'
+import issueStyles from '@/components/issues/issues-page.module.css'
+import styles from './inbox-page.module.css'
 
 /** One row in the list: an issue notification from the API, shaped for display. */
 interface InboxItem {
@@ -381,7 +381,7 @@ function IssuePreview({
   const status = issue.data?.status ?? notification.issue.status
 
   const openIssue = (
-    <Link to="/issues/$issueKey" params={{ issueKey: key }} className={styles.openIssue} data-arc-primary="">
+    <Link to="/issues/$issueKey" params={{ issueKey: key }} className={styles.openIssue} data-primary="">
       <span>Open issue</span>
       <Icon icon={ArrowUpRight01Icon} size={16} />
     </Link>
@@ -545,7 +545,7 @@ function IssuePreview({
 /* Page */
 
 /** Arc version of the Inbox: notifications on the left, the selected one previewed on the right. */
-export function ArcInboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }) {
+export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }) {
   const navigate = useNavigate()
   // The list is exactly what the API returns: the same query (and so the same unread count) as the sidebar and drawer.
   const notifications = useQuery(notificationsQuery)
@@ -925,7 +925,7 @@ export function ArcInboxPage({ onOpenNavigation }: { onOpenNavigation: () => voi
         </section>
       </div>
 
-      <ArcNewIssueDialog open={creating} onOpenChange={setCreating} />
+      <CreateIssueDialog open={creating} onOpenChange={setCreating} />
 
       <Dialog open={confirmingDeleteAll} onOpenChange={setConfirmingDeleteAll}>
         <DialogContent

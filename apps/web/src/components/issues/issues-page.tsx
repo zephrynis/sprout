@@ -1,20 +1,20 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { rowMotion } from './row-motion'
+import { rowMotion } from '@/components/ui/row-motion'
 import { AlertCircleIcon, Cancel01Icon, Menu01Icon, PlusSignIcon, Search01Icon, Task01Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Button } from '@/components/arc-v2/button/button'
-import { EmptyState } from '@/components/arc-v2/empty-state/empty-state'
-import { Icon } from '@/components/arc-v2/lib/icons'
-import { SearchField } from '@/components/arc-v2/search-field/search-field'
-import { Tooltip } from '@/components/arc-v2/tooltip/tooltip'
+import { Button } from '@/components/ui/button/button'
+import { EmptyState } from '@/components/ui/empty-state/empty-state'
+import { Icon } from '@/components/ui/lib/icons'
+import { SearchField } from '@/components/ui/search-field/search-field'
+import { Tooltip } from '@/components/ui/tooltip/tooltip'
 import { compareIssues } from '@/components/issues/issue-meta'
 import type { IssuePatch, Team } from '@/lib/api/client'
 import { issuesQuery, labelsQuery, membersQuery, useUpdateListedIssue } from '@/lib/api/queries'
-import type { Issue, IssueStatus } from '@/lib/inbox-data'
-import { formatDeadline } from '@/lib/reference-data'
-import { ISSUE_GROUP_ORDER, ISSUE_STATUS_LABEL, StatusGlyph, isOverdue } from './arc-issue-meta'
+import type { Issue, IssueStatus } from '@/lib/types'
+import { formatDeadline } from '@/lib/dates'
+import { ISSUE_GROUP_ORDER, ISSUE_STATUS_LABEL, StatusGlyph, isOverdue } from './issue-meta'
 import {
   AssigneePicker,
   FilterButton,
@@ -24,9 +24,9 @@ import {
   StatusPicker,
   peopleOptions,
   statusOptions,
-} from './arc-issue-menus'
-import { ArcNewIssueDialog } from './arc-new-issue-dialog'
-import styles from './arc-issues.module.css'
+} from './issue-menus'
+import { CreateIssueDialog } from './create-issue-dialog'
+import styles from './issues-page.module.css'
 
 /** Each list holds the values to keep; an empty list means "any". Same filters as Sprout's own issue list. */
 interface Filters {
@@ -198,7 +198,7 @@ function LoadingList() {
 }
 
 /** Arc version of the Issues screen: every issue in the workspace, grouped by status, with search and filters. */
-export function ArcIssuesPage({ onOpenNavigation, team }: { onOpenNavigation?: () => void; team?: Team }) {
+export function IssuesPage({ onOpenNavigation, team }: { onOpenNavigation?: () => void; team?: Team }) {
   const issues = useQuery(issuesQuery(team?.id))
   const members = useQuery(membersQuery).data ?? []
   const labels = useQuery(labelsQuery).data ?? []
@@ -247,7 +247,7 @@ export function ArcIssuesPage({ onOpenNavigation, team }: { onOpenNavigation?: (
 
   const newIssue = (
     <>
-      <Button size="sm" data-arc-primary="" className={styles.newWide} onClick={() => setCreating({})}>
+      <Button size="sm" data-primary="" className={styles.newWide} onClick={() => setCreating({})}>
         <Icon icon={PlusSignIcon} size={16} />
         New issue
       </Button>
@@ -255,7 +255,7 @@ export function ArcIssuesPage({ onOpenNavigation, team }: { onOpenNavigation?: (
         <Button
           size="sm"
           iconOnly
-          data-arc-primary=""
+          data-primary=""
           className={styles.newCompact}
           aria-label="New issue"
           onClick={() => setCreating({})}
@@ -291,7 +291,7 @@ export function ArcIssuesPage({ onOpenNavigation, team }: { onOpenNavigation?: (
         title={team ? `${team.name} has no issues yet` : 'No issues yet'}
         description={team ? 'Create the first issue for this team.' : 'Issues from every team appear here. Create the first one to get started.'}
         action={
-          <Button size="sm" data-arc-primary="" onClick={() => setCreating({})}>
+          <Button size="sm" data-primary="" onClick={() => setCreating({})}>
             <Icon icon={PlusSignIcon} size={16} />
             New issue
           </Button>
@@ -409,7 +409,7 @@ export function ArcIssuesPage({ onOpenNavigation, team }: { onOpenNavigation?: (
 
       <div className={styles.content}>{body}</div>
 
-      <ArcNewIssueDialog
+      <CreateIssueDialog
         initialTeamId={team?.id}
         open={creating !== null}
         status={creating?.status}

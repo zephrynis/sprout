@@ -1,7 +1,7 @@
 import { IconSeedlingFilled } from '@tabler/icons-react'
 import { useId, type ComponentProps, type CSSProperties, type ReactNode, type Ref } from 'react'
 import { Input } from '@/components/ui/input'
-import styles from '@/components/arc-public/arc-public.module.css'
+import styles from '@/components/auth/auth-layout.module.css'
 
 /** The centred card that the sign-in, sign-up, invite and OAuth pages share. */
 export function AuthLayout({

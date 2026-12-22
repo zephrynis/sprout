@@ -1,14 +1,14 @@
-import { CreateTeamDialog } from '@/components/create-team-dialog'
+import { CreateTeamDialog } from '@/components/teams/create-team-dialog'
 import { MotionConfig } from 'motion/react'
 import { Menu01Icon } from '@hugeicons/core-free-icons'
-import { Icon } from '@/components/arc-v2/lib/icons'
+import { Icon } from '@/components/ui/lib/icons'
 import { useLocation } from '@tanstack/react-router'
 import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
-import { Drawer, DrawerContent } from '@/components/arc-v2/drawer/drawer'
-import '@/components/arc-v2/foundation-v2.scoped.css'
-import './arc-app.css'
-import { ArcSidebar, type ArcNavKey } from './arc-sidebar'
-import styles from './arc-shell.module.css'
+import { Drawer, DrawerContent } from '@/components/ui/drawer/drawer'
+import '@/components/ui/foundation-v2.scoped.css'
+import '@/components/ui/app-theme.css'
+import { Sidebar, type NavKey } from './sidebar'
+import styles from './app-shell.module.css'
 
 /**
  * Turns on Arc's tokens for the whole document while an Arc screen is shown, so layers that portal to <body>
@@ -43,11 +43,11 @@ export function NavigationButton() {
 const COLLAPSED_KEY = 'sprout.arc.sidebar.collapsed'
 
 /** Full-screen Arc app layout: a sidebar on the page background and the screen in an inset panel. On phones the sidebar moves into a drawer. */
-export function ArcShell({
+export function AppShell({
   active,
   children,
 }: {
-  active: ArcNavKey | undefined
+  active: NavKey | undefined
   children: ReactNode
 }) {
   useArcDocument()
@@ -82,7 +82,7 @@ export function ArcShell({
   return (
     <div className={styles.shell} data-collapsed={collapsed || undefined}>
       <aside className={styles.sidebar} aria-label="Sidebar">
-        <ArcSidebar onCreateTeam={createTeam} active={active} collapsed={collapsed} onToggleCollapsed={() => setCollapsed((value) => !value)} />
+        <Sidebar onCreateTeam={createTeam} active={active} collapsed={collapsed} onToggleCollapsed={() => setCollapsed((value) => !value)} />
       </aside>
       <main className={styles.panel}>
         <Navigation.Provider value={() => setNavOpen(true)}>
@@ -94,7 +94,7 @@ export function ArcShell({
 
       <Drawer open={navOpen} onOpenChange={setNavOpen}>
         <DrawerContent title="Navigation" side="left" className={styles.drawer}>
-          <ArcSidebar onCreateTeam={createTeam} active={active} onNavigate={() => setNavOpen(false)} />
+          <Sidebar onCreateTeam={createTeam} active={active} onNavigate={() => setNavOpen(false)} />
         </DrawerContent>
       </Drawer>
       <CreateTeamDialog open={creating} onOpenChange={setCreating} />

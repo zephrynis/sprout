@@ -1,4 +1,4 @@
-import type { BadgeTone } from '@/components/arc-v2/badge/badge'
+import type { BadgeTone } from '@/components/ui/badge/badge'
 import type { ProjectStatus } from '@/lib/api/client'
 
 /** How each project status reads in Arc: a label and a soft badge tone. */

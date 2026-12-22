@@ -1,5 +1,5 @@
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
-import { initials } from '@/lib/inbox-data'
+import { initials } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 export function PersonAvatar({

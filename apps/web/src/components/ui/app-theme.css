@@ -23,27 +23,27 @@
    tint than those pills, a hairline accent border and a lighter blue label. All derived from the accent and the surface,
    so the family stays in step. 10px corners, like the search field, filter highlight and sidebar rows. Dark-mode label
    contrast: ~6.9:1 at rest, ~6.2:1 on hover. */
-:root[data-arc-v2] [data-arc-primary] {
-  --arc-primary-fill: color-mix(in oklab, var(--accent) 32%, var(--surface));
-  --arc-primary-edge: color-mix(in oklab, var(--link-accent) 42%, var(--surface));
-  border-color: var(--arc-primary-edge);
+:root[data-arc-v2] [data-primary] {
+  --primary-fill: color-mix(in oklab, var(--accent) 32%, var(--surface));
+  --primary-edge: color-mix(in oklab, var(--link-accent) 42%, var(--surface));
+  border-color: var(--primary-edge);
   border-radius: 10px;
-  background: var(--arc-primary-fill);
+  background: var(--primary-fill);
   color: color-mix(in oklab, var(--link-accent) 70%, var(--foreground));
 }
 @media (hover: hover) and (pointer: fine) {
-  :root[data-arc-v2] [data-arc-primary]:hover:not(:disabled) {
+  :root[data-arc-v2] [data-primary]:hover:not(:disabled) {
     border-color: color-mix(in oklab, var(--link-accent) 54%, var(--surface));
     background: color-mix(in oklab, var(--accent) 40%, var(--surface));
   }
 }
-:root[data-arc-v2] [data-arc-primary]:active:not(:disabled) {
-  border-color: var(--arc-primary-edge);
+:root[data-arc-v2] [data-primary]:active:not(:disabled) {
+  border-color: var(--primary-edge);
   background: color-mix(in oklab, var(--accent) 26%, var(--surface));
   opacity: 1;
 }
 /* Off: the same navy shape, quieter, with a muted blue label that still reads (not the base 52% fade). */
-:root[data-arc-v2] [data-arc-primary]:disabled {
+:root[data-arc-v2] [data-primary]:disabled {
   opacity: 1;
   border-color: color-mix(in oklab, var(--link-accent) 14%, var(--surface));
   background: color-mix(in oklab, var(--accent) 10%, var(--surface));

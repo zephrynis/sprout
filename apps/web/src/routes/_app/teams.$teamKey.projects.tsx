@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { ArcProjectsPage } from '@/components/arc-app/arc-projects'
+import { ProjectsPage } from '@/components/projects/projects-page'
 import { teamsQuery } from '@/lib/api/queries'
 import { findTeam } from './teams.$teamKey'
 
@@ -14,5 +14,5 @@ function TeamProjectsPage() {
   // The layout route only renders this page once the team is known to exist.
   const team = findTeam(useQuery(teamsQuery).data, teamKey)
   if (!team) return null
-  return <ArcProjectsPage key={team.id} team={team} />
+  return <ProjectsPage key={team.id} team={team} />
 }

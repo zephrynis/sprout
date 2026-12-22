@@ -17,10 +17,10 @@ import * as Menu from '@radix-ui/react-dropdown-menu'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useRef, useState, type ReactElement, type ReactNode } from 'react'
-import { Avatar } from '@/components/arc-v2/avatar/avatar'
-import menuStyles from '@/components/arc-v2/dropdown-menu/dropdown-menu.module.css'
-import { Icon } from '@/components/arc-v2/lib/icons'
-import { Tooltip } from '@/components/arc-v2/tooltip/tooltip'
+import { Avatar } from '@/components/ui/avatar/avatar'
+import menuStyles from '@/components/ui/dropdown-menu/dropdown-menu.module.css'
+import { Icon } from '@/components/ui/lib/icons'
+import { Tooltip } from '@/components/ui/tooltip/tooltip'
 import { api, type Team } from '@/lib/api/client'
 import {
   useJoinTeam,
@@ -32,9 +32,9 @@ import {
   workspacesQuery,
 } from '@/lib/api/queries'
 import { useSession } from '@/lib/session'
-import styles from './arc-sidebar.module.css'
+import styles from './sidebar.module.css'
 
-export type ArcNavKey = 'inbox' | 'issues' | 'projects'
+export type NavKey = 'inbox' | 'issues' | 'projects'
 
 const NAV = [
   { key: 'inbox', label: 'Inbox', to: '/inbox', icon: InboxIcon },
@@ -53,7 +53,7 @@ function RailTip({ show, label, children }: { show: boolean; label: string; chil
 }
 
 /** A menu built from Radix and Arc's dropdown stylesheet, so a custom trigger (workspace, account) opens a real Arc menu. */
-function ArcMenu({
+function SidebarMenu({
   trigger,
   children,
   onCloseAutoFocus,
@@ -129,7 +129,7 @@ function WorkspaceSwitcher() {
   })
 
   return (
-    <ArcMenu
+    <SidebarMenu
       trigger={
         <button type="button" className={styles.workspace} aria-label={`Workspace: ${name}. Switch workspace`}>
           <span className={styles.logo} aria-hidden="true">
@@ -161,7 +161,7 @@ function WorkspaceSwitcher() {
       <MenuItem icon={<Icon icon={UserAdd01Icon} />} onSelect={() => void navigate({ to: '/settings' })}>
         Invite people
       </MenuItem>
-    </ArcMenu>
+    </SidebarMenu>
   )
 }
 
@@ -181,7 +181,7 @@ function AccountMenu() {
   }
 
   return (
-    <ArcMenu
+    <SidebarMenu
       side="top"
       trigger={
         <button type="button" className={styles.account} aria-label={`Account: ${session.user.name}`}>
@@ -209,7 +209,7 @@ function AccountMenu() {
       <MenuItem icon={<Icon icon={Logout03Icon} />} onSelect={() => void logOut()}>
         Log out
       </MenuItem>
-    </ArcMenu>
+    </SidebarMenu>
   )
 }
 
@@ -275,7 +275,7 @@ function Teams({ onCreateTeam, onNavigate, collapsed }: { onCreateTeam: () => vo
                 )
               })}
           <li>
-            <ArcMenu onCloseAutoFocus={(event) => {
+            <SidebarMenu onCloseAutoFocus={(event) => {
               if (openingDialog.current) event.preventDefault()
               openingDialog.current = false
             }} trigger={<button className={styles.item} aria-label="Join or create a team">
@@ -291,7 +291,7 @@ function Teams({ onCreateTeam, onNavigate, collapsed }: { onCreateTeam: () => vo
                 openingDialog.current = true
                 onCreateTeam()
               }}>Create new team</MenuItem>
-            </ArcMenu>
+            </SidebarMenu>
           </li>
         </ul>
       </div>
@@ -303,7 +303,7 @@ function Teams({ onCreateTeam, onNavigate, collapsed }: { onCreateTeam: () => vo
  * Arc sidebar: workspace switcher, the workspace's pages, the teams you are in, and your account.
  * With `onToggleCollapsed` it can fold to an icon-only rail (`collapsed`), as in Arc's App Rail.
  */
-export function ArcSidebar({
+export function Sidebar({
   onCreateTeam,
   active,
   onNavigate,
@@ -311,7 +311,7 @@ export function ArcSidebar({
   onToggleCollapsed,
 }: {
   onCreateTeam: () => void
-  active: ArcNavKey | undefined
+  active: NavKey | undefined
   onNavigate?: () => void
   collapsed?: boolean
   onToggleCollapsed?: () => void

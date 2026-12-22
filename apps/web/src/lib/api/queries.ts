@@ -1,5 +1,5 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
-import type { Issue } from '@/lib/inbox-data'
+import type { Issue } from '@/lib/types'
 import {
   type CommentBody,
   type IssueDraft,

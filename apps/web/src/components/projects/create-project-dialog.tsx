@@ -1,20 +1,20 @@
 import { ArrowDown01Icon } from '@hugeicons/core-free-icons'
-import { Icon } from '@/components/arc-v2/lib/icons'
-import selectStyles from '@/components/arc-v2/select/select.module.css'
-import { MultiMenu } from './arc-issue-menus'
+import { Icon } from '@/components/ui/lib/icons'
+import selectStyles from '@/components/ui/select/select.module.css'
+import { MultiMenu } from '@/components/issues/issue-menus'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useState, type FormEvent, type KeyboardEvent } from 'react'
-import { Button } from '@/components/arc-v2/button/button'
-import { DatePicker } from '@/components/arc-v2/date-picker/date-picker'
-import { Dialog, DialogContent } from '@/components/arc-v2/dialog/dialog'
-import { Input } from '@/components/arc-v2/input/input'
-import { Select } from '@/components/arc-v2/select/select'
-import { Textarea } from '@/components/arc-v2/textarea/textarea'
+import { Button } from '@/components/ui/button/button'
+import { DatePicker } from '@/components/ui/date-picker/date-picker'
+import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
+import { Input } from '@/components/ui/input/input'
+import { Select } from '@/components/ui/select/select'
+import { Textarea } from '@/components/ui/textarea/textarea'
 import { ApiError, type ProjectStatus } from '@/lib/api/client'
 import { membersQuery, teamsQuery, useCreateProject } from '@/lib/api/queries'
-import { STATUS, STATUS_ORDER } from './arc-project-meta'
-import styles from './arc-new-issue-dialog.module.css'
+import { STATUS, STATUS_ORDER } from './project-meta'
+import styles from '@/components/ui/form-dialog.module.css'
 
 const NONE = 'none'
 
@@ -24,7 +24,7 @@ function toISODate(date: Date) {
 }
 
 /** The "New project" dialog, built from Arc's dialog and fields. Opens the new project once it is created. */
-export function ArcNewProjectDialog({ open, onOpenChange, initialTeamId }: { initialTeamId?: string; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function CreateProjectDialog({ open, onOpenChange, initialTeamId }: { initialTeamId?: string; open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -37,13 +37,13 @@ export function ArcNewProjectDialog({ open, onOpenChange, initialTeamId }: { ini
         }}
       >
         {/* Mounted only while open, so every opening starts from fresh state. */}
-        {open && <NewProjectForm initialTeamId={initialTeamId} onDone={() => onOpenChange(false)} />}
+        {open && <CreateProjectForm initialTeamId={initialTeamId} onDone={() => onOpenChange(false)} />}
       </DialogContent>
     </Dialog>
   )
 }
 
-function NewProjectForm({ initialTeamId, onDone }: { initialTeamId?: string; onDone: () => void }) {
+function CreateProjectForm({ initialTeamId, onDone }: { initialTeamId?: string; onDone: () => void }) {
   const createProject = useCreateProject()
   const navigate = useNavigate()
   const members = useQuery(membersQuery).data ?? []
@@ -160,7 +160,7 @@ function NewProjectForm({ initialTeamId, onDone }: { initialTeamId?: string; onD
         <Button type="button" variant="ghost" size="sm" onClick={onDone}>
           Cancel
         </Button>
-        <Button type="submit" size="sm" data-arc-primary="" disabled={!canSubmit} loading={createProject.isPending}>
+        <Button type="submit" size="sm" data-primary="" disabled={!canSubmit} loading={createProject.isPending}>
           Create project
         </Button>
       </div>

@@ -1,10 +1,10 @@
 import { IconUserPlus } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { CopyField } from '@/components/copy-field'
-import { PersonAvatar } from '@/components/inbox/detail-parts'
+import { CopyField } from '@/components/ui/copy-field'
+import { PersonAvatar } from '@/components/settings/person-avatar'
 import { Section, row } from '@/components/settings/settings-layout'
-import { ErrorState } from '@/components/arc-app/arc-error-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { CreatedInvite } from '@/lib/api/client'
@@ -118,7 +118,7 @@ export function Invites() {
       description="Anyone with an invite link can join this workspace until the link expires or you revoke it."
       action={
         <Button
-          data-arc-primary
+          data-primary
           size="sm"
           disabled={createInvite.isPending}
           onClick={() => createInvite.mutate(undefined, { onSuccess: setCreated })}

@@ -1,16 +1,16 @@
 import { IconPlus } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
-import { CopyField } from '@/components/copy-field'
-import { PersonAvatar } from '@/components/inbox/detail-parts'
+import { CopyField } from '@/components/ui/copy-field'
+import { PersonAvatar } from '@/components/settings/person-avatar'
 import { Section, row } from '@/components/settings/settings-layout'
-import { ErrorState } from '@/components/arc-app/arc-error-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent } from '@/components/arc-v2/dialog/dialog'
-import { Input } from '@/components/arc-v2/input/input'
-import styles from '@/components/arc-app/arc-new-issue-dialog.module.css'
-import { Button as ArcButton } from '@/components/arc-v2/button/button'
+import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
+import { Input } from '@/components/ui/input/input'
+import styles from '@/components/ui/form-dialog.module.css'
+import { Button as ArcButton } from '@/components/ui/button/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ApiError, type InstanceSettings, type OidcProvider } from '@/lib/api/client'
 import {
@@ -124,7 +124,7 @@ export function Providers() {
       title="Single sign-on"
       description="Let people sign in through an identity provider that supports OpenID Connect, such as Keycloak, Authentik, Okta, Microsoft Entra ID or Google."
       action={
-        <Button data-arc-primary size="sm" onClick={() => setEditing('new')}>
+        <Button data-primary size="sm" onClick={() => setEditing('new')}>
           <IconPlus />
           Add provider
         </Button>
@@ -272,7 +272,7 @@ function ProviderDialog({ provider, onClose }: { provider: OidcProvider | null; 
           <div className={styles.form}>
             <CopyField label="Redirect URI" value={created.callbackUrl} />
             <div className={styles.footer}>
-              <ArcButton size="sm" data-arc-primary="" onClick={onClose}>Done</ArcButton>
+              <ArcButton size="sm" data-primary="" onClick={onClose}>Done</ArcButton>
             </div>
           </div>
         </DialogContent>
@@ -362,7 +362,7 @@ function ProviderDialog({ provider, onClose }: { provider: OidcProvider | null; 
             <ArcButton size="sm" type="button" variant="ghost" onClick={onClose}>
               Cancel
             </ArcButton>
-            <ArcButton size="sm" data-arc-primary="" type="submit" disabled={save.isPending}>
+            <ArcButton size="sm" data-primary="" type="submit" disabled={save.isPending}>
               {save.isPending ? 'Saving…' : provider ? 'Save changes' : 'Add provider'}
             </ArcButton>
           </div>

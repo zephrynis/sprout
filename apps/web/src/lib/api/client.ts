@@ -10,7 +10,7 @@ import type {
   IssuePriority,
   IssueStatus,
   Named,
-} from '@/lib/inbox-data'
+} from '@/lib/types'
 
 export type { Named }
 

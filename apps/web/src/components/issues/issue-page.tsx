@@ -34,14 +34,14 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
-import { Avatar } from '@/components/arc-v2/avatar/avatar'
-import { Button } from '@/components/arc-v2/button/button'
-import { DatePicker } from '@/components/arc-v2/date-picker/date-picker'
-import { Dialog, DialogContent } from '@/components/arc-v2/dialog/dialog'
-import menuStyles from '@/components/arc-v2/dropdown-menu/dropdown-menu.module.css'
-import { EmptyState } from '@/components/arc-v2/empty-state/empty-state'
-import { Icon } from '@/components/arc-v2/lib/icons'
-import { Tooltip } from '@/components/arc-v2/tooltip/tooltip'
+import { Avatar } from '@/components/ui/avatar/avatar'
+import { Button } from '@/components/ui/button/button'
+import { DatePicker } from '@/components/ui/date-picker/date-picker'
+import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
+import menuStyles from '@/components/ui/dropdown-menu/dropdown-menu.module.css'
+import { EmptyState } from '@/components/ui/empty-state/empty-state'
+import { Icon } from '@/components/ui/lib/icons'
+import { Tooltip } from '@/components/ui/tooltip/tooltip'
 import { NotFoundError, type IssuePatch, type Team } from '@/lib/api/client'
 import {
   issueQuery,
@@ -64,14 +64,14 @@ import type {
   IssueStatus,
   PullRequestRef,
   PullRequestState,
-} from '@/lib/inbox-data'
+} from '@/lib/types'
 import {
   ISSUE_STATUS_LABEL,
   PRIORITY_LABEL,
   PriorityGlyph,
   StatusGlyph,
   isOverdue,
-} from './arc-issue-meta'
+} from './issue-meta'
 import {
   MenuCreateField,
   MultiMenu,
@@ -81,9 +81,9 @@ import {
   peopleOptions,
   priorityOptions,
   statusOptions,
-} from './arc-issue-menus'
-import issueStyles from './arc-issues.module.css'
-import styles from './arc-issue-detail.module.css'
+} from './issue-menus'
+import issueStyles from './issues-page.module.css'
+import styles from './issue-page.module.css'
 
 /* ------------------------------------------------------------------------------------------------------------------
  * Small helpers
@@ -430,7 +430,7 @@ function Composer({
             Cancel
           </Button>
         )}
-        <Button type="submit" size="sm" data-arc-primary="" className={styles.composerButton} disabled={!canSend}>
+        <Button type="submit" size="sm" data-primary="" className={styles.composerButton} disabled={!canSend}>
           {submitLabel}
         </Button>
       </div>
@@ -921,7 +921,7 @@ function LoadingIssue() {
 }
 
 /** Arc version of an issue's page: title, description and activity beside its properties. */
-export function ArcIssueDetailPage({ issueKey, onOpenNavigation }: { issueKey: string; onOpenNavigation: () => void }) {
+export function IssuePage({ issueKey, onOpenNavigation }: { issueKey: string; onOpenNavigation: () => void }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const deleteIssue = useDeleteIssue(issueKey)

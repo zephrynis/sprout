@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { rowMotion } from './row-motion'
+import { rowMotion } from '@/components/ui/row-motion'
 import {
   AlertCircleIcon,
   Folder01Icon,
@@ -13,24 +13,24 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Avatar } from '@/components/arc-v2/avatar/avatar'
-import { Badge } from '@/components/arc-v2/badge/badge'
-import { Button } from '@/components/arc-v2/button/button'
-import { Card } from '@/components/arc-v2/card/card'
-import { EmptyState } from '@/components/arc-v2/empty-state/empty-state'
-import { Icon } from '@/components/arc-v2/lib/icons'
-import { Progress } from '@/components/arc-v2/progress/progress'
-import { SearchField } from '@/components/arc-v2/search-field/search-field'
-import SegmentedControl from '@/components/arc-v2/segmented-control/segmented-control'
-import { Skeleton } from '@/components/arc-v2/skeleton/skeleton'
-import { ToggleGroup, ToggleGroupItem } from '@/components/arc-v2/toggle-group/toggle-group'
-import { Tooltip } from '@/components/arc-v2/tooltip/tooltip'
+import { Avatar } from '@/components/ui/avatar/avatar'
+import { Badge } from '@/components/ui/badge/badge'
+import { Button } from '@/components/ui/button/button'
+import { Card } from '@/components/ui/card/card'
+import { EmptyState } from '@/components/ui/empty-state/empty-state'
+import { Icon } from '@/components/ui/lib/icons'
+import { Progress } from '@/components/ui/progress/progress'
+import { SearchField } from '@/components/ui/search-field/search-field'
+import SegmentedControl from '@/components/ui/segmented-control/segmented-control'
+import { Skeleton } from '@/components/ui/skeleton/skeleton'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group/toggle-group'
+import { Tooltip } from '@/components/ui/tooltip/tooltip'
 import type { Project, ProjectStatus, Team } from '@/lib/api/client'
 import { projectsQuery, teamProjectsQuery } from '@/lib/api/queries'
-import { formatDeadline } from '@/lib/reference-data'
-import { ArcNewProjectDialog } from './arc-new-project-dialog'
-import { STATUS, STATUS_ORDER } from './arc-project-meta'
-import styles from './arc-projects.module.css'
+import { formatDeadline } from '@/lib/dates'
+import { CreateProjectDialog } from './create-project-dialog'
+import { STATUS, STATUS_ORDER } from './project-meta'
+import styles from './projects-page.module.css'
 
 type Filter = 'all' | 'active' | 'planned' | 'completed'
 type View = 'grid' | 'list'
@@ -192,7 +192,7 @@ function LoadingList() {
 }
 
 /** Arc version of the Projects screen: every project in the workspace, as cards or a list. */
-export function ArcProjectsPage({ onOpenNavigation, team }: { onOpenNavigation?: () => void; team?: Team }) {
+export function ProjectsPage({ onOpenNavigation, team }: { onOpenNavigation?: () => void; team?: Team }) {
   const projects = useQuery(team ? teamProjectsQuery(team.id) : projectsQuery)
   const [creating, setCreating] = useState(false)
   const [query, setQuery] = useState('')
@@ -246,7 +246,7 @@ export function ArcProjectsPage({ onOpenNavigation, team }: { onOpenNavigation?:
 
   const newProject = (
     <>
-      <Button size="sm" data-arc-primary="" className={styles.newWide} onClick={() => setCreating(true)}>
+      <Button size="sm" data-primary="" className={styles.newWide} onClick={() => setCreating(true)}>
         <Icon icon={PlusSignIcon} size={16} />
         New project
       </Button>
@@ -254,7 +254,7 @@ export function ArcProjectsPage({ onOpenNavigation, team }: { onOpenNavigation?:
         <Button
           size="sm"
           iconOnly
-          data-arc-primary=""
+          data-primary=""
           className={styles.newCompact}
           aria-label="New project"
           onClick={() => setCreating(true)}
@@ -308,7 +308,7 @@ export function ArcProjectsPage({ onOpenNavigation, team }: { onOpenNavigation?:
         title={team ? `${team.name} has no projects yet` : 'No projects yet'}
         description={team ? 'Projects created here belong to this team. A project also appears here when it contains an issue from this team.' : 'A project groups issues from any team around one goal, and shows how far along it is.'}
         action={
-          <Button size="sm" data-arc-primary="" onClick={() => setCreating(true)}>
+          <Button size="sm" data-primary="" onClick={() => setCreating(true)}>
             <Icon icon={PlusSignIcon} size={16} />
             New project
           </Button>
@@ -427,7 +427,7 @@ export function ArcProjectsPage({ onOpenNavigation, team }: { onOpenNavigation?:
 
       <div key={view + filter} className={styles.content}>{body}</div>
 
-      <ArcNewProjectDialog initialTeamId={team?.id} open={creating} onOpenChange={setCreating} />
+      <CreateProjectDialog initialTeamId={team?.id} open={creating} onOpenChange={setCreating} />
     </div>
   )
 }

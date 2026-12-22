@@ -1,5 +1,5 @@
 import { Outlet, useLocation, createFileRoute, redirect } from '@tanstack/react-router'
-import { ArcShell } from '@/components/arc-app/arc-shell'
+import { AppShell } from '@/components/shell/app-shell'
 import { sessionQuery } from '@/lib/api/queries'
 
 /** Layout for every signed-in page: the persistent Arc shell. */
@@ -18,8 +18,8 @@ function AppLayout() {
   const section = path.split('/')[1]
   const active = section === 'inbox' || section === 'issues' || section === 'projects' ? section : undefined
   return (
-    <ArcShell active={active}>
+    <AppShell active={active}>
       <Outlet />
-    </ArcShell>
+    </AppShell>
   )
 }

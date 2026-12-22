@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { rowMotion } from './row-motion'
+import { rowMotion } from '@/components/ui/row-motion'
 import {
   AlertCircleIcon,
   ArrowDown01Icon,
@@ -26,20 +26,20 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from 'react'
-import { Avatar } from '@/components/arc-v2/avatar/avatar'
-import { Badge } from '@/components/arc-v2/badge/badge'
-import { Button } from '@/components/arc-v2/button/button'
-import { DatePicker } from '@/components/arc-v2/date-picker/date-picker'
-import { Dialog, DialogContent } from '@/components/arc-v2/dialog/dialog'
-import { EmptyState } from '@/components/arc-v2/empty-state/empty-state'
-import { Input } from '@/components/arc-v2/input/input'
-import { Icon } from '@/components/arc-v2/lib/icons'
-import { Progress } from '@/components/arc-v2/progress/progress'
-import { SearchField } from '@/components/arc-v2/search-field/search-field'
-import { Select } from '@/components/arc-v2/select/select'
-import selectStyles from '@/components/arc-v2/select/select.module.css'
-import { Textarea } from '@/components/arc-v2/textarea/textarea'
-import { Tooltip } from '@/components/arc-v2/tooltip/tooltip'
+import { Avatar } from '@/components/ui/avatar/avatar'
+import { Badge } from '@/components/ui/badge/badge'
+import { Button } from '@/components/ui/button/button'
+import { DatePicker } from '@/components/ui/date-picker/date-picker'
+import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
+import { EmptyState } from '@/components/ui/empty-state/empty-state'
+import { Input } from '@/components/ui/input/input'
+import { Icon } from '@/components/ui/lib/icons'
+import { Progress } from '@/components/ui/progress/progress'
+import { SearchField } from '@/components/ui/search-field/search-field'
+import { Select } from '@/components/ui/select/select'
+import selectStyles from '@/components/ui/select/select.module.css'
+import { Textarea } from '@/components/ui/textarea/textarea'
+import { Tooltip } from '@/components/ui/tooltip/tooltip'
 import { compareIssues } from '@/components/issues/issue-meta'
 import { ApiError, NotFoundError, type IssuePatch, type Project, type ProjectStatus, type Team } from '@/lib/api/client'
 import {
@@ -53,8 +53,8 @@ import {
   useUpdateListedIssue,
   useUpdateProject,
 } from '@/lib/api/queries'
-import type { Issue, IssuePriority, IssueStatus, Named } from '@/lib/inbox-data'
-import { formatDeadline } from '@/lib/reference-data'
+import type { Issue, IssuePriority, IssueStatus, Named } from '@/lib/types'
+import { formatDeadline } from '@/lib/dates'
 import {
   ISSUE_GROUP_ORDER,
   ISSUE_STATUS_LABEL,
@@ -64,7 +64,7 @@ import {
   PriorityGlyph,
   StatusGlyph,
   isOverdue,
-} from './arc-issue-meta'
+} from '@/components/issues/issue-meta'
 import {
   AssigneePicker,
   FilterButton,
@@ -77,12 +77,12 @@ import {
   UnassignedMark,
   peopleOptions,
   statusOptions,
-} from './arc-issue-menus'
+} from '@/components/issues/issue-menus'
 // The project's issues use the Issues screen's own row and group styles, so a project's list reads exactly like it.
-import issueStyles from './arc-issues.module.css'
-import dialogStyles from './arc-new-issue-dialog.module.css'
-import { STATUS, STATUS_ORDER } from './arc-project-meta'
-import styles from './arc-project-detail.module.css'
+import issueStyles from '@/components/issues/issues-page.module.css'
+import dialogStyles from '@/components/ui/form-dialog.module.css'
+import { STATUS, STATUS_ORDER } from './project-meta'
+import styles from './project-page.module.css'
 
 /* ------------------------------------------------------------------------------------------------------------------
  * Helpers
@@ -448,7 +448,7 @@ function ProjectIssues({ projectId, onCreate }: { projectId: string; onCreate: (
         title="No issues in this project yet"
         description="Create one here, or set this project on an existing issue."
         action={
-          <Button size="sm" data-arc-primary="" onClick={() => onCreate()}>
+          <Button size="sm" data-primary="" onClick={() => onCreate()}>
             <Icon icon={PlusSignIcon} size={16} />
             New issue
           </Button>
@@ -729,7 +729,7 @@ function Properties({
  * ---------------------------------------------------------------------------------------------------------------- */
 
 /** The Issues screen's "New issue" dialog with the project already set (and shown, not asked). */
-function ProjectNewIssueDialog({
+function ProjectCreateIssueDialog({
   project,
   open,
   status,
@@ -747,13 +747,13 @@ function ProjectNewIssueDialog({
         description={`Filed under ${project.name}.`}
         className={dialogStyles.dialog}
       >
-        {open && <NewIssueForm project={project} initialStatus={status ?? 'todo'} onDone={() => onOpenChange(false)} />}
+        {open && <CreateIssueForm project={project} initialStatus={status ?? 'todo'} onDone={() => onOpenChange(false)} />}
       </DialogContent>
     </Dialog>
   )
 }
 
-function NewIssueForm({
+function CreateIssueForm({
   project,
   initialStatus,
   onDone,
@@ -918,7 +918,7 @@ function NewIssueForm({
         <Button type="button" variant="ghost" size="sm" onClick={onDone}>
           Cancel
         </Button>
-        <Button type="submit" size="sm" data-arc-primary="" disabled={!canSubmit} loading={createIssue.isPending}>
+        <Button type="submit" size="sm" data-primary="" disabled={!canSubmit} loading={createIssue.isPending}>
           Create issue
         </Button>
       </div>
@@ -1040,7 +1040,7 @@ function LoadingProject() {
 }
 
 /** Arc version of a project's page: what it is, who leads it, how far along it is, and its issues. */
-export function ArcProjectDetailPage({ projectId, onOpenNavigation }: { projectId: string; onOpenNavigation: () => void }) {
+export function ProjectPage({ projectId, onOpenNavigation }: { projectId: string; onOpenNavigation: () => void }) {
   const project = useQuery(projectQuery(projectId))
   const navigate = useNavigate()
   const [creating, setCreating] = useState<{ status?: IssueStatus } | null>(null)
@@ -1108,7 +1108,7 @@ export function ArcProjectDetailPage({ projectId, onOpenNavigation }: { projectI
         </nav>
         {project.isSuccess && (
           <>
-            <Button size="sm" data-arc-primary="" className={styles.newWide} onClick={() => create()}>
+            <Button size="sm" data-primary="" className={styles.newWide} onClick={() => create()}>
               <Icon icon={PlusSignIcon} size={16} />
               New issue
             </Button>
@@ -1116,7 +1116,7 @@ export function ArcProjectDetailPage({ projectId, onOpenNavigation }: { projectI
               <Button
                 size="sm"
                 iconOnly
-                data-arc-primary=""
+                data-primary=""
                 className={styles.newCompact}
                 aria-label="New issue"
                 onClick={() => create()}
@@ -1131,7 +1131,7 @@ export function ArcProjectDetailPage({ projectId, onOpenNavigation }: { projectI
       {body}
 
       {project.isSuccess && (
-        <ProjectNewIssueDialog
+        <ProjectCreateIssueDialog
           project={project.data}
           open={creating !== null}
           status={creating?.status}

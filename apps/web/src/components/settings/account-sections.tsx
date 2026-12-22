@@ -1,11 +1,11 @@
 import { IconDeviceDesktopFilled, IconDeviceMobileFilled, IconKeyFilled } from '@tabler/icons-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState, type FormEvent } from 'react'
-import { Field, validateEmail } from '@/components/auth-layout'
-import { CopyField } from '@/components/copy-field'
-import { PersonAvatar } from '@/components/inbox/detail-parts'
+import { Field, validateEmail } from '@/components/auth/auth-layout'
+import { CopyField } from '@/components/ui/copy-field'
+import { PersonAvatar } from '@/components/settings/person-avatar'
 import { Section, row } from '@/components/settings/settings-layout'
-import { ErrorState } from '@/components/arc-app/arc-error-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -73,7 +73,7 @@ function FormFooter({
 }) {
   return (
     <div className="flex items-center gap-3">
-      <Button data-arc-primary type="submit" size="sm" disabled={pending || disabled}>
+      <Button data-primary type="submit" size="sm" disabled={pending || disabled}>
         {pending ? pendingLabel : label}
       </Button>
       {error ? (
@@ -624,7 +624,7 @@ function ApiTokens({ workspace }: { workspace: string }) {
           aria-label="Token name"
           className="h-8 flex-1"
         />
-        <Button data-arc-primary type="submit" size="sm" disabled={!name.trim() || createToken.isPending}>
+        <Button data-primary type="submit" size="sm" disabled={!name.trim() || createToken.isPending}>
           <IconKeyFilled />
           {createToken.isPending ? 'Creating…' : 'Create token'}
         </Button>

@@ -1,12 +1,12 @@
 import { Search01Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { useLocation, Link, Outlet, createFileRoute } from '@tanstack/react-router'
-import { NavigationButton } from '@/components/arc-app/arc-shell'
-import { ErrorState } from '@/components/arc-app/arc-error-state'
-import { EmptyState } from '@/components/arc-v2/empty-state/empty-state'
-import styles from '@/components/arc-team/arc-team.module.css'
-import { Icon } from '@/components/arc-v2/lib/icons'
-import { TeamIcon } from '@/components/team-icon'
+import { NavigationButton } from '@/components/shell/app-shell'
+import { ErrorState } from '@/components/ui/error-state'
+import { EmptyState } from '@/components/ui/empty-state/empty-state'
+import styles from '@/components/teams/team-pages.module.css'
+import { Icon } from '@/components/ui/lib/icons'
+import { TeamIcon } from '@/components/teams/team-icon'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { Team } from '@/lib/api/client'
@@ -52,7 +52,7 @@ function TeamLayout() {
           title="Team not found"
           description="This team does not exist, or you no longer have access to it."
           action={
-            <Button data-arc-primary asChild variant="outline" size="sm">
+            <Button data-primary asChild variant="outline" size="sm">
               <Link to="/inbox">Go to inbox</Link>
             </Button>
           }

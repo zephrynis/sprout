@@ -3,11 +3,11 @@ import * as Menu from '@radix-ui/react-dropdown-menu'
 import { useQuery } from '@tanstack/react-query'
 import { useState, type ComponentProps, type ReactNode } from 'react'
 import { ApiError } from '@/lib/api/client'
-import { Avatar } from '@/components/arc-v2/avatar/avatar'
-import menuStyles from '@/components/arc-v2/dropdown-menu/dropdown-menu.module.css'
-import { Icon } from '@/components/arc-v2/lib/icons'
+import { Avatar } from '@/components/ui/avatar/avatar'
+import menuStyles from '@/components/ui/dropdown-menu/dropdown-menu.module.css'
+import { Icon } from '@/components/ui/lib/icons'
 import { membersQuery } from '@/lib/api/queries'
-import type { IssuePriority, IssueStatus, Named } from '@/lib/inbox-data'
+import type { IssuePriority, IssueStatus, Named } from '@/lib/types'
 import {
   ISSUE_STATUS_LABEL,
   ISSUE_STATUS_ORDER,
@@ -15,8 +15,8 @@ import {
   PRIORITY_ORDER,
   PriorityGlyph,
   StatusGlyph,
-} from './arc-issue-meta'
-import styles from './arc-issues.module.css'
+} from './issue-meta'
+import styles from './issues-page.module.css'
 
 export interface MenuOption {
   value: string

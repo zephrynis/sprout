@@ -1,9 +1,9 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
-import { Dialog, DialogContent } from '@/components/arc-v2/dialog/dialog'
-import { Input } from '@/components/arc-v2/input/input'
-import styles from '@/components/arc-app/arc-new-issue-dialog.module.css'
-import { Button } from '@/components/arc-v2/button/button'
+import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
+import { Input } from '@/components/ui/input/input'
+import styles from '@/components/ui/form-dialog.module.css'
+import { Button } from '@/components/ui/button/button'
 import { ApiError } from '@/lib/api/client'
 import { useCreateTeam } from '@/lib/api/queries'
 
@@ -102,7 +102,7 @@ export function CreateTeamDialog({
             <Button type="button" variant="ghost" size="sm" onClick={() => handleOpenChange(false)}>
               Cancel
             </Button>
-            <Button size="sm" data-arc-primary="" type="submit" disabled={!trimmedName || !keyValid || createTeam.isPending}>
+            <Button size="sm" data-primary="" type="submit" disabled={!trimmedName || !keyValid || createTeam.isPending}>
               {createTeam.isPending ? 'Creating…' : 'Create team'}
             </Button>
           </div>

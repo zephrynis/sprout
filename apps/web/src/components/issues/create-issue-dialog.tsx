@@ -2,16 +2,16 @@ import { ArrowDown01Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useId, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { Avatar } from '@/components/arc-v2/avatar/avatar'
-import { Button } from '@/components/arc-v2/button/button'
-import { Dialog, DialogContent } from '@/components/arc-v2/dialog/dialog'
-import { Input } from '@/components/arc-v2/input/input'
-import { Icon } from '@/components/arc-v2/lib/icons'
-import { Select } from '@/components/arc-v2/select/select'
-import selectStyles from '@/components/arc-v2/select/select.module.css'
-import { Textarea } from '@/components/arc-v2/textarea/textarea'
+import { Avatar } from '@/components/ui/avatar/avatar'
+import { Button } from '@/components/ui/button/button'
+import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
+import { Input } from '@/components/ui/input/input'
+import { Icon } from '@/components/ui/lib/icons'
+import { Select } from '@/components/ui/select/select'
+import selectStyles from '@/components/ui/select/select.module.css'
+import { Textarea } from '@/components/ui/textarea/textarea'
 import { labelsQuery, membersQuery, projectsQuery, teamsQuery, useCreateIssue, useCreateLabel } from '@/lib/api/queries'
-import type { IssuePriority, IssueStatus, Named } from '@/lib/inbox-data'
+import type { IssuePriority, IssueStatus, Named } from '@/lib/types'
 import {
   ISSUE_STATUS_LABEL,
   ISSUE_STATUS_ORDER,
@@ -19,10 +19,10 @@ import {
   PRIORITY_ORDER,
   PriorityGlyph,
   StatusGlyph,
-} from './arc-issue-meta'
-import { MenuCreateField, MultiMenu } from './arc-issue-menus'
-import issueStyles from './arc-issues.module.css'
-import styles from './arc-new-issue-dialog.module.css'
+} from './issue-meta'
+import { MenuCreateField, MultiMenu } from './issue-menus'
+import issueStyles from './issues-page.module.css'
+import styles from '@/components/ui/form-dialog.module.css'
 
 const NONE = 'none'
 
@@ -31,7 +31,7 @@ const NONE = 'none'
  * status, priority, assignee, project, labels); opens the new issue once it is created.
  * `status` presets the status, for a group's "+" button.
  */
-export function ArcNewIssueDialog({
+export function CreateIssueDialog({
   open,
   onOpenChange,
   status,
@@ -46,7 +46,7 @@ export function ArcNewIssueDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent title="New issue" description="Describe the work, then file it with a team." className={styles.dialog}>
         {/* Mounted only while open, so every opening starts from fresh state. */}
-        {open && <NewIssueForm initialTeamId={initialTeamId} initialStatus={status ?? 'todo'} onDone={() => onOpenChange(false)} />}
+        {open && <CreateIssueForm initialTeamId={initialTeamId} initialStatus={status ?? 'todo'} onDone={() => onOpenChange(false)} />}
       </DialogContent>
     </Dialog>
   )
@@ -64,7 +64,7 @@ function NewLabelField({ onCreated }: { onCreated: (label: Named) => void }) {
   )
 }
 
-function NewIssueForm({ initialStatus, initialTeamId, onDone }: { initialTeamId?: string; initialStatus: IssueStatus; onDone: () => void }) {
+function CreateIssueForm({ initialStatus, initialTeamId, onDone }: { initialTeamId?: string; initialStatus: IssueStatus; onDone: () => void }) {
   const createIssue = useCreateIssue()
   const navigate = useNavigate()
   const labelsId = useId()
@@ -223,7 +223,7 @@ function NewIssueForm({ initialStatus, initialTeamId, onDone }: { initialTeamId?
         <Button type="button" variant="ghost" size="sm" onClick={onDone}>
           Cancel
         </Button>
-        <Button type="submit" size="sm" data-arc-primary="" disabled={!canSubmit} loading={createIssue.isPending}>
+        <Button type="submit" size="sm" data-primary="" disabled={!canSubmit} loading={createIssue.isPending}>
           Create issue
         </Button>
       </div>

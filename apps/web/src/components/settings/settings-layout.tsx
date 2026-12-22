@@ -1,9 +1,9 @@
 import './settings.css'
 import type { ReactNode } from 'react'
-import { NavigationButton } from '@/components/arc-app/arc-shell'
-import { Unavailable } from '@/components/arc-app/arc-unavailable'
-import { Icon } from '@/components/arc-v2/lib/icons'
-import { Select } from '@/components/arc-v2/select/select'
+import { NavigationButton } from '@/components/shell/app-shell'
+import { Unavailable } from '@/components/ui/unavailable'
+import { Icon } from '@/components/ui/lib/icons'
+import { Select } from '@/components/ui/select/select'
 import { Button } from '@/components/ui/button'
 import type { IconSvgElement } from '@hugeicons/react'
 import { useLocation, useNavigate, Link, Outlet, type LinkProps } from '@tanstack/react-router'
@@ -39,7 +39,7 @@ export function SettingsLayout({
   const items = groups.flatMap(group => group.items)
   const hasPicker = items.length > MAX_NARROW_TABS
   return (
-    <div className="arc-settings">
+    <div className="settings">
       <header>
         <NavigationButton />
         <h1 className="shrink-0 font-medium">{title}</h1>
@@ -126,7 +126,7 @@ export function SettingsPlaceholder({
         title={state}
         description={detail}
         action={
-          <Button data-arc-primary asChild variant="outline" size="sm">
+          <Button data-primary asChild variant="outline" size="sm">
             <Link to={link.to}>{link.label}</Link>
           </Button>
         }

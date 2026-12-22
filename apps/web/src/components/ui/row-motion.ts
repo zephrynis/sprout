@@ -1,4 +1,4 @@
-import { motionTokensV2 as tokens } from '@/components/arc-v2/motion-tokens'
+import { motionTokensV2 as tokens } from '@/components/ui/motion-tokens'
 
 export const rowMotion = {
   layout: 'position',

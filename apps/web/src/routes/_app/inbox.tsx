@@ -1,11 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { ArcInboxPage } from '@/components/arc-app/arc-inbox'
-import { useOpenNavigation } from '@/components/arc-app/arc-shell'
+import { InboxPage } from '@/components/inbox/inbox-page'
+import { useOpenNavigation } from '@/components/shell/app-shell'
 
 export const Route = createFileRoute('/_app/inbox')({
   component: Page,
 })
 
 function Page() {
-  return <ArcInboxPage onOpenNavigation={useOpenNavigation()} />
+  return <InboxPage onOpenNavigation={useOpenNavigation()} />
 }

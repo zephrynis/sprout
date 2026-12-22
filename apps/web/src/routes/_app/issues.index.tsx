@@ -1,11 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { ArcIssuesPage } from '@/components/arc-app/arc-issues'
-import { useOpenNavigation } from '@/components/arc-app/arc-shell'
+import { IssuesPage } from '@/components/issues/issues-page'
+import { useOpenNavigation } from '@/components/shell/app-shell'
 
 export const Route = createFileRoute('/_app/issues/')({
   component: Page,
 })
 
 function Page() {
-  return <ArcIssuesPage onOpenNavigation={useOpenNavigation()} />
+  return <IssuesPage onOpenNavigation={useOpenNavigation()} />
 }

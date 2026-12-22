@@ -1,6 +1,6 @@
 import { InboxIcon } from '@hugeicons/core-free-icons'
 import { createFileRoute } from '@tanstack/react-router'
-import { TeamPlaceholder } from '@/components/arc-team/team-placeholder'
+import { TeamPlaceholder } from '@/components/teams/team-placeholder'
 
 export const Route = createFileRoute('/_app/teams/$teamKey/triage')({
   component: () => (

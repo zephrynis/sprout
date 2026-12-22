@@ -1,4 +1,4 @@
-@import '../arc-v2/foundation-v2.scoped.css';
+@import '../ui/foundation-v2.scoped.css';
 
 /* Arc public screens: sign-in, sign-up, invite, OAuth approval and the global not-found and error states.
    One centred surface on the page background, in the same hairline-bordered panel as the app shell. */
@@ -162,7 +162,7 @@
 .page [data-slot=button]:hover:not(:disabled), .standalone [data-slot=button]:hover { filter: brightness(1.2); }
 .standalone > section { max-width: 420px; }
 /* The app's blue action; its own rule needs attributes on <html> that only the app shell sets. */
-.standalone [data-arc-primary] {
+.standalone [data-primary] {
   background: color-mix(in oklab, var(--accent) 32%, var(--surface));
   border-color: color-mix(in oklab, var(--link-accent) 42%, var(--surface));
   color: color-mix(in oklab, var(--link-accent) 70%, var(--foreground));
