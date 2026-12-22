@@ -2,7 +2,7 @@
   <img src="apps/web/public/favicon.svg" alt="" width="72" height="72" />
   <h1>Sprout</h1>
   <p><strong>The open-source project manager that doesn't have a paywall.</strong></p>
-  <p>Issues, teams and code review in one fast app that you host yourself.</p>
+  <p>Issues, projects and teams in one fast app that you host yourself.</p>
 
   <p>
     <a href="https://github.com/zephrynis/sprout/actions/workflows/ci.yaml"><img src="https://github.com/zephrynis/sprout/actions/workflows/ci.yaml/badge.svg" alt="CI status" /></a>
@@ -24,7 +24,7 @@
 </p>
 
 > [!NOTE]
-> Sprout is in early development. Accounts, workspaces, teams, issues and notifications work end to end and are saved in Postgres. The pull request review screen is a working preview on sample data, not yet connected to a git host. See the [roadmap](TODO.md) for exactly what is and isn't built.
+> Sprout is in early development. Accounts, workspaces, teams, issues, projects and notifications work end to end and are saved in Postgres. Some pages, such as docs and triage, are still placeholders, and the app is dark-only for now. See the [roadmap](TODO.md) for exactly what is and isn't built.
 
 ## Features
 
@@ -32,24 +32,21 @@
 
 - **Issues** — create, edit, filter and delete issues with status, priority, assignee, deadline, labels and project.
 - **Teams** — organise work by team, each with its own issue list and issue keys such as `ENG-142`.
+- **Projects** — group issues into projects with a status, lead and target date, and follow their progress across teams.
 - **Activity and discussion** — every issue has a timeline of changes, with comments and threaded replies.
 - **Inbox** — notifications when you are assigned an issue, when someone comments or replies, and when an issue you are involved in changes status.
 - **Workspaces and invites** — invite people with a link, manage members, and switch between the workspaces you belong to.
 - **Single sign-on** — sign in through any OpenID Connect provider, set up from the admin settings, with controls for open sign-up and password sign-in.
-- **MCP server** — connect AI assistants such as Claude to your workspace to find, create and update issues, using a personal API token.
+- **MCP server** — connect AI assistants such as Claude to your workspace to work with your issues and projects, signing in through the browser or with an API token.
 - **Self-hosted** — runs with Docker Compose or on Kubernetes with the included Helm chart.
 
-**In preview** (interface built, running on sample data)
-
-- **Pull request review** — an overview with checks, reviewers and activity; a guided walkthrough of the change; and a per-file diff with reviewed markers and file comments.
-
 <p align="center">
-  <img src="docs/screenshots/pull-request.jpg" alt="The pull request review screen in Sprout's inbox" width="100%" />
+  <img src="docs/screenshots/projects.jpg" alt="The Projects page in Sprout, with a card showing the progress of each project" width="100%" />
 </p>
 
 **Planned**
 
-Projects, docs, triage, a git host integration and more. The [roadmap](TODO.md) tracks all of it.
+Docs, triage, pull request review with a git host integration, search, a light theme and more. The [roadmap](TODO.md) tracks all of it.
 
 ## Quick start
 
