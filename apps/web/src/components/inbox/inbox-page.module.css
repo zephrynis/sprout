@@ -881,7 +881,7 @@
   font-family: var(--font-body);
   letter-spacing: var(--tracking-body);
 }
-:global([data-arc-v2]) .menu[role="menu"] {
+:root .menu[role="menu"] {
   min-width: 200px;
 }
 .menuItem[data-highlighted] {

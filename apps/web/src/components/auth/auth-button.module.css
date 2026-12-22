@@ -1,0 +1,29 @@
+:root .button.button.button {
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  letter-spacing: inherit;
+  line-height: calc(1.25 / 0.875);
+}
+:root .button.button.button[data-main] {
+  border-color: color-mix(in oklab, var(--link-accent) 42%, var(--surface));
+  background: color-mix(in oklab, var(--accent) 32%, var(--surface));
+  color: color-mix(in oklab, var(--link-accent) 70%, var(--foreground));
+}
+.button:disabled {
+  opacity: 0.5;
+}
+@media (hover: hover) and (pointer: fine) {
+  .button:hover:not(:disabled) {
+    filter: brightness(1.2);
+  }
+}
+@media (max-width: 479px) {
+  :root .button.button.button {
+    min-height: 44px;
+  }
+}

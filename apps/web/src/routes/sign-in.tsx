@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, createFileRoute, redirect, useRouter } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
-import { AuthLayout, Field, validateEmail } from '@/components/auth/auth-layout'
+import { AuthButton } from '@/components/auth/auth-button'
+import { AuthLayout } from '@/components/auth/auth-layout'
 import { SsoButtons } from '@/components/auth/sso-buttons'
-import { Button } from '@/components/ui/button'
+import { Field } from '@/components/ui/field'
 import { ApiError, api } from '@/lib/api/client'
 import { authConfigQuery, sessionQuery } from '@/lib/api/queries'
+import { validateEmail } from '@/lib/validate-email'
 
 interface SignInSearch {
   /** In-app address to return to after signing in. */
@@ -130,9 +132,9 @@ function SignInPage() {
                   : 'Could not sign you in. Check your connection and try again.'}
               </p>
             )}
-            <Button type="submit" size="lg" variant={providers.length ? 'outline' : 'default'} disabled={signIn.isPending}>
+            <AuthButton type="submit" primary={providers.length === 0} disabled={signIn.isPending}>
               {signIn.isPending ? 'Signing in…' : 'Sign in'}
-            </Button>
+            </AuthButton>
           </form>
         ) : (
           <button

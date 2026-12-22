@@ -1,6 +1,6 @@
 import { IconCheck, IconCopy } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
-import { Button } from '@/components/ui/button'
+import { SettingsButton } from './settings-button'
 
 /** A read-only value with a button that copies it. */
 export function CopyField({ label, value }: { label: string; value: string }) {
@@ -30,10 +30,10 @@ export function CopyField({ label, value }: { label: string; value: string }) {
         onFocus={(event) => event.currentTarget.select()}
         className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 font-mono text-xs outline-none focus:border-ring"
       />
-      <Button variant="outline" size="sm" onClick={copy}>
+      <SettingsButton onClick={copy}>
         {copied ? <IconCheck /> : <IconCopy />}
         {copied ? 'Copied' : 'Copy'}
-      </Button>
+      </SettingsButton>
     </div>
   )
 }

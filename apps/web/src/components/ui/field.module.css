@@ -1,0 +1,48 @@
+/* The forms outside dialogs keep their own field: a steady border with a soft ring for focus and errors, and messages in
+   the same size as the text around them. The page sets --field-height, --field-radius
+   and --field-surface. */
+.field {
+  min-width: 0;
+}
+:root .field.field input {
+  min-height: var(--field-height, 36px);
+  padding: 0 10px;
+  border-radius: var(--field-radius, 10px);
+  background: var(--field-surface, var(--surface));
+  letter-spacing: inherit;
+}
+:root .field.field input:not(:disabled):is(input, :hover, :focus, [aria-invalid='true']) {
+  border-color: var(--border-strong);
+}
+.field input {
+  transition: box-shadow 150ms;
+}
+.field input:focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--link-accent) 50%, transparent);
+}
+.field input[aria-invalid='true'] {
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--danger) 40%, transparent);
+}
+.field label,
+:root .field.field label ~ span > span {
+  font-size: var(--text-sm);
+  line-height: calc(1.25 / 0.875);
+}
+.field[data-label='hidden'] label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (max-width: 767px) {
+  :root .field.field input {
+    font-size: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .field input {
+    transition: none;
+  }
+}

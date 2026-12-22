@@ -1,17 +1,12 @@
 import { IconPlus } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { useId, useState, type FormEvent } from 'react'
-import { CopyField } from '@/components/ui/copy-field'
-import { PersonAvatar } from '@/components/settings/person-avatar'
-import { Section, row } from '@/components/settings/settings-layout'
+import { useState, type FormEvent } from 'react'
 import { ErrorState } from '@/components/ui/error-state'
-import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
 import { Input } from '@/components/ui/input/input'
 import styles from '@/components/ui/form-dialog.module.css'
-import { Button as ArcButton } from '@/components/ui/button/button'
-import { Skeleton } from '@/components/ui/skeleton'
+import { Button } from '@/components/ui/button/button'
+import { SkeletonBlock } from '@/components/ui/skeleton-block'
 import { ApiError, type InstanceSettings, type OidcProvider } from '@/lib/api/client'
 import {
   providersQuery,
@@ -24,47 +19,15 @@ import {
   useUpdateSettings,
 } from '@/lib/api/queries'
 import { useSession } from '@/lib/session'
+import { CopyField } from './copy-field'
+import { PersonAvatar } from './person-avatar'
+import { SettingsButton } from './settings-button'
+import { Section, row } from './settings-layout'
+import { Toggle } from './toggle'
 
 /** The server's message when it is one meant for the user, otherwise a generic one. */
 const messageOf = (error: unknown, fallback: string) =>
   error instanceof ApiError && error.status === 400 ? error.message : fallback
-
-/** A checkbox with a label and a line of explanation, laid out as a row. */
-function Toggle({
-  label,
-  description,
-  checked,
-  disabled,
-  onChange,
-}: {
-  label: string
-  description: string
-  checked: boolean
-  disabled?: boolean
-  onChange: (checked: boolean) => void
-}) {
-  const id = useId()
-  return (
-    <div className="flex items-start gap-3">
-      <Checkbox
-        id={id}
-        checked={checked}
-        disabled={disabled}
-        onCheckedChange={(value) => onChange(value === true)}
-        aria-describedby={`${id}-description`}
-        className="mt-0.5"
-      />
-      <div className="flex flex-col gap-0.5">
-        <label htmlFor={id} className="text-sm font-medium">
-          {label}
-        </label>
-        <p id={`${id}-description`} className="text-sm text-muted-foreground">
-          {description}
-        </p>
-      </div>
-    </div>
-  )
-}
 
 // ---------------------------------------------------------------------------
 // Sign-in and sign-up
@@ -77,7 +40,7 @@ export function SignInSettings() {
   return (
     <Section title="Sign-in and sign-up" description="Who can create an account, and how people sign in.">
       {settings.isPending ? (
-        <Skeleton aria-busy="true" aria-label="Loading settings" className="h-24" />
+        <SkeletonBlock label="Loading settings" className="h-24" />
       ) : settings.isError ? (
         <ErrorState title="Settings could not be loaded" onRetry={() => settings.refetch()} />
       ) : (
@@ -124,14 +87,14 @@ export function Providers() {
       title="Single sign-on"
       description="Let people sign in through an identity provider that supports OpenID Connect, such as Keycloak, Authentik, Okta, Microsoft Entra ID or Google."
       action={
-        <Button data-primary size="sm" onClick={() => setEditing('new')}>
+        <SettingsButton data-primary onClick={() => setEditing('new')}>
           <IconPlus />
           Add provider
-        </Button>
+        </SettingsButton>
       }
     >
       {providers.isPending ? (
-        <Skeleton aria-busy="true" aria-label="Loading providers" className="h-12" />
+        <SkeletonBlock label="Loading providers" className="h-12" />
       ) : providers.isError ? (
         <ErrorState title="Providers could not be loaded" onRetry={() => providers.refetch()} />
       ) : providers.data.length === 0 ? (
@@ -151,41 +114,41 @@ export function Providers() {
               </div>
               {confirming === provider.id ? (
                 <>
-                  <Button
-                    variant="destructive"
-                    size="xs"
+                  <SettingsButton
+                    variant="danger"
+                    compact
                     disabled={remove.isPending}
                     onClick={() => remove.mutate(provider.id, { onSettled: () => setConfirming(null) })}
                   >
                     Confirm remove
-                  </Button>
-                  <Button variant="ghost" size="xs" onClick={() => setConfirming(null)}>
+                  </SettingsButton>
+                  <SettingsButton variant="ghost" compact onClick={() => setConfirming(null)}>
                     Cancel
-                  </Button>
+                  </SettingsButton>
                 </>
               ) : (
                 <>
-                  <Button
-                    variant="outline"
-                    size="xs"
+                  <SettingsButton
+                   
+                    compact
                     disabled={test.isPending}
                     onClick={() => test.mutate(provider.id)}
                   >
                     {test.isPending && test.variables === provider.id ? 'Testing…' : 'Test'}
-                  </Button>
-                  <Button variant="outline" size="xs" onClick={() => setEditing(provider)}>
+                  </SettingsButton>
+                  <SettingsButton compact onClick={() => setEditing(provider)}>
                     Edit
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="xs"
+                  </SettingsButton>
+                  <SettingsButton
+                   
+                    compact
                     onClick={() => {
                       remove.reset()
                       setConfirming(provider.id)
                     }}
                   >
                     Remove
-                  </Button>
+                  </SettingsButton>
                 </>
               )}
             </li>
@@ -265,14 +228,14 @@ function ProviderDialog({ provider, onClose }: { provider: OidcProvider | null; 
       <Dialog open onOpenChange={(open) => !open && onClose()}>
         <DialogContent
           key="added"
-          className={`${styles.dialog} settings-dialog`}
+          className={styles.dialog}
           title={`${created.name} was added`}
           description="One step left: at the provider, add this address to the client's allowed redirect URIs. Sign-in will not work until you do."
         >
           <div className={styles.form}>
             <CopyField label="Redirect URI" value={created.callbackUrl} />
             <div className={styles.footer}>
-              <ArcButton size="sm" data-primary="" onClick={onClose}>Done</ArcButton>
+              <Button size="sm" data-primary="" onClick={onClose}>Done</Button>
             </div>
           </div>
         </DialogContent>
@@ -283,7 +246,7 @@ function ProviderDialog({ provider, onClose }: { provider: OidcProvider | null; 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
-        className={`${styles.dialog} settings-dialog`}
+        className={styles.dialog}
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           document.getElementById('sso-provider-name')?.focus()
@@ -359,12 +322,12 @@ function ProviderDialog({ provider, onClose }: { provider: OidcProvider | null; 
             </p>
           )}
           <div className={styles.footer}>
-            <ArcButton size="sm" type="button" variant="ghost" onClick={onClose}>
+            <Button size="sm" type="button" variant="ghost" onClick={onClose}>
               Cancel
-            </ArcButton>
-            <ArcButton size="sm" data-primary="" type="submit" disabled={save.isPending}>
+            </Button>
+            <Button size="sm" data-primary="" type="submit" disabled={save.isPending}>
               {save.isPending ? 'Saving…' : provider ? 'Save changes' : 'Add provider'}
-            </ArcButton>
+            </Button>
           </div>
         </form>
       </DialogContent>
@@ -386,9 +349,9 @@ export function People() {
       description="Everyone with an account here. Administrators can change these settings; it does not give them access to other people's workspaces."
     >
       {users.isPending ? (
-        <div aria-busy="true" aria-label="Loading people" className="flex flex-col gap-2">
-          <Skeleton className="h-12" />
-          <Skeleton className="h-12" />
+        <div className="flex flex-col gap-2">
+          <SkeletonBlock label="Loading people" className="h-12" />
+          <SkeletonBlock label="Loading people" className="h-12" />
         </div>
       ) : users.isError ? (
         <ErrorState title="People could not be loaded" onRetry={() => users.refetch()} />
@@ -396,7 +359,7 @@ export function People() {
         <ul className="rounded-lg border">
           {users.data.map((user) => (
             <li key={user.id} className={row}>
-              <PersonAvatar name={user.name} className="size-7" />
+              <PersonAvatar name={user.name} />
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium">
                   {user.name}
@@ -408,14 +371,14 @@ export function People() {
               </div>
               {user.isAdmin && <span className="text-xs text-muted-foreground">Administrator</span>}
               {user.id !== session?.user.id && (
-                <Button
-                  variant="outline"
-                  size="xs"
+                <SettingsButton
+                 
+                  compact
                   disabled={setAdmin.isPending}
                   onClick={() => setAdmin.mutate({ id: user.id, isAdmin: !user.isAdmin })}
                 >
                   {user.isAdmin ? 'Remove administrator' : 'Make administrator'}
-                </Button>
+                </SettingsButton>
               )}
             </li>
           ))}

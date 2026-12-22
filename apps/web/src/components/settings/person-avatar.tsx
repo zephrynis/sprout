@@ -1,21 +1,16 @@
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
-import { initials } from '@/lib/types'
-import { cn } from '@/lib/utils'
+import { Avatar } from '@/components/ui/avatar/avatar'
+import styles from './person-avatar.module.css'
 
+/** Someone's picture, or their initials. Their name is always written beside it, so it is hidden from screen readers. */
 export function PersonAvatar({
   name,
   src,
-  className,
+  large = false,
 }: {
   name: string
   /** Their profile picture; initials are shown when it is missing or fails to load. */
   src?: string | null
-  className?: string
+  large?: boolean
 }) {
-  return (
-    <Avatar className={cn('size-5', className)}>
-      {src && <AvatarImage src={src} alt="" />}
-      <AvatarFallback className="text-[9px]">{initials(name)}</AvatarFallback>
-    </Avatar>
-  )
+  return <Avatar name={name} src={src ?? undefined} size="sm" aria-hidden="true" className={large ? styles.large : styles.small} />
 }

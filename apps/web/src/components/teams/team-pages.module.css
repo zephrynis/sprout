@@ -1,4 +1,4 @@
-/* Team pages, Arc style. 24px page gutters like the other Arc screens. Motion is a short fade and rise on entry,
+/* Team pages. 24px page gutters like the other screens. Motion is a short fade and rise on entry,
    switched off under prefers-reduced-motion. */
 
 /* Team tab bar (rendered by the team layout route) */
@@ -28,7 +28,7 @@
   transition: color 160ms ease, background-color 160ms ease;
 }
 .tab:hover { color: var(--foreground); background: color-mix(in oklab, var(--foreground) 5%, transparent); }
-.tab:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: -2px; }
+.tab:focus-visible { outline: 2px solid var(--link-accent); outline-offset: -2px; }
 .tab[aria-current="page"] { color: var(--foreground); }
 /* The selected tab's underline slides in from the centre instead of appearing. */
 .tab::after {
@@ -110,5 +110,3 @@
 }
 
 .loading { padding: 24px; }
-.loading > div { background: var(--surface-muted); }
-@media (prefers-reduced-motion: reduce) { .loading > div { animation: none; } }

@@ -1,0 +1,35 @@
+:root .button.button {
+  min-height: 30px;
+  padding: 0 10px;
+  letter-spacing: inherit;
+  line-height: 1.5;
+}
+:root .button.button[data-compact] { padding: 0 8px; line-height: calc(1 / 0.75); }
+:root .button.button span { gap: 4px; }
+.button svg {
+  width: 14px;
+  height: 14px;
+}
+:root .button.button:not([data-primary]) { border-radius: 9px; }
+
+:root .button.button[data-variant="secondary"]:not([data-primary], :disabled) {
+  border-color: var(--border-strong);
+  background: transparent;
+  color: var(--text-secondary);
+}
+:root .button.button[data-variant="ghost"]:not(:disabled) { color: var(--foreground); }
+:root .button.button[data-variant="danger"]:not(:disabled) {
+  border-color: transparent;
+  background: color-mix(in oklab, var(--danger) 20%, transparent) padding-box;
+}
+@media (hover: hover) and (pointer: fine) {
+  :root .button.button[data-variant="secondary"]:not([data-primary]):hover:not(:disabled) { background: var(--surface-muted); }
+  :root .button.button[data-variant="danger"]:hover:not(:disabled) { background: color-mix(in oklab, var(--danger) 30%, transparent) padding-box; }
+}
+@media (max-width: 767px) {
+  :root .button.button { min-height: 36px; }
+}
+/* In a dialog, as tall as the form's other controls on phones. */
+@media (max-width: 560px) {
+  :root [role="dialog"] .button.button { min-height: 44px; }
+}

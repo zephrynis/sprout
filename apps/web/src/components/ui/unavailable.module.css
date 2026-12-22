@@ -6,5 +6,5 @@
 .panel > section { padding: 28px 20px; }
 /* The action is a link, which Arc's own phone sizing (buttons only) does not reach. */
 @media (pointer: coarse), (max-width: 640px) {
-  .panel a { min-height: 44px; }
+  :root .panel a { min-height: 44px; }
 }

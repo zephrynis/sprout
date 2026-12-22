@@ -1,0 +1,7 @@
+/* Arc's button is a <button>; a link borrows its stylesheet and is a little more compact. */
+a.link { min-height: 28px; }
+:root .link.link {
+  padding: 0 10px;
+  font-size: 0.8rem;
+  letter-spacing: inherit;
+}

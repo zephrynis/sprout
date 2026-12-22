@@ -2,9 +2,9 @@ import './settings.css'
 import type { ReactNode } from 'react'
 import { NavigationButton } from '@/components/shell/app-shell'
 import { Unavailable } from '@/components/ui/unavailable'
+import { ButtonLink } from '@/components/ui/button-link'
 import { Icon } from '@/components/ui/lib/icons'
 import { Select } from '@/components/ui/select/select'
-import { Button } from '@/components/ui/button'
 import type { IconSvgElement } from '@hugeicons/react'
 import { useLocation, useNavigate, Link, Outlet, type LinkProps } from '@tanstack/react-router'
 
@@ -126,9 +126,9 @@ export function SettingsPlaceholder({
         title={state}
         description={detail}
         action={
-          <Button data-primary asChild variant="outline" size="sm">
-            <Link to={link.to}>{link.label}</Link>
-          </Button>
+          <ButtonLink data-primary to={link.to} className="settings-link">
+            {link.label}
+          </ButtonLink>
         }
       />
     </Section>

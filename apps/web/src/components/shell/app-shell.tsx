@@ -3,30 +3,10 @@ import { MotionConfig } from 'motion/react'
 import { Menu01Icon } from '@hugeicons/core-free-icons'
 import { Icon } from '@/components/ui/lib/icons'
 import { useLocation } from '@tanstack/react-router'
-import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { Drawer, DrawerContent } from '@/components/ui/drawer/drawer'
-import '@/components/ui/foundation-v2.scoped.css'
-import '@/components/ui/app-theme.css'
 import { Sidebar, type NavKey } from './sidebar'
 import styles from './app-shell.module.css'
-
-/**
- * Turns on Arc's tokens for the whole document while an Arc screen is shown, so layers that portal to <body>
- * (menus, tooltips, the drawer, dialogs) get them too. Sprout itself never uses these attributes.
- */
-function useArcDocument() {
-  useLayoutEffect(() => {
-    const root = document.documentElement
-    const previousTheme = root.getAttribute('data-theme')
-    root.setAttribute('data-arc-v2', '')
-    root.setAttribute('data-theme', 'dark')
-    return () => {
-      root.removeAttribute('data-arc-v2')
-      if (previousTheme === null) root.removeAttribute('data-theme')
-      else root.setAttribute('data-theme', previousTheme)
-    }
-  }, [])
-}
 
 const Navigation = createContext<() => void>(() => {})
 export const useOpenNavigation = () => useContext(Navigation)
@@ -50,7 +30,6 @@ export function AppShell({
   active: NavKey | undefined
   children: ReactNode
 }) {
-  useArcDocument()
   const [navOpen, setNavOpen] = useState(false)
   const [creating, setCreating] = useState(false)
   function createTeam() {

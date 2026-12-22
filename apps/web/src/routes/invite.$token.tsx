@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { AuthButton, AuthLink } from '@/components/auth/auth-button'
 import { AuthLayout } from '@/components/auth/auth-layout'
-import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
+import { SkeletonBlock } from '@/components/ui/skeleton-block'
 import { NotFoundError, api } from '@/lib/api/client'
 import { inviteQuery, sessionQuery } from '@/lib/api/queries'
 
@@ -31,7 +31,7 @@ function InvitePage() {
   if (invite.isPending || session.isPending) {
     return (
       <AuthLayout title="Checking your invite" description="This only takes a moment.">
-        <Skeleton aria-busy="true" aria-label="Loading invite" className="h-9" />
+        <SkeletonBlock label="Loading invite" className="h-9" />
       </AuthLayout>
     )
   }
@@ -48,13 +48,9 @@ function InvitePage() {
         }
       >
         {expired ? (
-          <Button asChild variant="outline" size="lg">
-            <Link to="/">Go to Sprout</Link>
-          </Button>
+          <AuthLink to="/">Go to Sprout</AuthLink>
         ) : (
-          <Button variant="outline" size="lg" onClick={() => invite.refetch()}>
-            Try again
-          </Button>
+          <AuthButton onClick={() => invite.refetch()}>Try again</AuthButton>
         )}
       </AuthLayout>
     )
@@ -73,9 +69,9 @@ function InvitePage() {
             You could not be added to the workspace. Try again.
           </p>
         )}
-        <Button size="lg" disabled={accept.isPending} onClick={() => accept.mutate()}>
+        <AuthButton primary disabled={accept.isPending} onClick={() => accept.mutate()}>
           {accept.isPending ? 'Joining…' : `Join ${workspaceName}`}
-        </Button>
+        </AuthButton>
       </AuthLayout>
     )
   }
@@ -86,17 +82,13 @@ function InvitePage() {
       description="Create an account to join, or sign in if you already have one."
     >
       <div className="flex flex-col gap-2">
-        <Button asChild size="lg">
-          <Link to="/sign-up" search={{ invite: token }}>
-            Create an account
-          </Link>
-        </Button>
-        <Button asChild variant="outline" size="lg">
-          {/* After signing in, come back here to accept. */}
-          <Link to="/sign-in" search={{ redirect: `/invite/${token}` }}>
-            I already have an account
-          </Link>
-        </Button>
+        <AuthLink primary to="/sign-up" search={{ invite: token }}>
+          Create an account
+        </AuthLink>
+        {/* After signing in, come back here to accept. */}
+        <AuthLink to="/sign-in" search={{ redirect: `/invite/${token}` }}>
+          I already have an account
+        </AuthLink>
       </div>
     </AuthLayout>
   )

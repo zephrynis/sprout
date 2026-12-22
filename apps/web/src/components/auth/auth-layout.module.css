@@ -1,6 +1,4 @@
-@import '../ui/foundation-v2.scoped.css';
-
-/* Arc public screens: sign-in, sign-up, invite, OAuth approval and the global not-found and error states.
+/* Sign-in, sign-up, invite and OAuth approval.
    One centred surface on the page background, in the same hairline-bordered panel as the app shell. */
 
 .page {
@@ -9,15 +7,6 @@
   place-items: center;
   min-height: 100svh;
   padding: 24px;
-  background: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-body);
-  letter-spacing: var(--tracking-body);
-}
-
-.standalone {
-  display: flex;
-  min-height: 100svh;
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-body);
@@ -66,7 +55,7 @@
 .description {
   margin: 4px 0 0;
   font-size: var(--text-sm, 14px);
-  color: var(--muted-foreground);
+  color: var(--text-muted);
   text-wrap: balance;
 }
 
@@ -80,7 +69,7 @@
   margin: 0;
   text-align: center;
   font-size: var(--text-sm, 14px);
-  color: var(--muted-foreground);
+  color: var(--text-muted);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -127,48 +116,24 @@
   .page[data-anchored] .card { justify-content: flex-start; padding-top: var(--logo-top); }
 }
 
-.page, .standalone {
-  --font-body: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
-  --muted-foreground: var(--text-muted);
-  --muted: var(--surface-muted);
-  --ring: var(--link-accent);
-  --destructive: var(--danger);
-  color-scheme: dark;
-  font-size: var(--text-sm);
+.page {
+  /* These pages keep the foundation's own accent; the deeper one is for white labels on solid fills, which they lack. */
+  --accent: oklch(60% .19 258);
+  --accent-subtle: color-mix(in oklab, oklch(60% .19 258) 22%, transparent);
+  --field-height: 38px;
+  --field-surface: var(--surface-raised);
   overflow-wrap: anywhere;
 }
-.standalone { align-items: center; justify-content: center; padding: 16px; }
-.standalone > div {
-  max-width: 420px;
-  padding: 24px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-}
-.page input, .page select, .page [data-slot=button], .standalone [data-slot=button] {
-  border-radius: 10px;
+.page select {
+  width: 100%;
   min-height: 38px;
   border: 1px solid var(--border-strong);
+  border-radius: 10px;
   background: var(--surface-raised);
   color: var(--foreground);
+  font-size: var(--text-field);
 }
-.page input, .page select { width: 100%; font-size: var(--text-field); }
-.page [data-slot=button], .standalone [data-slot=button] { cursor: pointer; }
-.page [data-variant=default] {
-  background: color-mix(in oklab, var(--accent) 32%, var(--surface));
-  border-color: color-mix(in oklab, var(--link-accent) 42%, var(--surface));
-  color: color-mix(in oklab, var(--link-accent) 70%, var(--foreground));
-}
-.page [data-slot=button]:hover:not(:disabled), .standalone [data-slot=button]:hover { filter: brightness(1.2); }
-.standalone > section { max-width: 420px; }
-/* The app's blue action; its own rule needs attributes on <html> that only the app shell sets. */
-.standalone [data-primary] {
-  background: color-mix(in oklab, var(--accent) 32%, var(--surface));
-  border-color: color-mix(in oklab, var(--link-accent) 42%, var(--surface));
-  color: color-mix(in oklab, var(--link-accent) 70%, var(--foreground));
-}
-.page a:not([data-slot]) { color: var(--link-accent); }
+.footer a { color: var(--link-accent); }
 @media (max-width: 479px) {
-  .page input, .page select { font-size: 16px; }
-  .page [data-slot=button], .standalone [data-slot=button] { min-height: 44px; }
+  .page select { font-size: 16px; }
 }

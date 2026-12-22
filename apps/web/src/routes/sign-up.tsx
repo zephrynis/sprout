@@ -1,12 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { useRef, useState, type FormEvent } from 'react'
+import { AuthButton, AuthLink } from '@/components/auth/auth-button'
+import { AuthLayout } from '@/components/auth/auth-layout'
 import styles from '@/components/auth/auth-layout.module.css'
-import { AuthLayout, Field, validateEmail } from '@/components/auth/auth-layout'
 import { SsoButtons } from '@/components/auth/sso-buttons'
-import { Button } from '@/components/ui/button'
+import { Field } from '@/components/ui/field'
 import { ApiError, api } from '@/lib/api/client'
 import { authConfigQuery, inviteQuery, sessionQuery } from '@/lib/api/queries'
+import { validateEmail } from '@/lib/validate-email'
 
 const MIN_PASSWORD_LENGTH = 8
 
@@ -120,9 +122,7 @@ function SignUpPage() {
         description="New accounts here are by invitation. Ask someone for an invite link to their workspace."
         footer={footer}
       >
-        <Button asChild variant="outline" size="lg">
-          <Link to="/sign-in">Go to sign in</Link>
-        </Button>
+        <AuthLink to="/sign-in">Go to sign in</AuthLink>
       </AuthLayout>
     )
   }
@@ -181,13 +181,13 @@ function SignUpPage() {
             hint={`At least ${MIN_PASSWORD_LENGTH} characters.`}
           />
           {signUpError}
-          <Button type="submit" size="lg" disabled={signUp.isPending}>
+          <AuthButton type="submit" primary disabled={signUp.isPending}>
             {inviteToken === undefined
               ? 'Continue'
               : signUp.isPending
                 ? 'Creating account…'
                 : 'Create account and join'}
-          </Button>
+          </AuthButton>
         </form>
       </AuthLayout>
     )
@@ -213,10 +213,8 @@ function SignUpPage() {
         />
         {signUpError}
         <div className="flex gap-2">
-          <Button
+          <AuthButton
             type="button"
-            variant="outline"
-            size="lg"
             disabled={signUp.isPending}
             onClick={() => {
               setSubmitted(false)
@@ -224,10 +222,10 @@ function SignUpPage() {
             }}
           >
             Back
-          </Button>
-          <Button type="submit" size="lg" disabled={signUp.isPending} className="flex-1">
+          </AuthButton>
+          <AuthButton type="submit" primary disabled={signUp.isPending} className="flex-1">
             {signUp.isPending ? 'Creating workspace…' : 'Create workspace'}
-          </Button>
+          </AuthButton>
         </div>
       </form>
     </AuthLayout>

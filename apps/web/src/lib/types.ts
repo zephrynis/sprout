@@ -89,12 +89,3 @@ export interface ActivityEvent {
   /** Replies to this event's text, oldest first. */
   replies?: Reply[]
 }
-
-export function initials(name: string) {
-  return name
-    .split(' ')
-    .map((part) => part[0])
-    .slice(0, 2)
-    .join('')
-    .toUpperCase()
-}

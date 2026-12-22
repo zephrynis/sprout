@@ -1,5 +1,5 @@
-import { Button } from '@/components/ui/button'
 import type { AuthConfig } from '@/lib/api/client'
+import { AuthAnchor } from './auth-button'
 
 /**
  * A "Continue with …" button for each single sign-on provider. These are plain links: the
@@ -29,11 +29,9 @@ export function SsoButtons({
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
         {providers.map((provider) => (
-          <Button key={provider.slug} asChild variant="outline" size="lg">
-            <a href={`/api/auth/oidc/${encodeURIComponent(provider.slug)}/start${query}`}>
-              Continue with {provider.name}
-            </a>
-          </Button>
+          <AuthAnchor key={provider.slug} href={`/api/auth/oidc/${encodeURIComponent(provider.slug)}/start${query}`}>
+            Continue with {provider.name}
+          </AuthAnchor>
         ))}
       </div>
       {divider && (

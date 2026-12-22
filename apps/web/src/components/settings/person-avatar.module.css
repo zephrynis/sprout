@@ -1,0 +1,10 @@
+:root :is(.small, .large) {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+:root .small { font-size: 9px; }
+:root .large {
+  width: 64px;
+  height: 64px;
+  font-size: var(--text-lg);
+}

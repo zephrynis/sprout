@@ -7,8 +7,8 @@ import { EmptyState } from '@/components/ui/empty-state/empty-state'
 import styles from '@/components/teams/team-pages.module.css'
 import { Icon } from '@/components/ui/lib/icons'
 import { TeamIcon } from '@/components/teams/team-icon'
-import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
+import { ButtonLink } from '@/components/ui/button-link'
+import { SkeletonBlock } from '@/components/ui/skeleton-block'
 import type { Team } from '@/lib/api/client'
 import { teamsQuery } from '@/lib/api/queries'
 
@@ -34,8 +34,8 @@ function TeamLayout() {
         {teams.isError ? (
           <div className="m-auto w-full"><ErrorState onRetry={() => teams.refetch()} /></div>
         ) : (
-          <div aria-busy="true" aria-label="Loading team" className={styles.loading}>
-            <Skeleton className="h-4 w-40" />
+          <div className={styles.loading}>
+            <SkeletonBlock label="Loading team" className="h-4 w-40" />
           </div>
         )}
       </>
@@ -52,9 +52,9 @@ function TeamLayout() {
           title="Team not found"
           description="This team does not exist, or you no longer have access to it."
           action={
-            <Button data-primary asChild variant="outline" size="sm">
-              <Link to="/inbox">Go to inbox</Link>
-            </Button>
+            <ButtonLink data-primary to="/inbox">
+              Go to inbox
+            </ButtonLink>
           }
         />
       </>

@@ -133,7 +133,7 @@
 /* Menus: Arc's dropdown surface. Its gliding highlight lives inside Arc's own DropdownMenu, so rows here highlight in place. */
 .menu { font-family: var(--font-body); letter-spacing: var(--tracking-body); }
 /* At least as wide as the sidebar row that opened it (beats Arc's own v2 min-width). */
-:global([data-arc-v2]) .menu[role="menu"] { min-width: max(220px, var(--radix-dropdown-menu-trigger-width)); }
+:root .menu[role="menu"] { min-width: max(220px, var(--radix-dropdown-menu-trigger-width)); }
 .menuItem[data-highlighted] { background: var(--surface-muted); }
 .menuLabel { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menuCheck { flex: none; color: var(--link-accent); }

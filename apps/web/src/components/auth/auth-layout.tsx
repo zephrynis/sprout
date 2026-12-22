@@ -1,6 +1,5 @@
 import { IconSeedlingFilled } from '@tabler/icons-react'
-import { useId, type ComponentProps, type CSSProperties, type ReactNode, type Ref } from 'react'
-import { Input } from '@/components/ui/input'
+import type { CSSProperties, ReactNode, Ref } from 'react'
 import styles from '@/components/auth/auth-layout.module.css'
 
 /** The centred card that the sign-in, sign-up, invite and OAuth pages share. */
@@ -26,8 +25,6 @@ export function AuthLayout({
 }) {
   return (
     <main
-      data-arc-v2=""
-      data-theme="dark"
       className={styles.page}
       data-anchored={logoTop === undefined ? undefined : ''}
       style={logoTop === undefined ? undefined : ({ '--logo-top': `${logoTop}px` } as CSSProperties)}
@@ -47,43 +44,4 @@ export function AuthLayout({
       </div>
     </main>
   )
-}
-
-/** A labelled input with an optional error message announced to screen readers. */
-export function Field({
-  label,
-  error,
-  hint,
-  ...inputProps
-}: ComponentProps<typeof Input> & { label: string; error?: string; hint?: string }) {
-  const id = useId()
-  const messageId = `${id}-message`
-  const message = error ?? hint
-  return (
-    <div className="flex flex-col gap-1.5">
-      <label htmlFor={id} className="text-sm font-medium">
-        {label}
-      </label>
-      <Input
-        id={id}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={message ? messageId : undefined}
-        className="h-9"
-        {...inputProps}
-      />
-      {message && (
-        <p id={messageId} className={error ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>
-          {message}
-        </p>
-      )}
-    </div>
-  )
-}
-
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-
-export function validateEmail(email: string) {
-  if (!email.trim()) return 'Enter your email address.'
-  if (!EMAIL_PATTERN.test(email.trim())) return 'Enter a valid email address, like name@example.com.'
-  return undefined
 }

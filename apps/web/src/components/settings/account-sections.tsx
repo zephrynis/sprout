@@ -1,14 +1,9 @@
 import { IconDeviceDesktopFilled, IconDeviceMobileFilled, IconKeyFilled } from '@tabler/icons-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState, type FormEvent } from 'react'
-import { Field, validateEmail } from '@/components/auth/auth-layout'
-import { CopyField } from '@/components/ui/copy-field'
-import { PersonAvatar } from '@/components/settings/person-avatar'
-import { Section, row } from '@/components/settings/settings-layout'
 import { ErrorState } from '@/components/ui/error-state'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Skeleton } from '@/components/ui/skeleton'
+import { Field } from '@/components/ui/field'
+import { SkeletonBlock } from '@/components/ui/skeleton-block'
 import { ApiError, type CreatedApiToken, type Profile as ProfileData } from '@/lib/api/client'
 import {
   connectedAppsQuery,
@@ -28,6 +23,11 @@ import {
 import { squareImage } from '@/lib/image'
 import { useSession, type Session } from '@/lib/session'
 import { describeDevice } from '@/lib/user-agent'
+import { validateEmail } from '@/lib/validate-email'
+import { CopyField } from './copy-field'
+import { PersonAvatar } from './person-avatar'
+import { SettingsButton } from './settings-button'
+import { Section, row } from './settings-layout'
 
 /** Who you are: your name and the email you sign in with. */
 export function ProfilePage() {
@@ -73,9 +73,9 @@ function FormFooter({
 }) {
   return (
     <div className="flex items-center gap-3">
-      <Button data-primary type="submit" size="sm" disabled={pending || disabled}>
+      <SettingsButton data-primary type="submit" disabled={pending || disabled}>
         {pending ? pendingLabel : label}
-      </Button>
+      </SettingsButton>
       {error ? (
         <p role="alert" className="text-sm text-destructive">
           {error}
@@ -105,7 +105,7 @@ function Profile({ user }: { user: Session['user'] }) {
   return (
     <Section title="Profile" description="How you appear to the people you work with.">
       {profile.isPending ? (
-        <Skeleton aria-busy="true" aria-label="Loading your profile" className="h-64" />
+        <SkeletonBlock label="Loading your profile" className="h-64" />
       ) : profile.isError ? (
         <ErrorState title="Your profile could not be loaded" onRetry={() => profile.refetch()} />
       ) : (
@@ -137,7 +137,7 @@ function ProfilePicture({ name, avatarUrl }: { name: string; avatarUrl: string |
 
   return (
     <div className="flex items-center gap-4">
-      <PersonAvatar name={name} src={avatarUrl} className="size-16 [&_[data-slot=avatar-fallback]]:text-lg" />
+      <PersonAvatar name={name} src={avatarUrl} large />
       <div className="flex flex-col gap-2">
         <p className="text-sm font-medium">Profile picture</p>
         <div className="flex items-center gap-2">
@@ -154,13 +154,13 @@ function ProfilePicture({ name, avatarUrl }: { name: string; avatarUrl: string |
               event.target.value = ''
             }}
           />
-          <Button variant="outline" size="sm" disabled={setAvatar.isPending} onClick={() => input.current?.click()}>
+          <SettingsButton disabled={setAvatar.isPending} onClick={() => input.current?.click()}>
             {setAvatar.isPending ? 'Saving…' : avatarUrl ? 'Change picture' : 'Upload picture'}
-          </Button>
+          </SettingsButton>
           {avatarUrl && (
-            <Button variant="ghost" size="sm" disabled={setAvatar.isPending} onClick={() => setAvatar.mutate(null)}>
+            <SettingsButton variant="ghost" disabled={setAvatar.isPending} onClick={() => setAvatar.mutate(null)}>
               Remove
-            </Button>
+            </SettingsButton>
           )}
         </div>
         {unreadable || setAvatar.isError ? (
@@ -459,19 +459,19 @@ function Sessions() {
       description="The browsers and devices where you are signed in. Sign out any you do not recognise, then change your password. Connected apps and API tokens are listed separately below."
       action={
         others > 0 && (
-          <Button
-            variant="outline"
-            size="sm"
+          <SettingsButton
+           
+           
             disabled={signOutOthers.isPending}
             onClick={() => signOutOthers.mutate()}
           >
             {signOutOthers.isPending ? 'Signing out…' : 'Sign out everywhere else'}
-          </Button>
+          </SettingsButton>
         )
       }
     >
       {sessions.isPending ? (
-        <Skeleton aria-busy="true" aria-label="Loading sessions" className="h-14" />
+        <SkeletonBlock label="Loading sessions" className="h-14" />
       ) : sessions.isError ? (
         <ErrorState title="Sessions could not be loaded" onRetry={() => sessions.refetch()} />
       ) : (
@@ -509,14 +509,14 @@ function Sessions() {
                   </p>
                 </div>
                 {!session.current && (
-                  <Button
-                    variant="outline"
-                    size="xs"
+                  <SettingsButton
+                   
+                    compact
                     disabled={endSession.isPending}
                     onClick={() => endSession.mutate(session.id)}
                   >
                     Sign out
-                  </Button>
+                  </SettingsButton>
                 )}
               </li>
             )
@@ -551,7 +551,7 @@ function ConnectedApps() {
       </div>
 
       {apps.isPending ? (
-        <Skeleton aria-busy="true" aria-label="Loading connected apps" className="h-12" />
+        <SkeletonBlock label="Loading connected apps" className="h-12" />
       ) : apps.isError ? (
         <ErrorState title="Connected apps could not be loaded" onRetry={() => apps.refetch()} />
       ) : apps.data.length === 0 ? (
@@ -571,14 +571,14 @@ function ConnectedApps() {
                   {app.lastUsedAt ? `last used ${usedFormat.format(new Date(app.lastUsedAt))}` : 'never used'}
                 </p>
               </div>
-              <Button
-                variant="outline"
-                size="xs"
+              <SettingsButton
+               
+                compact
                 disabled={disconnect.isPending}
                 onClick={() => disconnect.mutate(app.id)}
               >
                 Disconnect
-              </Button>
+              </SettingsButton>
             </li>
           ))}
         </ul>
@@ -616,18 +616,20 @@ function ApiTokens({ workspace }: { workspace: string }) {
       description={`For scripts, and for apps that cannot sign in through the browser. A token acts as you in the ${workspace} workspace, the one you have open, so treat it like a password. Send it as "Authorization: Bearer <token>".`}
     >
       <form onSubmit={submit} className="flex items-center gap-2">
-        <Input
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          maxLength={60}
-          placeholder="Token name, e.g. Backup script"
-          aria-label="Token name"
-          className="h-8 flex-1"
-        />
-        <Button data-primary type="submit" size="sm" disabled={!name.trim() || createToken.isPending}>
+        <div className="min-w-0 flex-1">
+          <Field
+            label="Token name"
+            hideLabel
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            maxLength={60}
+            placeholder="Token name, e.g. Backup script"
+          />
+        </div>
+        <SettingsButton data-primary type="submit" disabled={!name.trim() || createToken.isPending}>
           <IconKeyFilled />
           {createToken.isPending ? 'Creating…' : 'Create token'}
-        </Button>
+        </SettingsButton>
       </form>
       {createToken.isError && (
         <p role="alert" className="text-sm text-destructive">
@@ -645,7 +647,7 @@ function ApiTokens({ workspace }: { workspace: string }) {
       )}
 
       {tokens.isPending ? (
-        <Skeleton aria-busy="true" aria-label="Loading API tokens" className="h-12" />
+        <SkeletonBlock label="Loading API tokens" className="h-12" />
       ) : tokens.isError ? (
         <ErrorState title="API tokens could not be loaded" onRetry={() => tokens.refetch()} />
       ) : tokens.data.length === 0 ? (
@@ -665,9 +667,9 @@ function ApiTokens({ workspace }: { workspace: string }) {
                     : 'never used'}
                 </p>
               </div>
-              <Button
-                variant="outline"
-                size="xs"
+              <SettingsButton
+               
+                compact
                 disabled={revokeToken.isPending}
                 onClick={() => {
                   revokeToken.mutate(token.id)
@@ -675,7 +677,7 @@ function ApiTokens({ workspace }: { workspace: string }) {
                 }}
               >
                 Revoke
-              </Button>
+              </SettingsButton>
             </li>
           ))}
         </ul>
