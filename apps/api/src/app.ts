@@ -10,6 +10,7 @@ import { accountRoutes, userRoutes } from './routes/account.ts'
 import { authRoutes } from './routes/auth.ts'
 import { authorizeRoutes, connectRoutes } from './routes/connect.ts'
 import { connectionRoutes } from './routes/connections.ts'
+import { createAppRoutes, installationRoutes } from './routes/github-app.ts'
 import { identityRoutes } from './routes/identities.ts'
 import { integrationRoutes } from './routes/integrations.ts'
 import { issueRoutes } from './routes/issues.ts'
@@ -19,6 +20,7 @@ import { projectRoutes } from './routes/projects.ts'
 import { referenceRoutes } from './routes/reference.ts'
 import { teamRoutes } from './routes/teams.ts'
 import { tokenRoutes } from './routes/tokens.ts'
+import { webhookRoutes } from './routes/webhooks.ts'
 import { workspaceRoutes } from './routes/workspace.ts'
 
 const signedIn = new Hono<AppEnv>()
@@ -31,8 +33,10 @@ const signedIn = new Hono<AppEnv>()
   .route('/account/identities', identityRoutes)
   .route('/account', accountRoutes)
   .route('/users', userRoutes)
+  .route('/connections/setup', installationRoutes)
   .route('/connections', authorizeRoutes)
   .route('/connections', connectionRoutes)
+  .route('/admin/integrations', createAppRoutes)
   .route('/admin/integrations', integrationRoutes)
   .route('/admin', adminRoutes)
   .route('/oauth', oauthSessionRoutes)
@@ -59,6 +63,8 @@ export const app = new Hono()
   .route('/.well-known', wellKnownRoutes)
   // Before the CSRF check: apps post forms here from outside a browser, and no cookie is read.
   .route('/api/oauth', oauthPublicRoutes)
+  // Likewise: outside services post events here, each signed with a secret.
+  .route('/api/webhooks', webhookRoutes)
   // Rejects cross-site form posts. JSON requests from other sites are already
   // blocked by the browser, since this API sends no CORS headers for the rest.
   .use(csrf())

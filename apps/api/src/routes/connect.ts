@@ -32,9 +32,10 @@ import {
   verifyCredentials,
 } from '../connections/service.ts'
 import { db } from '../db/client.ts'
-import { connections } from '../db/schema.ts'
+import { connections, workspaceMembers } from '../db/schema.ts'
 import { ApiError, jsonBody } from '../http.ts'
 import { LIMITS, countAttempt } from '../rate-limit.ts'
+import { createApp, offerInstallations } from './github-app.ts'
 
 /** Why connecting did not work. The settings pages turn each into a sentence. */
 export type ConnectErrorCode = 'expired' | 'denied' | 'failed' | 'unreachable' | 'different_account' | 'not_owner'
@@ -85,6 +86,7 @@ export const authorizeRoutes = new Hono<AppEnv>().post('/authorize', jsonBody(au
 
 const PERSONAL_PAGE = '/account/connected-accounts'
 const WORKSPACE_PAGE = '/settings/integrations'
+const ADMIN_PAGE = '/admin/integrations'
 
 const back = (c: Context, page: string, result: Record<string, string>) =>
   c.redirect(`${page}?${new URLSearchParams(result)}`, 302)
@@ -96,6 +98,14 @@ async function returning(c: Context): Promise<{ auth: Auth; attempt: Attempt } |
   if (!auth?.sessionId) return null
   const attempt = await takeAttempt(c.req.query('state') ?? '', c.req.param('integrationId') ?? '', auth.user.id)
   return attempt && { auth, attempt }
+}
+
+async function ownsWorkspace(userId: string, workspaceId: string) {
+  const [membership] = await db
+    .select({ role: workspaceMembers.role })
+    .from(workspaceMembers)
+    .where(and(eq(workspaceMembers.userId, userId), eq(workspaceMembers.workspaceId, workspaceId)))
+  return membership?.role === 'owner'
 }
 
 function errorCode(error: unknown): ConnectErrorCode {
@@ -138,9 +148,31 @@ export const connectRoutes = new Hono()
         redirectUri: attempt.redirectUri ?? undefined,
       }
 
+      if (attempt.purpose === 'install') {
+        // They may have lost the role, or opened another workspace, while they were away.
+        if (!attempt.workspaceId || !(await ownsWorkspace(auth.user.id, attempt.workspaceId))) return fail('not_owner')
+        return back(c, page, { setup: await offerInstallations(attempt, secrets) })
+      }
       return back(c, page, { connected: await saveSignIn(auth, attempt, integration, provider, secrets, tokens) })
     } catch (error) {
       return fail(errorCode(error))
+    }
+  })
+
+  /** Where GitHub sends an administrator after they create the app. */
+  .get('/:integrationId/app-created', async (c) => {
+    const found = await returning(c)
+    if (!found || !found.auth.isAdmin || found.attempt.purpose !== 'create-app') {
+      return back(c, ADMIN_PAGE, { error: 'expired' })
+    }
+    const code = c.req.query('code')
+    if (!code) return back(c, ADMIN_PAGE, { error: 'denied' })
+    try {
+      requireKey()
+      await createApp(found.attempt.integrationId, code)
+      return back(c, ADMIN_PAGE, { created: found.attempt.integrationId })
+    } catch (error) {
+      return back(c, ADMIN_PAGE, { error: errorCode(error) })
     }
   })
 
