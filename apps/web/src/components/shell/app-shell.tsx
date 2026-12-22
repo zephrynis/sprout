@@ -20,7 +20,7 @@ export function NavigationButton() {
   )
 }
 
-const COLLAPSED_KEY = 'sprout.arc.sidebar.collapsed'
+const COLLAPSED_KEY = 'sprout.sidebar.collapsed'
 
 /** The full-screen app layout: a sidebar on the page background and the screen in an inset panel. On phones the sidebar moves into a drawer. */
 export function AppShell({

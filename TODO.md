@@ -2,7 +2,7 @@
 
 Status of every page and shared piece of UI in `apps/web`, and of the backend in `apps/api`.
 
-Accounts, workspaces, teams, issues and notifications are saved in Postgres through the API. Pull request views still run on sample data in the browser.
+Accounts, workspaces, teams, issues and notifications are saved in Postgres through the API.
 
 **Legend**
 
@@ -32,26 +32,15 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 
 ## Inbox (`/inbox`)
 
-- [x] Notification list with read/unread state and issue/PR state icons
+- [x] Notification list with read/unread state and issue state icons
   - Issue notifications are real: assignments, comments, replies and status changes, refreshed every 30 seconds.
-  - Pull request entries are samples, tagged "Sample", shown in every workspace until there is a git host integration.
 - [x] Resizable list column
 - [x] Actions menu: mark all as read, delete all read, delete all
 - [x] Show-unread-only toggle and filter by notification type
 - [x] Create issue button — opens the create-issue dialog
-- [~] Pull request view
-  - [x] Top bar: linked issue, title, line counts, actions menu, copy URL, delete notification
-  - [x] Overview tab: description, activity timeline, comments with replies and attachments, details sidebar
-  - [x] Guide tab: steps beside their diffs
-  - [x] Diff tab: grouped file list, diffs, reviewed checkbox, per-file comments
-  - "Mention in chat" does nothing; there is no chat yet.
-  - "Open in GitHub" and "Copy URL" use made-up URLs.
-  - Diffs are plain coloured text: no syntax highlighting, line numbers or line-level comments.
-  - The linked issue in the top bar is not clickable.
-- [x] Issue view
-  - The same editable view as the issue page, saved through the API.
-  - Top bar: open the issue page, mark as unread, delete the notification.
-  - Team, linked PRs, blockers and related issues are read-only.
+- [x] Issue preview
+  - Shows the selected notification's issue, with a link to the issue page where it is edited.
+  - Mark as unread or delete the notification.
 - [ ] Small-screen layout has never been tested
 
 ## Issues
@@ -73,7 +62,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 ## Pull requests
 
 - [ ] Pull request page as a standalone route
-  - Reuse the inbox PR view. Needed once PRs are linked from issues and elsewhere.
+  - Needed once PRs are linked from issues and elsewhere.
 
 ## Projects
 
@@ -132,7 +121,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [x] Loading, empty and error states for data that comes from the server — **REQUIRED** for the required pages above
   - Covered: sidebar teams, team issues list, issue page, create issue, sign in and sign up.
   - To see the error states, stop the API with `docker compose stop api` and reload; start it again to recover.
-- [x] Real relative times for issues and notifications (sample pull requests still use fixed strings)
+- [x] Real relative times for issues and notifications
 - [ ] File uploads (attachments currently record only a name and size)
 - [ ] Keyboard shortcuts
 

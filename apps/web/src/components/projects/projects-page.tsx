@@ -44,7 +44,7 @@ const FILTERS: { value: Filter; label: string; match: (status: ProjectStatus) =>
   { value: 'completed', label: 'Completed', match: (status) => status === 'completed' },
 ]
 
-const VIEW_KEY = 'sprout.arc.projects.view'
+const VIEW_KEY = 'sprout.projects.view'
 
 /** "Due Dec 12", or "Overdue · Dec 2" for an open project past its date. */
 function dueInfo(project: Project) {

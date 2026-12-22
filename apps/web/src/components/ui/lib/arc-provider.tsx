@@ -8,7 +8,7 @@
  *
  *   import Link from "next/link";
  *   import Image from "next/image";
- *   import { ArcProvider } from "@/components/arc/lib/arc-provider";
+ *   import { ArcProvider } from "@/components/ui/lib/arc-provider";
  *
  *   <ArcProvider link={Link} image={Image}>{children}</ArcProvider>
  *

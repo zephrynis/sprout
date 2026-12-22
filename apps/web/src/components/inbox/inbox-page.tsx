@@ -65,7 +65,7 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
   const [confirmingDeleteAll, setConfirmingDeleteAll] = useState(false)
 
   const listPanel = useResizableWidth({
-    storageKey: 'sprout.arc.inbox.width',
+    storageKey: 'sprout.inbox.width',
     defaultWidth: 480,
     min: 340,
     max: 720,
