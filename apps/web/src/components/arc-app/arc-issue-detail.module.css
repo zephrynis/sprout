@@ -172,7 +172,12 @@
   color: color-mix(in oklab, var(--foreground) 88%, var(--surface));
   font-size: var(--text-base);
   line-height: 1.6;
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), min-height var(--duration-fast) var(--ease-standard);
 }
+/* No description yet: just the one-line prompt at rest, so Activity follows closely; focusing it opens a
+   writing-sized field. */
+.description:placeholder-shown:not(:focus) { min-height: 0; }
+@media (prefers-reduced-motion: reduce) { .description { transition: none; } }
 
 /* Properties column */
 .sideSection { display: grid; gap: 8px; min-width: 0; }
@@ -208,7 +213,7 @@
 }
 .propStatic { cursor: default; }
 .propButton[data-state="open"],
-.deadline button[aria-expanded="true"] { border-color: transparent; background: var(--surface-muted); }
+.deadline.deadline button[aria-expanded="true"] { border-color: transparent; background: var(--surface-muted); }
 @media (hover: hover) and (pointer: fine) {
   .propButton:hover,
   .deadline button[aria-haspopup="dialog"]:hover:not(:disabled) { border-color: transparent; background: var(--surface-muted); }
@@ -222,8 +227,9 @@
 .propText { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .propText[data-muted] { color: var(--text-muted); }
 .propIcon { flex: none; color: var(--text-muted); }
-.propAvatar { width: 22px; height: 22px; margin-inline: -2px; font-size: 10px; }
-.propUnassigned { width: 22px; height: 22px; margin-inline: -2px; }
+/* 28px like the list's avatars; the negative inline margins keep the name in line with the text of the other rows. */
+.propAvatar { flex: none; width: 28px; height: 28px; margin-inline: -6px; font-size: 11px; }
+.propUnassigned { flex: none; width: 28px; height: 28px; margin-inline: -6px; }
 .labelsButton { flex-wrap: wrap; gap: 6px; padding-block: 5px; }
 .labelPill {
   display: inline-flex;
@@ -240,12 +246,14 @@
   white-space: nowrap;
 }
 
+.deadlineField { display: flex; flex: 1; min-width: 0; }
 /* Deadline: Arc's date picker, dressed as a property row. Its label is read out but not shown. */
 .deadline { width: 100%; gap: 0; }
 .deadline > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .deadline button[aria-haspopup="dialog"] > svg:first-child { color: var(--text-muted); }
 .deadline button[aria-haspopup="dialog"] > svg:last-child { display: none; }
-.deadline button[data-overdue] { color: color-mix(in oklab, var(--danger) 85%, var(--foreground)); }
+/* The same quiet red as an overdue date in the list. */
+.deadline button[data-overdue] { color: color-mix(in oklab, var(--danger) 72%, var(--text-secondary)); }
 .deadline button[data-overdue] > svg:first-child { color: color-mix(in oklab, var(--danger) 70%, var(--text-muted)); }
 /* The calendar opens leftwards from the row, into the writing column, so it is never cut off at the panel's edge. */
 .deadline [role="dialog"] { right: -8px; left: auto; z-index: 30; translate: none; }
@@ -437,6 +445,54 @@ a.ref { transition: background-color var(--duration-fast) var(--ease-standard); 
 .confirm { width: min(calc(100vw - 32px), 400px); border-radius: 10px; font-family: var(--font-body); }
 .confirmError { margin: 0 0 12px; color: var(--danger); font-size: var(--text-sm); }
 .confirmActions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; }
+/* Arc's small buttons round to one pixel under the control radius; every non-circular control here uses 10px. */
+.confirm button,
+.composerButton { border-radius: 10px !important; }
+
+/* Deadline calendar. Its month arrows, Today and Clear are controls, so 10px corners like every other one. The
+   placement (flip above, or shift and scroll when neither side has room) is set from the component; see
+   useCalendarFit. */
+.deadline [role="dialog"] button:not([data-date]) { border-radius: 10px; }
+/* The chosen day is a deep navy disc (the primary button's family) rather than the full accent blue, which reads
+   as the brightest thing on the page. White numbers on it stay above 7:1. */
+.deadline [role="dialog"] {
+  --accent: color-mix(in oklab, oklch(53% .19 258) 58%, var(--surface-raised));
+  --accent-strong: color-mix(in oklab, oklch(53% .19 258) 68%, var(--surface-raised));
+}
+.deadline [role="dialog"][data-fit="above"] { top: auto; bottom: calc(100% + 8px); transform-origin: 22px calc(100% + 8px); }
+.deadline [role="dialog"][data-fit="scroll"] { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+
+/* Phones: the calendar is a bottom sheet over a dimmed page, full width with a 12px margin, so the whole month and
+   its controls are always on screen and within thumb reach. Arrows, Today, Clear and every day are 40px or more.
+   (The page fills the viewport at these widths and is the sheet's containing block.) */
+@media (max-width: 560px) {
+  .deadline [role="dialog"] {
+    position: fixed;
+    inset: auto 12px calc(12px + env(safe-area-inset-bottom, 0px)) 12px;
+    z-index: 60;
+    width: auto;
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 16px;
+    translate: none;
+    transform-origin: 50% 100%;
+  }
+  /* The scrim under the sheet; a press on it is outside the picker, so it closes the calendar. */
+  .deadlineField:has([role="dialog"])::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 59;
+    background: oklch(8% 0 0 / .55);
+    animation: scrim-in var(--duration-fast, 150ms) var(--ease-standard, ease) both;
+  }
+  @keyframes scrim-in { from { opacity: 0; } }
+  .deadline [role="dialog"] > section { width: 100%; }
+  .deadline [role="dialog"] button[aria-label$=" month"] { width: 40px !important; min-width: 40px; height: 40px !important; min-height: 40px; }
+  .deadline [role="dialog"] button:not([data-date]) { min-height: 40px; }
+  .deadline [role="dialog"] [data-date] { min-height: 40px; }
+}
 
 /* Medium panels: a narrower properties column and tighter gutters. */
 /* (A container query cannot restyle the container itself, so the variables are set on its children.) */
@@ -472,7 +528,7 @@ a.ref { transition: background-color var(--duration-fast) var(--ease-standard); 
 /* Phones */
 @container (max-width: 560px) {
   .header, .scroll { --gutter: 16px; --hit: 40px; }
-  .description { min-height: 48px; }
+  .description { min-height: 72px; }
   .header { min-height: 56px; padding: 8px 8px 8px 12px; gap: 4px; }
   .crumbTeam, .crumbTeamSep { display: none; }
   .head { padding-top: 16px; }

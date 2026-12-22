@@ -42,23 +42,47 @@ function countBy(issues: Issue[], keyOf: (issue: Issue) => string[]) {
   return counts
 }
 
-/** At most two labels on a row; the rest are summed up as "+N" with every name in its tooltip. */
+/**
+ * At most two labels on a row; the rest are summed up as "+N" with every name in its tooltip.
+ * Narrower panels show only the first label (cut short if long) and count the others, so the stylesheet switches
+ * between the wide "+N" and the compact one.
+ */
 function Labels({ labels }: { labels: Issue['labels'] }) {
-  if (labels.length === 0) return null
+  if (labels.length === 0) return <span className={styles.labels} />
   const shown = labels.slice(0, 2)
   const rest = labels.length - shown.length
+  const names = labels.map((label) => label.name).join(', ')
   return (
-    <span className={styles.labels}>
-      {shown.map((label) => (
-        <span key={label.id} className={styles.label}>
+    <span className={styles.labels} title={names}>
+      {/* Read out whole whatever the width; the chips below are only the visible summary. */}
+      <span className={styles.srOnly}>Labels: {names}</span>
+      {shown.map((label, index) => (
+        <span key={label.id} className={styles.label} data-extra={index > 0 || undefined} aria-hidden="true">
           {label.name}
         </span>
       ))}
       {rest > 0 && (
-        <span className={styles.label} title={labels.map((label) => label.name).join(', ')}>
+        <span className={styles.label} data-more="wide" aria-hidden="true">
           +{rest}
         </span>
       )}
+      {labels.length > 1 && (
+        <span className={styles.label} data-more="compact" aria-hidden="true">
+          +{labels.length - 1}
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** Phones: the first label and a count of the rest, on the line under the title. */
+function SublineLabel({ labels }: { labels: Issue['labels'] }) {
+  const [first] = labels
+  if (!first) return null
+  return (
+    <span className={styles.sublineLabels} title={labels.map((label) => label.name).join(', ')}>
+      <span className={styles.sublineLabel}>{first.name}</span>
+      {labels.length > 1 && <span className={styles.sublineMore}>+{labels.length - 1}</span>}
     </span>
   )
 }
@@ -85,7 +109,8 @@ function IssueRow({ issue }: { issue: Issue }) {
         </Link>
         {/* Phones: the key and date move under the title. */}
         <span className={styles.subline} aria-hidden="true">
-          <span>{issue.key}</span>
+          <span className={styles.sublineKey}>{issue.key}</span>
+          <SublineLabel labels={issue.labels} />
           {due && <span className={styles.sublineDue}>{overdue ? `Overdue · ${due}` : due}</span>}
         </span>
       </span>

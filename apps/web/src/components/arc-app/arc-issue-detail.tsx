@@ -25,7 +25,7 @@ import {
   ViewIcon,
 } from '@hugeicons/core-free-icons'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import {
   useEffect,
@@ -139,6 +139,83 @@ function useAutoHeight(ref: RefObject<HTMLTextAreaElement | null>, text: string)
     observer.observe(element)
     return () => observer.disconnect()
   }, [ref])
+}
+
+/** Space kept between a floating calendar and the viewport's edges, and between it and its field. */
+const VIEWPORT_MARGIN = 12
+const POPOVER_GAP = 8
+/** At and below this width the calendar is a bottom sheet (CSS), so it needs no placement. */
+const SHEET_QUERY = '(max-width: 560px)'
+
+/**
+ * Keeps the date picker's calendar on screen. Arc's picker always drops the calendar below its field, which runs off
+ * the bottom when the field sits low. When it opens, this measures it: below if it fits, else above if that fits,
+ * else shifted to fit inside the viewport (keeping a 12px margin) with its height capped and the rest scrolling.
+ * It also keeps the calendar inside the viewport sideways. Phones get a bottom sheet from CSS instead.
+ */
+function useCalendarFit(root: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const element = root.current
+    if (!element || typeof MutationObserver === 'undefined') return
+
+    function reset(popover: HTMLElement) {
+      delete popover.dataset.fit
+      for (const property of ['top', 'left', 'right', 'max-height']) popover.style.removeProperty(property)
+    }
+
+    function fit() {
+      const popover = element?.querySelector<HTMLElement>('[role="dialog"]')
+      const anchor = popover?.offsetParent
+      if (!popover || !(anchor instanceof HTMLElement)) return
+      reset(popover)
+      if (window.matchMedia(SHEET_QUERY).matches) return
+
+      const viewport = { width: window.innerWidth, height: window.innerHeight }
+      const field = anchor.getBoundingClientRect()
+      // offsetHeight ignores the entrance animation's scale, so this is the settled size.
+      const height = popover.offsetHeight
+      const below = viewport.height - field.bottom - POPOVER_GAP - VIEWPORT_MARGIN
+      const above = field.top - POPOVER_GAP - VIEWPORT_MARGIN
+
+      if (height > below) {
+        if (height <= above) {
+          popover.dataset.fit = 'above'
+        } else {
+          // Neither side has room: sit as low as fits, never above the top margin, and scroll what is left.
+          const room = viewport.height - 2 * VIEWPORT_MARGIN
+          const top = Math.max(VIEWPORT_MARGIN, viewport.height - VIEWPORT_MARGIN - height)
+          popover.dataset.fit = 'scroll'
+          popover.style.top = `${top - field.top}px`
+          if (height > room) popover.style.maxHeight = `${room}px`
+        }
+      }
+
+      // Sideways: measured without the animation's transform by offset from the anchor.
+      const left = field.left + popover.offsetLeft
+      const right = left + popover.offsetWidth
+      if (right > viewport.width - VIEWPORT_MARGIN) {
+        popover.style.left = `${viewport.width - VIEWPORT_MARGIN - popover.offsetWidth - field.left}px`
+        popover.style.right = 'auto'
+      } else if (left < VIEWPORT_MARGIN) {
+        popover.style.left = `${VIEWPORT_MARGIN - field.left}px`
+        popover.style.right = 'auto'
+      }
+    }
+
+    let open = false
+    const observer = new MutationObserver(() => {
+      const isOpen = element.querySelector('[role="dialog"]') !== null
+      if (isOpen && !open) fit()
+      open = isOpen
+    })
+    observer.observe(element, { childList: true, subtree: true })
+    const onResize = () => open && fit()
+    window.addEventListener('resize', onResize)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', onResize)
+    }
+  }, [root])
 }
 
 function TeamMark({ team }: { team: Pick<Team, 'name' | 'color'> }) {
@@ -571,6 +648,8 @@ function Properties({ issue, onChange }: { issue: Issue; onChange: (patch: Issue
       ? [issue.project, ...knownProjects]
       : knownProjects
   const overdue = isOverdue(issue)
+  const deadlineField = useRef<HTMLDivElement>(null)
+  useCalendarFit(deadlineField)
   const hasRelations =
     issue.linkedPullRequests.length + issue.blockedBy.length + issue.blocking.length + issue.related.length > 0
 
@@ -638,6 +717,7 @@ function Properties({ issue, onChange }: { issue: Issue; onChange: (patch: Issue
             />
           </Property>
           <Property label="Deadline">
+            <div ref={deadlineField} className={styles.deadlineField}>
             <DatePicker
               label="Deadline"
               placeholder="No deadline"
@@ -650,6 +730,7 @@ function Properties({ issue, onChange }: { issue: Issue; onChange: (patch: Issue
               }}
               showToday
             />
+            </div>
           </Property>
           <Property label="Labels" align="top">
             <MultiMenu
@@ -860,14 +941,37 @@ function LoadingIssue() {
 
 /** Arc version of an issue's page: title, description and activity beside its properties. */
 export function ArcIssueDetailPage({ issueKey, onOpenNavigation }: { issueKey: string; onOpenNavigation: () => void }) {
-  const issue = useQuery(issueQuery(issueKey))
-  const team = useQuery(teamsQuery).data?.find((candidate) => candidate.id === issue.data?.teamId)
+  const queryClient = useQueryClient()
   const navigate = useNavigate()
   const deleteIssue = useDeleteIssue(issueKey)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  // While a delete is in flight (and once it has succeeded) this page must not fetch the issue again: the delete
+  // removes the cached issue, and a mounted query would refetch it straight away and get a 404.
+  const [deleting, setDeleting] = useState(false)
+  const issue = useQuery({ ...issueQuery(issueKey), enabled: !deleting })
+  // The page keeps showing the issue it had until it navigates away.
+  const shown = useRef<Issue | undefined>(undefined)
+  if (issue.data) shown.current = issue.data
+  const teamId = (issue.data ?? (deleting ? shown.current : undefined))?.teamId
+  const team = useQuery(teamsQuery).data?.find((candidate) => candidate.id === teamId)
+
+  function confirmDelete() {
+    setDeleting(true)
+    // Stop any fetch of this issue that is already running, so it cannot land after the delete.
+    void queryClient.cancelQueries({ queryKey: issueQuery(issueKey).queryKey })
+    deleteIssue.mutate(undefined, {
+      onSuccess: () => {
+        setConfirmingDelete(false)
+        void navigate({ to: '/arc/issues' })
+      },
+      onError: () => setDeleting(false),
+    })
+  }
 
   let body
-  if (issue.isPending) {
+  if (deleting && shown.current) {
+    body = <LoadedIssue key={shown.current.key} issue={shown.current} />
+  } else if (issue.isPending) {
     body = <LoadingIssue />
   } else if (issue.isError) {
     const missing = issue.error instanceof NotFoundError
@@ -935,7 +1039,7 @@ export function ArcIssueDetailPage({ issueKey, onOpenNavigation }: { issueKey: s
             {issueKey}
           </span>
         </nav>
-        {issue.isSuccess && (
+        {issue.isSuccess && !deleting && (
           <Menu.Root>
             <Tooltip content="Issue actions">
               <Menu.Trigger asChild>
@@ -994,14 +1098,7 @@ export function ArcIssueDetailPage({ issueKey, onOpenNavigation }: { issueKey: s
               variant="danger"
               size="sm"
               loading={deleteIssue.isPending}
-              onClick={() =>
-                deleteIssue.mutate(undefined, {
-                  onSuccess: () => {
-                    setConfirmingDelete(false)
-                    void navigate({ to: '/arc/issues' })
-                  },
-                })
-              }
+              onClick={confirmDelete}
             >
               Delete issue
             </Button>
