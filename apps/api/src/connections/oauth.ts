@@ -39,14 +39,15 @@ const tokenAnswer = z.object({
 export function authorizationUrl(
   provider: Provider,
   integration: Integration,
-  { state, codeVerifier, redirectUri }: { state: string; codeVerifier: string; redirectUri: string },
+  { state, codeVerifier, redirectUri, act }: { state: string; codeVerifier: string; redirectUri: string; act: boolean },
 ) {
   const url = new URL(provider.oauth!.authorizeUrl(integration.baseUrl))
   url.searchParams.set('response_type', 'code')
   url.searchParams.set('client_id', integration.config.clientId!)
   url.searchParams.set('redirect_uri', redirectUri)
   url.searchParams.set('state', state)
-  if (provider.oauth!.scope) url.searchParams.set('scope', provider.oauth!.scope)
+  const scope = (act && provider.oauth!.actScope) || provider.oauth!.scope
+  if (scope) url.searchParams.set('scope', scope)
   url.searchParams.set('code_challenge', createHash('sha256').update(codeVerifier).digest('base64url'))
   url.searchParams.set('code_challenge_method', 'S256')
   return url.href

@@ -15,6 +15,7 @@ import { EditConnectionDialog } from './edit-connection-dialog'
 import { Notice } from './notice'
 import { ProviderMark } from './provider-mark'
 import { RepositoriesDialog } from './repositories-dialog'
+import { ShowPullRequestsDialog } from './shown-repositories'
 
 type Listed = ConnectionSummary & Partial<Connection>
 
@@ -77,7 +78,11 @@ export function ConnectionList({
       </Section>
 
       {canManage && (
-        <Section title="Add a service" description="Sprout only reads from these services. Your credentials are stored encrypted and never shown again.">
+        <Section title="Add a service" description={
+            owner === 'personal'
+              ? 'Sprout acts there only when you press a button, and only as you. Your credentials are stored encrypted and never shown again.'
+              : 'Sprout only reads through these connections. Their credentials are stored encrypted and never shown again.'
+          }>
           {available.isPending ? (
             <SkeletonBlock label="Loading services" className="h-14" />
           ) : available.isError ? (
@@ -127,7 +132,7 @@ function ConnectionRow({
 }) {
   const test = useTestConnection()
   const disconnect = useDisconnect()
-  const [dialog, setDialog] = useState<'edit' | 'repositories' | null>(null)
+  const [dialog, setDialog] = useState<'edit' | 'repositories' | 'pulls' | null>(null)
   /** Disconnect was pressed once and is waiting for confirmation. */
   const [confirming, setConfirming] = useState(false)
 
@@ -135,6 +140,7 @@ function ConnectionRow({
     connection.integration.name !== connection.name && connection.integration.name,
     connection.accountName && connection.accountName !== connection.name && connection.accountName,
     connection.repositoryCount && `${connection.repositoryCount} ${connection.repositoryCount === 1 ? 'repository' : 'repositories'}`,
+    connection.access === 'identify' && 'only says who you are',
     canManage && (connection.lastUsedAt ? `last used ${ago(connection.lastUsedAt)}` : 'not used yet'),
     connection.expiresAt && `token ends ${fullDate(connection.expiresAt)}`,
     owner === 'workspace' && connection.createdBy && `added by ${connection.createdBy}`,
@@ -191,9 +197,16 @@ function ConnectionRow({
                     Reconnect
                   </SettingsButton>
                 ) : (
-                  <SettingsButton compact onClick={() => setDialog('repositories')}>
-                    Repositories
-                  </SettingsButton>
+                  <>
+                    {owner === 'workspace' && (
+                      <SettingsButton compact onClick={() => setDialog('pulls')}>
+                        Pull requests
+                      </SettingsButton>
+                    )}
+                    <SettingsButton compact onClick={() => setDialog('repositories')}>
+                      Repositories
+                    </SettingsButton>
+                  </>
                 ))}
               {integration && (
                 <SettingsButton compact disabled={test.isPending} onClick={() => test.mutate(connection.id)}>
@@ -212,6 +225,10 @@ function ConnectionRow({
           )}
         </div>
       )}
+      {confirming && owner === 'workspace' && (
+        <p className={`w-full text-xs ${styles.problem}`}>The pull requests shown through it are removed from this workspace too.</p>
+      )}
+      {dialog === 'pulls' && <ShowPullRequestsDialog connection={connection} onClose={() => setDialog(null)} />}
       {dialog === 'repositories' && <RepositoriesDialog connection={connection} onClose={() => setDialog(null)} />}
       {dialog === 'edit' && integration && (
         <EditConnectionDialog connection={connection} owner={owner} integration={integration} onClose={() => setDialog(null)} />

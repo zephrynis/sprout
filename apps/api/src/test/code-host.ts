@@ -7,6 +7,7 @@ import { createHash, createPublicKey, generateKeyPairSync, randomBytes } from 'n
 import { type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { jwtVerify } from 'jose'
+import { answerPulls, newPullState } from './pull-request-host.ts'
 
 export type Kind = 'github' | 'gitlab' | 'forgejo'
 
@@ -20,6 +21,10 @@ interface Token {
   /** For an installed app's token: the repositories it is limited to. */
   repositoryIds?: number[]
   expires?: string
+  /** What an installed app's token may do. Others may do whatever their person can. */
+  permissions?: Record<string, string>
+  /** A person's token that was not given any permission to change things. */
+  readOnly?: boolean
 }
 interface Repo {
   id: number
@@ -27,6 +32,8 @@ interface Repo {
   private: boolean
   /** Logins of those who can see it. */
   readers: string[]
+  /** Logins of those who can change it, if not all of them. */
+  writers?: string[]
 }
 interface Installation {
   id: number
@@ -35,7 +42,11 @@ interface Installation {
   repositoryIds: number[]
   /** Logins of those GitHub lists the installation for. */
   members: string[]
+  /** What the account has approved. */
+  permissions?: Record<string, string>
 }
+/** What an app made by an earlier version of Sprout has. */
+const READ_ONLY = { metadata: 'read', contents: 'read', pull_requests: 'read', checks: 'read', statuses: 'read' }
 
 const random = () => randomBytes(12).toString('hex')
 
@@ -48,6 +59,11 @@ export async function startCodeHost(kind: Kind, port = 0) {
     codes: new Map<string, { person: Person; challenge: string | null; redirectUri: string | null }>(),
     repos: [] as Repo[],
     installations: [] as Installation[],
+    /** Pull requests, and what has been asked to change them. */
+    ...newPullState(),
+    /** What the app itself asks for, and which events it gets. */
+    appPermissions: READ_ONLY as Record<string, string>,
+    appEvents: [] as string[],
     /** Who signs in when a browser opens the sign-in page. */
     visitor: null as Person | null,
     client: { id: 'sprout-client', secret: 'sprout-client-secret' },
@@ -148,9 +164,10 @@ export async function startCodeHost(kind: Kind, port = 0) {
       return json({})
     }
 
-    if (!path.startsWith(prefix)) return json({ error: 'not_found' }, 404)
+    const isGraphQL = kind === 'github' && path === '/api/graphql'
+    if (!path.startsWith(prefix) && !isGraphQL) return json({ error: 'not_found' }, 404)
     if (state.outage) return refuse(state.outage)
-    const route = path.slice(prefix.length)
+    const route = isGraphQL ? '/graphql' : path.slice(prefix.length)
 
     // --- GitHub: as the app --------------------------------------------------------
     if (kind === 'github') {
@@ -178,33 +195,54 @@ export async function startCodeHost(kind: Kind, port = 0) {
         response.writeHead(204)
         return response.end()
       }
-      if (route === '/app' || route.startsWith('/app/')) {
+      const [, installedOn] = /^\/repos\/(.+)\/installation$/.exec(route) ?? []
+      if (route === '/app' || route.startsWith('/app/') || installedOn) {
         try {
           const { payload } = await jwtVerify(authorization?.replace('Bearer ', '') ?? '', createPublicKey(publicKey.export({ type: 'spki', format: 'pem' })))
           if (payload.iss !== String(state.app.id) || payload.exp! - payload.iat! > 600) return refuse(401)
         } catch {
           return refuse(401)
         }
-        if (route === '/app') return json({ id: state.app.id, slug: state.app.slug })
+        if (route === '/app') return json({ id: state.app.id, slug: state.app.slug, permissions: state.appPermissions, events: state.appEvents })
+        if (installedOn) {
+          const repo = state.repos.find(({ name }) => name === decodeURIComponent(installedOn))
+          const found = state.installations.find((row) => repo && row.repositoryIds.includes(repo.id))
+          return found ? json({ id: found.id, account: found.account, permissions: found.permissions ?? READ_ONLY }) : refuse(404)
+        }
         const [, id, , action] = /^\/app\/installations\/(\d+)(\/(access_tokens))?$/.exec(route) ?? []
         const installation = state.installations.find((row) => row.id === Number(id))
         if (!installation) return refuse(404)
-        if (!action) return json({ id: installation.id, account: installation.account, suspended_at: installation.suspended ? '2026-12-01T00:00:00Z' : null })
+        if (!action) return json({ id: installation.id, account: installation.account, suspended_at: installation.suspended ? '2026-12-01T00:00:00Z' : null, permissions: installation.permissions ?? READ_ONLY })
         if (installation.suspended) return refuse(403)
-        const wanted: number[] = JSON.parse(body).repository_ids
+        const { repository_ids: wanted, permissions = installation.permissions ?? READ_ONLY } = JSON.parse(body) as { repository_ids: number[]; permissions?: Record<string, string> }
         if (!wanted.every((repo) => installation.repositoryIds.includes(repo))) return refuse(422)
+        // Nothing the account has not approved can be asked for.
+        const approved = installation.permissions ?? READ_ONLY
+        if (Object.entries(permissions).some(([name, level]) => !approved[name as keyof typeof approved] || (level === 'write' && approved[name as keyof typeof approved] !== 'write'))) return refuse(422)
         const token = `installation-${random()}`
-        state.tokens.set(token, { person: null, scopes: [], repositoryIds: wanted })
+        state.tokens.set(token, { person: null, scopes: [], repositoryIds: wanted, permissions })
         return json({ token, expires_at: new Date(Date.now() + 3600_000).toISOString() }, 201)
       }
     }
 
     // --- As whoever the token belongs to -------------------------------------------------
-    if (kind === 'forgejo' && route === '/version') return json({ version: '13.0.0' })
+    if (kind === 'forgejo' && route === '/version') return json({ version: state.version })
     const token = state.tokens.get(authorization?.replace('Bearer ', '') ?? '')
     if (!token) return refuse(401)
     const { person, scopes } = token
     const visible = state.repos.filter((repo) => person && repo.readers.includes(person.login))
+    const people = [...new Map([...state.tokens.values()].flatMap((one) => (one.person ? [[one.person.id, one.person] as const] : []))).values()]
+    const answered = answerPulls(state, {
+      kind, baseUrl, route, url, body, person, people, json, refuse,
+      method: request.method!,
+      headers: request.headers,
+      repos: token.repositoryIds ? state.repos.filter((repo) => token.repositoryIds!.includes(repo.id)) : visible,
+      readOnly: person === null || token.readOnly === true || (kind === 'gitlab' && !scopes.includes('api')) || (kind === 'forgejo' && scopes.length > 0 && !scopes.includes('write:repository')),
+      text: (value) => response.writeHead(200, { 'Content-Type': 'text/plain' }).end(value),
+      empty: (status = 204) => response.writeHead(status).end(),
+      drop: () => request.socket.destroy(),
+    })
+    if (answered) return
 
     if (kind === 'github') {
       const extra: Record<string, string> = token.expires ? { 'github-authentication-token-expiration': token.expires } : {}
@@ -216,7 +254,7 @@ export async function startCodeHost(kind: Kind, port = 0) {
       const reachable = state.installations.filter((row) => person && row.members.includes(person.login))
       if (route === '/user/installations') {
         return json({
-          installations: page(reachable).map((row) => ({ id: row.id, account: row.account, suspended_at: row.suspended ? '2026-12-01T00:00:00Z' : null })),
+          installations: page(reachable).map((row) => ({ id: row.id, account: row.account, suspended_at: row.suspended ? '2026-12-01T00:00:00Z' : null, permissions: row.permissions ?? READ_ONLY })),
         })
       }
       const [, id] = /^\/user\/installations\/(\d+)\/repositories$/.exec(route) ?? []
@@ -227,7 +265,7 @@ export async function startCodeHost(kind: Kind, port = 0) {
     if (kind === 'gitlab' && person) {
       if (route === '/version') return json({ version: '18.7.0' })
       if (route === '/user') return json({ id: person.id, username: person.login })
-      if (route === '/projects') return scopes.includes('read_api') ? json(page(visible).map(repoBody)) : refuse(403)
+      if (route === '/projects') return scopes.includes('read_api') || scopes.includes('api') ? json(page(visible).map(repoBody)) : refuse(403)
       if (route === '/personal_access_tokens/self') {
         return token.expires ? json({ scopes, expires_at: token.expires }) : refuse(401)
       }
@@ -235,7 +273,7 @@ export async function startCodeHost(kind: Kind, port = 0) {
 
     if (kind === 'forgejo' && person) {
       // A token from signing in has no scopes, and can do everything.
-      const may = (scope: string) => scopes.length === 0 || scopes.includes(scope)
+      const may = (scope: string) => scopes.length === 0 || scopes.includes(scope) || scopes.includes(scope.replace('read:', 'write:'))
       if (route === '/user') return may('read:user') ? json(person) : refuse(403)
       if (route === '/user/repos') {
         if (!may('read:user') || !may('read:repository')) return refuse(403)

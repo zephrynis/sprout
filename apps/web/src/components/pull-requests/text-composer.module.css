@@ -1,0 +1,19 @@
+.preview { min-height: 56px; padding: 10px 12px 0; }
+.preview > p { margin: 0; color: var(--text-muted); font-size: var(--text-sm); }
+.note { padding: 0 12px; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.5; }
+.bar { flex-wrap: wrap; }
+/* On phones the ways to send it share a row of their own. */
+@container (max-width: 560px) { .bar:has(.other) :is(.other, [type="submit"]) { flex: 1 1 40%; } }
+.toggle {
+  min-height: var(--hit, 32px);
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) { .toggle:hover { background: var(--surface-muted); color: var(--foreground); } }

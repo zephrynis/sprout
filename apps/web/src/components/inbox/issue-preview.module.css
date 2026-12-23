@@ -200,6 +200,10 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+/* Markdown makes its own paragraphs. */
+.markdownQuote {
+  white-space: normal;
+}
 .change {
   display: inline-flex;
   width: fit-content;

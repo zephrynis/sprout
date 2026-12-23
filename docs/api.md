@@ -39,6 +39,7 @@ For administrators of the installation, from a browser session; see [Admin setti
 
 | `GET /admin/integrations`, `POST /admin/integrations`, `PATCH /admin/integrations/:id`, `DELETE /admin/integrations/:id` | Manage the [services](integrations.md) people can connect to. The client secret is write-only |
 | `POST /admin/integrations/:id/test` | Check the address answers like the service, and that a GitHub App's key works |
+| `GET /admin/integrations/:id/app-status` | What the GitHub App still needs for [pull requests](pull-requests.md#changing-an-existing-github-app) |
 | `POST /admin/integrations/:id/github-app` | The form to post to GitHub to create the app (`public`, and optionally `organization`) |
 
 ### Your account
@@ -51,6 +52,7 @@ For administrators of the installation, from a browser session; see [Admin setti
 | `GET /users/:id/avatar` | Someone's profile picture |
 | `POST /account/password` | Change your password (`currentPassword`, `newPassword`); ends your other sessions |
 | `GET /account/sessions`, `DELETE /account/sessions/:id` | List where you are signed in (browser, address, last activity), and sign one out |
+| `GET /account/notifications`, `PATCH /account/notifications` | Which news about pull requests reaches your inbox |
 | `POST /account/sign-out-others` | End every session of yours except the current one |
 | `GET /account/identities`, `DELETE /account/identities/:id` | The single sign-on providers linked to your account and those you could link; unlink one |
 | `POST /account/identities/link` | Start linking a `provider` (its slug). Answers with the address to open |
@@ -65,11 +67,12 @@ Your own and your workspace's access to [outside services](integrations.md). The
 | --- | --- |
 | `GET /connections/integrations` | The services that can be connected, and how |
 | `GET /connections?owner=personal\|workspace` | List connections |
-| `POST /connections` | Connect with a `token` (`integrationId`, `owner`, optional `name`). It is tried first |
+| `POST /connections` | Connect with a `token` (`integrationId`, `owner`, optional `name`, and for your own `access`: `act` or `identify`). It is tried first |
 | `POST /connections/authorize` | Start signing in (`integrationId`, `owner`, and `connectionId` to reconnect). Answers with the address to open |
-| `PATCH /connections/:id` | Change the `name`, or replace the `token` |
+| `PATCH /connections/:id` | Change the `name` or `access`, or replace the `token` |
 | `POST /connections/:id/test` | Check it now |
-| `GET /connections/:id/repositories` | The repositories it can reach |
+| `GET /connections/:id/repositories` | The repositories it can reach, and which are `shown` |
+| `PUT /connections/:id/repositories` | Show the pull requests of exactly these `repositoryIds` in the workspace (owners only) |
 | `DELETE /connections/:id` | Disconnect. `manageUrl` is where to remove access by hand, if the service was not told |
 | `GET /connections/setup/:id`, `GET /connections/setup/:id/installations/:installationId`, `POST /connections/setup/:id` | After signing in to connect a workspace through a GitHub App: the accounts, their repositories, and the choice |
 | `GET /connect/:integrationId/callback`, `GET /connect/:integrationId/app-created` | Where services send the browser back to |
@@ -111,14 +114,36 @@ A token acts as its owner in the workspace it was created in. Requests made with
 | --- | --- |
 | `GET /issues?teamId=&projectId=` | List issues, optionally for one team or one project |
 | `POST /issues` | Create an issue |
-| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue |
+| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue. Reading includes its linked pull requests |
 | `POST /issues/:key/comments` | Add a comment, or a reply with `parentId` |
+
+### Pull requests
+
+See [Pull requests](pull-requests.md). Members can read those of the repositories the workspace shows. Whatever acts at the host needs a browser session and the person's own connected account.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /repositories` | The repositories shown |
+| `POST /repositories/:id/sync` | Read its list again now (owners only) |
+| `GET /repositories/:id/webhook`, `PUT /repositories/:id/webhook` | Have GitLab or Forgejo report changes (owners only). A `newSecret` is shown once |
+| `GET /repositories/:id/branches` | Its branches, as your own account sees them |
+| `GET /pull-requests?view=&state=&repositoryId=` | List them. `view` is `review`, `created` or `all`; `state` a list of `draft`, `open`, `merged` and `closed`, the first two unless given |
+| `GET /pull-requests/find?url=` | The one at an address of the host |
+| `GET /pull-requests/:id`, `POST /pull-requests/:id/sync` | What Sprout knows of one; read it again now |
+| `GET /pull-requests/:id/conversation`, `.../checks`, `.../files`, `.../files/contents?path=&sha=` | Live from the host. What people wrote is passed on as it is: treat it as untrusted |
+| `PUT /pull-requests/:id/issues/:key`, `DELETE /pull-requests/:id/issues/:key` | Link and unlink an issue |
+| `PUT /pull-requests/:id/reviewed` | Mark a file as reviewed (session) |
+| `GET /pull-requests/:id/abilities`, `.../choices`, `PUT .../account` | What you may do there; reviewers and labels to choose from; which of your accounts to use (session) |
+| `POST /pull-requests/:id/actions` | Do one thing: `action`, the `headSha` you have seen, and a new `requestId` for each attempt (session) |
+| `GET /pull-requests/:id/actions/:actionId` | What became of a merge that was `pending` (session) |
+| `POST /pull-requests` | Open one (session) |
+| `GET /pull-requests/actions?scope=mine\|workspace` | What was done from Sprout; everyone's for owners (session) |
 
 ### Notifications
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /notifications` | The signed-in user's inbox, newest first |
+| `GET /notifications` | The signed-in user's inbox, newest first. With `?include=pull_requests` also those about pull requests, which have `pullRequest` and `event` instead of `issue` |
 | `PATCH /notifications/:id` | Mark one read or unread |
 | `POST /notifications/read-all` | Mark all read |
 | `DELETE /notifications/:id` | Delete one |

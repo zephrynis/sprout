@@ -18,6 +18,8 @@ import { notificationRoutes } from './routes/notifications.ts'
 import { oauthPublicRoutes, oauthSessionRoutes, wellKnownRoutes } from './routes/oauth.ts'
 import { projectRoutes } from './routes/projects.ts'
 import { referenceRoutes } from './routes/reference.ts'
+import { pullRequestRoutes } from './routes/pull-requests.ts'
+import { chooseRepositoryRoutes, repositoryRoutes } from './routes/repositories.ts'
 import { teamRoutes } from './routes/teams.ts'
 import { tokenRoutes } from './routes/tokens.ts'
 import { webhookRoutes } from './routes/webhooks.ts'
@@ -36,6 +38,9 @@ const signedIn = new Hono<AppEnv>()
   .route('/connections/setup', installationRoutes)
   .route('/connections', authorizeRoutes)
   .route('/connections', connectionRoutes)
+  .route('/connections', chooseRepositoryRoutes)
+  .route('/repositories', repositoryRoutes)
+  .route('/pull-requests', pullRequestRoutes)
   .route('/admin/integrations', createAppRoutes)
   .route('/admin/integrations', integrationRoutes)
   .route('/admin', adminRoutes)

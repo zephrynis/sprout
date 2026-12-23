@@ -1,0 +1,7 @@
+/* As wide as its words, except on phones, where they share the row. */
+.views.views.views { width: auto; flex: none; }
+.more { margin: 16px 0 0; color: var(--text-muted); font-size: var(--text-sm); text-align: center; }
+.connect { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.5; }
+.connect a { color: color-mix(in oklab, var(--link-accent) 75%, var(--foreground)); text-underline-offset: 3px; }
+.connect a:hover { text-decoration: underline; }
+@container (max-width: 560px) { .views.views.views { width: 100%; } }

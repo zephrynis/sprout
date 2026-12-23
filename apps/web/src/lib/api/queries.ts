@@ -2,10 +2,12 @@ import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query
 import type { Issue } from '@/lib/types'
 import {
   type CommentBody,
+  type ConnectionAccess,
   type ConnectionOwner,
+  type InboxNotification,
   type IntegrationInput,
   type IssueDraft,
-  type IssueNotification,
+  type NotificationSettings,
   type IssuePatch,
   type OidcProviderInput,
   type ProjectInput,
@@ -38,6 +40,9 @@ export const integrationSettingsQuery = queryOptions({
   queryKey: ['admin', 'integrations'],
   queryFn: api.getIntegrationSettings,
 })
+export const appStatusQuery = (id: string) =>
+  queryOptions({ queryKey: ['admin', 'app-status', id], queryFn: () => api.getAppStatus(id), staleTime: 0, retry: false })
+export const notificationSettingsQuery = queryOptions({ queryKey: ['notification-settings'], queryFn: api.getNotificationSettings })
 export const availableIntegrationsQuery = queryOptions({
   queryKey: ['connections', 'integrations'],
   queryFn: api.listAvailableIntegrations,
@@ -260,7 +265,7 @@ function useConnectionMutation<TInput, TResult>(mutationFn: (input: TInput) => P
 }
 export const useConnectWithToken = () => useConnectionMutation(api.connectWithToken)
 export const useUpdateConnection = () =>
-  useConnectionMutation(({ id, ...changes }: { id: string; name?: string; token?: string }) => api.updateConnection(id, changes))
+  useConnectionMutation(({ id, ...changes }: { id: string; name?: string; token?: string; access?: ConnectionAccess }) => api.updateConnection(id, changes))
 export const useTestConnection = () => useConnectionMutation(api.testConnection)
 export const useDisconnect = () => useConnectionMutation(api.disconnect)
 export const useFinishAppSetup = (setupId: string) =>
@@ -447,7 +452,7 @@ export function useAddComment(key: string) {
  */
 function useNotificationsMutation<TInput>(
   mutationFn: (input: TInput) => Promise<void>,
-  apply: (notifications: IssueNotification[], input: TInput) => IssueNotification[],
+  apply: (notifications: InboxNotification[], input: TInput) => InboxNotification[],
 ) {
   const queryClient = useQueryClient()
   const key = notificationsQuery.queryKey
@@ -463,6 +468,22 @@ function useNotificationsMutation<TInput>(
       if (context?.previous) queryClient.setQueryData(key, context.previous)
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
+  })
+}
+
+/** Shows the change at once, and puts it back if it could not be saved. */
+export function useUpdateNotificationSettings() {
+  const queryClient = useQueryClient()
+  const key = notificationSettingsQuery.queryKey
+  return useMutation({
+    mutationFn: (changes: Partial<NotificationSettings>) => api.updateNotificationSettings(changes),
+    onMutate: (changes) => {
+      const previous = queryClient.getQueryData(key)
+      queryClient.setQueryData(key, (settings) => (settings ? { ...settings, ...changes } : settings))
+      return { previous }
+    },
+    onError: (_error, _changes, context) => queryClient.setQueryData(key, context?.previous),
+    onSuccess: (settings) => queryClient.setQueryData(key, settings),
   })
 }
 

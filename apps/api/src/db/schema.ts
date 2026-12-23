@@ -31,7 +31,7 @@ export const issueEventType = pgEnum('issue_event_type', [
 ])
 
 export const workspaceRole = pgEnum('workspace_role', ['owner', 'member'])
-export const notificationType = pgEnum('notification_type', ['assignment', 'comment', 'status'])
+export const notificationType = pgEnum('notification_type', ['assignment', 'comment', 'status', 'pull_request'])
 
 export const users = pgTable('users', {
   id: id(),
@@ -285,16 +285,20 @@ export const integrations = pgTable(
     /** Encrypted: the client secret, private key and webhook secret. See `connections/credentials.ts`. */
     secrets: text(),
     enabled: boolean().notNull().default(true),
+    /** Whether people may change pull requests from Sprout. Null: as the provider suggests. */
+    actionsEnabled: boolean(),
     createdAt: createdAt(),
   },
   (table) => [unique().on(table.provider, table.baseUrl)],
 )
 
-/** What a connection through an installed GitHub App covers. */
 export interface ConnectionConfig {
+  /** For an installed GitHub App: what it covers. */
   installationId?: string
   /** Only these repositories may be read, even if the app was given more. */
   repositoryIds?: string[]
+  /** For a person's own: whether Sprout may act with it, or only see whose it is. Missing on those made before there was a choice. */
+  access?: 'act' | 'identify'
 }
 
 /** One person's or one workspace's access to an integration. */
@@ -367,6 +371,8 @@ export const connectionAttempts = pgTable('connection_attempts', {
   connectionId: uuid().references(() => connections.id, { onDelete: 'cascade' }),
   codeVerifier: text(),
   redirectUri: text(),
+  /** For a person's own: `act` or `identify`, as in `ConnectionConfig`. */
+  access: text(),
   /** Encrypted: the person's own token while they choose repositories. Never copied to a connection. */
   secrets: text(),
   expiresAt: timestamp({ withTimezone: true }).notNull(),
@@ -524,7 +530,7 @@ export const issueEvents = pgTable(
   (table) => [index().on(table.issueId)],
 )
 
-/** One entry in a person's inbox, pointing at the timeline event that caused it. */
+/** One entry in a person's inbox, pointing at what caused it: an issue's timeline event, or a pull request's. */
 export const notifications = pgTable(
   'notifications',
   {
@@ -536,16 +542,244 @@ export const notifications = pgTable(
     userId: uuid()
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    issueId: uuid()
-      .notNull()
-      .references(() => issues.id, { onDelete: 'cascade' }),
-    eventId: uuid()
-      .notNull()
-      .references(() => issueEvents.id, { onDelete: 'cascade' }),
+    issueId: uuid().references(() => issues.id, { onDelete: 'cascade' }),
+    eventId: uuid().references(() => issueEvents.id, { onDelete: 'cascade' }),
+    pullRequestEventId: uuid().references((): AnyPgColumn => pullRequestEvents.id, { onDelete: 'cascade' }),
     type: notificationType().notNull(),
     /** Null while unread. */
     readAt: timestamp({ withTimezone: true }),
     createdAt: createdAt(),
   },
-  (table) => [index().on(table.userId, table.createdAt)],
+  (table) => [
+    index().on(table.userId, table.createdAt),
+    check(
+      'notifications_subject_check',
+      sql`case when ${table.pullRequestEventId} is null
+        then ${table.issueId} is not null and ${table.eventId} is not null
+        else ${table.issueId} is null and ${table.eventId} is null
+      end`,
+    ),
+  ],
+)
+
+/** What each person wants to hear about pull requests. Without a row: everything. */
+export const notificationSettings = pgTable('notification_settings', {
+  userId: uuid()
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  pullRequestComments: boolean().notNull().default(true),
+  pullRequestChecks: boolean().notNull().default(true),
+  /** Reviews, merges and everything else. */
+  pullRequestActivity: boolean().notNull().default(true),
+})
+
+// ---------------------------------------------------------------------------
+// Pull requests
+
+/** A repository whose pull requests a workspace shows. An owner chose it. */
+export const repositories = pgTable(
+  'repositories',
+  {
+    id: id(),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    integrationId: uuid()
+      .notNull()
+      .references(() => integrations.id, { onDelete: 'cascade' }),
+    /** The workspace's connection it is read through. */
+    connectionId: uuid()
+      .notNull()
+      .references(() => connections.id, { onDelete: 'cascade' }),
+    /** The host's own id, which survives renaming. */
+    hostId: text().notNull(),
+    name: text().notNull(),
+    url: text(),
+    private: boolean().notNull(),
+    defaultBranch: text(),
+    /** Encrypted: the secret its events are signed with, for hosts where each repository has its own. */
+    secrets: text(),
+    lastEventAt: timestamp({ withTimezone: true }),
+    /** When its list was last read. Null until the first time has finished. */
+    syncedAt: timestamp({ withTimezone: true }),
+    /** When to look again without being told. */
+    nextSyncAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    /** What the host called the list when it was last read, to ask whether it has changed. */
+    etag: text(),
+    error: text(),
+    errorAt: timestamp({ withTimezone: true }),
+    /** Also the moment from which people are told about changes. */
+    createdAt: createdAt(),
+  },
+  (table) => [unique().on(table.workspaceId, table.integrationId, table.hostId), index().on(table.connectionId)],
+)
+
+export const pullState = pgEnum('pull_state', ['draft', 'open', 'merged', 'closed'])
+
+/**
+ * The parts of a pull request that lists need. Descriptions, comments and code are fetched from
+ * the host when someone opens one, and never stored.
+ */
+export const pullRequests = pgTable(
+  'pull_requests',
+  {
+    id: id(),
+    repositoryId: uuid()
+      .notNull()
+      .references(() => repositories.id, { onDelete: 'cascade' }),
+    number: integer().notNull(),
+    /** GitHub's GraphQL id. */
+    nodeId: text(),
+    title: text().notNull(),
+    url: text(),
+    state: pullState().notNull(),
+    /** The author's account at the host. */
+    authorId: text(),
+    authorName: text(),
+    sourceBranch: text().notNull(),
+    targetBranch: text().notNull(),
+    headSha: text().notNull(),
+    /** Null until its details have been read. */
+    additions: integer(),
+    deletions: integer(),
+    changedFiles: integer(),
+    /** Without tests, documentation, configuration and generated files. */
+    coreAdditions: integer(),
+    coreDeletions: integer(),
+    /** `none`, `pending`, `approved` or `changes_requested`. */
+    reviewState: text().notNull().default('none'),
+    reviewers: jsonb().$type<{ id: string; name: string; state: string }[]>().notNull().default([]),
+    /** `none`, `pending`, `passing`, `failing` or `unknown`. */
+    checksState: text().notNull().default('none'),
+    autoMerge: boolean().notNull().default(false),
+    labels: jsonb().$type<string[]>().notNull().default([]),
+    openedAt: timestamp({ withTimezone: true }).notNull(),
+    hostUpdatedAt: timestamp({ withTimezone: true }).notNull(),
+    mergedAt: timestamp({ withTimezone: true }),
+    closedAt: timestamp({ withTimezone: true }),
+    /** When Sprout first saw the present commit. */
+    pushedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    /** When its details were last read. Null while only the list has been. */
+    syncedAt: timestamp({ withTimezone: true }),
+  },
+  (table) => [unique().on(table.repositoryId, table.number), index().on(table.repositoryId, table.headSha)],
+)
+
+/** Which issues a pull request is about. */
+export const pullRequestIssues = pgTable(
+  'pull_request_issues',
+  {
+    pullRequestId: uuid()
+      .notNull()
+      .references(() => pullRequests.id, { onDelete: 'cascade' }),
+    issueId: uuid()
+      .notNull()
+      .references(() => issues.id, { onDelete: 'cascade' }),
+    /** `mentioned`: its key is in the title, branch or description. `manual`: someone linked it. */
+    source: text().notNull(),
+    /** Someone removed it, so mentioning it again does not bring it back. */
+    removed: boolean().notNull().default(false),
+  },
+  (table) => [primaryKey({ columns: [table.pullRequestId, table.issueId] }), index().on(table.issueId)],
+)
+
+/** Something that happened to a pull request and that someone may be told about. */
+export const pullRequestEvents = pgTable(
+  'pull_request_events',
+  {
+    id: id(),
+    pullRequestId: uuid()
+      .notNull()
+      .references(() => pullRequests.id, { onDelete: 'cascade' }),
+    /** See `pulls/changes.ts`. */
+    type: text().notNull(),
+    /** What makes it this event and no other, so that seeing it twice does not count twice. */
+    key: text().notNull(),
+    /** Who did it, at the host. */
+    actorId: text(),
+    actorName: text(),
+    createdAt: createdAt(),
+  },
+  (table) => [unique().on(table.pullRequestId, table.key)],
+)
+
+/** Files a person has marked as reviewed. The mark counts only while the file's changes stay the same. */
+export const pullRequestReviewed = pgTable(
+  'pull_request_reviewed',
+  {
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    pullRequestId: uuid()
+      .notNull()
+      .references(() => pullRequests.id, { onDelete: 'cascade' }),
+    path: text().notNull(),
+    patchHash: text().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.pullRequestId, table.path] })],
+)
+
+/** Which of their accounts someone last chose to act with in a repository. */
+export const pullRequestAccounts = pgTable(
+  'pull_request_accounts',
+  {
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    repositoryId: uuid()
+      .notNull()
+      .references(() => repositories.id, { onDelete: 'cascade' }),
+    connectionId: uuid()
+      .notNull()
+      .references(() => connections.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.repositoryId] })],
+)
+
+/**
+ * What people did at a host through Sprout, kept for 90 days. Holds no text they wrote. It names
+ * the repository itself, so that disconnecting one does not erase what was done there.
+ */
+export const pullRequestActions = pgTable(
+  'pull_request_actions',
+  {
+    id: id(),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    userId: uuid().references(() => users.id, { onDelete: 'set null' }),
+    pullRequestId: uuid().references(() => pullRequests.id, { onDelete: 'set null' }),
+    repositoryName: text().notNull(),
+    number: integer(),
+    action: text().notNull(),
+    accountName: text().notNull(),
+    headSha: text(),
+    /** `started`, `done`, `pending`, `refused`, `failed` or `unknown`. */
+    result: text().notNull(),
+    /** Chosen by the browser for each press of a button, so that sending it twice acts once. */
+    requestId: uuid().notNull(),
+    /** What the host calls work it has accepted but not finished. */
+    hostRef: text(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique().on(table.userId, table.requestId),
+    index().on(table.workspaceId, table.createdAt),
+    index().on(table.pullRequestId),
+  ],
+)
+
+/** What to read from a host next. Events and polls only add to this; a worker does the reading. */
+export const syncJobs = pgTable(
+  'sync_jobs',
+  {
+    repositoryId: uuid()
+      .notNull()
+      .references(() => repositories.id, { onDelete: 'cascade' }),
+    /** The pull request's number, or 0 for the repository's whole list. */
+    number: integer().notNull(),
+    runAt: timestamp({ withTimezone: true }).notNull(),
+    attempts: integer().notNull().default(0),
+  },
+  (table) => [primaryKey({ columns: [table.repositoryId, table.number] }), index().on(table.runAt)],
 )

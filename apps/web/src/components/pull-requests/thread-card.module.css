@@ -1,0 +1,30 @@
+.card { min-width: 0; overflow: clip; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); font-family: var(--font-body); }
+.place { display: flex; min-height: 36px; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 14px; border-bottom: 1px solid var(--border-subtle); color: var(--text-secondary); font-size: var(--text-xs); }
+.place:last-child { border-bottom: 0; }
+.tag { padding: 1px 7px; border: 1px solid var(--border-strong); border-radius: 99px; color: var(--text-muted); font-size: 11px; }
+.fold { display: inline-flex; min-height: 28px; align-items: center; gap: 6px; margin-left: auto; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--text-muted); font: inherit; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .fold:hover { background: var(--surface-muted); color: var(--foreground); } }
+.comments { display: grid; margin: 0; padding: 0; list-style: none; }
+.comments > li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; padding: 12px 14px; }
+.comments > li + li { padding-top: 2px; }
+.avatar { width: 22px; height: 22px; font-size: 9px; }
+
+.comment { display: grid; min-width: 0; gap: 4px; }
+.head { display: flex; min-height: 22px; align-items: center; gap: 8px; font-size: var(--text-sm); line-height: 20px; }
+.byline { min-width: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.byline a { text-decoration: none; }
+.byline a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.bot { margin-left: 6px; padding: 0 5px; border: 1px solid var(--border-strong); border-radius: 5px; color: var(--text-muted); font-size: 11px; }
+.edited { color: var(--text-muted); font-size: var(--text-xs); }
+.more { display: grid; width: 28px; height: 28px; margin: -3px -6px -3px auto; place-items: center; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--text-muted); cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .more:hover { background: var(--surface-muted); color: var(--foreground); } }
+.confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 4px 0 0; color: var(--text-secondary); font-size: var(--text-sm); }
+.confirm button { min-height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: none; color: var(--foreground); font: inherit; font-size: var(--text-xs); font-weight: 500; cursor: pointer; }
+.confirm button[data-danger] { color: var(--danger); }
+.confirm button:disabled { opacity: .5; }
+
+.foot { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 14px 8px 54px; }
+.foot button:disabled { opacity: .5; }
+.foot a { text-decoration: none; }
+.reply { padding: 0 14px 14px; }
+@media (pointer: coarse) { .more { width: 40px; height: 40px; margin-block: -9px; } .fold { min-height: 40px; } .confirm button { min-height: 40px; } }

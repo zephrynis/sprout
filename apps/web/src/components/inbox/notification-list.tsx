@@ -2,6 +2,7 @@ import { ArrowUpRight01Icon, Delete02Icon, Mail01Icon, MailOpen01Icon, MoreHoriz
 import { AnimatePresence, motion } from 'motion/react'
 import type { KeyboardEvent } from 'react'
 import { StatusGlyph } from '@/components/issues/issue-meta'
+import { PullStateIcon } from '@/components/pull-requests/pull-meta'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Icon } from '@/components/ui/lib/icons'
 import { rowMotion } from '@/components/ui/row-motion'
@@ -45,6 +46,7 @@ function Row({
           </span>
           <span className={styles.rowSubject}>
             {item.status && <StatusGlyph status={item.status} className={styles.rowGlyph} />}
+            {item.pull && <PullStateIcon state={item.pull.state} className={styles.rowGlyph} />}
             <span className={styles.rowRef}>{item.ref}</span>
             <span className={styles.rowTitle}>{item.title}</span>
           </span>
@@ -60,7 +62,7 @@ function Row({
         }
       >
         <ActionItem icon={<Icon icon={ArrowUpRight01Icon} size={16} />} onSelect={onOpenIssue}>
-          Open issue
+          {item.pull ? 'Open pull request' : 'Open issue'}
         </ActionItem>
         <ActionItem
           icon={<Icon icon={item.unread ? MailOpen01Icon : Mail01Icon} size={16} />}

@@ -1,11 +1,4 @@
-import {
-  Folder01Icon,
-  GitMergeIcon,
-  GitPullRequestClosedIcon,
-  GitPullRequestDraftIcon,
-  GitPullRequestIcon,
-  Tag01Icon,
-} from '@hugeicons/core-free-icons'
+import { Folder01Icon, Tag01Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { TeamMark } from '@/components/teams/team-mark'
@@ -17,17 +10,11 @@ import { Property, PropertyList, PropertySection } from '@/components/ui/propert
 import propertyStyles from '@/components/ui/property.module.css'
 import type { IssuePatch } from '@/lib/api/client'
 import { labelsQuery, membersQuery, projectsQuery, teamsQuery, useCreateLabel, useCreateProject } from '@/lib/api/queries'
-import type { Issue, IssueRef, IssueStatus, PullRequestRef, PullRequestState } from '@/lib/types'
+import type { Issue, IssueRef, IssueStatus } from '@/lib/types'
+import { IssuePullRequests } from '@/components/pull-requests/issue-pull-requests'
 import { ISSUE_STATUS_LABEL, PRIORITY_LABEL, PriorityGlyph, StatusGlyph, isOverdue } from './issue-meta'
 import { UnassignedMark, peopleOptions, priorityOptions, statusOptions } from './issue-pickers'
 import styles from './issue-properties.module.css'
-
-const PR_ICON: Record<PullRequestState, typeof GitMergeIcon> = {
-  draft: GitPullRequestDraftIcon,
-  open: GitPullRequestIcon,
-  merged: GitMergeIcon,
-  closed: GitPullRequestClosedIcon,
-}
 
 function IssueRefs({ title, issues }: { title: string; issues: IssueRef[] }) {
   if (issues.length === 0) return null
@@ -42,26 +29,6 @@ function IssueRefs({ title, issues }: { title: string; issues: IssueRef[] }) {
               <span className={styles.refKey}>{ref.key}</span>
               <span className={styles.refText}>{ref.title}</span>
             </Link>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
-}
-
-function PullRequestRefs({ pullRequests }: { pullRequests: PullRequestRef[] }) {
-  if (pullRequests.length === 0) return null
-  return (
-    <div className={styles.refGroup}>
-      <h3 className={styles.refTitle}>Pull requests</h3>
-      <ul className={styles.refList}>
-        {pullRequests.map((pr) => (
-          <li key={`${pr.repo}#${pr.number}`}>
-            <span className={styles.ref} title={`${pr.repo}: ${pr.title} (${pr.state})`}>
-              <Icon icon={PR_ICON[pr.state]} size={16} className={styles.prIcon} data-pr-state={pr.state} />
-              <span className={styles.refKey}>#{pr.number}</span>
-              <span className={styles.refText}>{pr.title}</span>
-            </span>
           </li>
         ))}
       </ul>
@@ -96,8 +63,7 @@ export function IssueProperties({
       ? [issue.project, ...knownProjects]
       : knownProjects
   const overdue = isOverdue(issue)
-  const hasRelations =
-    issue.linkedPullRequests.length + issue.blockedBy.length + issue.blocking.length + issue.related.length > 0
+  const hasRelations = issue.blockedBy.length + issue.blocking.length + issue.related.length > 0
 
   return (
     <>
@@ -266,16 +232,17 @@ export function IssueProperties({
         </PropertyList>
       </PropertySection>
 
+      <IssuePullRequests issue={issue} />
+
       <PropertySection id="issue-relations" title="Relations">
         {hasRelations ? (
           <div className={styles.refs}>
-            <PullRequestRefs pullRequests={issue.linkedPullRequests} />
             <IssueRefs title="Blocked by" issues={issue.blockedBy} />
             <IssueRefs title="Blocking" issues={issue.blocking} />
             <IssueRefs title="Related" issues={issue.related} />
           </div>
         ) : (
-          <p className={styles.muted}>No linked pull requests, blockers or related issues.</p>
+          <p className={styles.muted}>No blockers or related issues.</p>
         )}
       </PropertySection>
     </>

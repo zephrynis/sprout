@@ -5,6 +5,7 @@
  */
 import type { OutboundResponse } from '../outbound.ts'
 import type { ProviderClient } from './client.ts'
+import type { CodeHost } from './code-host.ts'
 import { forgejo } from './providers/forgejo.ts'
 import { github } from './providers/github.ts'
 import { gitlab } from './providers/gitlab.ts'
@@ -39,14 +40,12 @@ export interface Account {
   expiresAt?: Date
 }
 
-export interface CodeHost {
-  listRepositories(client: ProviderClient, method: Method): Promise<RepositoryList>
-}
-
 export interface OAuthEndpoints {
   authorizeUrl(baseUrl: string): string
   tokenUrl(baseUrl: string): string
   scope?: string
+  /** Asked for instead when the person also wants to act. Missing where a sign-in cannot be limited. */
+  actScope?: string
   /** Error codes that mean the person has to sign in again, rather than that something went wrong. */
   refusedCodes: string[]
   /** Asks the provider to cancel a token. Missing where the provider has no way to. */
@@ -62,6 +61,8 @@ export interface AppInstallation {
   accountId: string
   accountName: string
   suspended: boolean
+  /** What the account has approved, such as `{ contents: 'read' }`. */
+  permissions: Record<string, string>
 }
 
 export interface AppRegistration {
@@ -97,21 +98,48 @@ export interface AppSupport {
   installationRepositories(client: ProviderClient, installationId: string): Promise<RepositoryList>
   /** Asked as the app itself. Null once the app has been uninstalled. */
   installation(client: ProviderClient, app: AppCredentials, installationId: string): Promise<AppInstallation | null>
-  /** A short-lived token limited to the given repositories. */
+  /** A short-lived token that can only read, and only the given repositories. */
   installationToken(
     client: ProviderClient,
     app: AppCredentials,
-    installation: { installationId: string; repositoryIds: string[] },
+    installation: { installationId: string; repositoryIds: string[]; granted: Record<string, string> },
   ): Promise<{ token: string; expiresAt: Date }>
+  /** What the app has on a repository: what it asks for, and what the account it is installed on has approved. */
+  repositoryPermissions(client: ProviderClient, app: AppCredentials, repositoryName: string): Promise<Record<string, string> | null>
+  /** How the app differs from what Sprout needs today. */
+  missing(client: ProviderClient, app: AppCredentials): Promise<{ permissions: string[]; events: string[] }>
+  /** What an account has yet to approve, given what it has. */
+  unapproved(granted: Record<string, string>): string[]
   /** Confirms the app's details are accepted. */
   checkApp(client: ProviderClient, app: AppCredentials): Promise<void>
 }
 
+/** Which pull requests an event is about, as far as it says. */
+export interface PullHint {
+  /** The host's id of the repository. */
+  repositoryId: string
+  numbers: number[]
+  /** For events about a commit: pull requests are then found by it. */
+  sha?: string
+}
+
 export interface WebhookSupport {
+  /**
+   * Where the secret that signs events comes from. `app`: the installed app sends events for all of
+   * its repositories. Otherwise each repository is set up by hand, with a secret that is made by
+   * Sprout (`ours`) or by the host (`theirs`).
+   */
+  secret: 'app' | 'ours' | 'theirs'
+  /** What to tick when setting one up by hand. */
+  events: string[]
+  /** What a secret made by the host looks like. */
+  secretPattern?: RegExp
   /** Whether the raw body was signed with the secret. */
   verify(headers: Headers, body: Buffer, secret: string): boolean
   /** Whose connections an event concerns. The event itself is only a hint; their state is then looked up. */
-  affected(headers: Headers, payload: unknown): { installationId?: string; accountId?: string } | null
+  affected?(headers: Headers, payload: unknown): { installationId?: string; accountId?: string } | null
+  /** Which pull requests an event concerns. Likewise only a hint. */
+  pulls(headers: Headers, payload: unknown): PullHint | null
 }
 
 export interface Provider {
@@ -123,7 +151,15 @@ export interface Provider {
   /** Sign-in methods allowed for each kind of owner. Missing means not allowed. */
   methods: Partial<Record<OwnerType, Method[]>>
   /** Where people create an access token, and what it needs. */
-  token: { url(baseUrl: string): string; permissions: string[]; hint: string }
+  token: {
+    /** With `act`, for a token that may also change pull requests. */
+    url(baseUrl: string, act: boolean): string
+    permissions: string[]
+    actPermissions: string[]
+    hint: string
+  }
+  /** Whether people may act on pull requests before an administrator has said so. */
+  actionsByDefault: boolean
   oauth?: OAuthEndpoints
   app?: AppSupport
   webhook?: WebhookSupport

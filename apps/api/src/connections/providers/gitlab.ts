@@ -4,6 +4,9 @@ import type { ProviderClient } from '../client.ts'
 import { ProviderError } from '../client.ts'
 import { readPages } from '../pages.ts'
 import type { Provider, Repository } from '../registry.ts'
+import { isSigned } from '../signatures.ts'
+import { gitlabActions } from './gitlab-actions.ts'
+import { gitlabPulls } from './gitlab-pulls.ts'
 
 const user = z.object({ id: z.number(), username: z.string() })
 const tokenDetails = z.object({ scopes: z.array(z.string()).optional(), expires_at: z.string().nullish() })
@@ -34,12 +37,15 @@ const listProjects = (client: ProviderClient) =>
 export const gitlab: Provider = {
   id: 'gitlab',
   name: 'GitLab',
+  // They change real projects and have only been tried against a stand-in, so an administrator has to turn them on.
+  actionsByDefault: false,
   defaultUrl: 'https://gitlab.com',
   apiUrl: (baseUrl) => `${baseUrl}/api/v4`,
   methods: { personal: ['oauth', 'token'], workspace: ['token'] },
   token: {
-    url: (baseUrl) => `${baseUrl}/-/user_settings/personal_access_tokens?name=Sprout&scopes=read_api`,
+    url: (baseUrl, act) => `${baseUrl}/-/user_settings/personal_access_tokens?name=Sprout&scopes=${act ? 'api' : 'read_api'}`,
     permissions: ['read_api'],
+    actPermissions: ['api'],
     hint: 'A project or group access token works too, where your plan includes them.',
   },
 
@@ -47,6 +53,7 @@ export const gitlab: Provider = {
     authorizeUrl: (baseUrl) => `${baseUrl}/oauth/authorize`,
     tokenUrl: (baseUrl) => `${baseUrl}/oauth/token`,
     scope: 'read_api',
+    actScope: 'api',
     refusedCodes: ['invalid_grant'],
     async revoke(client, app, token) {
       const response = await client.request(`${client.baseUrl}/oauth/revoke`, {
@@ -86,7 +93,44 @@ export const gitlab: Provider = {
     return status
   },
 
+  webhook: {
+    secret: 'theirs',
+    events: ['Comments', 'Merge request events', 'Pipeline events'],
+    secretPattern: /^whsec_[A-Za-z0-9+/_-]{16,200}={0,2}$/,
+    /** GitLab follows https://www.standardwebhooks.com, which also signs when the event was sent. */
+    verify(headers, body, secret) {
+      const id = headers.get('webhook-id')
+      const sentAt = Number(headers.get('webhook-timestamp'))
+      if (!id || !sentAt || Math.abs(Date.now() / 1000 - sentAt) > 5 * 60) return false
+      const signed = Buffer.concat([Buffer.from(`${id}.${headers.get('webhook-timestamp')}.`), body])
+      const key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64')
+      return (headers.get('webhook-signature') ?? '')
+        .split(' ')
+        .some((signature) => signature.startsWith('v1,') && isSigned(signature.slice(3), signed, key, 'base64'))
+    },
+    pulls(_headers, payload) {
+      const event = z
+        .object({
+          object_kind: z.string(),
+          project: z.object({ id: z.number() }),
+          object_attributes: z.object({ iid: z.number().nullish(), sha: z.string().nullish() }).nullish(),
+          merge_request: z.object({ iid: z.number() }).nullish(),
+        })
+        .safeParse(payload).data
+      if (!event) return null
+      const { object_kind: kind, object_attributes: about, merge_request: request } = event
+      const number = kind === 'merge_request' ? about?.iid : request?.iid
+      return {
+        repositoryId: String(event.project.id),
+        numbers: number ? [number] : [],
+        sha: kind === 'pipeline' ? (about?.sha ?? undefined) : undefined,
+      }
+    },
+  },
+
   code: {
+    ...gitlabPulls,
+    ...gitlabActions,
     async listRepositories(client) {
       const { items, truncated } = await listProjects(client)
       return { repositories: items.map((row) => toRepository(client, row)), truncated }

@@ -19,11 +19,13 @@ export async function readPages<T>(
     page: ZodType<T[]>
     /** Header holding how many items there are in all, for providers that may send short pages. */
     totalHeader?: string
+    /** Reads fewer or more pages than usual. */
+    maxPages?: number
   },
 ): Promise<{ items: T[]; truncated: boolean }> {
   const items: T[] = []
   const [sizeName, size] = options.size
-  for (let page = 1; page <= MAX_PAGES; page++) {
+  for (let page = 1; page <= (options.maxPages ?? MAX_PAGES); page++) {
     const response = await client.api(path, { query: { ...options.query, [sizeName]: size, page } })
     const parsed = options.page.safeParse(response.data)
     if (!parsed.success) throw client.unexpected()

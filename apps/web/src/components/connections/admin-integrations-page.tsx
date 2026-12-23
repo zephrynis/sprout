@@ -8,6 +8,7 @@ import { ErrorState } from '@/components/ui/error-state'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
 import type { Integration, IntegrationSettings } from '@/lib/api/client'
 import { integrationSettingsQuery, useDeleteIntegration, useTestIntegration } from '@/lib/api/queries'
+import { AppStatus } from './app-status'
 import styles from './connections.module.css'
 import { GitHubAppDialog } from './github-app-dialog'
 import { IntegrationDialog } from './integration-dialog'
@@ -147,6 +148,11 @@ function IntegrationRow({
             {test.data.message}
           </p>
         )}
+        {integration.enabled && !integration.actionsEnabled && (
+          <p className="text-xs text-muted-foreground">
+            Pull requests can only be read{integration.actionsProven ? '' : ': changing them has not been tested with a real server yet'}.
+          </p>
+        )}
         {(test.isError || remove.isError) && (
           <p role="alert" className="text-xs text-destructive">
             {messageOf(test.error ?? remove.error, 'That did not work. Try again.')}
@@ -193,6 +199,7 @@ function IntegrationRow({
           </>
         )}
       </div>
+      {integration.app && integration.enabled && <AppStatus integration={integration} />}
     </li>
   )
 }

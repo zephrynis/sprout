@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { type AppEnv, hashPassword, requireSession, verifyPassword } from '../auth.ts'
 import { db } from '../db/client.ts'
 import { MAX_AVATAR_BYTES, avatarUrl, readAvatarUpload } from '../avatar.ts'
-import { sessions, userAvatars, users } from '../db/schema.ts'
+import { notificationSettings, sessions, userAvatars, users } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
 import { LIMITS, countAttempt } from '../rate-limit.ts'
 import { email, isUniqueViolation, sessionBody } from './auth.ts'
@@ -47,6 +47,19 @@ async function loadProfile(userId: string) {
   return { ...profile, avatarUrl: avatarUrl(userId, avatarUpdatedAt) }
 }
 
+const notificationBody = z
+  .object({ pullRequestComments: z.boolean(), pullRequestChecks: z.boolean(), pullRequestActivity: z.boolean() })
+  .partial()
+
+async function loadNotificationSettings(userId: string) {
+  const [row] = await db.select().from(notificationSettings).where(eq(notificationSettings.userId, userId))
+  return {
+    pullRequestComments: row?.pullRequestComments ?? true,
+    pullRequestChecks: row?.pullRequestChecks ?? true,
+    pullRequestActivity: row?.pullRequestActivity ?? true,
+  }
+}
+
 const passwordBody = z.object({
   /** Not needed by accounts that have no password yet, having only used single sign-on. */
   currentPassword: z.string().max(200).optional(),
@@ -77,6 +90,20 @@ export const accountRoutes = new Hono<AppEnv>()
   })
 
   .get('/profile', async (c) => c.json(await loadProfile(c.var.auth.user.id)))
+
+  /** Which news about pull requests reaches the inbox. */
+  .get('/notifications', async (c) => c.json(await loadNotificationSettings(c.var.auth.user.id)))
+  .patch('/notifications', jsonBody(notificationBody), async (c) => {
+    const userId = c.var.auth.user.id
+    const changes = c.req.valid('json')
+    if (Object.keys(changes).length > 0) {
+      await db
+        .insert(notificationSettings)
+        .values({ userId, ...changes })
+        .onConflictDoUpdate({ target: notificationSettings.userId, set: changes })
+    }
+    return c.json(await loadNotificationSettings(userId))
+  })
 
   /** Changes any of the name, username, job title and email. Answers with the updated session. */
   .patch('/', jsonBody(profileBody), async (c) => {

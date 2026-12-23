@@ -1,0 +1,182 @@
+/* One pull request. The same frame as an issue: a header bar, then the writing column beside a 300px properties column.
+   The Diff tab uses the panel's full width. Layout follows the panel's own width (container queries). */
+/* Arc's corner tokens pinned to 10px while this screen is shown (on the root, so portalled menus and dialogs follow). */
+:root:has(.page) { --radius-control: 10px; --radius-panel: 10px; }
+
+.page {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  container-type: inline-size;
+  --gutter: 40px;
+  --page-inset: max(0px, (100cqw - var(--page-detail)) / 2);
+  --hit: 32px;
+}
+@media (pointer: coarse) { .page { --hit: 40px; } }
+
+/* Header: the way back, which one this is, the two views, and what to do. */
+.header {
+  display: flex;
+  min-height: 52px;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px 8px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.menuButton { display: none !important; margin-left: -6px; border-radius: 10px !important; }
+.crumbs { display: flex; min-width: 0; flex: 1 1 0; align-items: center; gap: 6px; font-size: var(--text-sm); }
+.back {
+  display: inline-flex;
+  min-height: var(--hit);
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: -4px;
+  padding: 0 10px 0 6px;
+  border-radius: 10px;
+  color: var(--text-secondary);
+  font-weight: 500;
+  text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.back svg { color: var(--text-muted); }
+.crumbSep { flex: none; color: var(--border-strong); }
+.crumbRepository { min-width: 0; overflow: hidden; color: var(--text-secondary); text-overflow: ellipsis; white-space: nowrap; }
+.crumbNumber { flex: none; color: var(--foreground); font-size: var(--text-base); font-weight: 550; font-variant-numeric: tabular-nums; }
+/* As wide as its words, except on phones, where the two share the row. */
+.header .tabs.tabs { width: auto; flex: none; }
+.tabCount { margin-left: 6px; color: var(--text-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.headerActions { display: flex; min-width: 0; flex: 1 1 0; align-items: center; justify-content: flex-end; gap: 8px; }
+.wide { display: inline-flex; flex: none; gap: 8px; }
+/* Arc's small buttons round to one pixel under the control radius; every non-circular control here uses 10px. */
+.button { min-height: var(--hit) !important; border-radius: 10px !important; }
+.iconButton {
+  display: grid;
+  width: var(--hit);
+  height: var(--hit);
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.iconButton[data-state="open"] { background: var(--surface-muted); color: var(--foreground); }
+@media (hover: hover) and (pointer: fine) {
+  .back:hover,
+  .iconButton:hover { background: var(--surface-muted); color: var(--foreground); }
+}
+.back:focus-visible,
+.iconButton:focus-visible { outline: 2px solid var(--link-accent); outline-offset: -1px; }
+
+/* How the last action went, and that there is something newer. */
+.notice {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 6px 12px 6px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: color-mix(in oklab, var(--link-accent) 8%, var(--surface));
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+.notice > svg { flex: none; }
+.notice > span { min-width: 0; flex: 1; padding-block: 5px; overflow-wrap: anywhere; }
+.notice[data-tone="error"] { background: color-mix(in oklab, var(--danger) 9%, var(--surface)); color: color-mix(in oklab, var(--danger) 70%, var(--foreground)); }
+.noticeAction,
+.noticeClose { min-height: var(--hit); flex: none; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--foreground); font: inherit; font-weight: 500; cursor: pointer; }
+.noticeClose { display: grid; width: var(--hit); place-items: center; padding: 0; color: inherit; }
+@media (hover: hover) and (pointer: fine) {
+  .noticeAction:hover,
+  .noticeClose:hover { background: color-mix(in oklab, currentColor 10%, transparent); }
+}
+
+/* Overview */
+.scroll { min-height: 0; flex: 1; overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+.layout {
+  display: grid;
+  max-width: var(--page-detail);
+  min-height: 100%;
+  margin-left: var(--page-inset);
+  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-rows: auto 1fr;
+  grid-template-areas: "head side" "activity side";
+}
+.head,
+.activity { box-sizing: border-box; width: 100%; max-width: calc(760px + 2 * var(--gutter)); justify-self: center; padding-inline: var(--gutter); }
+.head { display: grid; grid-area: head; gap: 12px; align-content: start; padding-top: 36px; }
+.activity { grid-area: activity; padding-top: 28px; padding-bottom: 48px; }
+.side { grid-area: side; min-width: 0; border-left: 1px solid var(--border-subtle); }
+.sideInner { position: sticky; top: 0; padding: 24px 20px 32px; }
+.title { color: var(--foreground); font-family: var(--font-display); font-size: 1.5rem; font-weight: 600; letter-spacing: -.018em; line-height: 1.3; }
+.fixedTitle { margin: 0; overflow-wrap: anywhere; }
+.facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0; color: var(--text-muted); font-size: var(--text-sm); }
+.description { display: grid; justify-items: start; gap: 8px; min-width: 0; padding-top: 4px; }
+.description > :first-child { width: 100%; }
+.activityHead { margin-bottom: 16px; padding-top: 24px; border-top: 1px solid var(--border-subtle); }
+.sectionTitle { margin: 0; font-size: var(--text-base); font-weight: 550; }
+.end { display: grid; gap: 16px; margin-top: 20px; }
+.failed { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; color: var(--text-secondary); font-size: var(--text-sm); }
+.failed > span { min-width: 0; flex: 1 1 200px; }
+
+.state { height: 100%; justify-content: center; }
+.loadingTab { margin: 0; padding: 40px; color: var(--text-muted); font-size: var(--text-sm); text-align: center; }
+.loadingText { display: grid; gap: 8px; }
+.placeholder { display: block; height: 12px; border-radius: 99px; background: color-mix(in oklab, var(--border-strong) 62%, var(--surface)); animation: placeholder-pulse 1.6s var(--ease-standard) infinite; }
+@keyframes placeholder-pulse { 50% { opacity: .7; } }
+@media (prefers-reduced-motion: reduce) { .placeholder { animation: none; } }
+
+.confirm { width: min(calc(100vw - 32px), 400px); border-radius: 10px; font-family: var(--font-body); }
+.confirm button { border-radius: 10px !important; }
+.confirmActions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; }
+
+/* Phones: the two main actions sit within reach of a thumb. */
+.bottomBar { display: none; flex: none; gap: 8px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--border-subtle); background: var(--surface); }
+.bottomBar button { min-height: 44px !important; flex: 1; }
+
+/* (A container query cannot restyle the container itself, so the variables are set on its children.) */
+@container (max-width: 1040px) {
+  .scroll { --gutter: 28px; }
+  .layout { grid-template-columns: minmax(0, 1fr) 272px; }
+}
+@container (max-width: 900px) {
+  .back span,
+  .crumbSep { display: none; }
+  .back { padding: 0 6px; }
+}
+/* Narrow panels: one column, with the properties as a card under the description. */
+@container (max-width: 760px) {
+  .scroll { --gutter: 24px; }
+  .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; grid-template-areas: "head" "side" "activity"; }
+  .head { padding-top: 24px; }
+  .side { box-sizing: border-box; width: calc(100% - 2 * var(--gutter)); max-width: 760px; align-self: start; justify-self: center; margin-top: 20px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); }
+  .sideInner { position: static; padding: 16px; }
+  .activity { padding-top: 24px; }
+  .activityHead { padding-top: 0; border-top: 0; }
+}
+@container (max-width: 560px) {
+  .header,
+  .scroll,
+  .notice { --hit: 40px; }
+  .scroll { --gutter: 16px; }
+  .header { min-height: 56px; flex-wrap: wrap; gap: 4px 8px; padding: 8px 8px 8px 12px; }
+  .crumbs { flex: 1 1 auto; }
+  .headerActions { flex: 0 1 auto; }
+  .header .tabs.tabs { width: 100%; order: 3; }
+  .wide { display: none; }
+  .bottomBar { display: flex; }
+  .head { padding-top: 16px; }
+  .title { font-size: 1.375rem; }
+  .confirmActions button { min-height: 40px; }
+}
+@media (max-width: 767px) {
+  .menuButton { display: inline-flex !important; width: 40px !important; min-width: 40px; height: 40px !important; min-height: 40px; }
+}

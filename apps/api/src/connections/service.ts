@@ -23,6 +23,13 @@ import { type Method, type OwnerType, type Provider, findProvider } from './regi
 export const ownerBody = z.enum(['personal', 'workspace'])
 export type Owner = z.infer<typeof ownerBody>
 
+/** What someone connects their own account for: to act with it, or only so that Sprout knows whose it is. */
+export const accessBody = z.enum(['act', 'identify'])
+export const accessConfig = (access: string | null | undefined): ConnectionConfig => {
+  const known = accessBody.safeParse(access)
+  return known.success ? { access: known.data } : {}
+}
+
 // ---------------------------------------------------------------------------
 // Permissions
 
@@ -100,6 +107,8 @@ export const connectionBody = (
 ) => ({
   ...connectionSummary({ connection, integration }),
   accountName: connection.accountName,
+  /** For a person's own: whether Sprout may act with it. */
+  access: connection.ownerType === 'personal' ? (connection.config.access ?? 'act') : null,
   scopes: connection.scopes,
   /** Only for a pasted token. Others are renewed on their own, so their dates would only worry people. */
   expiresAt: connection.method === 'token' ? connection.expiresAt : null,

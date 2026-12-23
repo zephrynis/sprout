@@ -60,7 +60,8 @@ apps/api                 HTTP API
   src/secrets.ts         Encrypts secrets before they are stored
   src/outbound.ts        Guarded client for calling servers whose address someone entered
   src/connections/       Connections to outside services: registry.ts lists the providers, one file each
-  src/test/code-host.ts  Stand-in GitHub, GitLab and Forgejo for the tests
+  src/pulls/             Pull requests: sync, links, notifications, and acting.ts, which every action passes through
+  src/test/code-host.ts  Stand-in GitHub, GitLab and Forgejo for the tests; pull-request-host.ts is its larger half
   src/db/schema.ts       Database tables
   drizzle/               SQL migrations, applied automatically when the API starts
   src/seed.ts            Demo data for local development

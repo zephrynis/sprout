@@ -1,0 +1,11 @@
+.box { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 20px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); }
+.lines { display: grid; min-width: 0; flex: 1 1 260px; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.line { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: start; gap: 10px; color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.45; overflow-wrap: anywhere; }
+.line > :first-child { margin-top: 1px; }
+.waiting { color: color-mix(in oklab, var(--warning) 80%, var(--text-secondary)); }
+.fine { color: color-mix(in oklab, var(--success) 85%, var(--text-secondary)); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+@container (max-width: 560px) {
+  .buttons { width: 100%; }
+  .buttons button { min-height: 40px; flex: 1 1 auto; }
+}

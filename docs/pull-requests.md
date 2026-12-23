@@ -1,0 +1,90 @@
+# Pull requests
+
+Sprout shows the pull requests of the repositories a workspace chooses, and lets people review and merge them without leaving. It works with GitHub, GitLab (where they are merge requests) and Forgejo.
+
+Two kinds of access are kept apart:
+
+- **The workspace's connection reads**, in the background, and never does anything else.
+- **Every action uses the account of the person who pressed the button.** Without a connected account of your own you can read, but not act. Sprout never falls back to anyone else's.
+
+## Setting it up
+
+1. An administrator adds the service, and an owner connects the workspace to it: see [Integrations](integrations.md).
+2. An owner opens **Workspace settings → Integrations**, chooses **Pull requests** beside the connection, and ticks repositories. Nothing is shown until then. **Every member can then read their pull requests, comments and code, including private ones.**
+3. Everyone who wants to act connects their own account under **Account settings → Connected accounts**, with **Read and act**. **Only say who I am** is enough for the *To review* and *Created* lists and for notifications.
+
+The first time, Sprout reads open pull requests and those finished in the last 90 days, at most 500 per repository.
+
+## What you can do
+
+Comment, review with comments on lines, approve, ask for changes, reply, resolve threads, ask for reviewers, merge, merge when ready, update the branch, close, reopen, turn into a draft and back, edit the title and description, change labels, run failed checks again, and open a pull request between two branches of a repository.
+
+- **The host decides.** Sprout shows what your account may do, and the host checks again. Branch protection is never bypassed, even for those who could.
+- **Only what you have seen.** Reviews and merges are about the commit on your screen. If someone has pushed since, nothing is sent until you have looked.
+- **Once.** Pressing twice acts once. If the host does not answer, Sprout says that the outcome is uncertain and shows what is there now. It never tries again by itself.
+- Merging does not change the status of linked issues.
+
+What was done from Sprout is kept for 90 days, without the text: yours under **Connected accounts**, and everyone's for owners under the workspace's **Integrations**.
+
+### Differences between hosts
+
+| | GitHub | GitLab | Forgejo |
+| --- | --- | --- | --- |
+| Actions | On | **Off until an administrator turns them on.** They have not been tested with a real server | On |
+| Reply in threads and resolve them | Yes | Yes | Opens Forgejo, which offers no way to do it from outside |
+| Run failed checks again | GitHub Actions | The latest pipeline | From version 17 |
+| Bring the branch up to date | Merges the target in | **Rebases**, which rewrites the branch | Merges the target in |
+| Comment on several lines at once | Yes | One line | From version 17 |
+| Asking for changes | Yes | GitLab may record it as only "reviewed" | Yes |
+
+Administrators can turn actions off for a service in **Admin settings → Integrations → Edit**.
+
+## Issues
+
+A pull request is linked to an issue when its title or branch names the issue's key (`ENG-142`, in any case), or its description does in capitals and outside code. You can also link and unlink by hand, on either page. A link you remove stays removed.
+
+## Reading changes
+
+Files are grouped into implementation, tests, documentation, configuration and generated, by their paths. Line counts leave out everything but implementation; hover to see them all. Generated and very large files start folded.
+
+*Reviewed* marks are your own, and end when the file's changes do. A review you have not sent stays in your browser until you send it.
+
+Keys: `]` and `[` next and previous file, `t` go to file, `s` unified or split, `e` reviewed.
+
+## Notifications
+
+You are told when your review is asked for; when someone reviews, comments on, merges or closes yours, or its checks fail; about answers in threads you have written in; and when a pull request linked to your issue is opened, merged or closed. Never about what you did yourself. Sprout recognises you by your connected accounts. **Account settings → Notifications** has a switch each for comments, failed checks and everything else.
+
+## How changes arrive
+
+Sprout looks at each repository every 2 minutes, or every 10 when a connection has more than 20 without events. When the host reports changes itself, they show within seconds, and Sprout only looks every 30 minutes to catch up on anything lost.
+
+| Host | How to have it report changes |
+| --- | --- |
+| GitHub | Through the GitHub App, if it has a webhook. Nothing to do per repository |
+| GitLab | **Report changes** beside the repository: add a webhook in GitLab with the address shown, and paste its signing token (GitLab 19 or newer) |
+| Forgejo | **Report changes** beside the repository: make a secret, and paste it into a webhook in Forgejo |
+
+Forgejo sends nothing when an outside system reports a commit status, so those take until the next look.
+
+## Changing an existing GitHub App
+
+An app created by an older version of Sprout can only read, and is not told about pull requests. Reading works as before. To let people act:
+
+1. **The app's owner**, on GitHub: open the app's settings, then **Permissions & events**. Under *Repository permissions* set
+   - **Actions**, **Contents** and **Pull requests**: *Read and write*
+   - **Checks**, **Commit statuses**, **Issues** and **Metadata**: *Read-only*
+2. If the app has a webhook, tick these events on the same page: *Check run*, *Issue comment*, *Pull request*, *Pull request review*, *Pull request review comment*, *Pull request review thread*, *Status*. Save.
+3. **The owner of each account it is installed on** approves the request that GitHub sends, or does so under **Settings → Applications → Configure**.
+
+**Admin settings → Integrations** lists what is missing, and has a **Check again** button. Do not create the app again unless it has no webhook and you want one: everyone would have to reconnect.
+
+*Contents: read and write* would also allow pushing code. Sprout only uses it with a person's own sign-in, which can never do more than that person, and only to merge and to update branches. The tokens it uses in the background are limited to reading, whatever the app may do.
+
+The app does not ask to change workflow files. If GitHub refuses to merge a pull request that touches `.github/workflows`, merge that one on GitHub.
+
+## Security
+
+- Actions need a browser session. API tokens and AI assistants connected through [MCP](mcp.md) can read pull requests, but never comment, review or merge.
+- What people write at a host is shown without HTML, and pictures become links. The bundled web server sends a Content Security Policy that only lets Sprout's own code run; if you serve the web app yourself, copy the header from [`apps/web/Caddyfile`](../apps/web/Caddyfile).
+- Descriptions, comments and code are fetched when someone opens a pull request, and not stored.

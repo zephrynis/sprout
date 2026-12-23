@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import type { AppEnv, Auth } from '../auth.ts'
 import { db } from '../db/client.ts'
-import { issueEvents, issues, notifications, users } from '../db/schema.ts'
+import { issueEvents, issues, notifications, pullRequestEvents, pullRequests, repositories, users } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
 
 const readBody = z.object({ read: z.boolean() })
@@ -12,8 +12,41 @@ const readBody = z.object({ read: z.boolean() })
 const mine = (auth: Auth) =>
   and(eq(notifications.userId, auth.user.id), eq(notifications.workspaceId, auth.workspace.id))
 
+const INBOX_LIMIT = 200
+
+/** Entries about pull requests. Who caused one is an account at the host, which may not be anyone here. */
+async function aboutPullRequests(auth: Auth) {
+  const rows = await db
+    .select({
+      id: notifications.id,
+      type: notifications.type,
+      read: sql<boolean>`${notifications.readAt} is not null`,
+      createdAt: notifications.createdAt,
+      event: pullRequestEvents.type,
+      actorName: pullRequestEvents.actorName,
+      pullRequest: {
+        id: pullRequests.id,
+        number: pullRequests.number,
+        title: pullRequests.title,
+        state: pullRequests.state,
+        repository: repositories.name,
+      },
+    })
+    .from(notifications)
+    .innerJoin(pullRequestEvents, eq(pullRequestEvents.id, notifications.pullRequestEventId))
+    .innerJoin(pullRequests, eq(pullRequests.id, pullRequestEvents.pullRequestId))
+    .innerJoin(repositories, eq(repositories.id, pullRequests.repositoryId))
+    .where(mine(auth))
+    .orderBy(desc(notifications.createdAt), desc(notifications.id))
+    .limit(INBOX_LIMIT)
+  return rows.map(({ actorName, ...row }) => ({ ...row, actor: actorName === null ? null : { id: null, name: actorName } }))
+}
+
 export const notificationRoutes = new Hono<AppEnv>()
-  /** The inbox, newest first. Each entry carries enough of its issue to show in a list. */
+  /**
+   * The inbox, newest first. Each entry carries enough of its issue to show in a list. Those about
+   * pull requests have no issue, so they are only included for clients that say they expect them.
+   */
   .get('/', async (c) => {
     const rows = await db
       .select({
@@ -34,14 +67,15 @@ export const notificationRoutes = new Hono<AppEnv>()
       .leftJoin(users, eq(users.id, issueEvents.actorId))
       .where(mine(c.var.auth))
       .orderBy(desc(notifications.createdAt), desc(notifications.id))
-      .limit(200)
+      .limit(INBOX_LIMIT)
 
-    return c.json(
-      rows.map(({ actorId, actorName, ...row }) => ({
-        ...row,
-        actor: actorId && actorName ? { id: actorId, name: actorName } : null,
-      })),
-    )
+    const aboutIssues = rows.map(({ actorId, actorName, ...row }) => ({
+      ...row,
+      actor: actorId && actorName ? { id: actorId, name: actorName } : null,
+    }))
+    if (c.req.query('include') !== 'pull_requests') return c.json(aboutIssues)
+    const all = [...aboutIssues, ...(await aboutPullRequests(c.var.auth))]
+    return c.json(all.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, INBOX_LIMIT))
   })
 
   .post('/read-all', async (c) => {

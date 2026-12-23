@@ -3,8 +3,9 @@ import { connectionsQuery, linkedSignInsQuery } from '@/lib/api/queries'
 import { ConnectionList } from './connection-list'
 import { LinkedSignIns } from './linked-sign-ins'
 import { Notice, type ReturnSearch, returnError } from './notice'
+import { RecordedActions } from './recorded-actions'
 
-/** A person's accounts elsewhere: those they sign in with, and those Sprout can read for them. */
+/** A person's accounts elsewhere: those they sign in with, and those Sprout can use for them. */
 export function ConnectedAccountsPage({ result, onDismiss }: { result: ReturnSearch; onDismiss: () => void }) {
   const connected = useQuery(connectionsQuery('personal')).data?.find(({ id }) => id === result.connected)
   const linked = useQuery(linkedSignInsQuery).data?.identities.find(({ provider }) => provider === result.linked)
@@ -32,6 +33,7 @@ export function ConnectedAccountsPage({ result, onDismiss }: { result: ReturnSea
         title="Services"
         description="Accounts Sprout can use for you. Nobody else can see or use them, and they work in all your workspaces."
       />
+      <RecordedActions scope="mine" />
     </>
   )
 }

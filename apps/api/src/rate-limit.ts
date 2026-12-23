@@ -14,6 +14,9 @@ interface Window {
 
 const windows = new Map<string, Window>()
 
+/** Lets tests that do a lot as one person start counting again. */
+export const limitsForTests = { clear: () => windows.clear() }
+
 // Forget finished windows, so the map does not grow with every address ever seen.
 const sweep = setInterval(() => {
   const now = Date.now()
@@ -84,4 +87,8 @@ export const LIMITS = {
   connectPerUser: { name: 'connect', limit: 40, windowMs: 10 * MINUTE },
   /** Testing a connection or listing its repositories. */
   testConnectionPerUser: { name: 'connection-test', limit: 120, windowMs: 10 * MINUTE },
+  /** Opening pull requests, which reads them from the host. */
+  /** Changing something at a host through a person's own account. */
+  pullRequestActionPerUser: { name: 'pull-request-action', limit: 60, windowMs: 10 * MINUTE },
+  readPullRequestPerUser: { name: 'pull-request-read', limit: 600, windowMs: 10 * MINUTE },
 } satisfies Record<string, Limit>

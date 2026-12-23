@@ -1,0 +1,23 @@
+/* The viewer draws inside a Shadow DOM. These variables are its way in, and tie it to Arc's colours and type. */
+.code {
+  display: block;
+  --diffs-dark-bg: var(--surface);
+  --diffs-font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --diffs-header-font-family: var(--font-body);
+  --diffs-font-size: 12.5px;
+  --diffs-line-height: 20px;
+  --diffs-addition-color-override: var(--success);
+  --diffs-deletion-color-override: var(--danger);
+  --diffs-modified-color-override: var(--link-accent);
+  /* What changed lines are tinted with: a step quieter than the signs and numbers. */
+  --diffs-bg-addition-override: color-mix(in oklab, var(--success) 70%, var(--surface));
+  --diffs-bg-deletion-override: color-mix(in oklab, var(--danger) 70%, var(--surface));
+  --diffs-bg-selection-override: color-mix(in oklab, var(--control-on) 55%, var(--surface));
+  --diffs-bg-separator-override: var(--surface-raised);
+  --diffs-bg-context-override: var(--surface);
+  --diffs-fg-number-override: var(--text-muted);
+}
+/* Comments take the page's own type, and stay as wide as they are easy to read. */
+.note { box-sizing: border-box; max-width: 780px; padding: 10px 14px; font-family: var(--font-body); font-size: var(--text-sm); letter-spacing: var(--tracking-body); white-space: normal; }
+.problem { margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--border-subtle); color: color-mix(in oklab, var(--warning) 80%, var(--foreground)); font-size: var(--text-xs); }
+@container (max-width: 560px) { .note { max-width: calc(100cqw - 72px); padding: 8px; } }

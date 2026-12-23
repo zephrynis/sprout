@@ -2,6 +2,8 @@ import { useSession } from '@/lib/session'
 import { ChooseRepositoriesDialog } from './choose-repositories-dialog'
 import { ConnectionList } from './connection-list'
 import { Notice, type ReturnSearch, returnError } from './notice'
+import { RecordedActions } from './recorded-actions'
+import { ShownRepositories } from './shown-repositories'
 
 /** The services a workspace is connected to. Owners change them; members can look. */
 export function WorkspaceIntegrationsPage({ result, onDismiss }: { result: ReturnSearch; onDismiss: () => void }) {
@@ -23,6 +25,8 @@ export function WorkspaceIntegrationsPage({ result, onDismiss }: { result: Retur
             : 'Shared by everyone in this workspace. Only its owners can change them.'
         }
       />
+      <ShownRepositories canManage={isOwner} />
+      {isOwner && <RecordedActions scope="workspace" />}
       {isOwner && result.setup && <ChooseRepositoriesDialog setupId={result.setup} onClose={onDismiss} />}
     </>
   )

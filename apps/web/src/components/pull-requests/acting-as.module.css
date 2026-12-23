@@ -1,0 +1,11 @@
+.account { display: inline-flex; min-width: 0; min-height: var(--hit); align-items: center; gap: 6px; padding: 0 8px; border: 0; border-radius: 10px; background: none; color: var(--text-secondary); font: inherit; font-size: var(--text-xs); white-space: nowrap; }
+button.account { cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { button.account:hover:not(:disabled) { background: var(--surface-muted); color: var(--foreground); } }
+.avatar { width: 20px !important; height: 20px !important; font-size: 8px; }
+.text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.prefix { color: var(--text-muted); }
+
+.problem { margin: 0; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.5; }
+.problem a { color: color-mix(in oklab, var(--link-accent) 75%, var(--foreground)); text-underline-offset: 3px; }
+.problem a:hover { text-decoration: underline; }
+@container (max-width: 1000px) { .prefix { display: none; } }

@@ -17,7 +17,7 @@ import { GitHubAppForm } from './github-app-dialog'
 const REGISTER: Record<string, { path: string; steps: string }> = {
   gitlab: {
     path: '/-/user_settings/applications',
-    steps: 'Keep "Confidential" ticked and choose the read_api scope. A group or the whole server can own the application instead.',
+    steps: 'Keep "Confidential" ticked and choose the read_api and api scopes; api is only asked of people who want to act from Sprout. A group or the whole server can own the application instead.',
   },
   forgejo: {
     path: '/user/settings/applications',
@@ -78,6 +78,7 @@ function DetailsForm({
   const [baseUrl, setBaseUrl] = useState(integration?.baseUrl ?? provider.defaultUrl ?? '')
   const [allowPrivateNetwork, setAllowPrivateNetwork] = useState(integration?.allowPrivateNetwork ?? false)
   const [enabled, setEnabled] = useState(integration?.enabled ?? true)
+  const [actionsEnabled, setActionsEnabled] = useState(integration?.actionsEnabled ?? true)
   const [clientId, setClientId] = useState(integration?.clientId ?? '')
   const [clientSecret, setClientSecret] = useState('')
   const [submitted, setSubmitted] = useState(false)
@@ -117,6 +118,8 @@ function DetailsForm({
         baseUrl: baseUrl.trim(),
         allowPrivateNetwork,
         enabled,
+        // Left out until changed, so that the service's own default stays in place.
+        ...(integration && actionsEnabled !== integration.actionsEnabled ? { actionsEnabled } : {}),
         ...(editsClient ? { clientId: clientId.trim(), ...(clientSecret ? { clientSecret } : {}) } : {}),
       },
       { onSuccess: (saved) => (integration || provider.signIn === null ? onClose() : onAdded(saved)) },
@@ -169,6 +172,18 @@ function DetailsForm({
           description="Turn off to stop every connection to it without removing them."
           checked={enabled}
           onChange={setEnabled}
+        />
+      )}
+      {integration && (
+        <Toggle
+          label="Let people change pull requests from Sprout"
+          description={
+            integration.actionsProven
+              ? 'Commenting, reviewing, merging and so on, each with their own account. Turn off to only allow reading.'
+              : `Commenting, reviewing, merging and so on, each with their own account. Not yet tested with a real ${integration.name} server, so it is off unless you turn it on.`
+          }
+          checked={actionsEnabled}
+          onChange={setActionsEnabled}
         />
       )}
       {editsClient && (

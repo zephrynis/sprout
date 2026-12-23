@@ -25,10 +25,12 @@ export interface IssueRef {
 
 /** A pointer to a pull request, with just enough to show it in a list. */
 export interface PullRequestRef {
-  repo: string
+  id: string
+  repository: string
   number: number
   title: string
   state: PullRequestState
+  checksState: 'none' | 'pending' | 'passing' | 'failing' | 'unknown'
 }
 
 export interface Issue {

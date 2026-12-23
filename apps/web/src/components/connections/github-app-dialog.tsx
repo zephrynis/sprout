@@ -63,8 +63,9 @@ export function GitHubAppForm({
   return (
     <form onSubmit={submit} noValidate className={formStyles.form}>
       <p className={styles.note}>
-        GitHub shows the app with everything filled in. Choose a name there, confirm, and you come straight back. It can only read:
-        code, pull requests, checks and commit statuses.
+        GitHub shows the app with everything filled in. Choose a name there, confirm, and you come straight back. It asks to read
+        checks, commit statuses and issues, and to read and write code, pull requests and Actions, so that people can comment, review and
+        merge. Sprout only writes when someone presses a button, as that person, who can do no more than on GitHub itself.
       </p>
       <Input
         label="Organisation (optional)"

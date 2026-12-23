@@ -18,7 +18,7 @@
 .refs { display: grid; gap: 12px; }
 .refGroup { display: grid; gap: 2px; }
 .refTitle { margin: 0 0 2px; color: var(--text-secondary); font-size: var(--text-xs); font-weight: 500; }
-.refList { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.refList { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; padding: 0; list-style: none; }
 .ref {
   display: flex;
   min-height: var(--hit);
@@ -35,9 +35,5 @@ a.ref { transition: background-color var(--duration-fast) var(--ease-standard); 
 @media (hover: hover) and (pointer: fine) { a.ref:hover { background: var(--surface-muted); } }
 .refKey { flex: none; color: var(--text-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 .refText { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prIcon { flex: none; color: var(--text-muted); }
-.prIcon[data-pr-state="open"] { color: color-mix(in oklab, var(--success) 85%, var(--text-secondary)); }
-.prIcon[data-pr-state="merged"] { color: color-mix(in oklab, var(--link-accent) 88%, var(--text-secondary)); }
-.prIcon[data-pr-state="closed"] { color: color-mix(in oklab, var(--danger) 62%, var(--text-secondary)); }
 
 .muted { margin: 0; color: var(--text-muted); font-size: var(--text-sm); line-height: var(--leading-body); }

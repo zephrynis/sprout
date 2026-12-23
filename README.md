@@ -46,7 +46,7 @@
 
 **Planned**
 
-Docs, triage, pull request review with a git host integration, search, a light theme and more. The [roadmap](TODO.md) tracks all of it.
+Docs, triage, search, a light theme and more. The [roadmap](TODO.md) tracks all of it.
 
 ## Quick start
 
@@ -89,6 +89,7 @@ Serve Sprout over HTTPS: sign-in does not work over plain HTTP anywhere except l
 | [API](docs/api.md) | Endpoint reference |
 | [Admin settings](docs/admin.md) | Administrators, sign-in rules and single sign-on (OpenID Connect) |
 | [Integrations](docs/integrations.md) | Connecting GitHub, GitLab and Forgejo |
+| [Pull requests](docs/pull-requests.md) | Reading, reviewing and merging them from Sprout |
 | [MCP server](docs/mcp.md) | Connecting AI assistants, and the tools they get |
 | [Roadmap](TODO.md) | What is built, what is not, and known gaps |
 

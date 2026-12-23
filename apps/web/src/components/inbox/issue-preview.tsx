@@ -15,7 +15,7 @@ import styles from './issue-preview.module.css'
 import { findComment } from './notifications'
 
 /** A quiet square icon button with a tooltip, for the preview's top bar. */
-function BarButton({ label, icon, onClick }: { label: string; icon: typeof Mail01Icon; onClick: () => void }) {
+export function BarButton({ label, icon, onClick }: { label: string; icon: typeof Mail01Icon; onClick: () => void }) {
   return (
     <Tooltip content={label}>
       <button type="button" className={styles.iconButton} aria-label={label} onClick={onClick}>
@@ -25,7 +25,7 @@ function BarButton({ label, icon, onClick }: { label: string; icon: typeof Mail0
   )
 }
 
-function PreviewBar({ onBack, children, actions }: { onBack: () => void; children: ReactNode; actions: ReactNode }) {
+export function PreviewBar({ onBack, children, actions }: { onBack: () => void; children: ReactNode; actions: ReactNode }) {
   return (
     <div className={styles.previewBar}>
       <button type="button" className={styles.back} onClick={onBack} aria-label="Back to inbox">
@@ -38,7 +38,7 @@ function PreviewBar({ onBack, children, actions }: { onBack: () => void; childre
   )
 }
 
-function EventHeader({ actor, verb, time }: { actor: string; verb: string; time: string }) {
+export function EventHeader({ actor, verb, time }: { actor: string; verb: string; time: string }) {
   return (
     <div className={styles.event}>
       <Avatar name={actor} size="sm" className={styles.eventAvatar} />

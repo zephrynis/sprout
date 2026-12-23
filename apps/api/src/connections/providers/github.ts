@@ -4,13 +4,16 @@
  * Sprout uses a GitHub App rather than a plain OAuth app: people sign in through it, and a
  * workspace can install it on an account and choose which repositories it may read.
  */
-import { createHmac, createPrivateKey, timingSafeEqual } from 'node:crypto'
+import { createPrivateKey } from 'node:crypto'
 import { SignJWT } from 'jose'
 import { z } from 'zod'
 import type { ProviderClient } from '../client.ts'
 import { ProviderError } from '../client.ts'
 import { readPages } from '../pages.ts'
+import { isSigned } from '../signatures.ts'
 import type { AppCredentials, Provider, Repository, RepositoryList } from '../registry.ts'
+import { NEEDED_TO_ACT, describePermission, githubActions, lacking } from './github-actions.ts'
+import { githubPulls, repoPath } from './github-pulls.ts'
 
 const user = z.object({ id: z.number(), login: z.string() })
 const repository = z.object({
@@ -24,6 +27,7 @@ const installation = z.object({
   id: z.number(),
   account: z.object({ id: z.number(), login: z.string().optional(), slug: z.string().optional() }),
   suspended_at: z.string().nullish(),
+  permissions: z.record(z.string(), z.string()).nullish(),
 })
 const registration = z.object({
   id: z.number(),
@@ -48,7 +52,17 @@ const toInstallation = (row: z.infer<typeof installation>) => ({
   accountId: String(row.account.id),
   accountName: row.account.login ?? row.account.slug ?? String(row.account.id),
   suspended: Boolean(row.suspended_at),
+  permissions: row.permissions ?? {},
 })
+
+/**
+ * What the app asks for. Writing is only ever done with a person's own sign-in, which can do no
+ * more than that person can; background work is limited to reading below.
+ */
+const PERMISSIONS = { metadata: 'read', checks: 'read', statuses: 'read', issues: 'read', ...NEEDED_TO_ACT }
+
+/** All that background work may do. An installation's token is narrowed to these, even if the app can do more. */
+const READS = ['metadata', 'contents', 'pull_requests', 'checks', 'statuses', 'issues']
 
 /** Both lists of an installation's repositories wrap them in an object. */
 async function wrappedRepositories(client: ProviderClient, path: string): Promise<RepositoryList> {
@@ -81,11 +95,23 @@ async function asApp({ appId, privateKey }: AppCredentials) {
   return { authorization: `Bearer ${token}` }
 }
 
+/** What the app has to hear about for pull requests to be up to date at once. */
+const EVENTS = [
+  'pull_request',
+  'pull_request_review',
+  'pull_request_review_comment',
+  'pull_request_review_thread',
+  'issue_comment',
+  'check_run',
+  'status',
+]
+
 const isGitHubCom = (baseUrl: string) => new URL(baseUrl).host === 'github.com'
 
 export const github: Provider = {
   id: 'github',
   name: 'GitHub',
+  actionsByDefault: true,
   defaultUrl: 'https://github.com',
   apiUrl(baseUrl) {
     if (isGitHubCom(baseUrl)) return 'https://api.github.com'
@@ -97,6 +123,7 @@ export const github: Provider = {
   token: {
     url: (baseUrl) => `${baseUrl}/settings/personal-access-tokens/new`,
     permissions: ['Metadata: read-only', 'Contents: read-only', 'Pull requests: read-only', 'Commit statuses: read-only'],
+    actPermissions: ['Metadata: read-only', 'Contents: read and write', 'Pull requests: read and write', 'Commit statuses: read-only', 'Actions: read and write'],
     hint: 'Create a fine-grained token, choose the repositories, and give it these repository permissions. An organisation may have to approve it first.',
   },
 
@@ -142,6 +169,8 @@ export const github: Provider = {
   },
 
   code: {
+    ...githubPulls,
+    ...githubActions,
     async listRepositories(client, method) {
       if (method === 'app') return wrappedRepositories(client, '/installation/repositories')
       if (method === 'token') {
@@ -181,15 +210,10 @@ export const github: Provider = {
           redirect_url: redirectUrl,
           callback_urls: [callbackUrl],
           public: isPublic,
-          default_permissions: {
-            metadata: 'read',
-            contents: 'read',
-            pull_requests: 'read',
-            checks: 'read',
-            statuses: 'read',
-          },
-          // Installation and authorization events always arrive; there is nothing to subscribe to yet.
-          default_events: [],
+          default_permissions: PERMISSIONS,
+          // Installation and authorization events always arrive, without asking for them. Without an address
+          // to send any to, GitHub is not asked for the others either.
+          default_events: webhookUrl ? EVENTS : [],
           ...(webhookUrl ? { hook_attributes: { url: webhookUrl, active: true } } : {}),
         }),
       }
@@ -236,10 +260,12 @@ export const github: Provider = {
       return toInstallation(parsed.data)
     },
 
-    async installationToken(client, app, { installationId, repositoryIds }) {
+    async installationToken(client, app, { installationId, repositoryIds, granted }) {
+      // Asking for a permission the account has not approved is refused, so leave those out.
+      const permissions = Object.fromEntries(READS.filter((name) => granted[name]).map((name) => [name, 'read']))
       const response = await client.request(
         `${client.apiUrl}/app/installations/${encodeURIComponent(installationId)}/access_tokens`,
-        { method: 'POST', json: { repository_ids: repositoryIds.map(Number) }, ...(await asApp(app)) },
+        { method: 'POST', json: { repository_ids: repositoryIds.map(Number), permissions: { metadata: 'read', ...permissions } }, ...(await asApp(app)) },
       )
       if (response.status === 404) throw new ProviderError('rejected', 'The GitHub App is no longer installed there.', 404)
       if (response.status === 403) throw new ProviderError('unavailable', 'The GitHub App is suspended there.', 403)
@@ -252,6 +278,29 @@ export const github: Provider = {
       return { token: parsed.data.token, expiresAt: new Date(parsed.data.expires_at) }
     },
 
+    async repositoryPermissions(client, app, name) {
+      const response = await client.request(`${client.apiUrl}${repoPath({ name, hostId: '' })}/installation`, await asApp(app))
+      if (response.status === 404) return null
+      if (response.status !== 200) throw appFailure(client, response.status) ?? client.failure(response)
+      const parsed = installation.safeParse(response.data)
+      if (!parsed.success) throw client.unexpected()
+      return parsed.data.permissions ?? {}
+    },
+
+    unapproved: (granted) =>
+      lacking(PERMISSIONS, granted).map((name) => describePermission(name, PERMISSIONS[name as keyof typeof PERMISSIONS])),
+
+    async missing(client, app) {
+      const response = await client.request(`${client.apiUrl}/app`, await asApp(app))
+      if (response.status !== 200) throw appFailure(client, response.status) ?? client.failure(response)
+      const parsed = z.object({ permissions: z.record(z.string(), z.string()), events: z.array(z.string()) }).safeParse(response.data)
+      if (!parsed.success) throw client.unexpected()
+      return {
+        permissions: lacking(PERMISSIONS, parsed.data.permissions).map((name) => describePermission(name, PERMISSIONS[name as keyof typeof PERMISSIONS])),
+        events: EVENTS.filter((event) => !parsed.data.events.includes(event)),
+      }
+    },
+
     async checkApp(client, app) {
       const response = await client.request(`${client.apiUrl}/app`, await asApp(app))
       if (response.status !== 200) throw appFailure(client, response.status) ?? client.failure(response)
@@ -259,12 +308,9 @@ export const github: Provider = {
   },
 
   webhook: {
-    verify(headers, body, secret) {
-      // Exactly 64 hex digits, so both sides are 32 bytes: timingSafeEqual throws when lengths differ.
-      const [, signature] = /^sha256=([0-9a-f]{64})$/.exec(headers.get('x-hub-signature-256') ?? '') ?? []
-      if (!signature) return false
-      return timingSafeEqual(Buffer.from(signature, 'hex'), createHmac('sha256', secret).update(body).digest())
-    },
+    secret: 'app',
+    events: EVENTS,
+    verify: (headers, body, secret) => isSigned(/^sha256=([0-9a-f]{64})$/.exec(headers.get('x-hub-signature-256') ?? '')?.[1], body, secret),
     affected(headers, payload) {
       const id = z.object({ id: z.number() })
       switch (headers.get('x-github-event')) {
@@ -283,8 +329,28 @@ export const github: Provider = {
           return null
       }
     },
+    pulls(headers, payload) {
+      const event = pullEvent.safeParse(payload).data
+      if (!event || !EVENTS.includes(headers.get('x-github-event') ?? '')) return null
+      const issue = event.issue?.pull_request ? [event.issue.number] : []
+      return {
+        repositoryId: String(event.repository.id),
+        numbers: [...(event.pull_request ? [event.pull_request.number] : []), ...issue],
+        // GitHub leaves out the pull requests of forks, so checks are always matched by commit.
+        sha: event.check_run?.head_sha ?? event.sha ?? undefined,
+      }
+    },
   },
 }
+
+const pullEvent = z.object({
+  repository: z.object({ id: z.number() }),
+  pull_request: z.object({ number: z.number() }).optional(),
+  /** Comments on ordinary issues arrive too, without this mark. */
+  issue: z.object({ number: z.number(), pull_request: z.unknown().optional() }).optional(),
+  check_run: z.object({ head_sha: z.string() }).optional(),
+  sha: z.string().nullish(),
+})
 
 /** A 401 here is about the app's own key, not about anyone's connection, so it is not a reason to reconnect. */
 function appFailure(client: ProviderClient, status: number) {

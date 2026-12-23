@@ -6,7 +6,7 @@
  */
 import { and, eq, isNotNull, isNull } from 'drizzle-orm'
 import { db } from '../db/client.ts'
-import { connectionAttempts, connections, integrations } from '../db/schema.ts'
+import { connectionAttempts, connections, integrations, repositories } from '../db/schema.ts'
 import { ApiError } from '../http.ts'
 import { SecretError, type SecretLocation, decryptSecret, encryptSecret, secretKeys, usesCurrentKey } from '../secrets.ts'
 import { ProviderClient, ProviderError } from './client.ts'
@@ -32,7 +32,7 @@ export interface ConnectionSecrets {
 // ---------------------------------------------------------------------------
 // Encryption
 
-type SecretTable = 'integrations' | 'connections' | 'connection_attempts'
+type SecretTable = 'integrations' | 'connections' | 'connection_attempts' | 'repositories'
 const location = (table: SecretTable, id: string): SecretLocation => ({ table, column: 'secrets', id })
 
 /** Without a key, integrations are off: nothing is ever stored unencrypted. */
@@ -50,6 +50,8 @@ export const sealConnection = (id: string, secrets: ConnectionSecrets) =>
   encryptSecret(JSON.stringify(secrets), location('connections', id))
 export const sealAttempt = (id: string, secrets: ConnectionSecrets) =>
   encryptSecret(JSON.stringify(secrets), location('connection_attempts', id))
+export const sealRepository = (id: string, secrets: { webhookSecret: string }) =>
+  encryptSecret(JSON.stringify(secrets), location('repositories', id))
 
 function open<T>(table: SecretTable, id: string, stored: string): T {
   try {
@@ -64,6 +66,8 @@ function open<T>(table: SecretTable, id: string, stored: string): T {
 
 export const openIntegration = ({ id, secrets }: Pick<Integration, 'id' | 'secrets'>): IntegrationSecrets =>
   secrets === null ? {} : open('integrations', id, secrets)
+export const openRepository = ({ id, secrets }: { id: string; secrets: string | null }): { webhookSecret?: string } =>
+  secrets === null ? {} : open('repositories', id, secrets)
 export const openAttempt = (id: string, stored: string) => open<ConnectionSecrets>('connection_attempts', id, stored)
 
 /**
@@ -78,6 +82,7 @@ export async function reencryptConnectionSecrets(): Promise<number> {
       ['integrations', integrations],
       ['connections', connections],
       ['connection_attempts', connectionAttempts],
+      ['repositories', repositories],
     ] as const) {
       // Locked, so a token refreshed through another API instance meanwhile is not overwritten.
       const rows = await tx
@@ -157,7 +162,8 @@ async function appAccess({ connection, integration, provider }: LoadedConnection
   const installation = await provider.app.installation(client, app, installationId)
   if (!installation) throw new ProviderError('rejected', 'The GitHub App has been uninstalled from this account.')
   if (installation.suspended) throw new ProviderError('unavailable', 'The GitHub App is suspended on this account.')
-  const issued = await provider.app.installationToken(client, app, { installationId, repositoryIds })
+  // Only reading, whatever the app itself may do: people act with their own connection.
+  const issued = await provider.app.installationToken(client, app, { installationId, repositoryIds, granted: installation.permissions })
   appTokens.set(connection.id, { ...issued, for: purpose })
   return { token: issued.token, stored: null }
 }
@@ -225,11 +231,19 @@ function accessTo(loaded: LoadedConnection, options: { fresh?: boolean; rejected
 const unchanged = (id: string, stored: string | null) =>
   and(eq(connections.id, id), stored === null ? isNull(connections.secrets) : eq(connections.secrets, stored))
 
-/** Runs something with a signed-in client, and records whether the connection worked. Throws `ProviderError`. */
+/** Makes the client for a use that needs its own kind. `renew` gets a new token when one is turned down. */
+export type MakeClient = (loaded: LoadedConnection, token: string, renew: (() => Promise<string>) | null) => ProviderClient
+
+/**
+ * Runs something with a signed-in client, and records whether the connection worked. Throws `ProviderError`.
+ *
+ * With `answers`, a refusal (such as 404 or 409) is about what was asked for, so it leaves the
+ * connection's status alone, and so does being asked to slow down.
+ */
 export async function useConnection<T>(
   id: string,
   use: (client: ProviderClient, loaded: LoadedConnection) => Promise<T>,
-  { isCheck = false }: { isCheck?: boolean } = {},
+  { isCheck = false, answers = false, makeClient }: { isCheck?: boolean; answers?: boolean; makeClient?: MakeClient } = {},
 ): Promise<T> {
   requireKey()
   const loaded = await loadConnection(id)
@@ -240,10 +254,20 @@ export async function useConnection<T>(
     throw new ProviderError('unavailable', `${provider.name} cannot be used this way.`)
   }
 
+  // The provider may have ended a token early. A pasted one cannot be replaced by asking.
+  const renewable = connection.method !== 'token'
   let stored = connection.secrets
+  let inUse = false
   const attempt = async (access: Access) => {
     stored = access.stored
-    return use(new ProviderClient(provider, integration, access.token), loaded)
+    inUse = true
+    if (!makeClient) return use(new ProviderClient(provider, integration, access.token), loaded)
+    const renew = async () => {
+      const renewed = await accessTo(loaded, { rejectedToken: access.token })
+      stored = renewed.stored
+      return renewed.token
+    }
+    return use(makeClient(loaded, access.token, renewable ? renew : null), loaded)
   }
   try {
     const access = await accessTo(loaded, { fresh: isCheck })
@@ -251,9 +275,10 @@ export async function useConnection<T>(
     try {
       result = await attempt(access)
     } catch (error) {
-      // The provider may have ended the token early. Try once more with a new one, if there can be one.
-      const renewable = connection.method !== 'token'
-      if (!(error instanceof ProviderError) || error.kind !== 'rejected' || !renewable) throw error
+      // Try once more with a new one. A client that renews its own token has already done so, for the one
+      // request that was turned down: doing everything again could carry out a change twice.
+      if (!(error instanceof ProviderError) || error.kind !== 'rejected' || !renewable || makeClient) throw error
+      inUse = false
       result = await attempt(await accessTo(loaded, { rejectedToken: access.token }))
     }
     const now = new Date()
@@ -267,7 +292,12 @@ export async function useConnection<T>(
     }
     return result
   } catch (error) {
-    if (error instanceof ProviderError) {
+    const aboutRequest = answers && inUse && error instanceof ProviderError && (error.isAnswer || error.retryAt !== null)
+    if (aboutRequest && error.isAnswer && connection.status !== 'active') {
+      // It could be asked and it answered, so whatever was wrong with the connection is over.
+      await db.update(connections).set({ status: 'active', lastError: null, lastCheckedAt: new Date() }).where(unchanged(id, stored))
+    }
+    if (error instanceof ProviderError && !aboutRequest) {
       await db
         .update(connections)
         .set({

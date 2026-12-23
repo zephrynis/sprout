@@ -16,7 +16,7 @@ export const Route = createFileRoute('/_app')({
 function AppLayout() {
   const path = useLocation({ select: location => location.pathname })
   const section = path.split('/')[1]
-  const active = section === 'inbox' || section === 'issues' || section === 'projects' ? section : undefined
+  const active = section === 'inbox' || section === 'issues' || section === 'projects' || section === 'pull-requests' ? section : undefined
   return (
     <AppShell active={active}>
       <Outlet />

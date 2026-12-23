@@ -4,8 +4,9 @@ import { Button } from '@/components/ui/button/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
 import formStyles from '@/components/ui/form-dialog.module.css'
 import { Input } from '@/components/ui/input/input'
-import type { AvailableIntegration, Connection, ConnectionOwner, ConnectionSummary } from '@/lib/api/client'
+import type { AvailableIntegration, Connection, ConnectionAccess, ConnectionOwner, ConnectionSummary } from '@/lib/api/client'
 import { useAuthorizeConnection, useUpdateConnection } from '@/lib/api/queries'
+import { AccessChoice } from './access-choice'
 import { focusFirstField } from './focus-first-field'
 import { SignInNote } from './sign-in-note'
 import { TokenField } from './token-field'
@@ -25,6 +26,7 @@ export function EditConnectionDialog({
   const update = useUpdateConnection()
   const authorize = useAuthorizeConnection()
   const [name, setName] = useState(connection.name)
+  const [access, setAccess] = useState<ConnectionAccess>(connection.access ?? 'act')
   const [token, setToken] = useState('')
   const [submitted, setSubmitted] = useState(false)
   const expired = connection.status === 'expired'
@@ -45,6 +47,7 @@ export function EditConnectionDialog({
     const changes = {
       ...(name.trim() === connection.name ? {} : { name: name.trim() }),
       ...(token.trim() ? { token: token.trim() } : {}),
+      ...(owner === 'personal' && access !== connection.access ? { access } : {}),
     }
     if (Object.keys(changes).length === 0) return onClose()
     update.mutate({ id: connection.id, ...changes }, { onSuccess: onClose })
@@ -52,7 +55,7 @@ export function EditConnectionDialog({
 
   function signInAgain() {
     update.reset()
-    authorize.mutate({ integrationId: integration.id, owner, connectionId: connection.id })
+    authorize.mutate({ integrationId: integration.id, owner, connectionId: connection.id, ...(owner === 'personal' ? { access } : {}) })
   }
 
   const signInLabel = connection.method === 'app' ? 'Choose repositories' : 'Sign in again'
@@ -76,8 +79,10 @@ export function EditConnectionDialog({
             maxLength={100}
             error={submitted ? errors.name : undefined}
           />
+          {owner === 'personal' && <AccessChoice value={access} onChange={setAccess} />}
           {usesToken ? (
             <TokenField
+              access={access}
               integration={integration}
               owner={owner}
               value={token}

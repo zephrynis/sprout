@@ -23,6 +23,8 @@ import { type Provider, findProvider } from '../connections/registry.ts'
 import {
   DifferentAccountError,
   type Owner,
+  accessBody,
+  accessConfig,
   createConnection,
   enabledIntegration,
   managedConnection,
@@ -46,6 +48,7 @@ const authorizeBody = z.object({
   owner: ownerBody,
   /** Set to sign in again for an existing connection. */
   connectionId: z.string().optional(),
+  access: accessBody.optional(),
 })
 
 /** Mounted at `/connections`, beside the rest of them. */
@@ -80,8 +83,10 @@ export const authorizeRoutes = new Hono<AppEnv>().post('/authorize', jsonBody(au
     connectionId: input.connectionId ?? null,
     codeVerifier,
     redirectUri,
+    access: input.owner === 'personal' ? input.access : null,
   })
-  return c.json({ redirectTo: authorizationUrl(provider, integration, { state, codeVerifier, redirectUri }) })
+  const act = input.owner === 'personal' && input.access === 'act'
+  return c.json({ redirectTo: authorizationUrl(provider, integration, { state, codeVerifier, redirectUri, act }) })
 })
 
 const PERSONAL_PAGE = '/account/connected-accounts'
@@ -193,11 +198,12 @@ async function saveSignIn(
     ...(await verifyCredentials(provider, integration, 'oauth', secrets)),
     scopes: tokens.scopes,
     expiresAt: tokens.expiresAt,
+    config: accessConfig(attempt.access),
   }
   return savingFor(integration, 'oauth', async (tx) => {
     // Signing in twice with one account renews the first connection instead of adding a second.
     const [existing] = await tx
-      .select({ id: connections.id })
+      .select({ id: connections.id, config: connections.config })
       .from(connections)
       .where(
         attempt.connectionId
@@ -210,7 +216,8 @@ async function saveSignIn(
             ),
       )
     if (existing) {
-      await replaceCredentials(tx, existing.id, credentials)
+      // Signing in again without choosing anew does not change what it is for.
+      await replaceCredentials(tx, existing.id, attempt.access ? credentials : { ...credentials, config: existing.config })
       return existing.id
     }
     const owner = { type: 'personal' as Owner, userId: auth.user.id, workspaceId: auth.workspace.id }
