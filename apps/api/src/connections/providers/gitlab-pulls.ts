@@ -175,6 +175,10 @@ export const gitlabPulls: Omit<CodeHost, 'listRepositories'> = {
     }
   },
 
+  async headSha(client, repo, number) {
+    return parsed(client, mergeRequest, (await client.api(mergeRequestPath(repo, number))).data).sha ?? ''
+  },
+
   async checks(client, repo, headSha) {
     if (!headSha) return { state: 'none', checks: [] }
     // Holds the jobs of GitLab's own pipelines as well as what other systems reported.

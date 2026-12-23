@@ -150,6 +150,8 @@ export interface CodeHost {
   /** Pull requests changed since a moment, newest change first, at most `limit`. */
   changedPullRequests(client: ProviderClient, repo: RepoRef, options: { since: Date; limit: number; etag?: string | null; openOnly?: boolean }): Promise<ChangedPulls>
   pullRequest(client: ProviderClient, repo: RepoRef, number: number): Promise<PullDetail>
+  /** The commit it is at now. */
+  headSha(client: ProviderClient, repo: RepoRef, number: number): Promise<string>
   checks(client: ProviderClient, repo: RepoRef, headSha: string, number: number): Promise<Checks>
   conversation(client: ProviderClient, repo: RepoRef, number: number): Promise<Conversation>
   files(client: ProviderClient, repo: RepoRef, number: number): Promise<ChangedFiles>

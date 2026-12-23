@@ -181,6 +181,12 @@ export const forgejoPulls: Omit<CodeHost, 'listRepositories'> = {
     }
   },
 
+  async headSha(client, repo, number) {
+    const row = parsed(client, pullRow, (await client.api(`${repoPath(repo)}/pulls/${number}`)).data)
+    requireSame(client, repo, row.base.repo_id)
+    return row.head.sha
+  },
+
   async checks(client, repo, headSha) {
     const { data } = await client.api(`${repoPath(repo)}/commits/${encodeURIComponent(headSha)}/status`, { query: { limit: 50 } })
     const rows = parsed(

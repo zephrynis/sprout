@@ -10,6 +10,7 @@ import type { Transaction } from '../connections/lock.ts'
 import { db } from '../db/client.ts'
 import { pullRequests, repositories } from '../db/schema.ts'
 import { countLines } from './categories.ts'
+import { mentionedKeys, updateLinks } from './links.ts'
 import { forgetPages } from './pages-cache.ts'
 import { enqueue } from './queue.ts'
 import type { RepositoryRow } from './repositories.ts'
@@ -85,10 +86,13 @@ export async function syncRepository(repository: RepositoryRow): Promise<void> {
     const before = new Map(known.map((row) => [row.number, row]))
     const added = pulls.filter(({ number }) => !before.has(number))
     if (added.length > 0) {
-      await tx
+      const inserted = await tx
         .insert(pullRequests)
         .values(added.map((pull) => ({ repositoryId: repository.id, number: pull.number, ...summaryColumns(pull), ...(isFirst ? { pushedAt: pull.updatedAt } : {}) })))
         .onConflictDoNothing()
+        .returning({ id: pullRequests.id, title: pullRequests.title, sourceBranch: pullRequests.sourceBranch })
+      // Finished ones are not read in full, so what the list says has to do. It leaves out descriptions.
+      for (const row of inserted) await updateLinks(tx, repository.workspaceId, row.id, mentionedKeys({ ...row, description: '' }))
     }
     // Only the details say what changed, so a known one is left as it is until they have been read.
     const isOpen = ({ state }: PullSummary) => state === 'open' || state === 'draft'
@@ -211,5 +215,6 @@ async function save(tx: Transaction, repository: RepositoryRow, number: number, 
     })
     .where(eq(pullRequests.id, before.id))
     .returning()
+  await updateLinks(tx, repository.workspaceId, after.id, mentionedKeys(detail))
   return after
 }

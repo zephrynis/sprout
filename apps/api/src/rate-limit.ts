@@ -84,4 +84,6 @@ export const LIMITS = {
   connectPerUser: { name: 'connect', limit: 40, windowMs: 10 * MINUTE },
   /** Testing a connection or listing its repositories. */
   testConnectionPerUser: { name: 'connection-test', limit: 120, windowMs: 10 * MINUTE },
+  /** Opening pull requests, which reads them from the host. */
+  readPullRequestPerUser: { name: 'pull-request-read', limit: 600, windowMs: 10 * MINUTE },
 } satisfies Record<string, Limit>

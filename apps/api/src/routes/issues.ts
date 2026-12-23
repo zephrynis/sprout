@@ -15,6 +15,7 @@ import {
 } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
 import { notify } from '../notify.ts'
+import { pullRequestsOf } from '../pulls/links.ts'
 import { linkProjectToTeam } from './projects.ts'
 
 const STATUSES = ['backlog', 'todo', 'in_progress', 'done'] as const
@@ -165,7 +166,7 @@ async function loadIssueDetail(database: Database, auth: Auth, key: string) {
     and(eq(issues.workspaceId, auth.workspace.id), eq(issues.key, key)),
   )
   if (!issue) throw notFound('Issue')
-  return { ...issue, activity: await loadActivity(database, issue.id) }
+  return { ...issue, activity: await loadActivity(database, issue.id), pullRequests: await pullRequestsOf(database, issue.id) }
 }
 
 // ---------------------------------------------------------------------------

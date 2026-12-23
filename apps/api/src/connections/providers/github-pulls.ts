@@ -268,6 +268,13 @@ export const githubPulls: Omit<CodeHost, 'listRepositories'> = {
     }
   },
 
+  async headSha(client, repo, number) {
+    const { data } = await client.api(`${repoPath(repo)}/pulls/${number}`)
+    const row = parsed(client, z.object({ head: branch, base: branch }), data)
+    requireSame(client, repo, row.base.repo?.id)
+    return row.head.sha
+  },
+
   async checks(client, repo, headSha) {
     const commit = `${client.apiUrl}${repoPath(repo)}/commits/${encodeURIComponent(headSha)}`
     const runsPage = async (page: number) => client.request(`${commit}/check-runs?per_page=100&page=${page}`)
