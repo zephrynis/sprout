@@ -160,6 +160,25 @@ export type ActionKind =
 
 export type MergeMethod = 'merge' | 'squash' | 'rebase' | 'queue'
 
+/** An open pull request below this one in a stack, which the host merges along with it. */
+export interface StackLayer {
+  number: number
+  title: string
+  url: string | null
+  headSha: string
+  isDraft: boolean
+  /** Why the host would not merge it now. */
+  reason: string | null
+  /** Something to know that does not stop the host. */
+  note: string | null
+}
+
+/** `below` goes from the one right below down to the bottom, and all end up in `base`. */
+export interface Stack {
+  base: string
+  below: StackLayer[]
+}
+
 export interface Abilities {
   headSha: string
   /** Missing: never possible for this person. A reason: not at the moment. */
@@ -167,6 +186,8 @@ export interface Abilities {
   /** What the host only lets people do on its own site. */
   elsewhere: ActionKind[]
   mergeMethods: { method: MergeMethod; title: string; message: string }[]
+  /** Null when merging it merges nothing else. */
+  stack: Stack | null
   missing: { permissions: string[]; who: 'you' | 'account' | 'administrator' } | null
   multiLine: boolean
 }
@@ -200,7 +221,7 @@ export type Action =
   | { kind: 'reply'; threadId: string; body: string }
   | { kind: 'resolve'; threadId: string; resolved: boolean }
   | { kind: 'request_reviewers'; add: HostUser[]; remove: HostUser[] }
-  | { kind: 'merge' | 'enable_auto_merge'; method: MergeMethod; title?: string; message?: string }
+  | { kind: 'merge' | 'enable_auto_merge'; method: MergeMethod; title?: string; message?: string; stack?: { base: string; below: { number: number; headSha: string }[] } }
   | { kind: 'edit'; title?: string; description?: string }
   | { kind: 'labels'; labels: string[] }
   | { kind: 'disable_auto_merge' | 'update_branch' | 'draft' | 'ready' | 'close' | 'reopen' | 'rerun_checks' }

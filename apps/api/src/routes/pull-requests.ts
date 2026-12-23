@@ -69,6 +69,10 @@ const merging = {
   method: z.enum(['merge', 'squash', 'rebase', 'queue']),
   title: z.string().max(500).optional(),
   message: text.optional(),
+  /** What the person was told would be merged too. Refused unless that is exactly what would be. */
+  stack: z
+    .object({ base: z.string().min(1).max(250), below: z.array(z.object({ number: z.number().int().positive(), headSha: sha })).min(1).max(100) })
+    .optional(),
 }
 
 /** Everything that can be done. Anything else in the request, such as an option to skip rules, is dropped here. */

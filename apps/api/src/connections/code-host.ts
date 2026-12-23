@@ -196,6 +196,11 @@ export interface ActingHost {
    * can compare it too, it is sent along, which leaves no moment in between.
    */
   act(actor: ActorClient, repo: RepoRef, number: number, action: Action, headSha: string): Promise<ActionResult>
+  /**
+   * What else the host merges along with this one, as things are now. Null when it is only this one.
+   * Throws if that cannot be told for certain. Hosts without stacks leave it out.
+   */
+  stack?(actor: ActorClient, repo: RepoRef, number: number): Promise<Stack | null>
   /** What became of something the host accepted but had not finished. */
   outcome?(actor: ActorClient, repo: RepoRef, number: number, hostRef: string): Promise<Outcome>
   /** Opens a pull request between two branches of the repository. Returns its number. */
@@ -249,7 +254,8 @@ export type Action =
   | { kind: 'reply'; threadId: string; body: string }
   | { kind: 'resolve'; threadId: string; resolved: boolean }
   | { kind: 'request_reviewers'; add: HostUser[]; remove: HostUser[] }
-  | { kind: 'merge' | 'enable_auto_merge'; method: MergeMethod; title?: string; message?: string }
+  /** `stack`: what the person was told would be merged too. It has just been compared with what is there. */
+  | { kind: 'merge' | 'enable_auto_merge'; method: MergeMethod; title?: string; message?: string; stack?: SeenStack }
   | { kind: 'edit'; title?: string; description?: string }
   | { kind: 'labels'; labels: string[] }
   | { kind: 'disable_auto_merge' | 'update_branch' | 'draft' | 'ready' | 'close' | 'reopen' | 'rerun_checks' }
@@ -273,6 +279,28 @@ export interface NewPull {
 
 export type MergeMethod = 'merge' | 'squash' | 'rebase' | 'queue'
 
+/** An open pull request below another one in a stack. */
+export interface Layer {
+  number: number
+  title: string
+  url: string | null
+  headSha: string
+  isDraft: boolean
+}
+
+/** Merging a pull request in a stack merges every open one below it too, all into `base`. */
+export interface Stack {
+  base: string
+  /** From the one right below down to the bottom. Never empty. */
+  below: Layer[]
+}
+
+/** The part of a stack that must not have changed since someone agreed to merge it. */
+export interface SeenStack {
+  base: string
+  below: Pick<Layer, 'number' | 'headSha'>[]
+}
+
 export interface Abilities {
   /** The commit it is at, as the host says now. */
   headSha: string
@@ -285,6 +313,11 @@ export interface Abilities {
   elsewhere: ActionKind[]
   /** Only the ones the repository allows, its usual one first. */
   mergeMethods: { method: MergeMethod; title: string; message: string }[]
+  /**
+   * What is merged along with it, if anything. `reason`: why the host would not merge that one now.
+   * `note`: something to know about it that does not stop the host.
+   */
+  stack: (Omit<Stack, 'below'> & { below: (Layer & { reason: string | null; note: string | null })[] }) | null
   /** Permissions that are missing, in the host's words. Without them some of the above is left out. */
   missing: { permissions: string[]; who: 'you' | 'account' | 'administrator' } | null
   /** Whether a comment can be about several lines. */

@@ -22,6 +22,7 @@ Comment, review with comments on lines, approve, ask for changes, reply, resolve
 - **The host decides.** Sprout shows what your account may do, and the host checks again. Branch protection is never bypassed, even for those who could.
 - **Only as the account you were shown.** If you have switched to another of your accounts since, in another tab for example, nothing is sent until you have seen which one it is now.
 - **Only what you have seen.** Reviews and merges are about the commit on your screen. If someone has pushed since, nothing is sent until you have looked.
+- **The whole stack.** On GitHub, merging a pull request that is part of a [stack](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests) also merges every open one below it, and so does merging when ready. Sprout lists them all with their commits before you agree, and reads them again just before sending. If one was added, removed or pushed to, nothing is sent. GitHub is only told the topmost commit, so a push further down in the very last moment can still slip through. If Sprout cannot tell what belongs to the stack, it does not merge. Commit messages are left to GitHub.
 - **Once.** Pressing twice acts once. If the host does not answer, Sprout says that the outcome is uncertain and shows what is there now, or says that it could not read that either. A pull request that turns out to be merged is not counted as your doing unless the host confirms it. It never tries again by itself.
 - Merging does not change the status of linked issues.
 

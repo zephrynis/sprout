@@ -78,6 +78,7 @@ export const forgejoActions: ActingHost = {
         .sort((a, b) => Number(b.method === usual) - Number(a.method === usual))
         .map(({ method }) => ({ method, title: method === 'squash' ? `${pull.title} (#${pull.number})` : '', message: '' })),
       missing: null,
+      stack: null,
       multiLine: version >= 17,
     }
   },

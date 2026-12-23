@@ -12,7 +12,7 @@ import { type Auth, requireSession } from '../auth.ts'
 import { type ActorClient, actAs, actingAccounts } from '../connections/actor.ts'
 import { appAnswer } from '../connections/app-answers.ts'
 import { ProviderClient, ProviderError } from '../connections/client.ts'
-import { type Abilities, type Action, type LineComment, type NewPull, type Side, locate } from '../connections/code-host.ts'
+import { type Abilities, type Action, type LineComment, type NewPull, type SeenStack, type Side, locate } from '../connections/code-host.ts'
 import { appCredentials } from '../connections/credentials.ts'
 import { findProvider } from '../connections/registry.ts'
 import { type Database, db } from '../db/client.ts'
@@ -117,6 +117,15 @@ const isAboutCode = (action: RequestedAction) =>
 
 const headMoved = () =>
   new ApiError(409, 'head_moved', 'New commits have arrived since you opened this. Look at them first, then try again. Nothing was sent.')
+
+const stackChanged = () =>
+  new ApiError(409, 'stack_changed', 'What would be merged along with this pull request is not what you were shown. Look at the list again, then try again. Nothing was sent.')
+
+/** Whether someone was told exactly what would be merged now: the same pull requests, at the same commits, into the same branch. */
+const isSameStack = (seen: SeenStack | null, now: SeenStack | null) => {
+  const key = (stack: SeenStack | null) => JSON.stringify(stack && [stack.base, stack.below.map(({ number, headSha }) => [number, headSha])])
+  return key(seen) === key(now)
+}
 
 const alreadySent = () => new ApiError(409, 'already_sent', 'This has already been sent.')
 
@@ -231,6 +240,7 @@ export async function act(auth: Auth, found: FoundPull, input: { requestId: stri
   const { action, connectionId, headSha, requestId } = input
   const code = findProvider(integration.provider).code!
   const isHeadBound = isAboutCode(action)
+  const isMerging = action.kind === 'merge' || action.kind === 'enable_auto_merge'
   const { id, outcome } = await perform(
     auth,
     found,
@@ -242,10 +252,19 @@ export async function act(auth: Auth, found: FoundPull, input: { requestId: stri
         await enqueue(db, repository.id, [pull.number])
         throw headMoved()
       }
+      if (isMerging) {
+        // The host is only told the top commit, so this is the last chance to notice a change further down.
+        const stack = (await code.stack?.(actor, repository, pull.number)) ?? null
+        if (!isSameStack(action.stack ?? null, stack)) throw stackChanged()
+        const draft = action.kind === 'merge' ? stack?.below.find(({ isDraft }) => isDraft) : undefined
+        if (draft) throw new ApiError(409, 'refused', `#${draft.number} would be merged too, and is still a draft. Nothing was sent.`)
+      }
       const complete = action.kind === 'review' ? { ...action, comments: await placeComments(found, action.comments, headSha) } : action
       return code.act(actor, repository, pull.number, complete, now)
     },
   )
+  // The others change too. The host needs a moment for that, and looking too early would show nothing new.
+  if (isMerging && action.stack) await enqueue(db, repository.id, action.stack.below.map(({ number }) => number), 5000)
   // So that nobody is told later that it stopped, when someone here stopped it on purpose.
   if (action.kind === 'disable_auto_merge' && outcome) await db.update(pullRequests).set({ autoMerge: false }).where(eq(pullRequests.id, pull.id))
   const answered = await answer(found, id, outcome, action.kind === 'merge')

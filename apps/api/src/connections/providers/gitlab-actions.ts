@@ -89,6 +89,7 @@ export const gitlabActions: ActingHost = {
       elsewhere: [],
       mergeMethods: option === 'always' ? [squash] : option === 'never' ? [plain] : option === 'default_on' ? [squash, plain] : [plain, squash],
       missing,
+      stack: null,
       multiLine: false,
     }
   },
