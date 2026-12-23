@@ -16,6 +16,7 @@ import {
   loadConnection,
   sealConnection,
 } from './credentials.ts'
+import type { Transaction } from './lock.ts'
 import { type Method, type OwnerType, type Provider, findProvider } from './registry.ts'
 
 /** Installation-wide connections arrive with the first feature that needs them, such as AI keys. */
@@ -167,10 +168,13 @@ export async function verifyCredentials(
 /** Reconnecting keeps everything linked to a connection, so it has to be the same account. */
 export class DifferentAccountError extends Error {}
 
-export async function replaceCredentials(connection: Connection, next: NewCredentials) {
+/** Run inside `savingFor`, with the integration the credentials were tried on. */
+export async function replaceCredentials(tx: Transaction, id: string, next: NewCredentials) {
+  const [connection] = await tx.select().from(connections).where(eq(connections.id, id)).for('update')
+  if (!connection) throw notFound('Connection')
   // Some tokens cannot say whose they are; then there is nothing to compare.
   if (connection.accountId && next.accountId && connection.accountId !== next.accountId) throw new DifferentAccountError()
-  await db
+  await tx
     .update(connections)
     .set({
       ...credentialColumns(connection.id, next),
@@ -180,7 +184,9 @@ export async function replaceCredentials(connection: Connection, next: NewCreden
     .where(eq(connections.id, connection.id))
 }
 
+/** Run inside `savingFor`, with the integration the credentials were tried on. */
 export async function createConnection(
+  tx: Transaction,
   integration: Integration,
   owner: { type: Owner; userId: string; workspaceId: string },
   next: NewCredentials,
@@ -188,7 +194,7 @@ export async function createConnection(
 ) {
   // Chosen here rather than by the database, because the encrypted secrets are bound to it.
   const id = randomUUID()
-  await db.insert(connections).values({
+  await tx.insert(connections).values({
     id,
     integrationId: integration.id,
     ownerType: owner.type,

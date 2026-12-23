@@ -3,10 +3,13 @@
  * `state` the provider returns, works once, and only for the person who started it.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
-import { and, eq, gt, lt } from 'drizzle-orm'
+import { and, eq, gt, lt, ne } from 'drizzle-orm'
+import { z } from 'zod'
 import { hashToken } from '../auth.ts'
 import { db } from '../db/client.ts'
-import { connectionAttempts } from '../db/schema.ts'
+import { connectionAttempts, integrations } from '../db/schema.ts'
+import type { Integration } from './credentials.ts'
+import { type Transaction, lockIntegration, savingFor } from './lock.ts'
 
 /**
  * - `connect`: someone is signing in to connect their own account.
@@ -26,36 +29,58 @@ const LIFETIME: Record<Purpose, number> = {
   'create-app': 60 * MINUTE,
 }
 
-type NewAttempt = Omit<typeof connectionAttempts.$inferInsert, 'stateHash' | 'expiresAt' | 'purpose'> & { purpose: Purpose }
+const METHOD = { connect: 'oauth', install: 'app', choose: 'app', 'create-app': null } as const
 
-/** Records an attempt. Returns its id and the `state` to send, which is stored only as a hash. */
-export async function startAttempt(attempt: NewAttempt) {
+type NewAttempt = Omit<typeof connectionAttempts.$inferInsert, 'stateHash' | 'expiresAt' | 'purpose' | 'integrationId'> & {
+  purpose: Purpose
+}
+
+/**
+ * Records an attempt, unless the integration has changed since it was read. Returns its id and
+ * the `state` to send, which is stored only as a hash.
+ */
+export async function startAttempt(integration: Integration, attempt: NewAttempt) {
   const state = randomBytes(32).toString('base64url')
   const id = attempt.id ?? randomUUID()
   await db.delete(connectionAttempts).where(lt(connectionAttempts.expiresAt, new Date()))
-  await db.insert(connectionAttempts).values({
-    ...attempt,
-    id,
-    stateHash: hashToken(state),
-    expiresAt: new Date(Date.now() + LIFETIME[attempt.purpose]),
-  })
+  await savingFor(integration, METHOD[attempt.purpose], (tx) =>
+    tx.insert(connectionAttempts).values({
+      ...attempt,
+      id,
+      integrationId: integration.id,
+      stateHash: hashToken(state),
+      expiresAt: new Date(Date.now() + LIFETIME[attempt.purpose]),
+    }),
+  )
   return { id, state }
 }
 
-/** Uses up the attempt a `state` belongs to. Null if it is unknown, used, expired, or not this person's. */
-export async function takeAttempt(state: string, integrationId: string, userId: string): Promise<Attempt | null> {
-  if (!state) return null
-  // Deleting as we look it up makes each attempt single-use.
-  const [attempt] = await db.delete(connectionAttempts).where(eq(connectionAttempts.stateHash, hashToken(state))).returning()
-  if (!attempt || attempt.expiresAt < new Date()) return null
-  return attempt.integrationId === integrationId && attempt.userId === userId ? attempt : null
+/** An attempt, with the integration as it was at that moment. */
+export interface Taken {
+  attempt: Attempt
+  integration: Integration
 }
 
-/** An attempt waiting for its owner to choose repositories. */
-export async function findChoice(id: string, userId: string, workspaceId: string): Promise<Attempt | null> {
-  const [attempt] = await db
-    .select()
+/** Uses up the attempt a `state` belongs to. Null if it is unknown, used, expired, or not this person's. */
+export async function takeAttempt(state: string, integrationId: string, userId: string): Promise<Taken | null> {
+  if (!state) return null
+  return db.transaction(async (tx) => {
+    // Read together with the attempt: the code belongs to this server, and must not be sent to a later one.
+    const integration = z.uuid().safeParse(integrationId).success ? await lockIntegration(tx, integrationId) : null
+    // Deleting as we look it up makes each attempt single-use.
+    const [attempt] = await tx.delete(connectionAttempts).where(eq(connectionAttempts.stateHash, hashToken(state))).returning()
+    if (!attempt || !integration || attempt.expiresAt < new Date()) return null
+    return attempt.integrationId === integrationId && attempt.userId === userId ? { attempt, integration } : null
+  })
+}
+
+/** An attempt waiting for its owner to choose repositories. It stays until `claimChoice`. */
+export async function findChoice(id: string, userId: string, workspaceId: string): Promise<Taken | null> {
+  // One query, so the person's token cannot be paired with an address set after it was stored.
+  const [found] = await db
+    .select({ attempt: connectionAttempts, integration: integrations })
     .from(connectionAttempts)
+    .innerJoin(integrations, eq(integrations.id, connectionAttempts.integrationId))
     .where(
       and(
         eq(connectionAttempts.id, id),
@@ -65,5 +90,21 @@ export async function findChoice(id: string, userId: string, workspaceId: string
         gt(connectionAttempts.expiresAt, new Date()),
       ),
     )
-  return attempt ?? null
+  return found ?? null
+}
+
+/** Uses up a choice as part of saving it. False if another request already has, or it has expired. */
+export async function claimChoice(tx: Transaction, id: string): Promise<boolean> {
+  const claimed = await tx
+    .delete(connectionAttempts)
+    .where(and(eq(connectionAttempts.id, id), eq(connectionAttempts.purpose, 'choose'), gt(connectionAttempts.expiresAt, new Date())))
+    .returning({ id: connectionAttempts.id })
+  return claimed.length === 1
+}
+
+/** Ends what people had started before the integration changed. Creating an app only depends on the address. */
+export async function cancelAttempts(tx: Transaction, integrationId: string, { moved }: { moved: boolean }) {
+  await tx
+    .delete(connectionAttempts)
+    .where(and(eq(connectionAttempts.integrationId, integrationId), moved ? undefined : ne(connectionAttempts.purpose, 'create-app')))
 }

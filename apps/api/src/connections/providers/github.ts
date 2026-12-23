@@ -260,9 +260,10 @@ export const github: Provider = {
 
   webhook: {
     verify(headers, body, secret) {
-      const signature = headers.get('x-hub-signature-256') ?? ''
-      const expected = `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`
-      return signature.length === expected.length && timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
+      // Exactly 64 hex digits, so both sides are 32 bytes: timingSafeEqual throws when lengths differ.
+      const [, signature] = /^sha256=([0-9a-f]{64})$/.exec(headers.get('x-hub-signature-256') ?? '') ?? []
+      if (!signature) return false
+      return timingSafeEqual(Buffer.from(signature, 'hex'), createHmac('sha256', secret).update(body).digest())
     },
     affected(headers, payload) {
       const id = z.object({ id: z.number() })

@@ -12,36 +12,37 @@ import { and, eq, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { type AppEnv, requireAdmin, requireSession } from '../auth.ts'
-import { type Attempt, findChoice, startAttempt } from '../connections/attempts.ts'
+import { type Attempt, cancelAttempts, claimChoice, findChoice, startAttempt } from '../connections/attempts.ts'
 import { ProviderClient, ProviderError } from '../connections/client.ts'
 import {
+  type Connection,
   type ConnectionSecrets,
   type Integration,
   appCredentials,
   forgetAppToken,
-  loadConnection,
   openAttempt,
   openIntegration,
   requireKey,
   sealAttempt,
   sealIntegration,
 } from '../connections/credentials.ts'
+import { savingFor } from '../connections/lock.ts'
 import { callbackAddress, returnOrigin } from '../connections/oauth.ts'
 import { type AppSupport, type Provider, findProvider } from '../connections/registry.ts'
 import {
   DifferentAccountError,
   asApiError,
   createConnection,
-  enabledIntegration,
   replaceCredentials,
   requireManager,
   showConnection,
 } from '../connections/service.ts'
-import { db } from '../db/client.ts'
-import { connectionAttempts, connections, integrations } from '../db/schema.ts'
+import { type Database, db } from '../db/client.ts'
+import { connections, integrations } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
 import { classifyAddress } from '../outbound.ts'
 import { LIMITS, countAttempt } from '../rate-limit.ts'
+import { isUniqueViolation } from './auth.ts'
 import { expireSignIns, findIntegration } from './integrations.ts'
 
 // ---------------------------------------------------------------------------
@@ -76,9 +77,8 @@ export const createAppRoutes = new Hono<AppEnv>()
     if (!origin) throw new ApiError(400, 'public_url_missing', 'Set PUBLIC_URL for the API first.')
 
     const input = c.req.valid('json')
-    const { state } = await startAttempt({
+    const { state } = await startAttempt(integration, {
       purpose: 'create-app',
-      integrationId: integration.id,
       userId: c.var.auth.user.id,
     })
     return c.json(
@@ -96,30 +96,31 @@ export const createAppRoutes = new Hono<AppEnv>()
   })
 
 /** Finishes creating the app: swaps GitHub's code for its details and stores them. */
-export async function createApp(integrationId: string, code: string) {
-  const integration = await findIntegration(integrationId)
+export async function createApp(integration: Integration, code: string) {
   const provider = findProvider(integration.provider)
   const registered = await provider.app!.register(new ProviderClient(provider, integration), code)
-  await db
-    .update(integrations)
-    .set({ config: registered.config, secrets: sealIntegration(integration.id, registered.secrets) })
-    .where(eq(integrations.id, integration.id))
-  // Whoever used an earlier app has to sign in to this one.
-  const reason = 'An administrator replaced the GitHub App.'
-  await expireSignIns(integration.id, 'oauth', reason)
-  await expireSignIns(integration.id, 'app', reason)
+  await savingFor(integration, null, async (tx) => {
+    await tx
+      .update(integrations)
+      .set({ config: registered.config, secrets: sealIntegration(integration.id, registered.secrets) })
+      .where(eq(integrations.id, integration.id))
+    // Whoever used an earlier app, or was about to, has to sign in to this one.
+    const reason = 'An administrator replaced the GitHub App.'
+    await cancelAttempts(tx, integration.id, { moved: false })
+    await expireSignIns(tx, integration.id, 'oauth', reason)
+    await expireSignIns(tx, integration.id, 'app', reason)
+  })
 }
 
 // ---------------------------------------------------------------------------
 // Connecting a workspace
 
 /** Keeps the person's own token, encrypted, while they choose. Returns the id of the choice. */
-export async function offerInstallations(attempt: Attempt, secrets: ConnectionSecrets) {
+export async function offerInstallations(attempt: Attempt, integration: Integration, secrets: ConnectionSecrets) {
   const id = randomUUID()
-  await startAttempt({
+  await startAttempt(integration, {
     id,
     purpose: 'choose',
-    integrationId: attempt.integrationId,
     userId: attempt.userId,
     ownerType: attempt.ownerType,
     workspaceId: attempt.workspaceId,
@@ -143,11 +144,13 @@ async function openChoice(c: { var: AppEnv['Variables'] }, id: string): Promise<
   const { auth } = c.var
   requireManager(auth, 'workspace')
   requireKey()
-  const attempt = z.uuid().safeParse(id).success ? await findChoice(id, auth.user.id, auth.workspace.id) : null
-  if (!attempt?.secrets) throw notFound('Setup')
-  const { integration, provider } = await enabledIntegration(attempt.integrationId)
+  const found = z.uuid().safeParse(id).success ? await findChoice(id, auth.user.id, auth.workspace.id) : null
+  if (!found?.attempt.secrets) throw notFound('Setup')
+  const { attempt, integration } = found
+  if (!integration.enabled) throw notFound('Integration')
+  const provider = findProvider(integration.provider)
   if (!provider.app) throw notFound('Setup')
-  const { accessToken } = openAttempt(attempt.id, attempt.secrets)
+  const { accessToken } = openAttempt(attempt.id, found.attempt.secrets)
   return {
     attempt,
     integration,
@@ -159,20 +162,31 @@ async function openChoice(c: { var: AppEnv['Variables'] }, id: string): Promise<
 }
 
 /** The connection this choice would change: the one being reconnected, or one to the same installation. */
-async function connectionFor({ attempt }: Choice, installationId: string) {
-  if (attempt.connectionId) return (await loadConnection(attempt.connectionId))?.connection
-  const [existing] = await db
+async function connectionFor(database: Database, { attempt }: Choice, installationId: string) {
+  const [existing] = await database
     .select()
     .from(connections)
     .where(
-      and(
-        eq(connections.integrationId, attempt.integrationId),
-        eq(connections.workspaceId, attempt.workspaceId!),
-        eq(connections.method, 'app'),
-        eq(sql`${connections.config} ->> 'installationId'`, installationId),
-      ),
+      attempt.connectionId
+        ? eq(connections.id, attempt.connectionId)
+        : and(
+            eq(connections.integrationId, attempt.integrationId),
+            eq(connections.workspaceId, attempt.workspaceId!),
+            eq(connections.method, 'app'),
+            eq(sql`${connections.config} ->> 'installationId'`, installationId),
+          ),
     )
-  return existing
+  return existing as Connection | undefined
+}
+
+/** What to save: the chosen repositories, and any that another owner chose and this one cannot see. */
+function withKept(existing: Connection | undefined, installationId: string, chosen: string[], visible: Set<string>) {
+  // They are not this person's to remove.
+  const kept =
+    existing?.config.installationId === installationId
+      ? (existing.config.repositoryIds ?? []).filter((id) => !visible.has(id))
+      : []
+  return [...new Set([...chosen, ...kept])]
 }
 
 const chooseBody = z.object({
@@ -205,7 +219,7 @@ export const installationRoutes = new Hono<AppEnv>()
     const installationId = c.req.param('installationId')
     if (!/^\d+$/.test(installationId)) throw notFound('Installation')
     const list = await choice.app.installationRepositories(choice.client, installationId).catch(asApiError)
-    const chosen = new Set((await connectionFor(choice, installationId))?.config.repositoryIds)
+    const chosen = new Set((await connectionFor(db, choice, installationId))?.config.repositoryIds)
     return c.json({ ...list, selected: list.repositories.filter(({ id }) => chosen.has(id)).map(({ id }) => id) })
   })
 
@@ -223,13 +237,8 @@ export const installationRoutes = new Hono<AppEnv>()
     const visibleIds = new Set(visible.repositories.map(({ id }) => id))
     if (!input.repositoryIds.every((id) => visibleIds.has(id))) throw notFound('Repository')
 
-    const existing = await connectionFor(choice, installation.id)
-    // Another owner may have chosen repositories this one cannot see. They are not this person's to remove.
-    const kept =
-      existing?.config.installationId === installation.id
-        ? (existing.config.repositoryIds ?? []).filter((id) => !visibleIds.has(id))
-        : []
-    const repositoryIds = [...new Set([...input.repositoryIds, ...kept])]
+    const existing = await connectionFor(db, choice, installation.id)
+    const repositoryIds = withKept(existing, installation.id, input.repositoryIds, visibleIds)
     if (repositoryIds.length > 500) throw new ApiError(400, 'too_many', 'Choose at most 500 repositories.')
     const config = { installationId: installation.id, repositoryIds }
 
@@ -246,26 +255,34 @@ export const installationRoutes = new Hono<AppEnv>()
       accountName: installation.accountName,
       config,
     }
-    let connectionId: string
-    if (existing) {
+    const connectionId = await savingFor(integration, 'app', async (tx) => {
+      if (!(await claimChoice(tx, attempt.id))) throw notFound('Setup')
+      const current = await connectionFor(tx, choice, installation.id)
+      // Another owner may have saved while GitHub was answering. Never drop what they chose unseen.
+      const wanted = withKept(current, installation.id, input.repositoryIds, visibleIds)
+      if (wanted.join() !== repositoryIds.join()) {
+        throw new ApiError(409, 'choice_changed', 'Someone else changed the repositories in the meantime. Try again.')
+      }
+      if (!current) {
+        const owner = { type: 'workspace' as const, userId: attempt.userId, workspaceId: attempt.workspaceId! }
+        return createConnection(tx, integration, owner, credentials)
+      }
       try {
-        await replaceCredentials(existing, credentials)
+        await replaceCredentials(tx, current.id, credentials)
       } catch (error) {
         if (!(error instanceof DifferentAccountError)) throw error
         throw new ApiError(
           400,
           'different_account',
-          `This connection is to ${existing.accountName}. To connect ${installation.accountName}, add a new one.`,
+          `This connection is to ${current.accountName}. To connect ${installation.accountName}, add a new one.`,
         )
       }
-      forgetAppToken(existing.id)
-      connectionId = existing.id
-    } else {
-      const owner = { type: 'workspace' as const, userId: attempt.userId, workspaceId: attempt.workspaceId! }
-      connectionId = await createConnection(integration, owner, credentials)
-    }
-
-    await db.delete(connectionAttempts).where(eq(connectionAttempts.id, attempt.id))
+      return current.id
+    }).catch((error: unknown) => {
+      if (!isUniqueViolation(error)) throw error
+      throw new ApiError(400, 'already_connected', `The workspace already has a connection to ${installation.accountName}.`)
+    })
+    forgetAppToken(connectionId)
     await cancelSignIn(choice)
     return c.json(await showConnection(connectionId), 201)
   })

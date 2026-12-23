@@ -57,6 +57,8 @@ export async function startCodeHost(kind: Kind, port = 0) {
     outage: null as number | null,
     /** Slows token requests down, so that several overlap. */
     tokenDelayMs: 0,
+    /** Runs after a request arrives and before it is answered, to act out what happens meanwhile. */
+    beforeAnswer: null as ((path: string) => Promise<void>) | null,
     refreshes: 0,
     revoked: [] as string[],
     requests: [] as { method: string; path: string; authorization: string | null }[],
@@ -84,6 +86,7 @@ export async function startCodeHost(kind: Kind, port = 0) {
     for await (const chunk of request) body += chunk
     const authorization = request.headers.authorization ?? null
     state.requests.push({ method: request.method!, path, authorization })
+    await state.beforeAnswer?.(path)
     const json = (value: unknown, status = 200, headers: Record<string, string> = {}) => {
       response.writeHead(status, { 'Content-Type': 'application/json', ...headers })
       response.end(JSON.stringify(value))

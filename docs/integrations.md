@@ -53,7 +53,7 @@ GitHub tells Sprout when the app is uninstalled or suspended, if it can reach `P
 
 By default Sprout refuses private network addresses and plain http, so that an address cannot be used to reach things only the server can. For your own server, turn on **Allow a private network address** for that service. It applies to that service alone. Link-local addresses, which include cloud metadata services, are always refused.
 
-The address cannot change while there are connections to it, because their tokens would go to the new server. Add the new server separately.
+The address cannot change while there are connections to it, because their tokens would go to the new server. Add the new server separately. If nobody has connected yet, it can change, and any sign-in or setup that was under way has to be started again.
 
 ## Status
 

@@ -13,6 +13,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
 
@@ -332,6 +333,10 @@ export const connections = pgTable(
     index().on(table.integrationId),
     index().on(table.userId),
     index().on(table.workspaceId),
+    // One connection per installed app in a workspace, even when two owners choose repositories at once.
+    uniqueIndex('connections_installation_unique')
+      .on(table.integrationId, table.workspaceId, sql`(${table.config} ->> 'installationId')`)
+      .where(sql`${table.method} = 'app'`),
     check(
       'connections_owner_check',
       sql`case ${table.ownerType}

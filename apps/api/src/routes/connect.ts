@@ -14,11 +14,12 @@ import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { type AppEnv, type Auth, readAuth, requireSession } from '../auth.ts'
-import { type Attempt, startAttempt, takeAttempt } from '../connections/attempts.ts'
+import { type Attempt, type Taken, startAttempt, takeAttempt } from '../connections/attempts.ts'
 import { ProviderError } from '../connections/client.ts'
-import { type ConnectionSecrets, type Integration, loadConnection, openIntegration, requireKey } from '../connections/credentials.ts'
+import { type ConnectionSecrets, type Integration, openIntegration, requireKey } from '../connections/credentials.ts'
+import { IntegrationChangedError, savingFor } from '../connections/lock.ts'
 import { type Tokens, authorizationUrl, callbackAddress, requestTokens, returnOrigin } from '../connections/oauth.ts'
-import type { Provider } from '../connections/registry.ts'
+import { type Provider, findProvider } from '../connections/registry.ts'
 import {
   DifferentAccountError,
   type Owner,
@@ -71,9 +72,8 @@ export const authorizeRoutes = new Hono<AppEnv>().post('/authorize', jsonBody(au
 
   const codeVerifier = randomBytes(32).toString('base64url')
   const redirectUri = callbackAddress(origin, integration.id)
-  const { state } = await startAttempt({
+  const { state } = await startAttempt(integration, {
     purpose: method === 'oauth' ? 'connect' : 'install',
-    integrationId: integration.id,
     userId: auth.user.id,
     ownerType: input.owner,
     workspaceId: input.owner === 'workspace' ? auth.workspace.id : null,
@@ -92,12 +92,12 @@ const back = (c: Context, page: string, result: Record<string, string>) =>
   c.redirect(`${page}?${new URLSearchParams(result)}`, 302)
 
 /** Reads who came back, and what they were doing. Null when this is not theirs to finish. */
-async function returning(c: Context): Promise<{ auth: Auth; attempt: Attempt } | null> {
+async function returning(c: Context): Promise<(Taken & { auth: Auth }) | null> {
   const auth = await readAuth(c)
   // Finished only in the browser of the person who started it, or a link could connect someone else's account.
   if (!auth?.sessionId) return null
-  const attempt = await takeAttempt(c.req.query('state') ?? '', c.req.param('integrationId') ?? '', auth.user.id)
-  return attempt && { auth, attempt }
+  const taken = await takeAttempt(c.req.query('state') ?? '', c.req.param('integrationId') ?? '', auth.user.id)
+  return taken && { ...taken, auth }
 }
 
 async function ownsWorkspace(userId: string, workspaceId: string) {
@@ -110,6 +110,8 @@ async function ownsWorkspace(userId: string, workspaceId: string) {
 
 function errorCode(error: unknown): ConnectErrorCode {
   if (error instanceof DifferentAccountError) return 'different_account'
+  // What they started no longer applies. Starting again will work.
+  if (error instanceof IntegrationChangedError) return 'expired'
   if (error instanceof ProviderError) {
     console.error('Connecting:', error.message)
     return error.kind === 'rejected' || error.status !== null ? 'failed' : 'unreachable'
@@ -124,7 +126,7 @@ export const connectRoutes = new Hono()
     const found = await returning(c)
     // Creating an app comes back to its own address below.
     if (!found || found.attempt.purpose === 'create-app') return back(c, PERSONAL_PAGE, { error: 'expired' })
-    const { auth, attempt } = found
+    const { auth, attempt, integration } = found
     const page = attempt.ownerType === 'workspace' ? WORKSPACE_PAGE : PERSONAL_PAGE
     const fail = (code: ConnectErrorCode) => back(c, page, { error: code })
 
@@ -135,7 +137,8 @@ export const connectRoutes = new Hono()
 
     try {
       requireKey()
-      const { integration, provider } = await enabledIntegration(attempt.integrationId)
+      if (!integration.enabled) return fail('failed')
+      const provider = findProvider(integration.provider)
       const tokens = await requestTokens(provider, integration, openIntegration(integration), {
         grant_type: 'authorization_code',
         code,
@@ -151,7 +154,7 @@ export const connectRoutes = new Hono()
       if (attempt.purpose === 'install') {
         // They may have lost the role, or opened another workspace, while they were away.
         if (!attempt.workspaceId || !(await ownsWorkspace(auth.user.id, attempt.workspaceId))) return fail('not_owner')
-        return back(c, page, { setup: await offerInstallations(attempt, secrets) })
+        return back(c, page, { setup: await offerInstallations(attempt, integration, secrets) })
       }
       return back(c, page, { connected: await saveSignIn(auth, attempt, integration, provider, secrets, tokens) })
     } catch (error) {
@@ -169,7 +172,7 @@ export const connectRoutes = new Hono()
     if (!code) return back(c, ADMIN_PAGE, { error: 'denied' })
     try {
       requireKey()
-      await createApp(found.attempt.integrationId, code)
+      await createApp(found.integration, code)
       return back(c, ADMIN_PAGE, { created: found.attempt.integrationId })
     } catch (error) {
       return back(c, ADMIN_PAGE, { error: errorCode(error) })
@@ -191,26 +194,26 @@ async function saveSignIn(
     scopes: tokens.scopes,
     expiresAt: tokens.expiresAt,
   }
-  // Signing in twice with one account renews the first connection instead of adding a second.
-  const existing = attempt.connectionId
-    ? (await loadConnection(attempt.connectionId))?.connection
-    : (
-        await db
-          .select()
-          .from(connections)
-          .where(
-            and(
+  return savingFor(integration, 'oauth', async (tx) => {
+    // Signing in twice with one account renews the first connection instead of adding a second.
+    const [existing] = await tx
+      .select({ id: connections.id })
+      .from(connections)
+      .where(
+        attempt.connectionId
+          ? eq(connections.id, attempt.connectionId)
+          : and(
               eq(connections.integrationId, integration.id),
               eq(connections.userId, auth.user.id),
               eq(connections.method, 'oauth'),
               eq(connections.accountId, credentials.accountId ?? ''),
             ),
-          )
-      )[0]
-  if (existing) {
-    await replaceCredentials(existing, credentials)
-    return existing.id
-  }
-  const owner = { type: 'personal' as Owner, userId: auth.user.id, workspaceId: auth.workspace.id }
-  return createConnection(integration, owner, credentials)
+      )
+    if (existing) {
+      await replaceCredentials(tx, existing.id, credentials)
+      return existing.id
+    }
+    const owner = { type: 'personal' as Owner, userId: auth.user.id, workspaceId: auth.workspace.id }
+    return createConnection(tx, integration, owner, credentials)
+  })
 }

@@ -5,6 +5,7 @@ import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { type AppEnv, requireAdmin } from '../auth.ts'
+import { cancelAttempts } from '../connections/attempts.ts'
 import { ProviderClient, ProviderError } from '../connections/client.ts'
 import {
   type Integration,
@@ -14,6 +15,7 @@ import {
   requireKey,
   sealIntegration,
 } from '../connections/credentials.ts'
+import { type Transaction, lockIntegration } from '../connections/lock.ts'
 import { callbackAddress, returnOrigin } from '../connections/oauth.ts'
 import { findProvider, listProviders } from '../connections/registry.ts'
 import { asApiError } from '../connections/service.ts'
@@ -107,11 +109,57 @@ async function previousKeyStatus() {
 }
 
 /** Changing the app people signed in through ends their sign-ins, so say so rather than letting them fail one by one. */
-export async function expireSignIns(integrationId: string, method: 'oauth' | 'app', reason: string) {
-  await db
+export async function expireSignIns(tx: Transaction, integrationId: string, method: 'oauth' | 'app', reason: string) {
+  await tx
     .update(connections)
     .set({ status: 'expired', lastError: reason })
     .where(and(eq(connections.integrationId, integrationId), eq(connections.method, method)))
+}
+
+/** Locked throughout, so no credentials for the old address can be saved between the check and the change. */
+async function updateIntegration(tx: Transaction, id: string, input: z.infer<typeof updateBody>): Promise<Integration> {
+  const integration = await lockIntegration(tx, id)
+  if (!integration) throw notFound('Integration')
+  const provider = findProvider(integration.provider)
+  const { clientId, clientSecret, baseUrl, ...changes } = input
+  const allowPrivateNetwork = changes.allowPrivateNetwork ?? integration.allowPrivateNetwork
+
+  const next: Partial<Integration> = { ...changes }
+  // Also checked when only the switch is turned off: a plain http address depends on it.
+  const address = normaliseAddress(baseUrl || integration.baseUrl, allowPrivateNetwork)
+  const moved = address !== integration.baseUrl
+  if (moved) {
+    // Everyone's tokens would otherwise be sent to the new server.
+    if ((await tx.$count(connections, eq(connections.integrationId, id))) > 0) {
+      throw new ApiError(400, 'in_use', 'The address cannot change while there are connections. Add the new server separately.')
+    }
+    next.baseUrl = address
+    next.config = {}
+    next.secrets = null
+  }
+
+  if (!provider.app && (clientId !== undefined || clientSecret)) {
+    const current: IntegrationConfig = moved ? {} : integration.config
+    const wanted = clientId ?? current.clientId ?? ''
+    if (wanted === '') {
+      next.config = {}
+      next.secrets = null
+    } else if (clientSecret) {
+      next.config = { clientId: wanted }
+      next.secrets = sealIntegration(id, { clientSecret })
+    } else if (wanted !== current.clientId || !integration.secrets) {
+      throw new ApiError(400, 'invalid_request', 'Enter the client secret that belongs to this client ID.')
+    }
+  }
+  if (!Object.keys(next).length) return integration
+
+  const [updated] = await tx.update(integrations).set(next).where(eq(integrations.id, id)).returning()
+  const newClient = updated.config.clientId !== integration.config.clientId
+  if (moved || newClient) await cancelAttempts(tx, id, { moved })
+  if (newClient) {
+    await expireSignIns(tx, id, 'oauth', 'An administrator changed how Sprout signs in to this service.')
+  }
+  return updated
 }
 
 export const integrationRoutes = new Hono<AppEnv>()
@@ -171,47 +219,10 @@ export const integrationRoutes = new Hono<AppEnv>()
 
   .patch('/:id', jsonBody(updateBody), async (c) => {
     requireKey()
-    const integration = await findIntegration(c.req.param('id'))
-    const provider = findProvider(integration.provider)
-    const { clientId, clientSecret, baseUrl, ...changes } = c.req.valid('json')
-    const allowPrivateNetwork = changes.allowPrivateNetwork ?? integration.allowPrivateNetwork
-
-    const next: Partial<Integration> = { ...changes }
-    // Also checked when only the switch is turned off: a plain http address depends on it.
-    const address = normaliseAddress(baseUrl || integration.baseUrl, allowPrivateNetwork)
-    const moved = address !== integration.baseUrl
-    if (moved) {
-      // Everyone's tokens would otherwise be sent to the new server.
-      if ((await db.$count(connections, eq(connections.integrationId, integration.id))) > 0) {
-        throw new ApiError(400, 'in_use', 'The address cannot change while there are connections. Add the new server separately.')
-      }
-      next.baseUrl = address
-      next.config = {}
-      next.secrets = null
-    }
-
-    if (!provider.app && (clientId !== undefined || clientSecret)) {
-      const current: IntegrationConfig = moved ? {} : integration.config
-      const wanted = clientId ?? current.clientId ?? ''
-      if (wanted === '') {
-        next.config = {}
-        next.secrets = null
-      } else if (clientSecret) {
-        next.config = { clientId: wanted }
-        next.secrets = sealIntegration(integration.id, { clientSecret })
-      } else if (wanted !== current.clientId || !integration.secrets) {
-        throw new ApiError(400, 'invalid_request', 'Enter the client secret that belongs to this client ID.')
-      }
-    }
-
+    const { id } = await findIntegration(c.req.param('id'))
+    const input = c.req.valid('json')
     try {
-      const [updated] = Object.keys(next).length
-        ? await db.update(integrations).set(next).where(eq(integrations.id, integration.id)).returning()
-        : [integration]
-      if (updated.config.clientId !== integration.config.clientId) {
-        await expireSignIns(integration.id, 'oauth', 'An administrator changed how Sprout signs in to this service.')
-      }
-      return c.json(await show(c, updated))
+      return c.json(await show(c, await db.transaction((tx) => updateIntegration(tx, id, input))))
     } catch (error) {
       if (isUniqueViolation(error)) throw alreadyAdded()
       throw error

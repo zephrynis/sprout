@@ -17,6 +17,7 @@ import {
   requireKey,
   useConnection,
 } from '../connections/credentials.ts'
+import { savingFor } from '../connections/lock.ts'
 import { returnOrigin } from '../connections/oauth.ts'
 import { type Method, findProvider } from '../connections/registry.ts'
 import {
@@ -104,7 +105,8 @@ export const connectionRoutes = new Hono<AppEnv>()
     }
     const credentials = await verifyCredentials(provider, integration, 'token', { accessToken: input.token }).catch(refusedToken)
     const owner = { type: input.owner, userId: auth.user.id, workspaceId: auth.workspace.id }
-    return c.json(await showConnection(await createConnection(integration, owner, credentials, input.name)), 201)
+    const id = await savingFor(integration, 'token', (tx) => createConnection(tx, integration, owner, credentials, input.name))
+    return c.json(await showConnection(id), 201)
   })
 
   /** Renames a connection, or replaces its token. */
@@ -117,7 +119,7 @@ export const connectionRoutes = new Hono<AppEnv>()
       countAttempt(c, LIMITS.connectPerUser, c.var.auth.user.id)
       const credentials = await verifyCredentials(provider, integration, 'token', { accessToken: input.token }).catch(refusedToken)
       try {
-        await replaceCredentials(connection, credentials)
+        await savingFor(integration, 'token', (tx) => replaceCredentials(tx, connection.id, credentials))
       } catch (error) {
         if (!(error instanceof DifferentAccountError)) throw error
         throw new ApiError(
