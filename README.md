@@ -88,6 +88,7 @@ Serve Sprout over HTTPS: sign-in does not work over plain HTTP anywhere except l
 | [Helm chart](charts/sprout/README.md) | Installing on Kubernetes |
 | [API](docs/api.md) | Endpoint reference |
 | [Admin settings](docs/admin.md) | Administrators, sign-in rules and single sign-on (OpenID Connect) |
+| [Integrations](docs/integrations.md) | Connecting GitHub, GitLab and Forgejo |
 | [MCP server](docs/mcp.md) | Connecting AI assistants, and the tools they get |
 | [Roadmap](TODO.md) | What is built, what is not, and known gaps |
 

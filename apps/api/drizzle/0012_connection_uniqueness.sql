@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "connections_installation_unique" ON "connections" USING btree ("integration_id","workspace_id",("config" ->> 'installationId')) WHERE "connections"."method" = 'app';

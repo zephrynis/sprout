@@ -8,6 +8,11 @@ import { mcpRoutes } from './mcp.ts'
 import { adminRoutes } from './routes/admin.ts'
 import { accountRoutes, userRoutes } from './routes/account.ts'
 import { authRoutes } from './routes/auth.ts'
+import { authorizeRoutes, connectRoutes } from './routes/connect.ts'
+import { connectionRoutes } from './routes/connections.ts'
+import { createAppRoutes, installationRoutes } from './routes/github-app.ts'
+import { identityRoutes } from './routes/identities.ts'
+import { integrationRoutes } from './routes/integrations.ts'
 import { issueRoutes } from './routes/issues.ts'
 import { notificationRoutes } from './routes/notifications.ts'
 import { oauthPublicRoutes, oauthSessionRoutes, wellKnownRoutes } from './routes/oauth.ts'
@@ -15,6 +20,7 @@ import { projectRoutes } from './routes/projects.ts'
 import { referenceRoutes } from './routes/reference.ts'
 import { teamRoutes } from './routes/teams.ts'
 import { tokenRoutes } from './routes/tokens.ts'
+import { webhookRoutes } from './routes/webhooks.ts'
 import { workspaceRoutes } from './routes/workspace.ts'
 
 const signedIn = new Hono<AppEnv>()
@@ -24,8 +30,14 @@ const signedIn = new Hono<AppEnv>()
   .route('/notifications', notificationRoutes)
   .route('/projects', projectRoutes)
   .route('/tokens', tokenRoutes)
+  .route('/account/identities', identityRoutes)
   .route('/account', accountRoutes)
   .route('/users', userRoutes)
+  .route('/connections/setup', installationRoutes)
+  .route('/connections', authorizeRoutes)
+  .route('/connections', connectionRoutes)
+  .route('/admin/integrations', createAppRoutes)
+  .route('/admin/integrations', integrationRoutes)
   .route('/admin', adminRoutes)
   .route('/oauth', oauthSessionRoutes)
   .route('/', workspaceRoutes)
@@ -51,11 +63,14 @@ export const app = new Hono()
   .route('/.well-known', wellKnownRoutes)
   // Before the CSRF check: apps post forms here from outside a browser, and no cookie is read.
   .route('/api/oauth', oauthPublicRoutes)
+  // Likewise: outside services post events here, each signed with a secret.
+  .route('/api/webhooks', webhookRoutes)
   // Rejects cross-site form posts. JSON requests from other sites are already
   // blocked by the browser, since this API sends no CORS headers for the rest.
   .use(csrf())
   .get('/api/health', (c) => c.json({ ok: true }))
   .route('/api/auth', authRoutes)
+  .route('/api/connect', connectRoutes)
   .route('/api/mcp', mcpRoutes(signedIn))
   .route('/api', signedIn)
   .notFound((c) => c.json(errorBody('not_found', 'No such endpoint.'), 404))

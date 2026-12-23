@@ -42,11 +42,24 @@ How people are matched to accounts:
 
 Accounts created this way have no password. The person can set one under **Account settings**.
 
+### Linking and unlinking
+
+People can link a provider to the account they are signed in to, or unlink it, under **Account settings → Connected accounts**. Linking this way does not need matching emails. The only way someone can sign in cannot be unlinked. Unlinking is not permanent: signing in with the provider again links it again if its verified email matches the account.
+
 ### Things to know
 
 - Set `PUBLIC_URL` (see [Deployment](deployment.md)) when a proxy in front of Sprout terminates TLS, so the redirect URI Sprout shows and sends uses `https`.
 - The issuer must use `https` in production.
-- The client secret is stored in the database as entered, and is never shown again in the interface. Protect database backups accordingly.
+- The client secret is never shown again in the interface. Set an [encryption key](deployment.md#encryption-key) to have it encrypted in the database. This release also still keeps an unencrypted copy there, so protect database backups accordingly.
 - Removing a provider unlinks everyone's identity at it. Their accounts and data stay, and they are re-linked by verified email if the provider is added again.
 - Signing out of Sprout does not sign the person out of the provider.
 - There is no mapping from provider groups to workspaces or roles yet.
+
+## Integrations
+
+Choose which outside services people and workspaces can connect to: GitHub, GitLab and Forgejo. See [Integrations](integrations.md) for setting each one up.
+
+- Only administrators can add a service or enter a server's address.
+- The page shows how many connections each service has, but not whose they are.
+- Removing a service removes every connection to it. Turning it off keeps them, unused.
+- It also shows whether an [encryption key](deployment.md#encryption-key) is set, and when a previous key can be removed.

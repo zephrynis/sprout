@@ -22,8 +22,14 @@ services:
       DATABASE_URL: postgres://sprout:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/sprout
       PORT: "3000"
       # The address people open Sprout at, e.g. https://sprout.example.com. Needed for
-      # connecting apps to the MCP server when a proxy in front terminates TLS.
+      # signing in to GitHub, GitLab or Forgejo, and for connecting apps to the MCP server when
+      # a proxy in front terminates TLS.
       PUBLIC_URL: ${PUBLIC_URL:-}
+      # Encrypts stored secrets; integrations are off without it. Create one with `openssl rand -base64 32` and keep a copy
+      # away from the database backups. See docs/deployment.md.
+      SPROUT_SECRET_KEY: ${SPROUT_SECRET_KEY:-}
+      # Only while changing the key: the old one.
+      SPROUT_SECRET_KEY_PREVIOUS: ${SPROUT_SECRET_KEY_PREVIOUS:-}
     depends_on:
       - db
     restart: unless-stopped

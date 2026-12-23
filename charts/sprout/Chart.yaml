@@ -6,6 +6,6 @@ home: https://github.com/zephrynis/sprout
 sources:
   - https://github.com/zephrynis/sprout
 # Version of this chart. Bump it whenever the templates or default values change.
-version: 0.1.0
+version: 0.1.1
 # Version of Sprout the chart deploys. Used as the default image tag.
 appVersion: "0.1.0"

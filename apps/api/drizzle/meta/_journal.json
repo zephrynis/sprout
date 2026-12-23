@@ -64,6 +64,34 @@
       "when": 1797464920319,
       "tag": "0008_project_teams",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797981573633,
+      "tag": "0009_encrypted_client_secret",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797982286858,
+      "tag": "0010_link_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797982453756,
+      "tag": "0011_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797984011362,
+      "tag": "0012_connection_uniqueness",
+      "breakpoints": true
     }
   ]
 }

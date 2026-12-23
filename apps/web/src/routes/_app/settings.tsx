@@ -1,4 +1,4 @@
-import { Mail01Icon, UserIcon } from '@hugeicons/core-free-icons'
+import { Link01Icon, Mail01Icon, UserIcon } from '@hugeicons/core-free-icons'
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { SettingsLayout, type SettingsNavItem } from '@/components/settings/settings-layout'
 import { sessionQuery } from '@/lib/api/queries'
@@ -7,6 +7,7 @@ import { useSession } from '@/lib/session'
 const pages: SettingsNavItem[] = [
   { title: 'Members', to: '/settings/members', icon: UserIcon },
   { title: 'Invites', to: '/settings/invites', icon: Mail01Icon },
+  { title: 'Integrations', to: '/settings/integrations', icon: Link01Icon },
 ]
 
 /** Settings for the workspace that is open. */

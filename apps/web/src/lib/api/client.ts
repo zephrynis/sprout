@@ -176,6 +176,123 @@ export interface AccountSession {
   lastActiveAt: string | null
 }
 
+/** A single sign-on provider linked to your account. */
+export interface LinkedSignIn {
+  id: string
+  /** The provider's slug. */
+  provider: string
+  name: string
+  /** False while an administrator has it turned off. */
+  enabled: boolean
+  createdAt: string
+}
+
+export type ConnectionOwner = 'personal' | 'workspace'
+/** `oauth`: you sign in. `app`: an app installed on an account. `token`: you paste one. */
+export type ConnectionMethod = 'oauth' | 'app' | 'token'
+/** `failing` may recover by itself; `expired` needs someone to reconnect. */
+export type ConnectionStatus = 'active' | 'failing' | 'expired'
+
+/** An outside service that can be connected, and how. */
+export interface AvailableIntegration {
+  id: string
+  /** Which kind of service it is, e.g. "github". */
+  provider: string
+  name: string
+  baseUrl: string
+  /** The best way first. Empty when an owner of that kind cannot connect it. */
+  methods: Record<ConnectionOwner, ConnectionMethod[]>
+  token: { url: string; permissions: string[]; hint: string }
+  signInWarning: string | null
+}
+
+/** What everyone who can see a connection is told. */
+export interface ConnectionSummary {
+  id: string
+  name: string
+  method: ConnectionMethod
+  status: ConnectionStatus
+  integration: { id: string; name: string; provider: string; baseUrl: string; enabled: boolean }
+}
+
+/** A connection as the person who manages it sees it. Its credentials are never sent back. */
+export interface Connection extends ConnectionSummary {
+  /** Null when the token is not allowed to say whose it is. */
+  accountName: string | null
+  scopes: string | null
+  /** When a pasted token stops working, if the service says. */
+  expiresAt: string | null
+  /** For an installed app: how many repositories were chosen. */
+  repositoryCount: number | null
+  lastError: string | null
+  lastCheckedAt: string | null
+  lastUsedAt: string | null
+  createdBy: string | null
+  createdAt: string
+}
+
+export interface Repository {
+  id: string
+  name: string
+  url: string | null
+  private: boolean
+  defaultBranch: string | null
+}
+
+export interface RepositoryList {
+  repositories: Repository[]
+  truncated: boolean
+  note?: string
+}
+
+/** Choosing what an installed app may read, after signing in at the service. */
+export interface AppSetup {
+  integration: { id: string; name: string; provider: string }
+  installations: { id: string; accountName: string; suspended: boolean }[]
+  installUrl: string
+}
+
+/** An integration as an administrator sees it. */
+export interface Integration {
+  id: string
+  provider: string
+  name: string
+  baseUrl: string
+  allowPrivateNetwork: boolean
+  enabled: boolean
+  clientId: string | null
+  app: { name: string; url: string | null } | null
+  /** Null until Sprout knows its own address. */
+  callbackUrl: string | null
+  connections: { personal: number; workspace: number }
+}
+
+export interface IntegrationProvider {
+  id: string
+  name: string
+  /** Null when an address must be entered. */
+  defaultUrl: string | null
+  /** `app`: Sprout can create one. `oauth`: an application registered there by hand. */
+  signIn: 'app' | 'oauth' | null
+}
+
+export interface IntegrationSettings {
+  encryption: { enabled: boolean; previousKey: 'in_use' | 'unused' | null }
+  hasPublicAddress: boolean
+  providers: IntegrationProvider[]
+  integrations: Integration[]
+}
+
+export interface IntegrationInput {
+  provider?: string
+  name: string
+  baseUrl?: string
+  allowPrivateNetwork: boolean
+  enabled: boolean
+  clientId?: string
+  clientSecret?: string
+}
+
 /** An app the user has connected, such as an MCP client. */
 export interface ConnectedApp {
   id: string
@@ -459,6 +576,40 @@ export const api = {
   listConnectedApps: () => request<ConnectedApp[]>('GET', '/oauth/grants'),
   disconnectApp: (id: string) => request<void>('DELETE', `/oauth/grants/${segment(id)}`),
 
+  listLinkedSignIns: () =>
+    request<{ identities: LinkedSignIn[]; available: { slug: string; name: string }[] }>('GET', '/account/identities'),
+  /** Answers with the address to send the browser to. */
+  linkSignIn: (provider: string) => request<{ redirectTo: string }>('POST', '/account/identities/link', { provider }),
+  unlinkSignIn: (id: string) => request<void>('DELETE', `/account/identities/${segment(id)}`),
+
+  // Connections to outside services
+  listAvailableIntegrations: () =>
+    request<{ enabled: boolean; integrations: AvailableIntegration[] }>('GET', '/connections/integrations'),
+  /** Members who are not owners only get the summary of a workspace's connections. */
+  listConnections: (owner: ConnectionOwner) =>
+    request<(ConnectionSummary & Partial<Connection>)[]>('GET', `/connections?owner=${owner}`),
+  connectWithToken: (input: { integrationId: string; owner: ConnectionOwner; token: string; name?: string }) =>
+    request<Connection>('POST', '/connections', input),
+  /** Starts signing in at the service. Answers with the address to send the browser to. */
+  authorizeConnection: (input: { integrationId: string; owner: ConnectionOwner; connectionId?: string }) =>
+    request<{ redirectTo: string }>('POST', '/connections/authorize', input),
+  updateConnection: (id: string, changes: { name?: string; token?: string }) =>
+    request<Connection>('PATCH', `/connections/${segment(id)}`, changes),
+  testConnection: (id: string) => request<Connection>('POST', `/connections/${segment(id)}/test`, {}),
+  /** `manageUrl` is where to remove Sprout's access by hand, when the service was not able to. */
+  disconnect: (id: string) =>
+    request<{ revoked: boolean; manageUrl: string | null }>('DELETE', `/connections/${segment(id)}`),
+  listRepositories: (id: string) => request<RepositoryList>('GET', `/connections/${segment(id)}/repositories`),
+  getAppSetup: (id: string) => request<AppSetup>('GET', `/connections/setup/${segment(id)}`),
+  /** `selected` are those already connected. */
+  listInstallationRepositories: (setupId: string, installationId: string) =>
+    request<RepositoryList & { selected: string[] }>(
+      'GET',
+      `/connections/setup/${segment(setupId)}/installations/${segment(installationId)}`,
+    ),
+  finishAppSetup: (setupId: string, input: { installationId: string; repositoryIds: string[] }) =>
+    request<Connection>('POST', `/connections/setup/${segment(setupId)}`, input),
+
   getAuthConfig: () => request<AuthConfig>('GET', '/auth/config'),
 
   // Administrators only
@@ -473,6 +624,17 @@ export const api = {
   deleteProvider: (id: string) => request<void>('DELETE', `/admin/providers/${segment(id)}`),
   testProvider: (id: string) =>
     request<{ ok: boolean; message: string }>('POST', `/admin/providers/${segment(id)}/test`, {}),
+  getIntegrationSettings: () => request<IntegrationSettings>('GET', '/admin/integrations'),
+  createIntegration: (input: IntegrationInput) => request<Integration>('POST', '/admin/integrations', input),
+  /** Fields left out are unchanged; leave out `clientSecret` to keep the stored one. */
+  updateIntegration: (id: string, changes: Partial<IntegrationInput>) =>
+    request<Integration>('PATCH', `/admin/integrations/${segment(id)}`, changes),
+  deleteIntegration: (id: string) => request<void>('DELETE', `/admin/integrations/${segment(id)}`),
+  testIntegration: (id: string) =>
+    request<{ ok: boolean; message: string }>('POST', `/admin/integrations/${segment(id)}/test`, {}),
+  /** Answers with a form to post to the service, which then shows the app to confirm. */
+  startGitHubApp: (id: string, input: { public: boolean; organization?: string }) =>
+    request<{ action: string; manifest: string }>('POST', `/admin/integrations/${segment(id)}/github-app`, input),
   listUsers: () => request<InstanceUser[]>('GET', '/admin/users'),
   setAdmin: (id: string, isAdmin: boolean) =>
     request<InstanceUser>('PATCH', `/admin/users/${segment(id)}`, { isAdmin }),

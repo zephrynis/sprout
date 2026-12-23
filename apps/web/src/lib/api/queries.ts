@@ -2,6 +2,8 @@ import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query
 import type { Issue } from '@/lib/types'
 import {
   type CommentBody,
+  type ConnectionOwner,
+  type IntegrationInput,
   type IssueDraft,
   type IssueNotification,
   type IssuePatch,
@@ -31,6 +33,30 @@ export const usersQuery = queryOptions({ queryKey: ['admin', 'users'], queryFn: 
 export const profileQuery = queryOptions({ queryKey: ['profile'], queryFn: api.getProfile })
 export const sessionsQuery = queryOptions({ queryKey: ['account-sessions'], queryFn: api.listSessions })
 export const tokensQuery = queryOptions({ queryKey: ['tokens'], queryFn: api.listTokens })
+export const linkedSignInsQuery = queryOptions({ queryKey: ['linked-sign-ins'], queryFn: api.listLinkedSignIns })
+export const integrationSettingsQuery = queryOptions({
+  queryKey: ['admin', 'integrations'],
+  queryFn: api.getIntegrationSettings,
+})
+export const availableIntegrationsQuery = queryOptions({
+  queryKey: ['connections', 'integrations'],
+  queryFn: api.listAvailableIntegrations,
+})
+export const connectionsQuery = (owner: ConnectionOwner) =>
+  queryOptions({ queryKey: ['connections', 'list', owner], queryFn: () => api.listConnections(owner) })
+/** Fetched each time it is opened: what a connection can reach changes at the service, not here. */
+export const repositoriesQuery = (id: string) =>
+  queryOptions({ queryKey: ['repositories', id], queryFn: () => api.listRepositories(id), staleTime: 0, retry: false })
+export const appSetupQuery = (id: string) =>
+  queryOptions({ queryKey: ['app-setup', id], queryFn: () => api.getAppSetup(id), staleTime: 0, retry: false })
+export const installationRepositoriesQuery = (setupId: string, installationId: string) =>
+  queryOptions({
+    queryKey: ['app-setup', setupId, installationId],
+    queryFn: () => api.listInstallationRepositories(setupId, installationId),
+    retry: false,
+    // Coming back to the window must not undo what has been ticked.
+    refetchOnWindowFocus: false,
+  })
 export const labelsQuery = queryOptions({ queryKey: ['labels'], queryFn: api.listLabels })
 export const projectsQuery = queryOptions({ queryKey: ['projects', 'list', 'all'], queryFn: () => api.listProjects() })
 
@@ -204,8 +230,67 @@ export function useDisconnectApp() {
   })
 }
 
+export function useUnlinkSignIn() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.unlinkSignIn,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: linkedSignInsQuery.queryKey }),
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Connections
+
+/** Leaves Sprout for the address the API answers with. The button stays busy until the page is gone. */
+const leave = ({ redirectTo }: { redirectTo: string }) => {
+  window.location.assign(redirectTo)
+  return new Promise<never>(() => {})
+}
+export const useLinkSignIn = () => useMutation({ mutationFn: (provider: string) => api.linkSignIn(provider).then(leave) })
+export const useAuthorizeConnection = () =>
+  useMutation({ mutationFn: (input: Parameters<typeof api.authorizeConnection>[0]) => api.authorizeConnection(input).then(leave) })
+
+/** For anything that changes a connection: the lists show the outcome. */
+function useConnectionMutation<TInput, TResult>(mutationFn: (input: TInput) => Promise<TResult>) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['connections'] }),
+  })
+}
+export const useConnectWithToken = () => useConnectionMutation(api.connectWithToken)
+export const useUpdateConnection = () =>
+  useConnectionMutation(({ id, ...changes }: { id: string; name?: string; token?: string }) => api.updateConnection(id, changes))
+export const useTestConnection = () => useConnectionMutation(api.testConnection)
+export const useDisconnect = () => useConnectionMutation(api.disconnect)
+export const useFinishAppSetup = (setupId: string) =>
+  useConnectionMutation((input: { installationId: string; repositoryIds: string[] }) => api.finishAppSetup(setupId, input))
+
 // ---------------------------------------------------------------------------
 // Admin settings
+
+function useIntegrationMutation<TInput, TResult>(mutationFn: (input: TInput) => Promise<TResult>) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn,
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: integrationSettingsQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: ['connections'] }),
+      ]),
+  })
+}
+/** Adds an integration, or updates the one with `id`. */
+export const useSaveIntegration = () =>
+  useIntegrationMutation(({ id, ...input }: IntegrationInput & { id?: string }) =>
+    id === undefined ? api.createIntegration(input) : api.updateIntegration(id, input),
+  )
+export const useDeleteIntegration = () => useIntegrationMutation(api.deleteIntegration)
+export const useTestIntegration = () => useMutation({ mutationFn: api.testIntegration })
+export const useStartGitHubApp = () =>
+  useMutation({
+    mutationFn: ({ id, ...input }: { id: string; public: boolean; organization?: string }) => api.startGitHubApp(id, input),
+  })
 
 export function useUpdateSettings() {
   const queryClient = useQueryClient()

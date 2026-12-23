@@ -6,6 +6,7 @@
  * DATABASE_URL before `db/client.ts` reads it.
  */
 import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 
 const baseUrl = process.env.DATABASE_URL
@@ -28,9 +29,9 @@ const { migrate } = await import('drizzle-orm/node-postgres/migrator')
 const { app } = await import('../app.ts')
 const { db, pool } = await import('../db/client.ts')
 
-await migrate(db, { migrationsFolder: new URL('../../drizzle', import.meta.url).pathname })
+await migrate(db, { migrationsFolder: fileURLToPath(new URL('../../drizzle', import.meta.url)) })
 // Every other table hangs off one of these, so this empties the database.
-await pool.query('truncate users, workspaces, instance_settings, oidc_providers, oauth_clients cascade')
+await pool.query('truncate users, workspaces, instance_settings, oidc_providers, oauth_clients, integrations cascade')
 
 /** Call from `after()` so the test process can exit. */
 export const closeDatabase = () => pool.end()

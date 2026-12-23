@@ -1,16 +1,11 @@
-import { Link01Icon } from '@hugeicons/core-free-icons'
 import { createFileRoute } from '@tanstack/react-router'
-import { SettingsPlaceholder } from '@/components/settings/settings-layout'
+import { ConnectedAccountsPage } from '@/components/connections/connected-accounts-page'
+import { readReturnSearch } from '@/components/connections/notice'
 
 export const Route = createFileRoute('/_app/account/connected-accounts')({
-  component: () => (
-    <SettingsPlaceholder
-      title="Connected accounts"
-      description="Accounts elsewhere that are linked to this one."
-      icon={Link01Icon}
-      state="Linked accounts are not shown here yet"
-      detail="Apps and API tokens that can act as you are under Security & access."
-      link={{ to: '/account/security', label: 'Open Security & access' }}
-    />
-  ),
+  validateSearch: readReturnSearch,
+  component: function Page() {
+    const navigate = Route.useNavigate()
+    return <ConnectedAccountsPage result={Route.useSearch()} onDismiss={() => void navigate({ search: {}, replace: true })} />
+  },
 })
