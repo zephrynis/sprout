@@ -44,7 +44,7 @@ const detail = summary.extend({
   changed_files: z.number(),
   requested_reviewers: z.array(z.object({ id: z.number(), login: z.string() })).nullish(),
   requested_teams: z.array(z.object({ id: z.number(), name: z.string() })).nullish(),
-  auto_merge: z.unknown(),
+  auto_merge: z.unknown().optional(),
   merged_by: user,
 })
 const review = z.object({
@@ -143,7 +143,7 @@ export async function graphql<T>(client: ProviderClient, schema: z.ZodType<T>, q
   if (response.status !== 200) throw client.failure(response)
   const { data, errors } = parsed(
     client,
-    z.object({ data: z.unknown(), errors: z.array(z.object({ type: z.string().nullish() })).nullish() }),
+    z.object({ data: z.unknown().optional(), errors: z.array(z.object({ type: z.string().nullish() })).nullish() }),
     response.data,
   )
   if (errors?.length) {

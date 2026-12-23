@@ -4,6 +4,7 @@ import type { ProviderClient } from '../client.ts'
 import { ProviderError } from '../client.ts'
 import { readPages } from '../pages.ts'
 import type { Provider, Repository } from '../registry.ts'
+import { isSigned } from '../signatures.ts'
 import { gitlabPulls } from './gitlab-pulls.ts'
 
 const user = z.object({ id: z.number(), username: z.string() })
@@ -85,6 +86,41 @@ export const gitlab: Provider = {
       throw new ProviderError('unavailable', `No GitLab API was found at this address (${status}).`)
     }
     return status
+  },
+
+  webhook: {
+    secret: 'theirs',
+    events: ['Comments', 'Merge request events', 'Pipeline events'],
+    secretPattern: /^whsec_[A-Za-z0-9+/_-]{16,200}={0,2}$/,
+    /** GitLab follows https://www.standardwebhooks.com, which also signs when the event was sent. */
+    verify(headers, body, secret) {
+      const id = headers.get('webhook-id')
+      const sentAt = Number(headers.get('webhook-timestamp'))
+      if (!id || !sentAt || Math.abs(Date.now() / 1000 - sentAt) > 5 * 60) return false
+      const signed = Buffer.concat([Buffer.from(`${id}.${headers.get('webhook-timestamp')}.`), body])
+      const key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64')
+      return (headers.get('webhook-signature') ?? '')
+        .split(' ')
+        .some((signature) => signature.startsWith('v1,') && isSigned(signature.slice(3), signed, key, 'base64'))
+    },
+    pulls(_headers, payload) {
+      const event = z
+        .object({
+          object_kind: z.string(),
+          project: z.object({ id: z.number() }),
+          object_attributes: z.object({ iid: z.number().nullish(), sha: z.string().nullish() }).nullish(),
+          merge_request: z.object({ iid: z.number() }).nullish(),
+        })
+        .safeParse(payload).data
+      if (!event) return null
+      const { object_kind: kind, object_attributes: about, merge_request: request } = event
+      const number = kind === 'merge_request' ? about?.iid : request?.iid
+      return {
+        repositoryId: String(event.project.id),
+        numbers: number ? [number] : [],
+        sha: kind === 'pipeline' ? (about?.sha ?? undefined) : undefined,
+      }
+    },
   },
 
   code: {

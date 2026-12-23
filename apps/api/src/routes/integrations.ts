@@ -20,7 +20,7 @@ import { callbackAddress, returnOrigin } from '../connections/oauth.ts'
 import { findProvider, listProviders } from '../connections/registry.ts'
 import { asApiError } from '../connections/service.ts'
 import { db } from '../db/client.ts'
-import { type IntegrationConfig, connections, integrations, oidcProviders } from '../db/schema.ts'
+import { type IntegrationConfig, connections, integrations, oidcProviders, repositories } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
 import { secretKeyId, secretKeys } from '../secrets.ts'
 import { isUniqueViolation } from './auth.ts'
@@ -103,6 +103,7 @@ async function previousKeyStatus() {
   const stored = await Promise.all([
     db.select({ value: integrations.secrets }).from(integrations),
     db.select({ value: connections.secrets }).from(connections),
+    db.select({ value: repositories.secrets }).from(repositories),
     db.select({ value: oidcProviders.clientSecretEncrypted }).from(oidcProviders),
   ])
   return stored.flat().some(({ value }) => value && secretKeyId(value) === previous.id) ? 'in_use' : 'unused'

@@ -106,11 +106,32 @@ export interface AppSupport {
   checkApp(client: ProviderClient, app: AppCredentials): Promise<void>
 }
 
+/** Which pull requests an event is about, as far as it says. */
+export interface PullHint {
+  /** The host's id of the repository. */
+  repositoryId: string
+  numbers: number[]
+  /** For events about a commit: pull requests are then found by it. */
+  sha?: string
+}
+
 export interface WebhookSupport {
+  /**
+   * Where the secret that signs events comes from. `app`: the installed app sends events for all of
+   * its repositories. Otherwise each repository is set up by hand, with a secret that is made by
+   * Sprout (`ours`) or by the host (`theirs`).
+   */
+  secret: 'app' | 'ours' | 'theirs'
+  /** What to tick when setting one up by hand. */
+  events: string[]
+  /** What a secret made by the host looks like. */
+  secretPattern?: RegExp
   /** Whether the raw body was signed with the secret. */
   verify(headers: Headers, body: Buffer, secret: string): boolean
   /** Whose connections an event concerns. The event itself is only a hint; their state is then looked up. */
-  affected(headers: Headers, payload: unknown): { installationId?: string; accountId?: string } | null
+  affected?(headers: Headers, payload: unknown): { installationId?: string; accountId?: string } | null
+  /** Which pull requests an event concerns. Likewise only a hint. */
+  pulls(headers: Headers, payload: unknown): PullHint | null
 }
 
 export interface Provider {

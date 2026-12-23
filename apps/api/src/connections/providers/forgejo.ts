@@ -4,6 +4,7 @@ import type { ProviderClient } from '../client.ts'
 import { ProviderError } from '../client.ts'
 import { readPages } from '../pages.ts'
 import type { Provider, Repository } from '../registry.ts'
+import { isSigned } from '../signatures.ts'
 import { forgejoPulls } from './forgejo-pulls.ts'
 
 const user = z.object({ id: z.number(), login: z.string() })
@@ -71,6 +72,31 @@ export const forgejo: Provider = {
       throw new ProviderError('unavailable', `No Forgejo API was found at this address (${status}).`)
     }
     return status
+  },
+
+  webhook: {
+    secret: 'ours',
+    events: ['Pull request events', 'Issue comment events', 'Action run events'],
+    verify: (headers, body, secret) => isSigned(headers.get('x-forgejo-signature') ?? headers.get('x-gitea-signature'), body, secret),
+    pulls(_headers, payload) {
+      const event = z
+        .object({
+          repository: z.object({ id: z.number() }).nullish(),
+          pull_request: z.object({ number: z.number() }).nullish(),
+          is_pull: z.boolean().nullish(),
+          issue: z.object({ number: z.number(), pull_request: z.unknown().optional() }).nullish(),
+          run: z.object({ commit_sha: z.string().nullish(), repository: z.object({ id: z.number() }).nullish() }).nullish(),
+        })
+        .safeParse(payload).data
+      const repository = event?.repository ?? event?.run?.repository
+      if (!event || !repository) return null
+      const issue = event.issue && (event.is_pull || event.issue.pull_request) ? [event.issue.number] : []
+      return {
+        repositoryId: String(repository.id),
+        numbers: event.pull_request ? [event.pull_request.number] : issue,
+        sha: event.run?.commit_sha ?? undefined,
+      }
+    },
   },
 
   code: {

@@ -4,12 +4,13 @@
  * Sprout uses a GitHub App rather than a plain OAuth app: people sign in through it, and a
  * workspace can install it on an account and choose which repositories it may read.
  */
-import { createHmac, createPrivateKey, timingSafeEqual } from 'node:crypto'
+import { createPrivateKey } from 'node:crypto'
 import { SignJWT } from 'jose'
 import { z } from 'zod'
 import type { ProviderClient } from '../client.ts'
 import { ProviderError } from '../client.ts'
 import { readPages } from '../pages.ts'
+import { isSigned } from '../signatures.ts'
 import type { AppCredentials, Provider, Repository, RepositoryList } from '../registry.ts'
 import { githubPulls } from './github-pulls.ts'
 
@@ -86,6 +87,17 @@ async function asApp({ appId, privateKey }: AppCredentials) {
     .sign(createPrivateKey(privateKey))
   return { authorization: `Bearer ${token}` }
 }
+
+/** What the app has to hear about for pull requests to be up to date at once. */
+const EVENTS = [
+  'pull_request',
+  'pull_request_review',
+  'pull_request_review_comment',
+  'pull_request_review_thread',
+  'issue_comment',
+  'check_run',
+  'status',
+]
 
 const isGitHubCom = (baseUrl: string) => new URL(baseUrl).host === 'github.com'
 
@@ -268,12 +280,9 @@ export const github: Provider = {
   },
 
   webhook: {
-    verify(headers, body, secret) {
-      // Exactly 64 hex digits, so both sides are 32 bytes: timingSafeEqual throws when lengths differ.
-      const [, signature] = /^sha256=([0-9a-f]{64})$/.exec(headers.get('x-hub-signature-256') ?? '') ?? []
-      if (!signature) return false
-      return timingSafeEqual(Buffer.from(signature, 'hex'), createHmac('sha256', secret).update(body).digest())
-    },
+    secret: 'app',
+    events: EVENTS,
+    verify: (headers, body, secret) => isSigned(/^sha256=([0-9a-f]{64})$/.exec(headers.get('x-hub-signature-256') ?? '')?.[1], body, secret),
     affected(headers, payload) {
       const id = z.object({ id: z.number() })
       switch (headers.get('x-github-event')) {
@@ -292,8 +301,28 @@ export const github: Provider = {
           return null
       }
     },
+    pulls(headers, payload) {
+      const event = pullEvent.safeParse(payload).data
+      if (!event || !EVENTS.includes(headers.get('x-github-event') ?? '')) return null
+      const issue = event.issue?.pull_request ? [event.issue.number] : []
+      return {
+        repositoryId: String(event.repository.id),
+        numbers: [...(event.pull_request ? [event.pull_request.number] : []), ...issue],
+        // GitHub leaves out the pull requests of forks, so checks are always matched by commit.
+        sha: event.check_run?.head_sha ?? event.sha ?? undefined,
+      }
+    },
   },
 }
+
+const pullEvent = z.object({
+  repository: z.object({ id: z.number() }),
+  pull_request: z.object({ number: z.number() }).optional(),
+  /** Comments on ordinary issues arrive too, without this mark. */
+  issue: z.object({ number: z.number(), pull_request: z.unknown().optional() }).optional(),
+  check_run: z.object({ head_sha: z.string() }).optional(),
+  sha: z.string().nullish(),
+})
 
 /** A 401 here is about the app's own key, not about anyone's connection, so it is not a reason to reconnect. */
 function appFailure(client: ProviderClient, status: number) {
