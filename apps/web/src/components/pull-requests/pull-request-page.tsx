@@ -21,9 +21,8 @@ import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
 import { EmptyState } from '@/components/ui/empty-state/empty-state'
 import { Icon } from '@/components/ui/lib/icons'
 import SegmentedControl from '@/components/ui/segmented-control/segmented-control'
-import { ApiError, NotFoundError } from '@/lib/api/client'
-import { type PullRequest, filesQuery, pullRequestQuery, useRefreshPullRequest } from '@/lib/api/pull-requests'
-import { ago } from '@/lib/dates'
+import { NotFoundError } from '@/lib/api/client'
+import { type PullRequest, preloadFiles, pullRequestQuery, useRefreshPullRequest } from '@/lib/api/pull-requests'
 import { AccountChanged, ActingAs } from './acting-as'
 import { loadDiffTab } from './load-diff-tab'
 import { MergeDialog, type MergeKind } from './merge-dialog'
@@ -56,14 +55,14 @@ function Loaded({ pull, tab, file, onOpenNavigation }: { pull: PullRequest; tab:
   const waiting = review.draft.comments.length
 
   // The changes are often next. Fetched once this page is complete, so that they do not slow it down.
-  const isComplete = actions.acting !== null && actions.copy === null && actions.denied === null
+  const isComplete = actions.acting !== null
   const isSmall = pull.changedFiles !== null && pull.changedFiles <= PRELOAD_FILES
   useEffect(() => {
     if (tab !== 'overview' || !isComplete || !isSmall || savesData()) return
     const soon = window.setTimeout(() => {
       // If either fails, opening the tab tries again and says so.
       loadDiffTab().catch(() => {})
-      void queryClient.prefetchQuery(filesQuery(pull.id))
+      preloadFiles(queryClient, pull.id)
     }, 300)
     return () => window.clearTimeout(soon)
   }, [tab, isComplete, isSmall, queryClient, pull.id, actions.seenSha])
@@ -176,27 +175,6 @@ function Loaded({ pull, tab, file, onOpenNavigation }: { pull: PullRequest; tab:
         </div>
       </header>
 
-      {actions.denied && (
-        <p role="alert" className={styles.notice} data-tone="error">
-          <Icon icon={AlertCircleIcon} size={16} />
-          <span>{host} did not let Sprout read this pull request. Nothing can be sent from here until it does.</span>
-          <button type="button" className={styles.noticeAction} disabled={actions.denied.isFetching} onClick={actions.denied.retry}>
-            {actions.denied.isFetching ? 'Trying…' : 'Try again'}
-          </button>
-        </p>
-      )}
-      {actions.copy?.error && (
-        <p role="alert" className={styles.notice} data-tone="error">
-          <Icon icon={AlertCircleIcon} size={16} />
-          <span>
-            The conversation was read {ago(actions.copy.asOf)} and could not be updated. {actions.copy.error instanceof ApiError ? actions.copy.error.message : 'Sprout could not be reached.'}
-            {actions.copy.isHolding && ' Nothing can be sent from here until it is.'}
-          </span>
-          <button type="button" className={styles.noticeAction} disabled={actions.copy.isFetching} onClick={actions.copy.retry}>
-            {actions.copy.isFetching ? 'Trying…' : 'Try again'}
-          </button>
-        </p>
-      )}
       {actions.hasNewCommits && (
         <p role="status" className={styles.notice}>
           <Icon icon={InformationCircleIcon} size={16} />
@@ -235,11 +213,6 @@ function Loaded({ pull, tab, file, onOpenNavigation }: { pull: PullRequest; tab:
         </Suspense>
       )}
 
-      {actions.copy && !actions.copy.error && (
-        <p role="status" className={styles.copy}>
-          Last copy, read {ago(actions.copy.asOf)}. Updating…
-        </p>
-      )}
       {(actions.can('review') || merge) && <div className={styles.bottomBar}>{mainActions}</div>}
 
       <MergeDialog kind={merging} pull={pull} actions={actions} onClose={() => setMerging(null)} />

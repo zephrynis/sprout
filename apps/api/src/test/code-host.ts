@@ -71,6 +71,8 @@ export async function startCodeHost(kind: Kind, port = 0) {
     accessSeconds: 7200,
     /** Every API call fails with this status while it is set. */
     outage: null as number | null,
+    /** The status to refuse a path with, for a token that may read some things and not others. */
+    refusal: null as ((path: string) => number | null) | null,
     /** Slows token requests down, so that several overlap. */
     tokenDelayMs: 0,
     /** Runs after a request arrives and before it is answered, to act out what happens meanwhile. */
@@ -167,6 +169,8 @@ export async function startCodeHost(kind: Kind, port = 0) {
     const isGraphQL = kind === 'github' && path === '/api/graphql'
     if (!path.startsWith(prefix) && !isGraphQL) return json({ error: 'not_found' }, 404)
     if (state.outage) return refuse(state.outage)
+    const refusal = state.refusal?.(path)
+    if (refusal) return refuse(refusal)
     const route = isGraphQL ? '/graphql' : path.slice(prefix.length)
 
     // --- GitHub: as the app --------------------------------------------------------

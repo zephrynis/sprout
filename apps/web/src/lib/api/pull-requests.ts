@@ -100,8 +100,6 @@ export interface PullThread {
 }
 
 export interface Conversation {
-  /** When this copy was read, or null if it is what the host says now. */
-  asOf: string | null
   description: string
   comments: PullComment[]
   reviews: PullReview[]
@@ -266,8 +264,7 @@ export const pullApi = {
   find: (url: string) => request<{ id: string }>('GET', `/pull-requests/find?url=${encodeURIComponent(url)}`),
   get: (id: string) => request<PullRequest>('GET', path(id)),
   sync: (id: string) => request<PullRequest>('POST', path(id, '/sync'), {}),
-  /** With `last`, the last copy will do if there is one. */
-  conversation: (id: string, last = false) => request<Conversation>('GET', path(id, `/conversation${last ? '?last=1' : ''}`)),
+  conversation: (id: string) => request<Conversation>('GET', path(id, '/conversation')),
   checks: (id: string) => request<{ state: ChecksState; checks: Check[] }>('GET', path(id, '/checks')),
   files: (id: string) => request<ChangedFiles>('GET', path(id, '/files')),
   fileContents: (id: string, file: string, sha: string) =>
@@ -296,14 +293,11 @@ const live = { staleTime: MINUTE, retry: false } as const
 const isRefusal = (error: unknown) => error instanceof ApiError && (error.status === 404 || error.code === 'refused')
 
 /**
- * Whether the host refused to show a pull request and has not shown it since. Kept apart from the
- * error of the request, which the next attempt replaces: being out of reach after a refusal does not
- * make anything allowed again.
+ * Each part of a page keeps its own refusal, as the error of its query: a token may read the
+ * conversation and not the changes, or the other way round. What was refused is only asked for again
+ * when someone presses "Try again", which is `refetch`. That works on a disabled query, and nothing else does.
  */
-export const deniedQuery = (id: string) =>
-  queryOptions({ queryKey: ['pull-requests', 'denied', id], queryFn: () => false, enabled: false, initialData: false, staleTime: Infinity, gcTime: Infinity })
-
-const isDenied = (client: QueryClient, id: string) => client.getQueryData(deniedQuery(id).queryKey) === true
+const unlessRefused = ({ state }: { state: { error: Error | null } }) => !isRefusal(state.error)
 
 /**
  * Reads something from the host. If that is refused, what was read before is thrown away rather than
@@ -318,16 +312,20 @@ async function readLive<T>(client: QueryClient, queryKey: QueryKey, read: () => 
   }
 }
 
-/** The same for what shows whether the pull request itself may be read. Then everything else from the host goes too. */
+/**
+ * The same for what may show that the whole pull request is off limits by now. What was read of its
+ * other parts goes too, and those on screen are asked for once more, to answer for themselves. Parts
+ * that were refused have nothing left to throw away, so two of them never keep asking for each other.
+ */
 async function readGuarded<T>(client: QueryClient, queryKey: QueryKey, id: string, read: () => Promise<T>): Promise<T> {
   try {
     return await readLive(client, queryKey, read)
   } catch (error) {
-    if (isRefusal(error) && !isDenied(client, id)) {
-      client.setQueryData(deniedQuery(id).queryKey, true)
-      for (const part of ['conversation', 'files', 'checks']) {
-        // Those on screen are asked for again, and say for themselves that they are refused.
-        if (part !== queryKey[1]) void client.resetQueries({ queryKey: ['pull-requests', part, id] })
+    if (isRefusal(error)) {
+      for (const part of ['conversation', 'files', 'checks', 'contents']) {
+        for (const query of client.getQueryCache().findAll({ queryKey: ['pull-requests', part, id] })) {
+          if (query.state.data !== undefined) void client.resetQueries({ queryKey: query.queryKey, exact: true })
+        }
       }
     }
     throw error
@@ -353,22 +351,9 @@ export const pullRequestQuery = (id: string) =>
 export const conversationQuery = (id: string) =>
   queryOptions({
     queryKey: ['pull-requests', 'conversation', id],
-    // Only to start with. Afterwards, such as after writing a comment, it has to be what is there now.
-    // After a refusal only that will do, too.
-    queryFn: async ({ client, queryKey }): Promise<Conversation> => {
-      const wasDenied = isDenied(client, id)
-      const conversation = await readGuarded(client, queryKey, id, () => pullApi.conversation(id, !wasDenied && client.getQueryData(queryKey) === undefined))
-      if (wasDenied) {
-        client.setQueryData(deniedQuery(id).queryKey, false)
-        for (const part of ['files', 'checks']) void client.invalidateQueries({ queryKey: ['pull-requests', part, id] })
-      }
-      return conversation
-    },
+    queryFn: ({ client, queryKey }) => readGuarded(client, queryKey, id, () => pullApi.conversation(id)),
     ...live,
-    // Starts with the last copy, and asks at once for what is there now. After that failed it does not go
-    // on by itself: the page says so, and offers to try again.
-    refetchInterval: ({ state }) => (state.data?.asOf && state.status !== 'error' && state.fetchStatus === 'idle' ? 1 : false),
-    refetchIntervalInBackground: true,
+    enabled: unlessRefused,
   })
 export const checksQuery = (id: string, headSha: string) =>
   queryOptions({ queryKey: ['pull-requests', 'checks', id, headSha], queryFn: ({ client, queryKey }) => readLive(client, queryKey, () => pullApi.checks(id)), ...live })
@@ -377,6 +362,7 @@ export const filesQuery = (id: string) =>
     queryKey: ['pull-requests', 'files', id],
     queryFn: ({ client, queryKey }) => readGuarded(client, queryKey, id, () => pullApi.files(id)),
     ...live,
+    enabled: unlessRefused,
     // The lines someone is reading must not move under them. The page says when there is something newer.
     staleTime: Infinity,
     refetchOnWindowFocus: false,
@@ -404,17 +390,25 @@ export function preloadPullRequests(queryClient: QueryClient, view: PullView = '
 /** The same for one pull request. */
 export function preloadPullRequest(queryClient: QueryClient, id: string, { files = false }: { files?: boolean } = {}) {
   void queryClient.prefetchQuery(pullRequestQuery(id))
-  void queryClient.prefetchQuery(conversationQuery(id))
+  if (!wasRefused(queryClient, conversationQuery(id).queryKey)) void queryClient.prefetchQuery(conversationQuery(id))
   void queryClient.prefetchQuery(abilitiesQuery(id))
-  if (files) void queryClient.prefetchQuery(filesQuery(id))
+  if (files) preloadFiles(queryClient, id)
 }
+
+/** The changes, for when they are likely to be opened next. */
+export function preloadFiles(queryClient: QueryClient, id: string) {
+  if (!wasRefused(queryClient, filesQuery(id).queryKey)) void queryClient.prefetchQuery(filesQuery(id))
+}
+
+// Fetching ahead does not care whether a query is disabled.
+const wasRefused = (queryClient: QueryClient, queryKey: QueryKey) => isRefusal(queryClient.getQueryState(queryKey)?.error)
 
 /** Everything about one pull request that may be different now. */
 export function refreshPullRequest(queryClient: QueryClient, id: string, { files = true }: { files?: boolean } = {}) {
   if (files) {
     const { queryKey } = filesQuery(id)
     // Nobody is reading those fetched ahead, so opening them must not start with the old ones.
-    for (const query of queryClient.getQueryCache().findAll({ queryKey, type: 'inactive' })) query.reset()
+    for (const query of queryClient.getQueryCache().findAll({ queryKey, type: 'inactive', predicate: unlessRefused })) query.reset()
   }
   const parts = ['detail', 'conversation', 'checks', 'abilities', ...(files ? ['files'] : [])]
   return Promise.all([

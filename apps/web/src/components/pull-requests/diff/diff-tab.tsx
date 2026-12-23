@@ -46,7 +46,7 @@ export function DiffTab({
   openFile?: string
 }) {
   const files = useQuery(filesQuery(pull.id))
-  const threads = useQuery(conversationQuery(pull.id)).data?.threads
+  const conversation = useQuery(conversationQuery(pull.id))
   const setReviewed = useSetReviewed(pull.id)
   const [view, setView] = useState(() => (window.localStorage.getItem(VIEW_KEY) === 'split' ? 'split' : 'unified'))
   const [hidesReviewed, setHidesReviewed] = useState(false)
@@ -81,9 +81,9 @@ export function DiffTab({
   const listed = shown.filter((file) => file.path.toLowerCase().includes(filter.trim().toLowerCase()))
   const threadsByPath = useMemo(() => {
     const byPath = new Map<string, PullThread[]>()
-    for (const thread of threads ?? []) byPath.set(thread.path, [...(byPath.get(thread.path) ?? []), thread])
+    for (const thread of conversation.data?.threads ?? []) byPath.set(thread.path, [...(byPath.get(thread.path) ?? []), thread])
     return byPath
-  }, [threads])
+  }, [conversation.data])
   const reviewedCount = sorted.filter((file) => file.reviewed).length
   const isOpen = (file: ChangedFile) => toggled.get(file.path) ?? startsOpen(file)
 

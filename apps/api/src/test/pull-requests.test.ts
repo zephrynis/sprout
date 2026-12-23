@@ -10,7 +10,7 @@ import { type Setup, ada, addMember, ben, connectAccount, pullRow, setUp, sync }
 const { db } = await import('../db/client.ts')
 const { pullRequests } = await import('../db/schema.ts')
 const { mentionedKeys } = await import('../pulls/links.ts')
-const { outdatePages } = await import('../pulls/pages-cache.ts')
+const { forgetPages } = await import('../pulls/pages-cache.ts')
 
 let setup: Setup
 let host: CodeHostStandIn
@@ -123,7 +123,7 @@ describe('reading', () => {
     // Passed on as text; showing it safely is up to the page.
     assert.equal(first.body.comments[0].body, '<script>alert(1)</script>')
     assert.equal(host.state.requests.filter(({ path }) => path.endsWith('/issues/1/comments')).length, 1)
-    outdatePages(id)
+    forgetPages(id)
     await member.get(`/pull-requests/${id}/conversation`)
     assert.equal(host.state.requests.filter(({ path }) => path.endsWith('/issues/1/comments')).length, 2)
   })
@@ -177,7 +177,7 @@ describe('files and reviewed marks', () => {
 
   test('changes are never paired with the wrong commit', async () => {
     const id = await idOf(1)
-    outdatePages(id)
+    forgetPages(id)
     let pushed = 0
     host.state.beforeAnswer = async (path) => {
       if (path.endsWith('/pulls/1/files') && pushed++ === 0) host.state.pulls[0].sha = newSha()

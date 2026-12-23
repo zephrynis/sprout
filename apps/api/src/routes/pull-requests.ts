@@ -47,9 +47,6 @@ const reviewedBody = z.object({
 /** Reads from the host on someone's behalf, which costs the workspace's connection a request. */
 const countRead = (c: Context<AppEnv>) => countAttempt(c, LIMITS.readPullRequestPerUser, c.var.auth.user.id)
 
-/** Whether the last known copy will do for now. Whoever asks for one shows that it is, and asks again without this. */
-const takesLast = (c: Context<AppEnv>) => ({ last: c.req.query('last') === '1' })
-
 async function findIssue(c: Context<AppEnv>, key: string) {
   const [issue] = await db
     .select({ id: issues.id })
@@ -186,7 +183,7 @@ export const pullRequestRoutes = new Hono<AppEnv>()
   .get('/:id/conversation', async (c) => {
     const found = await findPull(c.var.auth, c.req.param('id'))
     countRead(c)
-    return c.json(await readConversation(found, takesLast(c)).catch(readingFailed))
+    return c.json(await readConversation(found).catch(readingFailed))
   })
 
   .get('/:id/checks', async (c) => {

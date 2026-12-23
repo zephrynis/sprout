@@ -9,6 +9,6 @@
     "build": "pnpm --filter @sprout/web build",
     "lint": "pnpm --filter @sprout/web lint",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @sprout/api test"
+    "test": "pnpm -r test"
   }
 }

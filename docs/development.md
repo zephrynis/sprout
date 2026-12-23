@@ -32,7 +32,7 @@ corepack pnpm dev                                             # web on :5173, pr
 pnpm typecheck   # both packages
 pnpm lint        # web app
 pnpm build       # production build of the web app
-pnpm test        # API tests; needs DATABASE_URL
+pnpm test        # API and web tests; needs DATABASE_URL
 ```
 
 The API tests run against a separate `<database>_test` database, which they create on first use and empty on every run, so they never touch your development data. With the containers running:
@@ -41,7 +41,7 @@ The API tests run against a separate `<database>_test` database, which they crea
 docker compose exec api pnpm test
 ```
 
-The web app has no automated tests yet. The [CI workflow](../.github/workflows/ci.yaml) runs the typecheck, lint and API tests on every pull request.
+The web app only has a few tests, in `apps/web/test`, for what happens when a code host refuses something. The [CI workflow](../.github/workflows/ci.yaml) runs the typecheck, lint and API tests on every pull request, but not yet the web tests.
 
 ## Project layout
 

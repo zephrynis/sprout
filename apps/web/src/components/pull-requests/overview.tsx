@@ -23,10 +23,8 @@ import type { PullActions } from './use-pull'
 export function Overview({ pull, actions, onMerge }: { pull: PullRequest; actions: PullActions; onMerge: (kind: MergeKind) => void }) {
   const conversation = useQuery(conversationQuery(pull.id))
   const [isEditing, setIsEditing] = useState(false)
-  // Still there when it could not be read again, which the page says above.
-  const shown = conversation.data
   const mayEdit = actions.can('edit') !== undefined
-  const description = shown?.description ?? ''
+  const description = conversation.data?.description ?? ''
 
   return (
     <div className={styles.scroll}>
@@ -72,11 +70,10 @@ export function Overview({ pull, actions, onMerge }: { pull: PullRequest; action
               <span className={styles.placeholder} style={{ width: '78%' }} />
             </div>
           ) : (
-            shown && (
+            conversation.isSuccess && (
               <div className={styles.description}>
                 {description.trim() ? <Markdown base={pull.url}>{description}</Markdown> : <p className={activityStyles.muted}>No description.</p>}
-                {/* Not from an old copy: saving that would undo what others wrote since. */}
-                {mayEdit && shown.asOf === null && (
+                {mayEdit && (
                   <button type="button" className={activityStyles.replyButton} onClick={() => setIsEditing(true)}>
                     <Icon icon={PencilEdit01Icon} size={14} />
                     Edit description
@@ -99,9 +96,7 @@ export function Overview({ pull, actions, onMerge }: { pull: PullRequest; action
               Conversation
             </h2>
           </div>
-          {shown ? (
-            <Timeline conversation={shown} pull={pull} actions={actions} />
-          ) : conversation.isError ? (
+          {conversation.isError ? (
             <div className={styles.failed} role="alert">
               <Icon icon={AlertCircleIcon} size={16} />
               <span>{messageOf(conversation.error, conversation.error.message)}</span>
@@ -109,6 +104,8 @@ export function Overview({ pull, actions, onMerge }: { pull: PullRequest; action
                 Try again
               </Button>
             </div>
+          ) : conversation.isSuccess ? (
+            <Timeline conversation={conversation.data} pull={pull} actions={actions} />
           ) : (
             <p className={activityStyles.muted}>Loading…</p>
           )}

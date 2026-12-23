@@ -35,7 +35,10 @@ export async function readPages<T>(
   let ahead: ProviderResponse[] = []
   for (let page = 1; page <= maxPages; page++) {
     if (ahead.length === 0 && page < likely) {
-      ahead = await Promise.all(Array.from({ length: Math.min(AT_ONCE, likely - page + 1) }, (_, index) => ask(page + index)))
+      const asked = Array.from({ length: Math.min(AT_ONCE, likely - page + 1) }, (_, index) => ask(page + index))
+      // If one fails the others still end first, so that trying again does not add to those under way.
+      await Promise.allSettled(asked)
+      ahead = await Promise.all(asked)
     }
     const response = ahead.shift() ?? (await ask(page))
     const parsed = options.page.safeParse(response.data)

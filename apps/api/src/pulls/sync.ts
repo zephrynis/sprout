@@ -12,7 +12,7 @@ import { pullRequestActions, pullRequests, repositories } from '../db/schema.ts'
 import { countLines } from './categories.ts'
 import { noteChanges, noteChecks } from './changes.ts'
 import { mentionedKeys, updateLinks } from './links.ts'
-import { forgetRepository, outdatePages } from './pages-cache.ts'
+import { forgetPages } from './pages-cache.ts'
 import { enqueue } from './queue.ts'
 import type { RepositoryRow } from './repositories.ts'
 
@@ -37,15 +37,9 @@ export async function loadRepository(id: string): Promise<RepositoryRow | null> 
   return row ?? null
 }
 
-/**
- * Reads from the host of a repository, through the workspace's connection. Whatever was being read, once
- * the host refuses nothing kept from this repository is shown any more.
- */
-export const readThrough = <T>(repository: Pick<RepositoryRow, 'id' | 'connectionId'>, read: (client: ProviderClient, code: CodeHost) => Promise<T>) =>
-  useConnection(repository.connectionId, (client, { provider }) => read(client, provider.code!), { answers: true }).catch((error: unknown) => {
-    if (isRefusal(error)) forgetRepository(repository.id)
-    throw error
-  })
+/** Reads from the host of a repository, through the workspace's connection. */
+export const readThrough = <T>(repository: Pick<RepositoryRow, 'connectionId'>, read: (client: ProviderClient, code: CodeHost) => Promise<T>) =>
+  useConnection(repository.connectionId, (client, { provider }) => read(client, provider.code!), { answers: true })
 
 const summaryColumns = (pull: PullSummary) => ({
   title: pull.title,
@@ -157,7 +151,7 @@ async function refreshChecks(repository: RepositoryRow, except: Set<number>) {
       const [after] = await tx.update(pullRequests).set({ checksState: checks.state }).where(eq(pullRequests.id, row.id)).returning()
       await noteChecks(tx, repository, current, after)
     })
-    outdatePages(row.id)
+    forgetPages(row.id)
   }
 }
 
@@ -182,17 +176,12 @@ export async function syncPullRequest(repository: RepositoryRow, number: number)
     for (let times = 1; ; times++) {
       const detail = await code.pullRequest(client, repository, number)
       const isOpen = detail.state === 'open' || detail.state === 'draft'
-      const isNewCode = before?.headSha !== detail.headSha || before.coreAdditions === null
+      const isNewCode = !before || isOtherDiff(before, detail) || before.coreAdditions === null
       const mayHaveComments = detail.updatedAt > repository.createdAt && (!before?.syncedAt || detail.updatedAt.getTime() !== before.hostUpdatedAt.getTime())
       const [checks, files, conversation] = await Promise.all([
         isOpen || !before?.syncedAt ? code.checks(client, repository, detail.headSha, number) : null,
         isNewCode ? code.files(client, repository, number, detail.changedFiles) : null,
-        mayHaveComments
-          ? code.conversation(client, repository, number).catch((error: unknown) => {
-              if (isRefusal(error)) forgetRepository(repository.id)
-              return withoutAnswer(error)
-            })
-          : null,
+        mayHaveComments ? code.conversation(client, repository, number).catch(withoutAnswer) : null,
       ])
       // The files do not say which commit they are from, so they only count if nothing has changed since.
       const isChanging = files !== null && !isSameVersion(detail, await code.version(client, repository, number), files)
@@ -203,9 +192,12 @@ export async function syncPullRequest(repository: RepositoryRow, number: number)
   })
   const row = await db.transaction((tx) => save(tx, repository, number, reading))
   if (row && reading.isChanging) await enqueue(db, repository.id, [number], CHANGING_DELAY)
-  if (row) outdatePages(row.id)
+  if (row) forgetPages(row.id)
   return row
 }
+
+/** Whether the changed lines may be others than those counted before. Another target branch changes them without a push. */
+const isOtherDiff = (before: PullRow, detail: PullDetail) => before.headSha !== detail.headSha || before.targetBranch !== detail.targetBranch
 
 /** The host said no, as opposed to being out of reach or asking for a pause. */
 export const isRefusal = (error: unknown): boolean => error instanceof ProviderError && (error.isAnswer || error.kind === 'rejected')
@@ -233,16 +225,18 @@ async function save(tx: Transaction, repository: RepositoryRow, number: number, 
   if (before.syncedAt && detail.updatedAt < before.hostUpdatedAt) return before
 
   const isNewCommit = before.headSha !== detail.headSha
+  // No count is better than one of other lines, and makes the next reading count them.
+  const kept = isOtherDiff(before, detail) ? null : before
   const [after] = await tx
     .update(pullRequests)
     .set({
       ...summaryColumns(detail),
       nodeId: detail.nodeId,
-      additions: detail.additions ?? lines?.additions ?? (isNewCommit ? null : before.additions),
-      deletions: detail.deletions ?? lines?.deletions ?? (isNewCommit ? null : before.deletions),
+      additions: detail.additions ?? lines?.additions ?? kept?.additions ?? null,
+      deletions: detail.deletions ?? lines?.deletions ?? kept?.deletions ?? null,
       changedFiles: detail.changedFiles ?? before.changedFiles,
-      coreAdditions: lines?.coreAdditions ?? (isNewCommit ? null : before.coreAdditions),
-      coreDeletions: lines?.coreDeletions ?? (isNewCommit ? null : before.coreDeletions),
+      coreAdditions: lines?.coreAdditions ?? kept?.coreAdditions ?? null,
+      coreDeletions: lines?.coreDeletions ?? kept?.coreDeletions ?? null,
       reviewState: detail.reviewState,
       reviewers: detail.reviewers,
       autoMerge: detail.autoMerge,

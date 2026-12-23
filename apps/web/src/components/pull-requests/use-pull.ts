@@ -1,19 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { ApiError } from '@/lib/api/client'
-import {
-  type Action,
-  type ActionKind,
-  type ActingAccount,
-  type PullRequest,
-  abilitiesQuery,
-  conversationQuery,
-  deniedQuery,
-  filesQuery,
-  refreshPullRequest,
-  useAct,
-  useChooseAccount,
-} from '@/lib/api/pull-requests'
+import { type Action, type ActionKind, type ActingAccount, type PullRequest, abilitiesQuery, filesQuery, refreshPullRequest, useAct, useChooseAccount } from '@/lib/api/pull-requests'
 
 export interface PullNotice {
   tone: 'error' | 'info'
@@ -39,9 +27,6 @@ export function useShownAccount(current: ActingAccount | null | undefined) {
  *
  * The account is held still in the same way, for everything on the page: whatever is open or half
  * written when it changes elsewhere waits until they have agreed to go on as the other one.
- *
- * Nothing can be sent either while the conversation is the last copy, until the host has said what is
- * there now. The same goes for one the host has refused to show, until it does so again.
  */
 export function usePull(pull: PullRequest) {
   const queryClient = useQueryClient()
@@ -54,23 +39,6 @@ export function usePull(pull: PullRequest) {
     return pull.headSha
   })
   const [notice, setNotice] = useState<PullNotice | null>(null)
-  const conversation = useQuery(conversationQuery(pull.id))
-  const talk = conversation.data
-  const isCopy = talk !== undefined && talk.asOf !== null
-  const { data: isDenied } = useQuery(deniedQuery(pull.id))
-  const denied = isDenied ? { isFetching: conversation.isFetching, retry: () => void conversation.refetch() } : null
-  const copy =
-    talk && (isCopy || conversation.isError)
-      ? {
-          asOf: talk.asOf ?? new Date(conversation.dataUpdatedAt).toISOString(),
-          /** Why it could not be read again, or null while that is still going on. */
-          error: conversation.error,
-          /** Whether nothing can be sent because of it. */
-          isHolding: isCopy,
-          isFetching: conversation.isFetching,
-          retry: () => void conversation.refetch(),
-        }
-      : null
   const abilities = acting.data?.abilities ?? null
   const choose = useChooseAccount(pull.id)
   const { account, changedTo, accept } = useShownAccount(acting.data?.account)
@@ -100,14 +68,6 @@ export function usePull(pull: PullRequest) {
     async (action: Action): Promise<boolean> => {
       // The page says why, and what to do about it.
       if (isHeld) return false
-      if (isDenied) {
-        setNotice({ tone: 'error', text: 'Nothing was sent, because Sprout may not read this pull request at the moment.' })
-        return false
-      }
-      if (isCopy) {
-        setNotice({ tone: 'error', text: 'Nothing was sent, because what you see is not up to date yet. Try again once it is.' })
-        return false
-      }
       setNotice(null)
       if (!account) {
         setNotice({ tone: 'error', text: `Sprout does not know yet which ${pull.integration.name} account you act with. Try again in a moment.` })
@@ -126,7 +86,7 @@ export function usePull(pull: PullRequest) {
         return false
       }
     },
-    [act, seenSha, account, isHeld, isCopy, isDenied, pull.integration.name],
+    [act, seenSha, account, isHeld, pull.integration.name],
   )
 
   return {
@@ -143,11 +103,7 @@ export function usePull(pull: PullRequest) {
     isElsewhere: (kind: ActionKind) => abilities?.elsewhere.includes(kind) ?? false,
     run,
     /** Nothing can be sent right now. */
-    isBusy: act.isPending || isHeld || isCopy || isDenied,
-    /** Set while the page shows something the host has not confirmed. */
-    copy,
-    /** Set from when the host refused to show it until it does so again. */
-    denied,
+    isBusy: act.isPending || isHeld,
     busyWith: act.isPending ? act.variables?.action.kind : undefined,
     seenSha,
     setSeenSha,
