@@ -140,6 +140,18 @@ See [Pull requests](pull-requests.md). Members can read those of the repositorie
 | `POST /pull-requests` | Open one, with the `connectionId` that `GET /repositories/:id/branches` gives as `account` (session) |
 | `GET /pull-requests/actions?scope=mine\|workspace` | What was done from Sprout; everyone's for owners (session) |
 
+### Your agent accounts
+
+Signing in to Claude Code with your own account, where a runner is set up. Only for browser sessions. See the [design](agents-design.md#4-signing-in-to-claude).
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /account/agents` | Whether agents are `installed`, and `claude`: its `status`, `kind` of account, `expiresAt`, and a `signIn` under way with the program's `output` |
+| `POST /account/agents/claude/sign-in` | Start signing in (`method`: `subscription` or `console`, which is API billing) |
+| `POST /account/agents/claude/sign-in/code` | Hand over the `code` that Anthropic shows. It goes to Claude Code and is not stored |
+| `DELETE /account/agents/claude/sign-in` | Cancel, or clear away an attempt that failed |
+| `DELETE /account/agents/claude` | Sign out and delete the sign-in. Answers with what the program said (`output`) |
+
 ### Agents
 
 Settings for [agents](agents-design.md), which are off by default. Agents cannot run yet: turning them on only saves the choice. For workspace owners, from a browser session.

@@ -63,8 +63,9 @@ export async function createWorld() {
     socketPath,
     gatewayImage,
     programs: {
-      signIn: standIn('signIn'),
+      signIn: { subscription: standIn('signIn'), console: standIn('signIn') },
       account: standIn('account'),
+      signOut: standIn('signOut'),
       fetch: standIn('fetch'),
       push: standIn('push'),
       agent: standIn('agent'),
@@ -145,7 +146,7 @@ export async function until<T>(what: string, read: () => Promise<T | null | unde
 
 export async function connect(runner: DockerRunner) {
   const account = randomUUID()
-  const id = await runner.startSignIn(account)
+  const id = await runner.startSignIn(account, 'subscription')
   await runner.enterCode(id, signInCode)
   await until('the sign-in', async () => (await runner.signIn(id)).state === 'done')
   return account

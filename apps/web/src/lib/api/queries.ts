@@ -43,6 +43,7 @@ export const integrationSettingsQuery = queryOptions({
 export const appStatusQuery = (id: string) =>
   queryOptions({ queryKey: ['admin', 'app-status', id], queryFn: () => api.getAppStatus(id), staleTime: 0, retry: false })
 export const notificationSettingsQuery = queryOptions({ queryKey: ['notification-settings'], queryFn: api.getNotificationSettings })
+export const agentAccountsQuery = queryOptions({ queryKey: ['agent-accounts'], queryFn: api.getAgentAccounts })
 export const availableIntegrationsQuery = queryOptions({
   queryKey: ['connections', 'integrations'],
   queryFn: api.listAvailableIntegrations,
@@ -91,6 +92,43 @@ export const issueQuery = (key: string) =>
 
 export const inviteQuery = (token: string) =>
   queryOptions({ queryKey: ['invite', token], queryFn: () => api.getInvite(token) })
+
+// ---------------------------------------------------------------------------
+// Signing in to Claude Code
+
+export function useStartClaudeSignIn() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.startClaudeSignIn,
+    onSuccess: (accounts) => queryClient.setQueryData(agentAccountsQuery.queryKey, accounts),
+  })
+}
+
+export function useEnterClaudeCode() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.enterClaudeCode,
+    // Otherwise the code would stay in the browser's memory with the mutation.
+    gcTime: 0,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: agentAccountsQuery.queryKey }),
+  })
+}
+
+export function useCancelClaudeSignIn() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.cancelClaudeSignIn,
+    onSuccess: (accounts) => queryClient.setQueryData(agentAccountsQuery.queryKey, accounts),
+  })
+}
+
+export function useDisconnectClaude() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.disconnectClaude,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: agentAccountsQuery.queryKey }),
+  })
+}
 
 // ---------------------------------------------------------------------------
 // Teams, labels and projects

@@ -81,6 +81,10 @@ export interface StageInput {
 
 export const signInCodeSchema = oneLine(5000)
 
+/** What pays for the work: a Claude plan, or API billing through Anthropic's Console. */
+export const signInMethodSchema = z.enum(['subscription', 'console'])
+export type SignInMethod = z.infer<typeof signInMethodSchema>
+
 /**
  * What the agent may ask for. **Never trusted:** repository code can send these as well. A
  * request that does not have this shape is turned down by the runner and never reaches the API.

@@ -120,7 +120,7 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
     }
 
     async function connect(account: string = randomUUID()) {
-      const id = await runner.startSignIn(account)
+      const id = await runner.startSignIn(account, 'subscription')
       await runner.enterCode(id, setup.signInCode)
       await until('the sign-in', async () => (await runner.signIn(id)).state === 'done')
       return account
@@ -175,7 +175,7 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
     describe('signing in', () => {
       test('is ready, relays the output and reports only the account details', async () => {
         assert.deepEqual(await runner.check(), { ready: true, problems: [] })
-        const id = await runner.startSignIn(randomUUID())
+        const id = await runner.startSignIn(randomUUID(), 'subscription')
         const waiting = await until('the address', async () => {
           const status = await runner.signIn(id)
           return status.output.includes('https://') && status
@@ -200,7 +200,7 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
         }
         for (const [state, act] of Object.entries(attempts)) {
           const account = randomUUID()
-          const id = await runner.startSignIn(account)
+          const id = await runner.startSignIn(account, 'subscription')
           await act(id)
           const status = await until(state, async () => {
             const now = await runner.signIn(id)
@@ -212,17 +212,26 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
         }
       })
 
+      test('signs in with a plan or with API billing, and nothing else', async () => {
+        const id = await runner.startSignIn(randomUUID(), 'console')
+        assert.equal((await runner.signIn(id)).state, 'waiting')
+        await runner.cancelSignIn(id)
+        for (const method of ['bedrock', '--help', '__proto__', undefined]) {
+          await refuses(runner.startSignIn(randomUUID(), method as never), 'invalid')
+        }
+      })
+
       test('an account does one thing at a time', async () => {
         const account = randomUUID()
-        const id = await runner.startSignIn(account)
-        await refuses(runner.startSignIn(account), 'conflict')
+        const id = await runner.startSignIn(account, 'subscription')
+        await refuses(runner.startSignIn(account, 'subscription'), 'conflict')
         await runner.cancelSignIn(id)
         await runner.cancelSignIn(id)
         await connect(account)
 
         const run = await work([{ do: 'hang' }], account)
         await refuses(work([], account), 'conflict')
-        await refuses(runner.startSignIn(account), 'conflict')
+        await refuses(runner.startSignIn(account, 'subscription'), 'conflict')
         await refuses(runner.removeAccount(account), 'conflict')
         // Someone else's account is not affected.
         await ended(await work([]))
@@ -233,8 +242,8 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
 
       test('a removed account is gone, and removing it twice is fine', async () => {
         const account = await connect()
-        await runner.removeAccount(account)
-        await runner.removeAccount(account)
+        assert.match((await runner.removeAccount(account)).output, /signed out/i)
+        assert.deepEqual(await runner.removeAccount(account), { output: '' })
         await refuses(work([], account), 'not_found')
       })
     })

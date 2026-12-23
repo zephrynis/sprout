@@ -1,4 +1,5 @@
 import {
+  BotIcon,
   Settings02Icon,
   Notification02Icon,
   Link01Icon,
@@ -6,9 +7,10 @@ import {
   Shield01Icon,
   UserIcon,
 } from '@hugeicons/core-free-icons'
+import { useQuery } from '@tanstack/react-query'
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { SettingsLayout, type SettingsNavGroup } from '@/components/settings/settings-layout'
-import { sessionQuery } from '@/lib/api/queries'
+import { agentAccountsQuery, sessionQuery } from '@/lib/api/queries'
 import { useSession } from '@/lib/session'
 
 const groups: SettingsNavGroup[] = [
@@ -30,6 +32,9 @@ const groups: SettingsNavGroup[] = [
   },
 ]
 
+/** Only there once someone has installed agents, which most installations never do. */
+const groupsWithAgents: SettingsNavGroup[] = [...groups, { label: 'Agents', items: [{ title: 'Agents', to: '/account/agents', icon: BotIcon }] }]
+
 /** Settings for your own account, whichever workspace is open. */
 export const Route = createFileRoute('/_app/account')({
   beforeLoad: async ({ context, location }) => {
@@ -40,5 +45,8 @@ export const Route = createFileRoute('/_app/account')({
 })
 
 function AccountSettings() {
-  return <SettingsLayout title="Account settings" subtitle={useSession()?.user.email} groups={groups} />
+  const hasAgents = useQuery(agentAccountsQuery).data?.installed
+  return (
+    <SettingsLayout title="Account settings" subtitle={useSession()?.user.email} groups={hasAgents ? groupsWithAgents : groups} />
+  )
 }

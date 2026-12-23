@@ -14,6 +14,7 @@ import {
   type AllowedPush,
   type Answer,
   type FetchInput,
+  type SignInMethod,
   type StageInput,
   type WorkInput,
   agentAskSchema,
@@ -24,6 +25,7 @@ import {
   idSchema,
   parse,
   signInCodeSchema,
+  signInMethodSchema,
   stageSchema,
   workInputSchema,
 } from './input.ts'
@@ -140,8 +142,9 @@ export class FakeRunner implements Runner {
     return { ready: problems.length === 0, problems }
   }
 
-  async startSignIn(account: AccountId) {
+  async startSignIn(account: AccountId, method: SignInMethod) {
     parse(idSchema, account)
+    parse(signInMethodSchema, method)
     this.#mustBeReady()
     this.#mustBeFree(account)
     const id = randomUUID()
@@ -183,7 +186,7 @@ export class FakeRunner implements Runner {
     for (const signIn of this.#world.signIns.values()) {
       if (signIn.account === account) endSignIn(signIn, 'cancelled')
     }
-    this.#world.accounts.delete(account)
+    return { output: this.#world.accounts.delete(account) ? 'Signed out.\n' : '' }
   }
 
   async startStage<S extends Stage>(id: RunId, stage: S, input: StageInput[S]) {

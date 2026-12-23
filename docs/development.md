@@ -43,7 +43,22 @@ docker compose exec api pnpm test
 
 The web app only has a few tests, in `apps/web/test`, for what happens when a code host refuses something. The [CI workflow](../.github/workflows/ci.yaml) runs the typecheck, lint and all three sets of tests on every pull request.
 
-Some runner tests start real containers, with stand-ins for Claude Code and the code host. They need Docker Engine 28 or newer, take a few minutes and remove what they started. Without Docker they are skipped, except in CI, where they fail.
+Some runner tests start real containers, with stand-ins for Claude Code and the code host. Those in `claude.test.ts` install the real Claude Code and give it dummy credentials and a stand-in for Anthropic's API. They all need Docker Engine 28 or newer, take a few minutes and remove what they started. Without Docker they are skipped, except in CI, where they fail.
+
+## Signing in to Claude Code
+
+There is no supported way to install [agents](agents-design.md) yet. To work on the sign-in, build the two images and start the runner next to an API that runs without containers:
+
+```sh
+cd apps/runner
+docker build -t sprout-agents-gateway --target gateway .
+docker build -t sprout-agents-claude --target claude .
+SPROUT_RUNNER_SECRET=<at least 32 characters> node src/index.ts   # on 127.0.0.1:3100
+```
+
+Set `SPROUT_RUNNER_URL=http://127.0.0.1:3100` and the same secret in `apps/api/.env`, and **Agents** appears in the account settings. With Docker Desktop on Windows, also set `DOCKER_SOCKET=//./pipe/dockerDesktopLinuxEngine` for the runner. Whoever has the secret can use every sign-in, and the runner controls Docker, so keep its port off the network.
+
+Signing in keeps a real credential in a Docker volume. **Disconnect** on the page removes it. `docker volume ls --filter label=sprout.agents` lists what is there.
 
 ## Project layout
 
@@ -62,19 +77,23 @@ apps/api                 HTTP API
   src/secrets.ts         Encrypts secrets before they are stored
   src/outbound.ts        Guarded client for calling servers whose address someone entered
   src/connections/       Connections to outside services: registry.ts lists the providers, one file each
+  src/agents/            Calls the runner
   src/pulls/             Pull requests: sync, links, notifications, and acting.ts, which every action passes through
   src/test/code-host.ts  Stand-in GitHub, GitLab and Forgejo for the tests; pull-request-host.ts is its larger half
   src/db/schema.ts       Database tables
   drizzle/               SQL migrations, applied automatically when the API starts
   src/seed.ts            Demo data for local development
-apps/runner              Will run agents in containers; nothing uses it yet (see agents-design.md)
+apps/runner              Runs agents in containers. So far it only signs people in (see agents-design.md)
+  src/index.ts           Starts it with Docker; server.ts is what the API calls
   src/runner.ts          What every backend does
   src/input.ts           What it accepts, and the checks on it
   src/docker             The backend for Docker
+  src/claude             How Claude Code signs in and out, and what is asked about the account
   src/gateway            The containers' only way out, and the test that this is so. Runs in its own image
   src/fake.ts            Stand-in that only exists in memory, for tests
   src/test/contract.ts   Tests that every backend must pass
   src/test/isolation.test.ts  What a hostile repository can reach
+  src/test/claude.test.ts     The real Claude Code: its sign-in, and whether its file tools stay in their folder
 charts/sprout            Helm chart
 Dockerfile               One file with a build stage per service and environment
 compose.yaml             Development stack

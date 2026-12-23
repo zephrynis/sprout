@@ -4,9 +4,9 @@
  *
  * Refusals are RunnerErrors. Times are ISO strings, because all of this will cross a network.
  */
-import type { AgentAsk, AllowedPush, Answer, StageInput } from './input.ts'
+import type { AgentAsk, AllowedPush, Answer, SignInMethod, StageInput } from './input.ts'
 
-export type { AgentAsk, AllowedPush, Answer, FetchInput, StageInput, WorkInput } from './input.ts'
+export type { AgentAsk, AllowedPush, Answer, FetchInput, SignInMethod, StageInput, WorkInput } from './input.ts'
 
 export type RunId = string
 /** The random `volume_id` of an account, not the person's own id. */
@@ -22,14 +22,18 @@ export interface Runner {
   check(): Promise<{ ready: boolean; problems: string[] }>
 
   /** Lets a person sign in to Claude Code's own program. One attempt at a time for each account. */
-  startSignIn(account: AccountId): Promise<SignInId>
+  startSignIn(account: AccountId, method: SignInMethod): Promise<SignInId>
   signIn(id: SignInId): Promise<SignInStatus>
   /** Passes the code straight to the program. It is not kept, logged or shown. */
   enterCode(id: SignInId, code: string): Promise<void>
   /** Does nothing if the attempt has ended. */
   cancelSignIn(id: SignInId): Promise<void>
-  /** Signs out and deletes the volume. Refused while a run uses it. Does nothing if there is none. */
-  removeAccount(account: AccountId): Promise<void>
+  /**
+   * Signs out and deletes the volume, also if signing out fails. Refused while a run uses it. Does
+   * nothing if there is none. Returns what the program printed, which says whether Anthropic
+   * confirmed that the sign-in has ended.
+   */
+  removeAccount(account: AccountId): Promise<{ output: string }>
 
   /**
    * Returns once the stage has started. A run has one work stage, ever. It can fetch any number

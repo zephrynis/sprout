@@ -101,6 +101,37 @@ describe('Docker', { skip }, () => {
       assert.ok(length > 1_900_000 && length < 20_000_000, `${length} bytes`)
     })
 
+    test('ends a sign-in that prints without end', async () => {
+      const { programs } = world.config
+      const flood = standIn('flood')
+      runner = await world.open({ programs: { ...programs, signIn: { subscription: flood, console: flood } } })
+      const account = randomUUID()
+      const id = await runner.startSignIn(account, 'subscription')
+      const status = await until('the end', async () => {
+        const now = await runner.signIn(id)
+        return now.state !== 'waiting' && now
+      })
+      assert.equal(status.state, 'failed')
+      assert.ok(status.output.length <= 20_000)
+      const container = await docker('ps', '-aq', '--filter', `label=sprout.sign-in=${id}`, '--filter', 'label=sprout.kind=signIn')
+      assert.equal(await until('the container to end', async () => (await docker('inspect', '-f', '{{.State.Running}}', container)) === 'false'), true)
+      const { length } = await docker('logs', container)
+      assert.ok(length > 900_000 && length < 20_000_000, `${length} bytes`)
+      // The account is free again.
+      await runner.cancelSignIn(await runner.startSignIn(account, 'subscription'))
+    })
+
+    test('deletes a sign-in even if the program cannot sign out', async () => {
+      runner = await world.open()
+      const account = await connect(runner)
+      await runner.close()
+      const { programs } = world.config
+      runner = await world.open({ programs: { ...programs, signOut: { ...programs.signOut, image: 'sprout-agents-missing:test' } } })
+      assert.match((await runner.removeAccount(account)).output, /could not sign out/)
+      assert.equal(await docker('volume', 'ls', '-q', '--filter', `name=${account}`), '')
+      assert.equal(await docker('ps', '-aq', '--filter', `label=sprout.account=${account}`), '')
+    })
+
     test('uses no outer network that it did not make or that does not keep gateways apart', async () => {
       const name = `${world.config.name}-x`
       const outer = `${name}-outer`
@@ -124,12 +155,12 @@ describe('Docker', { skip }, () => {
           await docker('network', 'rm', outer)
           await docker('network', 'create', ...options, outer)
           // Also while the last check, which found nothing, still counts.
-          await assert.rejects(runner.startSignIn(randomUUID()), { code: 'not_ready' })
+          await assert.rejects(runner.startSignIn(randomUUID(), 'subscription'), { code: 'not_ready' })
           const { ready, problems } = await runner.check()
           assert.equal(ready, false)
           assert.equal(problems.length, 1)
           assert.ok(problems[0].includes(problem), problems[0])
-          await assert.rejects(runner.startSignIn(randomUUID()), { code: 'not_ready' })
+          await assert.rejects(runner.startSignIn(randomUUID(), 'subscription'), { code: 'not_ready' })
           assert.equal(await docker('ps', '-aq', '--filter', `label=sprout.agents=${name}`), '')
           // Make the next one start from a check that passed.
           await docker('network', 'rm', outer)
@@ -206,7 +237,7 @@ describe('Docker', { skip }, () => {
       runner = await world.open({ gatewayImage: 'sprout-agents-missing:test' })
       const { ready, problems } = await runner.check()
       assert.deepEqual([ready, problems], [false, ['The image sprout-agents-missing:test is missing.']])
-      await assert.rejects(runner.startSignIn(randomUUID()), { code: 'not_ready' })
+      await assert.rejects(runner.startSignIn(randomUUID(), 'subscription'), { code: 'not_ready' })
       assert.equal(await docker('volume', 'ls', '-q', '--filter', `label=sprout.agents=${world.config.name}`), '')
     })
   })

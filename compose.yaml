@@ -33,6 +33,8 @@ services:
       - /repo/node_modules
       - /repo/apps/web/node_modules
       - /repo/apps/api/node_modules
+      # The API's tests use the runner's stand-in.
+      - /repo/apps/runner/node_modules
     depends_on:
       - db
 

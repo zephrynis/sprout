@@ -9,9 +9,9 @@
  * note: an empty volume whose labels hold the value. Docker never changes the labels of a volume
  * that exists, so the first note under a name counts.
  *
- * The programs inside the containers are named in the configuration. Until steps 5 to 7 of the
- * design there are only the stand-ins of the tests, and `publish` has no separate check before
- * the push.
+ * The programs inside the containers are named in the configuration. For signing in and out that
+ * is Claude Code itself. Until steps 6 and 7 of the design the others are only the stand-ins of
+ * the tests, and `publish` has no separate check before the push.
  */
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -23,6 +23,7 @@ import {
   type AllowedPush,
   type Answer,
   type FetchInput,
+  type SignInMethod,
   type StageInput,
   type WorkInput,
   agentAskSchema,
@@ -33,6 +34,7 @@ import {
   idSchema,
   parse,
   signInCodeSchema,
+  signInMethodSchema,
   stageSchema,
   workInputSchema,
 } from '../input.ts'
@@ -66,7 +68,7 @@ export interface Program {
 
 /**
  * Set by the operator. The programs get their input as one line of JSON on standard input, and
- * except for `signIn`, `tools` and `agent` they give their result as the last line they print.
+ * except for `signIn`, `signOut`, `tools` and `agent` they give their result as the last line they print.
  */
 export interface DockerConfig {
   /** Starts every name, so that several installations can share one Docker. */
@@ -76,9 +78,11 @@ export interface DockerConfig {
   gatewayImage: string
   programs: {
     /** Signs in, with the account's volume at /claude. Reads the code from standard input. */
-    signIn: Program
+    signIn: Record<SignInMethod, Program>
     /** Says whether /claude holds a sign-in. Has no network. */
     account: Program
+    /** Ends the sign-in at /claude. What it prints is shown to the person. */
+    signOut: Program
     /** Gets a `FetchInput` and writes to /clean, which the tools can only read. */
     fetch: Program
     /** Gets an `AllowedPush`. */
@@ -123,7 +127,7 @@ export const defaultDockerLimits: Pick<DockerConfig, 'pushMs' | 'maxOutputBytes'
   },
 }
 
-type Kind = 'gateway' | 'prepare' | 'probe' | 'signIn' | 'account' | 'fetch' | 'push' | 'agent' | 'tools'
+type Kind = 'gateway' | 'prepare' | 'probe' | 'signIn' | 'signOut' | 'account' | 'fetch' | 'push' | 'agent' | 'tools'
 
 /** The agent and the tools share a group, so that each can change the files of the other. */
 const users: Record<Kind, string> = {
@@ -131,6 +135,7 @@ const users: Record<Kind, string> = {
   prepare: '0:0',
   probe: '5000:5000',
   signIn: '1000:3000',
+  signOut: '1000:3000',
   account: '1000:3000',
   agent: '1000:3000',
   tools: '2000:3000',
@@ -145,6 +150,11 @@ const mainKinds: Kind[] = ['signIn', 'fetch', 'push', 'agent']
 const minEngine = 28
 const pidsLimit = 512
 const readyMs = 60 * 60_000
+/** Signing in prints a few lines. Like all output it is kept on the host's disk. */
+const maxSignInBytes = 1_000_000
+/** The most characters of it that are passed on. */
+const maxSignInText = 20_000
+const signOutMs = 60_000
 const smallJob: Resources = { memory: 512 * megabyte, cpus: 1 }
 
 const label = {
@@ -176,7 +186,7 @@ const pushResult = z.discriminatedUnion('result', [
   z.object({ result: z.literal('unknown') }),
 ])
 
-type SignInEnd = 'cancelled' | 'timed_out'
+type SignInEnd = 'cancelled' | 'timed_out' | 'failed'
 
 interface CreateOptions {
   name?: string
@@ -256,12 +266,12 @@ export class DockerRunner implements Runner {
     return { ready: problems.length === 0, problems }
   }
 
-  async startSignIn(account: AccountId) {
+  async startSignIn(account: AccountId, method: SignInMethod) {
     parse(idSchema, account)
+    const program = this.#config.programs.signIn[parse(signInMethodSchema, method)]
     await this.#mustBeReady()
     return this.#lock(account, async () => {
       await this.#mustBeFree(account)
-      const { signIn } = this.#config.programs
       await this.#removeSignIns(account)
       await ifThere(this.#engine.removeVolume(this.#noteName(`removed-${account}`)))
       const volume = this.#accountVolume(account)
@@ -273,7 +283,7 @@ export class DockerRunner implements Runner {
       const cell = await this.#openCell(labels, [{ name: 'signIn', hosts: this.#config.hosts.agent }])
       const container = await this.#inCell(cell, () =>
         this.#start('signIn', {
-          program: signIn,
+          program,
           labels: cell.labels,
           networks: { [cell.network]: {} },
           env: this.#proxy(cell, 'signIn'),
@@ -288,11 +298,7 @@ export class DockerRunner implements Runner {
 
   async signIn(id: SignInId): Promise<SignInStatus> {
     const container = await this.#signInContainer(id)
-    let lines = ''
-    for await (const { text } of this.#engine.logs(container.Id)) {
-      if (text !== null) lines = `${lines}${text}\n`.slice(-20_001)
-    }
-    const output = lines.slice(0, -1)
+    const output = await this.#printed(container.Id)
     const state = await this.#signInState(container)
     if (state !== 'done') return { state, output }
 
@@ -315,14 +321,15 @@ export class DockerRunner implements Runner {
 
   async removeAccount(account: AccountId) {
     parse(idSchema, account)
-    await this.#lock(account, async () => {
+    return this.#lock(account, async () => {
       const mine = { [label.account]: account }
       if ((await this.#running({ ...mine, [label.kind]: 'agent' })).length > 0) {
         throw new RunnerError('conflict', 'A run is using this account.')
       }
       const volume = this.#accountVolume(account)
-      if (!(await this.#hasVolume(volume))) return
+      if (!(await this.#hasVolume(volume))) return { output: '' }
       await this.#removeSignIns(account)
+      const output = await this.#signOut(account)
       await this.#once('account', {
         program: { image: this.#config.gatewayImage, command: ['find', '/claude', '-mindepth', '1', '-delete'] },
         labels: mine,
@@ -335,6 +342,7 @@ export class DockerRunner implements Runner {
         // Runs that ended still hold the volume, now empty. The last one to be removed takes it along.
         await this.#note(`removed-${account}`, mine, true)
       }
+      return { output }
     })
   }
 
@@ -728,7 +736,13 @@ export class DockerRunner implements Runner {
 
   #watchSignIn(id: string, labels: Labels, startedAt: number) {
     this.#watch(id, labels[label.cell], async (signal) => {
-      const how = await this.#wait(this.#engine.wait(id, signal), () => startedAt + this.#config.limits.signInMs, signal)
+      const ends = (async () => {
+        const output = this.#engine.entries(id, { follow: true, signal })
+        const tooMuch = await printsTooMuch(output, { bytes: maxSignInBytes, lineBytes: maxSignInBytes })
+        if (tooMuch) return this.#endSignIn(id, labels, 'failed', true)
+        await this.#engine.wait(id, signal)
+      })()
+      const how = await this.#wait(ends, () => startedAt + this.#config.limits.signInMs, signal)
       if (how === 'late') await this.#endSignIn(id, labels, 'timed_out')
     })
   }
@@ -796,7 +810,7 @@ export class DockerRunner implements Runner {
       const kind = Labels[label.kind] as Kind
       if (!mainKinds.includes(kind)) {
         // Nobody waits for these any more.
-        if (['prepare', 'probe', 'account'].includes(kind)) await ifThere(this.#engine.removeContainer(Id))
+        if (['prepare', 'probe', 'account', 'signOut'].includes(kind)) await ifThere(this.#engine.removeContainer(Id))
         continue
       }
       if (State === 'created') continue
@@ -858,14 +872,50 @@ export class DockerRunner implements Runner {
     }
   }
 
-  async #endSignIn(id: string, labels: Labels, end: SignInEnd) {
+  async #endSignIn(id: string, labels: Labels, end: SignInEnd, atOnce = false) {
     const account = labels[label.account]
     // The note shows the end at once. Whoever then wants the account waits here until it is free.
     await this.#lock(account, async () => {
       await this.#note(`end-${id}`, { [label.account]: account }, end)
-      await ifThere(this.#engine.stopContainer(id, 'SIGINT', 2))
+      if (atOnce) await ifThere(this.#engine.stopContainer(id, 'SIGKILL', 0))
+      else await ifThere(this.#engine.stopContainer(id, 'SIGINT', 2))
     })
     await this.#closeCell(labels[label.cell])
+  }
+
+  /**
+   * Lets the program end its own sign-in, which it also reports to Anthropic. Whatever goes wrong
+   * must not keep the volume from being deleted afterwards, so nothing is thrown.
+   */
+  async #signOut(account: AccountId) {
+    let cell: Cell | undefined
+    try {
+      cell = await this.#openCell({ [label.account]: account }, [{ name: 'signOut', hosts: this.#config.hosts.agent }])
+      const id = await this.#start('signOut', {
+        program: this.#config.programs.signOut,
+        labels: cell.labels,
+        networks: { [cell.network]: {} },
+        env: this.#proxy(cell, 'signOut'),
+        volumes: { '/claude': { name: this.#accountVolume(account) } },
+      })
+      // Returns when it ends, when the time is up or when it prints too much. It is removed in any case.
+      const output = this.#engine.entries(id, { follow: true, signal: AbortSignal.timeout(signOutMs) })
+      await printsTooMuch(output, { bytes: maxSignInBytes, lineBytes: maxSignInBytes })
+      return await this.#printed(id)
+    } catch {
+      return 'Claude Code could not sign out by itself.'
+    } finally {
+      if (cell) await this.#removeCell(cell.id).catch(() => {})
+    }
+  }
+
+  /** The end of what a sign-in or sign-out printed. */
+  async #printed(id: string) {
+    let lines = ''
+    for await (const { text } of this.#engine.logs(id)) {
+      if (text !== null) lines = `${lines}${text}\n`.slice(-maxSignInText - 1)
+    }
+    return lines.slice(0, -1)
   }
 
   // Cells and containers
@@ -1120,7 +1170,7 @@ export class DockerRunner implements Runner {
     if (!info.CpuCfsQuota) problems.push('Docker cannot limit CPU time here.')
     if (!info.PidsLimit) problems.push('Docker cannot limit the number of processes here.')
     const { gatewayImage, programs } = this.#config
-    for (const image of new Set([gatewayImage, ...Object.values(programs).map((program) => program.image)])) {
+    for (const image of new Set([gatewayImage, ...images(programs)])) {
       try {
         await this.#engine.image(image)
       } catch (error) {
@@ -1282,6 +1332,9 @@ export class DockerRunner implements Runner {
     }
   }
 }
+
+const images = ({ signIn, ...others }: DockerConfig['programs']) =>
+  [...Object.values(signIn), ...Object.values(others)].map(({ image }) => image)
 
 /** The request on a line that the gateway printed, with `ask` null if it makes no sense. */
 function readRequest(text: string | null) {

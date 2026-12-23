@@ -785,7 +785,7 @@ export const syncJobs = pgTable(
 )
 
 // ---------------------------------------------------------------------------
-// Agents. See docs/agents-design.md. Only the settings and exclusions are used so far.
+// Agents. See docs/agents-design.md. Only the settings, exclusions and accounts are used so far.
 
 /** What a workspace's owners chose for agents. Without a row: off, and every default below. */
 export const agentSettings = pgTable('agent_settings', {
@@ -845,6 +845,8 @@ export const agentAccounts = pgTable(
     kind: text(),
     /** When the sign-in ends, if known. */
     expiresAt: timestamp({ withTimezone: true }),
+    /** The runner's id for the latest attempt to sign in, until it has succeeded or been cleared away. */
+    signInId: uuid(),
     createdAt: createdAt(),
   },
   (table) => [unique().on(table.userId, table.provider)],

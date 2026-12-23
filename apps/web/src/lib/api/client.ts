@@ -464,6 +464,28 @@ export interface NotificationSettings {
   pullRequestActivity: boolean
 }
 
+/** An attempt to sign in to Claude Code. One that succeeds is gone, and the account is connected. */
+export interface ClaudeSignIn {
+  state: 'waiting' | 'failed' | 'cancelled' | 'timed_out'
+  /** What the program printed. Plain text. */
+  output: string
+}
+
+export interface ClaudeAccount {
+  status: 'disconnected' | 'connected' | 'expired'
+  /** As the program names it, e.g. "Claude Max". */
+  kind: string | null
+  expiresAt: string | null
+  signIn: ClaudeSignIn | null
+}
+
+export interface AgentAccounts {
+  /** Whether this installation can run agents at all. */
+  installed: boolean
+  /** Null if it cannot. */
+  claude: ClaudeAccount | null
+}
+
 /** One entry in the inbox about an issue. */
 export interface IssueNotification {
   id: string
@@ -652,6 +674,14 @@ export const api = {
   /** Answers with the address to send the browser to. */
   linkSignIn: (provider: string) => request<{ redirectTo: string }>('POST', '/account/identities/link', { provider }),
   unlinkSignIn: (id: string) => request<void>('DELETE', `/account/identities/${segment(id)}`),
+
+  // A person's own sign-in to Claude Code
+  getAgentAccounts: () => request<AgentAccounts>('GET', '/account/agents'),
+  startClaudeSignIn: (method: 'subscription' | 'console') =>
+    request<AgentAccounts>('POST', '/account/agents/claude/sign-in', { method }),
+  enterClaudeCode: (code: string) => request<void>('POST', '/account/agents/claude/sign-in/code', { code }),
+  cancelClaudeSignIn: () => request<AgentAccounts>('DELETE', '/account/agents/claude/sign-in'),
+  disconnectClaude: () => request<{ output: string }>('DELETE', '/account/agents/claude'),
 
   // Connections to outside services
   listAvailableIntegrations: () =>
