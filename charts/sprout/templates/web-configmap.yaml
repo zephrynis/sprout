@@ -42,6 +42,14 @@ data:
     		# The app is never meant to be embedded; this stops other sites framing its pages.
     		header X-Frame-Options DENY
 
+    		# Only code from Sprout itself runs, and only Sprout is talked to, so text from a code host that
+    		# slipped past the page's own care could still do nothing. Styles are set from code in places, by
+    		# menus, animations and the diff viewer. Forms may be sent elsewhere, which creating a GitHub App needs.
+    		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    		# Addresses here name repositories and issues; other sites do not need to know them.
+    		header Referrer-Policy strict-origin-when-cross-origin
+    		header X-Content-Type-Options nosniff
+
     		# Hashed build assets never change, so let browsers keep them.
     		@assets path /assets/*
     		header @assets Cache-Control "public, max-age=31536000, immutable"
