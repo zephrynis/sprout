@@ -10,3 +10,9 @@ button.account { cursor: pointer; }
 .problem a:hover { text-decoration: underline; }
 @container (max-width: 1000px) { .prefix { display: none; } }
 .changed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; color: color-mix(in oklab, var(--danger) 70%, var(--foreground)); font-size: var(--text-sm); }
+/* Account names can be long: the words and the button both wrap rather than push each other off the screen. */
+.changed > p { min-width: 0; overflow-wrap: anywhere; }
+.changed > button { max-width: 100%; padding-block: 6px; }
+.changed > button > span { width: auto !important; }
+.changed > button > span > span { min-width: 0; flex-shrink: 1; }
+.changed > button > span > span > span { overflow-wrap: anywhere; white-space: normal; }
