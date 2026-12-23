@@ -5,6 +5,7 @@ import { reencryptConnectionSecrets } from './connections/credentials.ts'
 import { startDailyChecks } from './connections/daily-check.ts'
 import { pool } from './db/client.ts'
 import { runMigrations } from './db/migrate.ts'
+import { startWorker } from './pulls/worker.ts'
 import { secretKeys } from './secrets.ts'
 
 // Stops here if an encryption key is set but malformed, rather than quietly not encrypting.
@@ -37,6 +38,7 @@ if (keys) {
   )
 }
 startDailyChecks()
+startWorker()
 
 const port = Number(process.env.PORT ?? 3000)
 const server = serve({ fetch: app.fetch, port }, (info) => {

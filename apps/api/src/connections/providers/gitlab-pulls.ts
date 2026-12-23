@@ -142,9 +142,9 @@ export const gitlabPulls: Omit<CodeHost, 'listRepositories'> = {
     }
   },
 
-  async changedPullRequests(client, repo, { since, limit }) {
+  async changedPullRequests(client, repo, { since, limit, openOnly }) {
     const { items } = await readPages(client, `${projectPath(repo)}/merge_requests`, {
-      query: { scope: 'all', state: 'all', order_by: 'updated_at', sort: 'desc', updated_after: since.toISOString() },
+      query: { scope: 'all', state: openOnly ? 'opened' : 'all', order_by: 'updated_at', sort: 'desc', updated_after: since.toISOString() },
       size: ['per_page', 50],
       maxPages: Math.ceil(limit / 50),
       page: z.array(mergeRequest),

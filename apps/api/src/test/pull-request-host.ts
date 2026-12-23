@@ -359,7 +359,8 @@ export function answerPulls(state: PullState, call: Call): boolean {
       return done(show(made), 201)
     }
     const since = url.searchParams.get('updated_after')
-    const rows = pulls.filter((one) => !since || one.updated >= since).sort((a, b) => b.updated.localeCompare(a.updated))
+    const openOnly = ['open', 'opened'].includes(url.searchParams.get('state') ?? '')
+    const rows = pulls.filter((one) => (!since || one.updated >= since) && (!openOnly || one.state === 'open')).sort((a, b) => b.updated.localeCompare(a.updated))
     const etag = `"${rows.map((one) => one.number + one.updated).join()}"`
     if (kind === 'github' && call.headers['if-none-match'] === etag) return call.empty(304), true
     json(page(rows).map(show), 200, { ...total_(rows), ...(kind === 'github' ? { ETag: etag } : {}) })

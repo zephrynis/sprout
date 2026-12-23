@@ -148,7 +148,7 @@ export interface CodeHost {
   /** The repository's present name and default branch. Throws a 404 if it has been replaced by another. */
   repository(client: ProviderClient, repo: RepoRef): Promise<{ name: string; url: string | null; private: boolean; defaultBranch: string | null }>
   /** Pull requests changed since a moment, newest change first, at most `limit`. */
-  changedPullRequests(client: ProviderClient, repo: RepoRef, options: { since: Date; limit: number; etag?: string | null }): Promise<ChangedPulls>
+  changedPullRequests(client: ProviderClient, repo: RepoRef, options: { since: Date; limit: number; etag?: string | null; openOnly?: boolean }): Promise<ChangedPulls>
   pullRequest(client: ProviderClient, repo: RepoRef, number: number): Promise<PullDetail>
   checks(client: ProviderClient, repo: RepoRef, headSha: string, number: number): Promise<Checks>
   conversation(client: ProviderClient, repo: RepoRef, number: number): Promise<Conversation>

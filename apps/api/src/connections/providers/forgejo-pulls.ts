@@ -136,11 +136,11 @@ export const forgejoPulls: Omit<CodeHost, 'listRepositories'> = {
     return { name: row.full_name, url: client.ownUrl(row.html_url), private: row.private, defaultBranch: row.default_branch || null }
   },
 
-  async changedPullRequests(client, repo, { since, limit }) {
+  async changedPullRequests(client, repo, { since, limit, openOnly }) {
     const pulls: PullSummary[] = []
     let seen = 0
     for (let page = 1; pulls.length < limit && page <= 50; page++) {
-      const response = await client.api(`${repoPath(repo)}/pulls`, { query: { state: 'all', sort: 'recentupdate', limit: 50, page } })
+      const response = await client.api(`${repoPath(repo)}/pulls`, { query: { state: openOnly ? 'open' : 'all', sort: 'recentupdate', limit: 50, page } })
       // One that cannot be read is null in the list.
       const all = parsed(client, z.array(pullRow.nullable()), response.data)
       const rows = all.filter((row) => row !== null)

@@ -1,0 +1,215 @@
+/**
+ * Copies what lists need from a host into the database. Reading twice does no harm: rows are
+ * written under a lock, and an older answer never replaces a newer one.
+ */
+import { and, eq, gt, inArray, or, sql } from 'drizzle-orm'
+import { type ProviderClient, ProviderError } from '../connections/client.ts'
+import type { Checks, CodeHost, PullDetail, PullSummary } from '../connections/code-host.ts'
+import { useConnection } from '../connections/credentials.ts'
+import type { Transaction } from '../connections/lock.ts'
+import { db } from '../db/client.ts'
+import { pullRequests, repositories } from '../db/schema.ts'
+import { countLines } from './categories.ts'
+import { forgetPages } from './pages-cache.ts'
+import { enqueue } from './queue.ts'
+import type { RepositoryRow } from './repositories.ts'
+
+export type PullRow = typeof pullRequests.$inferSelect
+
+const MINUTE = 60_000
+const DAY = 24 * 60 * MINUTE
+/** How far back the first reading goes for pull requests that are finished, and how many it takes. */
+const FIRST_DAYS = 90
+const FIRST_LIMIT = 500
+/** Allows for a host whose clock is a little behind. */
+const OVERLAP = 10 * MINUTE
+/** Checks often start a while after a push, and finishing them does not count as a change. */
+const RECENT_PUSH = 30 * MINUTE
+const CHECKS_PER_POLL = 20
+
+export async function loadRepository(id: string): Promise<RepositoryRow | null> {
+  const [row] = await db.select().from(repositories).where(eq(repositories.id, id))
+  return row ?? null
+}
+
+/** Reads from the host of a repository, through the workspace's connection. */
+export const readThrough = <T>(repository: Pick<RepositoryRow, 'connectionId'>, read: (client: ProviderClient, code: CodeHost) => Promise<T>) =>
+  useConnection(repository.connectionId, (client, { provider }) => read(client, provider.code!), { answers: true })
+
+const summaryColumns = (pull: PullSummary) => ({
+  title: pull.title,
+  url: pull.url,
+  state: pull.state,
+  authorId: pull.author?.id ?? null,
+  authorName: pull.author?.name ?? null,
+  sourceBranch: pull.sourceBranch,
+  targetBranch: pull.targetBranch,
+  headSha: pull.headSha,
+  labels: pull.labels,
+  openedAt: pull.openedAt,
+  hostUpdatedAt: pull.updatedAt,
+  mergedAt: pull.mergedAt,
+  closedAt: pull.closedAt,
+})
+
+/** Reads the list, adds what is new, and asks for the details of whatever has changed. */
+export async function syncRepository(repository: RepositoryRow): Promise<void> {
+  const startedAt = new Date()
+  const isFirst = repository.syncedAt === null
+  const found = await readThrough(repository, async (client, code) => {
+    if (!isFirst) {
+      const since = new Date(repository.syncedAt!.getTime() - OVERLAP)
+      const changed = await code.changedPullRequests(client, repository, { since, limit: FIRST_LIMIT, etag: repository.etag })
+      return { ...changed, details: changed.pulls && (await code.repository(client, repository)) }
+    }
+    const details = await code.repository(client, repository)
+    const named = { hostId: repository.hostId, name: details.name }
+    const open = (await code.changedPullRequests(client, named, { since: new Date(0), limit: FIRST_LIMIT, openOnly: true })).pulls ?? []
+    const recent = await code.changedPullRequests(client, named, { since: new Date(startedAt.getTime() - FIRST_DAYS * DAY), limit: FIRST_LIMIT })
+    const known = new Set(open.map(({ number }) => number))
+    const others = (recent.pulls ?? []).filter(({ number }) => !known.has(number))
+    return { pulls: [...open, ...others].slice(0, FIRST_LIMIT), etag: recent.etag, details }
+  })
+
+  const queued = await db.transaction(async (tx) => {
+    // Gone if it was hidden while the host was answering.
+    const [still] = await tx.select({ id: repositories.id }).from(repositories).where(eq(repositories.id, repository.id)).for('update')
+    if (!still) return []
+    const pulls = found.pulls ?? []
+    const known = pulls.length
+      ? await tx
+          .select({ number: pullRequests.number, hostUpdatedAt: pullRequests.hostUpdatedAt, syncedAt: pullRequests.syncedAt })
+          .from(pullRequests)
+          .where(and(eq(pullRequests.repositoryId, repository.id), inArray(pullRequests.number, pulls.map(({ number }) => number))))
+      : []
+    const before = new Map(known.map((row) => [row.number, row]))
+    const added = pulls.filter(({ number }) => !before.has(number))
+    if (added.length > 0) {
+      await tx
+        .insert(pullRequests)
+        .values(added.map((pull) => ({ repositoryId: repository.id, number: pull.number, ...summaryColumns(pull), ...(isFirst ? { pushedAt: pull.updatedAt } : {}) })))
+        .onConflictDoNothing()
+    }
+    // Only the details say what changed, so a known one is left as it is until they have been read.
+    const isOpen = ({ state }: PullSummary) => state === 'open' || state === 'draft'
+    const changed = pulls.filter((pull) => {
+      const row = before.get(pull.number)
+      return row ? row.hostUpdatedAt < pull.updatedAt : !isFirst || isOpen(pull)
+    })
+    await enqueue(tx, repository.id, changed.map(({ number }) => number))
+    await tx
+      .update(repositories)
+      .set({
+        ...(found.details
+          ? { name: found.details.name, url: found.details.url, private: found.details.private, defaultBranch: found.details.defaultBranch }
+          : {}),
+        etag: found.etag,
+        syncedAt: startedAt,
+        error: null,
+        errorAt: null,
+      })
+      .where(eq(repositories.id, repository.id))
+    return changed.map(({ number }) => number)
+  })
+  if (!isFirst) await refreshChecks(repository, new Set(queued))
+}
+
+/** Checks finish without the pull request counting as changed, so ask about those that may have. */
+async function refreshChecks(repository: RepositoryRow, except: Set<number>) {
+  const rows = await db
+    .select()
+    .from(pullRequests)
+    .where(
+      and(
+        eq(pullRequests.repositoryId, repository.id),
+        inArray(pullRequests.state, ['open', 'draft']),
+        or(eq(pullRequests.checksState, 'pending'), gt(pullRequests.pushedAt, new Date(Date.now() - RECENT_PUSH))),
+      ),
+    )
+    .orderBy(sql`${pullRequests.pushedAt} desc`)
+    .limit(CHECKS_PER_POLL)
+  for (const row of rows) {
+    if (except.has(row.number)) continue
+    const checks = await readThrough(repository, (client, code) => code.checks(client, repository, row.headSha, row.number)).catch((error) => {
+      // One commit that cannot be read says nothing about the repository.
+      if (error instanceof ProviderError && error.isAnswer) return null
+      throw error
+    })
+    if (!checks || checks.state === row.checksState) continue
+    await db.transaction(async (tx) => {
+      const [current] = await tx.select().from(pullRequests).where(eq(pullRequests.id, row.id)).for('update')
+      // Something newer has been pushed: these results are about an older commit.
+      if (!current || current.headSha !== row.headSha) return
+      await tx.update(pullRequests).set({ checksState: checks.state }).where(eq(pullRequests.id, row.id))
+    })
+    forgetPages(row.id)
+  }
+}
+
+/** Everything read about one pull request, before it is saved. */
+export interface Reading {
+  detail: PullDetail
+  checks: Checks | null
+  lines: ReturnType<typeof countLines> | null
+}
+
+/** Reads one pull request in full. Returns its row, or null if the repository is no longer shown. */
+export async function syncPullRequest(repository: RepositoryRow, number: number): Promise<PullRow | null> {
+  const [before] = await db
+    .select()
+    .from(pullRequests)
+    .where(and(eq(pullRequests.repositoryId, repository.id), eq(pullRequests.number, number)))
+  const reading = await readThrough(repository, async (client, code): Promise<Reading> => {
+    const detail = await code.pullRequest(client, repository, number)
+    const isOpen = detail.state === 'open' || detail.state === 'draft'
+    const isNewCode = before?.headSha !== detail.headSha || before.coreAdditions === null
+    const [checks, files] = await Promise.all([
+      isOpen || !before?.syncedAt ? code.checks(client, repository, detail.headSha, number) : null,
+      isNewCode ? code.files(client, repository, number) : null,
+    ])
+    // With only some of the files, the host's own totals are better than wrong ones.
+    return { detail, checks, lines: files && !files.truncated ? countLines(files.files) : null }
+  })
+  const row = await db.transaction((tx) => save(tx, repository, number, reading))
+  if (row) forgetPages(row.id)
+  return row
+}
+
+async function save(tx: Transaction, repository: RepositoryRow, number: number, reading: Reading): Promise<PullRow | null> {
+  const { detail, checks, lines } = reading
+  const [still] = await tx.select({ id: repositories.id }).from(repositories).where(eq(repositories.id, repository.id)).for('key share')
+  if (!still) return null
+  await tx
+    .insert(pullRequests)
+    .values({ repositoryId: repository.id, number, ...summaryColumns(detail) })
+    .onConflictDoNothing()
+  const [before] = await tx
+    .select()
+    .from(pullRequests)
+    .where(and(eq(pullRequests.repositoryId, repository.id), eq(pullRequests.number, number)))
+    .for('update')
+  // Someone else has saved something newer while the host was answering.
+  if (before.syncedAt && detail.updatedAt < before.hostUpdatedAt) return before
+
+  const isNewCommit = before.headSha !== detail.headSha
+  const [after] = await tx
+    .update(pullRequests)
+    .set({
+      ...summaryColumns(detail),
+      nodeId: detail.nodeId,
+      additions: detail.additions ?? lines?.additions ?? (isNewCommit ? null : before.additions),
+      deletions: detail.deletions ?? lines?.deletions ?? (isNewCommit ? null : before.deletions),
+      changedFiles: detail.changedFiles ?? before.changedFiles,
+      coreAdditions: lines?.coreAdditions ?? (isNewCommit ? null : before.coreAdditions),
+      coreDeletions: lines?.coreDeletions ?? (isNewCommit ? null : before.coreDeletions),
+      reviewState: detail.reviewState,
+      reviewers: detail.reviewers,
+      autoMerge: detail.autoMerge,
+      ...(checks ? { checksState: checks.state } : {}),
+      ...(isNewCommit ? { pushedAt: new Date() } : {}),
+      syncedAt: new Date(),
+    })
+    .where(eq(pullRequests.id, before.id))
+    .returning()
+  return after
+}

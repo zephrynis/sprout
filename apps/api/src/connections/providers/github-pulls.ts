@@ -221,12 +221,12 @@ export const githubPulls: Omit<CodeHost, 'listRepositories'> = {
     return { name: row.full_name, url: client.ownUrl(row.html_url), private: row.private, defaultBranch: row.default_branch ?? null }
   },
 
-  async changedPullRequests(client, repo, { since, limit, etag }) {
+  async changedPullRequests(client, repo, { since, limit, etag, openOnly }) {
     const pulls: PullSummary[] = []
     let newEtag: string | null = null
     for (let page = 1; pulls.length < limit; page++) {
       const response = await client.request(
-        `${client.apiUrl}${repoPath(repo)}/pulls?state=all&sort=updated&direction=desc&per_page=${PAGE}&page=${page}`,
+        `${client.apiUrl}${repoPath(repo)}/pulls?state=${openOnly ? 'open' : 'all'}&sort=updated&direction=desc&per_page=${PAGE}&page=${page}`,
         // An unchanged first page costs nothing against GitHub's limit.
         { headers: page === 1 && etag ? { 'If-None-Match': etag } : {} },
       )
