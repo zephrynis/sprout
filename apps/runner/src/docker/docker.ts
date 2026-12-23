@@ -1,0 +1,1303 @@
+/**
+ * Runs agents in Docker containers. See docs/agents-design.md, sections 3 and 5.
+ *
+ * Every container that needs the network gets a private one, which has no way out but a gateway
+ * container of its own. A network, its gateway and what else is on it are called a cell here.
+ *
+ * Nothing is kept outside Docker, so that a restarted runner finds everything again: what
+ * containers printed is read from their logs, and what must be remembered besides that is a
+ * note: an empty volume whose labels hold the value. Docker never changes the labels of a volume
+ * that exists, so the first note under a name counts.
+ *
+ * The programs inside the containers are named in the configuration. Until steps 5 to 7 of the
+ * design there are only the stand-ins of the tests, and `publish` has no separate check before
+ * the push.
+ */
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { z } from 'zod'
+import { RunnerError } from '../error.ts'
+import type { GatewayAnswer, GatewayConfig, GatewayLine } from '../gateway/gateway.ts'
+import type { ProbeConfig } from '../gateway/probe.ts'
+import {
+  type AllowedPush,
+  type Answer,
+  type FetchInput,
+  type StageInput,
+  type WorkInput,
+  agentAskSchema,
+  allowedPushSchema,
+  answerSchema,
+  cursorSchema,
+  fetchInputSchema,
+  idSchema,
+  parse,
+  signInCodeSchema,
+  stageSchema,
+  workInputSchema,
+} from '../input.ts'
+import {
+  type AccountDetails,
+  type AccountId,
+  type AgentRequest,
+  type Cursor,
+  type Limits,
+  type PublishResult,
+  type RequestId,
+  type RunId,
+  type RunStatus,
+  type Runner,
+  type RunnerEvent,
+  type RunnerEventBody,
+  type SignInId,
+  type SignInStatus,
+  type Stage,
+  type StageEnd,
+  type StageStatus,
+  cutText,
+} from '../runner.ts'
+import { type Container, Engine, EngineError, type Labels, maxLineBytes, printsTooMuch } from './engine.ts'
+
+export interface Program {
+  image: string
+  /** Replaces whatever the image would start. */
+  command: string[]
+}
+
+/**
+ * Set by the operator. The programs get their input as one line of JSON on standard input, and
+ * except for `signIn`, `tools` and `agent` they give their result as the last line they print.
+ */
+export interface DockerConfig {
+  /** Starts every name, so that several installations can share one Docker. */
+  name: string
+  socketPath: string
+  /** Built from the Dockerfile in this package. */
+  gatewayImage: string
+  programs: {
+    /** Signs in, with the account's volume at /claude. Reads the code from standard input. */
+    signIn: Program
+    /** Says whether /claude holds a sign-in. Has no network. */
+    account: Program
+    /** Gets a `FetchInput` and writes to /clean, which the tools can only read. */
+    fetch: Program
+    /** Gets an `AllowedPush`. */
+    push: Program
+    /** Gets `{ prompt }`. Works on /work and has the sign-in at /claude. */
+    agent: Program
+    /** Serves commands to the agent at http://tools:8811 and works on /work. */
+    tools: Program
+  }
+  /** What one line of the agent's output means. The last one can be cut off, if the agent was ended. */
+  readAgent(line: string): AgentOutput[]
+  /** As `name:port`. Fetching and pushing can only reach the host in their input. */
+  hosts: { agent: string[]; tools: string[] }
+  /** Hosts from any list that may have a private address, such as a package mirror. */
+  privateHosts: string[]
+  limits: Limits
+  pushMs: number
+  /**
+   * Ends an agent that prints more than this, because it is all kept on the host's disk. Counts what
+   * Docker adds to each line, too. A single line of more than `maxLineBytes` also ends it.
+   */
+  maxOutputBytes: number
+  /** Memory in bytes. */
+  resources: { agent: Resources; tools: Resources }
+}
+
+export interface Resources {
+  memory: number
+  cpus: number
+}
+
+export type AgentOutput = { event: RunnerEventBody } | { end: Extract<StageEnd, { outcome: 'failed' }> }
+
+const megabyte = 1024 * 1024
+
+export const defaultDockerLimits: Pick<DockerConfig, 'pushMs' | 'maxOutputBytes' | 'resources'> = {
+  pushMs: 5 * 60_000,
+  maxOutputBytes: 200_000_000,
+  resources: {
+    agent: { memory: 1024 * megabyte, cpus: 0.5 },
+    tools: { memory: 3072 * megabyte, cpus: 1.5 },
+  },
+}
+
+type Kind = 'gateway' | 'prepare' | 'probe' | 'signIn' | 'account' | 'fetch' | 'push' | 'agent' | 'tools'
+
+/** The agent and the tools share a group, so that each can change the files of the other. */
+const users: Record<Kind, string> = {
+  gateway: '5000:5000',
+  prepare: '0:0',
+  probe: '5000:5000',
+  signIn: '1000:3000',
+  account: '1000:3000',
+  agent: '1000:3000',
+  tools: '2000:3000',
+  fetch: '4000:3000',
+  push: '6000:6000',
+}
+
+/** Those a cell exists for. When it ends, the rest of the cell goes. */
+const mainKinds: Kind[] = ['signIn', 'fetch', 'push', 'agent']
+
+/** The first whose networks can be cut off from the host as well. */
+const minEngine = 28
+const pidsLimit = 512
+const readyMs = 60 * 60_000
+const smallJob: Resources = { memory: 512 * megabyte, cpus: 1 }
+
+const label = {
+  installation: 'sprout.agents',
+  kind: 'sprout.kind',
+  run: 'sprout.run',
+  account: 'sprout.account',
+  signIn: 'sprout.sign-in',
+  request: 'sprout.request',
+  cell: 'sprout.cell',
+  value: 'sprout.value',
+}
+
+const accountResult = z.object({
+  signedIn: z.boolean(),
+  kind: z.string().max(100).default(''),
+  expiresAt: z.iso.datetime().nullable().default(null),
+})
+const fetchResult = z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true) }),
+  z.object({ ok: z.literal(false), message: z.string() }),
+])
+const pushResult = z.discriminatedUnion('result', [
+  z.object({
+    result: z.literal('pushed'),
+    branches: z.array(z.object({ name: z.string(), before: z.string().nullable(), after: z.string(), rewritten: z.boolean() })),
+  }),
+  z.object({ result: z.literal('refused'), reason: z.string() }),
+  z.object({ result: z.literal('unknown') }),
+])
+
+type SignInEnd = 'cancelled' | 'timed_out'
+
+interface CreateOptions {
+  name?: string
+  program: Program
+  labels: Labels
+  /** Without one, the container has no network at all. */
+  networks?: Record<string, { Aliases?: string[] }>
+  env?: Record<string, string>
+  /** Volumes by where they are mounted. */
+  volumes?: Record<string, { name: string; readOnly?: boolean }>
+  resources?: Resources
+  /** `once` closes standard input after the first writer. */
+  stdin?: 'once' | 'open'
+  capabilities?: string[]
+}
+
+interface Cell {
+  id: string
+  network: string
+  gateway: string
+  labels: Labels
+  passwords: Record<string, string>
+}
+
+const iso = (time: string) => new Date(time).toISOString()
+
+const hasStatus = (error: unknown, ...statuses: number[]) => error instanceof EngineError && statuses.includes(error.status)
+
+/** For tidying up, where something may already be gone or on its way out. */
+async function ifThere(work: Promise<unknown>) {
+  try {
+    await work
+  } catch (error) {
+    if (!hasStatus(error, 404, 409)) throw error
+  }
+}
+
+const hostOf = (url: string) => {
+  const { hostname, port } = new URL(url)
+  return `${hostname}:${port || 443}`
+}
+
+export class DockerRunner implements Runner {
+  readonly #config: DockerConfig
+  readonly #engine: Engine
+  readonly #closed = new AbortController()
+  readonly #locks = new Map<string, Promise<void>>()
+  readonly #watches = new Map<string, Promise<void>>()
+  /** How stages ended and who signed in. These never change, and reading them takes a log or a container. */
+  readonly #ends = new Map<string, StageEnd>()
+  readonly #signedIn = new Map<SignInId, AccountDetails | null>()
+  #readyUntil = 0
+
+  private constructor(config: DockerConfig) {
+    this.#config = config
+    this.#engine = new Engine(config.socketPath)
+  }
+
+  /** Takes over what an earlier runner left. Only one may be open for an installation. */
+  static async open(config: DockerConfig) {
+    const runner = new DockerRunner(config)
+    const problem = await runner.#engineProblem()
+    if (problem) throw new RunnerError('not_ready', problem)
+    await runner.#recover()
+    return runner
+  }
+
+  /** Lets go of the containers without ending them. */
+  async close() {
+    this.#closed.abort()
+    await Promise.all(this.#watches.values())
+  }
+
+  async check() {
+    const problems = await this.#problems().catch((error: Error) => [`Docker does not work: ${error.message}`])
+    this.#readyUntil = problems.length === 0 ? Date.now() + readyMs : 0
+    return { ready: problems.length === 0, problems }
+  }
+
+  async startSignIn(account: AccountId) {
+    parse(idSchema, account)
+    await this.#mustBeReady()
+    return this.#lock(account, async () => {
+      await this.#mustBeFree(account)
+      const { signIn } = this.#config.programs
+      await this.#removeSignIns(account)
+      await ifThere(this.#engine.removeVolume(this.#noteName(`removed-${account}`)))
+      const volume = this.#accountVolume(account)
+      await this.#engine.createVolume(volume, this.#labels('account', { [label.account]: account }))
+      await this.#prepare({ [volume]: { user: users.signIn, mode: '700' } })
+
+      const id = randomUUID()
+      const labels = { [label.account]: account, [label.signIn]: id }
+      const cell = await this.#openCell(labels, [{ name: 'signIn', hosts: this.#config.hosts.agent }])
+      const container = await this.#inCell(cell, () =>
+        this.#start('signIn', {
+          program: signIn,
+          labels: cell.labels,
+          networks: { [cell.network]: {} },
+          env: this.#proxy(cell, 'signIn'),
+          volumes: { '/claude': { name: volume } },
+          stdin: 'open',
+        }),
+      )
+      this.#watchSignIn(container, cell.labels, Date.now())
+      return id
+    })
+  }
+
+  async signIn(id: SignInId): Promise<SignInStatus> {
+    const container = await this.#signInContainer(id)
+    let lines = ''
+    for await (const { text } of this.#engine.logs(container.Id)) {
+      if (text !== null) lines = `${lines}${text}\n`.slice(-20_001)
+    }
+    const output = lines.slice(0, -1)
+    const state = await this.#signInState(container)
+    if (state !== 'done') return { state, output }
+
+    if (!this.#signedIn.has(id)) this.#signedIn.set(id, await this.#accountDetails(container.Config.Labels[label.account]))
+    const account = this.#signedIn.get(id)
+    return account ? { state, output, account: { ...account } } : { state: 'failed', output }
+  }
+
+  async enterCode(id: SignInId, code: string) {
+    parse(signInCodeSchema, code)
+    const container = await this.#signInContainer(id)
+    if ((await this.#signInState(container)) !== 'waiting') throw new RunnerError('conflict', 'This sign-in has ended.')
+    await this.#write(container.Id, code)
+  }
+
+  async cancelSignIn(id: SignInId) {
+    const container = await this.#signInContainer(id)
+    if ((await this.#signInState(container)) === 'waiting') await this.#endSignIn(container.Id, container.Config.Labels, 'cancelled')
+  }
+
+  async removeAccount(account: AccountId) {
+    parse(idSchema, account)
+    await this.#lock(account, async () => {
+      const mine = { [label.account]: account }
+      if ((await this.#running({ ...mine, [label.kind]: 'agent' })).length > 0) {
+        throw new RunnerError('conflict', 'A run is using this account.')
+      }
+      const volume = this.#accountVolume(account)
+      if (!(await this.#hasVolume(volume))) return
+      await this.#removeSignIns(account)
+      await this.#once('account', {
+        program: { image: this.#config.gatewayImage, command: ['find', '/claude', '-mindepth', '1', '-delete'] },
+        labels: mine,
+        volumes: { '/claude': { name: volume } },
+      })
+      try {
+        await this.#engine.removeVolume(volume)
+      } catch (error) {
+        if (!hasStatus(error, 409)) throw error
+        // Runs that ended still hold the volume, now empty. The last one to be removed takes it along.
+        await this.#note(`removed-${account}`, mine, true)
+      }
+    })
+  }
+
+  async startStage<S extends Stage>(run: RunId, stage: S, input: StageInput[S]) {
+    parse(idSchema, run)
+    parse(stageSchema, stage)
+    // All of this comes before anything is created, so a refused call leaves nothing behind.
+    const start =
+      stage === 'fetch' ? this.#prepareFetch(run, parse(fetchInputSchema, input)) : this.#prepareWork(run, parse(workInputSchema, input))
+    await this.#mustBeReady()
+    await this.#lock(run, async () => {
+      const isNew = !(await this.#hasVolume(this.#workVolume(run)))
+      if (!isNew) {
+        await this.#mustNotBeStopped(run)
+        const { state } = await this.#stageStatus(run, stage)
+        if (state === 'running') throw new RunnerError('conflict', `This run's ${stage} stage is already running.`)
+        if (stage === 'work' && state === 'ended') throw new RunnerError('conflict', 'This run has already worked.')
+      }
+      await start(isNew)
+    })
+  }
+
+  async requests(run: RunId) {
+    await this.#mustExist(run)
+    if (await this.#isStopped(run)) return []
+    const answers = await this.#answers(run)
+    return (await this.#asked(run)).filter(({ id }) => !answers.has(id))
+  }
+
+  async publish(run: RunId, request: RequestId, input: AllowedPush) {
+    const allowed = parse(allowedPushSchema, input)
+    parse(idSchema, request)
+    await this.#mustExist(run)
+    const id = await this.#lock(run, async () => {
+      const ask = (await this.#asked(run)).find((one) => one.id === request)
+      if (!ask) throw new RunnerError('not_found', 'No such request.')
+      // The container stays until the run is removed, and its name exists only once. That is what
+      // makes a second push impossible.
+      const [earlier] = await this.#containers({ [label.kind]: 'push', [label.request]: request })
+      if (earlier && earlier.State !== 'created') return earlier.Id
+      // It never got its token.
+      if (earlier) await this.#removeCell(earlier.Labels[label.cell])
+
+      await this.#mustNotBeStopped(run)
+      if (ask.kind !== 'publish') throw new RunnerError('invalid', 'The agent did not ask to publish.')
+      if ((await this.#answers(run)).has(request)) throw new RunnerError('conflict', 'This request was already answered.')
+      const asked = new Map(ask.branches.map((branch) => [branch.name, branch.commit]))
+      if (allowed.repository !== ask.repository || allowed.branches.some(({ name, commit }) => asked.get(name) !== commit)) {
+        throw new RunnerError('invalid', 'This allows something the agent did not ask for.')
+      }
+      if ((await this.#running({ [label.kind]: 'push', [label.run]: run })).length > 0) {
+        throw new RunnerError('conflict', 'This run is already publishing.')
+      }
+      return this.#push(run, request, allowed)
+    })
+    await this.#watches.get(id)
+    return (await this.#result(id, pushResult)) ?? ({ result: 'unknown' } satisfies PublishResult)
+  }
+
+  async answer(run: RunId, request: RequestId, input: Answer) {
+    const answer = parse(answerSchema, input)
+    parse(idSchema, request)
+    await this.#mustExist(run)
+    if (!(await this.#asked(run)).some(({ id }) => id === request)) throw new RunnerError('not_found', 'No such request.')
+    const first = await this.#note(`answer-${request}`, { [label.run]: run, [label.request]: request }, answer)
+    const [gateway] = await this.#running({ [label.kind]: 'gateway', [label.run]: run, [label.request]: 'taken' })
+    if (gateway) await this.#deliver(gateway.Id, { ...first, id: request })
+  }
+
+  async status(run: RunId): Promise<RunStatus> {
+    await this.#mustExist(run)
+    const [fetch, work] = await Promise.all([this.#stageStatus(run, 'fetch'), this.#stageStatus(run, 'work')])
+    return { fetch, work }
+  }
+
+  async *events(run: RunId, after: Cursor): AsyncGenerator<RunnerEvent> {
+    parse(cursorSchema, after)
+    await this.#mustExist(run)
+    const isRunning = async () => {
+      if (this.#closed.signal.aborted || !(await this.#hasVolume(this.#workVolume(run)))) return false
+      const { fetch, work } = await this.status(run)
+      return fetch.state === 'running' || work.state === 'running'
+    }
+    while (true) {
+      const agent = await this.#latest(run, 'agent')
+      if (agent) {
+        let cursor = 0
+        for await (const line of this.#engine.logs(agent.Id, { follow: true, signal: this.#closed.signal })) {
+          if (line.stream !== 'stdout' || line.text === null) continue
+          for (const output of this.#config.readAgent(line.text)) {
+            if ('event' in output && ++cursor > after) yield { cursor, at: line.at, ...cut(output.event) }
+          }
+        }
+        while (await isRunning()) await sleep(200)
+        return
+      }
+      if (!(await isRunning())) return
+      await sleep(200)
+    }
+  }
+
+  async stop(run: RunId) {
+    parse(idSchema, run)
+    if (!(await this.#hasVolume(this.#workVolume(run)))) return
+    // Under the lock, so that whatever was just starting is seen here and nothing starts after it.
+    const running = await this.#lock(run, async () => {
+      const mine = { [label.run]: run }
+      await this.#note(`stop-${run}`, mine, true)
+      return [
+        ...(await this.#running({ ...mine, [label.kind]: 'agent' })),
+        ...(await this.#running({ ...mine, [label.kind]: 'fetch' })),
+      ]
+    })
+    await Promise.all(running.map(({ Id, Labels }) => this.#endStage(Id, Labels, { outcome: 'stopped' })))
+  }
+
+  async remove(run: RunId) {
+    await this.stop(run)
+    await this.#lock(run, async () => {
+      const mine = { [label.run]: run }
+      const containers = await this.#containers(mine)
+      const networks = await this.#engine.networks(this.#own(mine))
+      for (const cell of new Set([...containers, ...networks].map(({ Labels }) => Labels[label.cell]))) await this.#removeCell(cell)
+      for (const account of new Set(containers.flatMap(({ Labels }) => Labels[label.account] ?? []))) {
+        const note = this.#noteName(`removed-${account}`)
+        if (!(await this.#hasVolume(note))) continue
+        await ifThere(this.#engine.removeVolume(this.#accountVolume(account)))
+        if (!(await this.#hasVolume(this.#accountVolume(account)))) await ifThere(this.#engine.removeVolume(note))
+      }
+      // The working files go last: as long as they are there, the run is listed and can be removed again.
+      const last = this.#workVolume(run)
+      for (const { Name } of await this.#engine.volumes(this.#own(mine))) {
+        if (Name !== last) await ifThere(this.#engine.removeVolume(Name))
+      }
+      await ifThere(this.#engine.removeVolume(last))
+    })
+  }
+
+  async list() {
+    const volumes = await this.#engine.volumes(this.#own({ [label.kind]: 'work' }))
+    return volumes.flatMap(({ Labels }) => Labels?.[label.run] ?? [])
+  }
+
+  // Stages
+
+  #prepareFetch(run: RunId, input: FetchInput) {
+    return (isNew: boolean) =>
+      this.#newRun(run, isNew, async () => {
+        const labels = { [label.run]: run }
+        const old = await this.#containers({ ...labels, [label.kind]: 'fetch' })
+        const cell = await this.#openCell(labels, [{ name: 'fetch', hosts: [hostOf(input.url)] }])
+        const container = await this.#inCell(cell, () =>
+          this.#start(
+            'fetch',
+            {
+              program: this.#config.programs.fetch,
+              labels: cell.labels,
+              networks: { [cell.network]: {} },
+              env: this.#proxy(cell, 'fetch'),
+              volumes: { '/clean': { name: this.#cleanVolume(run) } },
+              stdin: 'once',
+            },
+            input,
+          ),
+        )
+        this.#watchFetch(container, cell.labels, Date.now())
+        for (const { Id } of old) await ifThere(this.#engine.removeContainer(Id))
+      })
+  }
+
+  #prepareWork(run: RunId, input: WorkInput) {
+    const { account, prompt } = input
+    return (isNew: boolean) =>
+      this.#lock(account, async () => {
+        await this.#mustBeFree(account)
+        const volume = this.#accountVolume(account)
+        if (!(await this.#hasVolume(volume)) || !(await this.#accountDetails(account))) {
+          throw new RunnerError('not_found', 'This account is not signed in.')
+        }
+        await this.#newRun(run, isNew, () => this.#work(run, account, prompt))
+      })
+  }
+
+  async #work(run: RunId, account: AccountId, prompt: string) {
+    const { hosts, programs, resources } = this.#config
+    // The request label tells this gateway from those that take no requests.
+    const labels = { [label.run]: run }
+    const cell = await this.#openCell(
+      labels,
+      [
+        { name: 'agent', hosts: hosts.agent },
+        { name: 'tools', hosts: hosts.tools, dropBox: true },
+      ],
+      { [label.request]: 'taken' },
+    )
+    const container = await this.#inCell(cell, async () => {
+      const token = randomBytes(24).toString('hex')
+      await this.#start('tools', {
+        program: programs.tools,
+        labels: cell.labels,
+        networks: { [cell.network]: { Aliases: ['tools'] } },
+        env: {
+          ...this.#proxy(cell, 'tools'),
+          DROP_BOX: `http://tools:${cell.passwords.tools}@gateway:8080`,
+          // Repository code can read this, so it only gets what is needed to check the token.
+          TOOLS_TOKEN_SHA256: createHash('sha256').update(token).digest('hex'),
+        },
+        volumes: { '/work': { name: this.#workVolume(run) }, '/clean': { name: this.#cleanVolume(run), readOnly: true } },
+        resources: resources.tools,
+      })
+      // If the container is gone later, this still says that the run has worked.
+      const began = `began-${run}`
+      await this.#note(began, labels, new Date().toISOString())
+      try {
+        return await this.#start(
+          'agent',
+          {
+            program: programs.agent,
+            labels: { ...cell.labels, [label.account]: account },
+            networks: { [cell.network]: {} },
+            env: { ...this.#proxy(cell, 'agent'), TOOLS_TOKEN: token },
+            volumes: { '/work': { name: this.#workVolume(run) }, '/claude': { name: this.#accountVolume(account) } },
+            resources: resources.agent,
+            stdin: 'once',
+          },
+          { prompt },
+        )
+      } catch (error) {
+        await ifThere(this.#engine.removeVolume(this.#noteName(began)))
+        throw error
+      }
+    })
+    this.#watchWork(container, cell.labels, Date.now())
+  }
+
+  /** Creates the run's volumes first if needed, and takes them away again if the start fails. */
+  async #newRun(run: RunId, isNew: boolean, start: () => Promise<void>) {
+    if (!isNew) return start()
+    const work = this.#workVolume(run)
+    const clean = this.#cleanVolume(run)
+    try {
+      await this.#engine.createVolume(work, this.#labels('work', { [label.run]: run }))
+      await this.#engine.createVolume(clean, this.#labels('clean', { [label.run]: run }))
+      await this.#prepare({ [work]: { user: users.tools, mode: '2775' }, [clean]: { user: users.fetch, mode: '755' } })
+      await start()
+    } catch (error) {
+      await ifThere(this.#engine.removeVolume(clean))
+      await ifThere(this.#engine.removeVolume(work))
+      throw error
+    }
+  }
+
+  async #push(run: RunId, request: RequestId, allowed: AllowedPush) {
+    const cell = await this.#openCell({ [label.run]: run }, [{ name: 'push', hosts: [hostOf(allowed.url)] }])
+    const container = await this.#inCell(cell, () =>
+      this.#start(
+        'push',
+        {
+          name: `push-${request}`,
+          program: this.#config.programs.push,
+          labels: { ...cell.labels, [label.request]: request },
+          networks: { [cell.network]: {} },
+          env: this.#proxy(cell, 'push'),
+          volumes: { '/clean': { name: this.#cleanVolume(run), readOnly: true } },
+          stdin: 'once',
+        },
+        allowed,
+      ),
+    )
+    this.#watchPush(container, cell.labels, Date.now())
+    return container
+  }
+
+  async #stageStatus(run: RunId, stage: Stage): Promise<StageStatus> {
+    const container = await this.#latest(run, stage === 'work' ? 'agent' : 'fetch')
+    if (!container) {
+      const at = stage === 'work' && (await this.#readNote<string>(`began-${run}`))
+      if (!at) return { state: 'not_started' }
+      const end: StageEnd = { outcome: 'failed', reason: 'lost', message: 'The container is gone.' }
+      return { state: 'ended', startedAt: at, endedAt: at, end }
+    }
+    const startedAt = iso(container.State.StartedAt)
+    if (container.State.Running) return { state: 'running', startedAt }
+    let end = this.#ends.get(container.Id)
+    if (!end) {
+      end = await this.#stageEnd(container, stage)
+      this.#ends.set(container.Id, end)
+    }
+    return { state: 'ended', startedAt, endedAt: iso(container.State.FinishedAt), end }
+  }
+
+  async #stageEnd({ Id, State }: Container, stage: Stage): Promise<StageEnd> {
+    const noted = await this.#readNote<StageEnd>(`end-${Id}`)
+    if (noted) return noted
+    if (stage === 'fetch') {
+      const result = await this.#result(Id, fetchResult)
+      if (result?.ok && State.ExitCode === 0) return { outcome: 'done' }
+      if (result?.ok === false) return { outcome: 'failed', reason: 'error', message: cutText(result.message) }
+    } else {
+      let end: StageEnd | null = null
+      for await (const line of this.#engine.logs(Id)) {
+        if (line.stream !== 'stdout' || line.text === null) continue
+        for (const output of this.#config.readAgent(line.text)) if ('end' in output) end = output.end
+      }
+      if (end) return end
+      if (State.ExitCode === 0) return { outcome: 'done' }
+    }
+    if (State.OOMKilled) return { outcome: 'failed', reason: 'error', message: 'The container ran out of memory.' }
+    // Killed, but not by this runner. 255 is what Docker says after the host restarted.
+    if ([137, 143, 255].includes(State.ExitCode)) {
+      return { outcome: 'failed', reason: 'lost', message: 'The container was ended from outside.' }
+    }
+    return { outcome: 'failed', reason: 'error', message: `The container ended with code ${State.ExitCode}.` }
+  }
+
+  async #endStage(id: string, labels: Labels, end: StageEnd, atOnce = labels[label.kind] !== 'agent') {
+    await this.#note(`end-${id}`, { [label.run]: labels[label.run] }, end)
+    // The agent gets a moment to finish. Fetching has nothing worth keeping.
+    if (!atOnce) await ifThere(this.#engine.stopContainer(id, 'SIGINT', 10))
+    else await ifThere(this.#engine.stopContainer(id, 'SIGKILL', 0))
+    await this.#closeCell(labels[label.cell])
+  }
+
+  // Requests of the agent
+
+  /** All that the agent ever asked for and that made sense, oldest first. */
+  async #asked(run: RunId): Promise<AgentRequest[]> {
+    const requests: AgentRequest[] = []
+    for (const { Id } of await this.#containers({ [label.kind]: 'gateway', [label.run]: run, [label.request]: 'taken' })) {
+      for await (const line of this.#engine.logs(Id)) {
+        const request = readRequest(line.text)
+        if (request?.ask) requests.push({ ...request.ask, id: request.id })
+      }
+    }
+    return requests
+  }
+
+  async #answers(run: RunId) {
+    const notes = await this.#engine.volumes(this.#own({ [label.kind]: 'note', [label.run]: run }))
+    return new Map(
+      notes.flatMap(({ Labels }) =>
+        Labels?.[label.request] ? [[Labels[label.request], JSON.parse(Labels[label.value]) as Answer] as const] : [],
+      ),
+    )
+  }
+
+  async #deliver(gateway: string, answer: GatewayAnswer) {
+    await ifThere(this.#write(gateway, JSON.stringify(answer)))
+  }
+
+  /** Turns down what makes no sense, so that it never reaches the API. */
+  async #turnDownMalformed(gateway: string, signal: AbortSignal) {
+    for await (const line of this.#engine.logs(gateway, { follow: true, signal })) {
+      const request = readRequest(line.text)
+      if (request && !request.ask) await this.#deliver(gateway, { id: request.id, ok: false, message: 'The request was malformed.' })
+    }
+  }
+
+  // Watching over containers
+
+  /** Repeats after an error, because the limits must hold also while Docker has a bad moment. */
+  #watch(id: string, cell: string, work: (signal: AbortSignal) => Promise<void>) {
+    const watching = (async () => {
+      while (!this.#closed.signal.aborted) {
+        const round = new AbortController()
+        try {
+          await work(AbortSignal.any([this.#closed.signal, round.signal]))
+          if (!this.#closed.signal.aborted) await this.#closeCell(cell)
+          return
+        } catch (error) {
+          if (hasStatus(error, 404)) return await this.#closeCell(cell).catch(() => {})
+          await sleep(1000, null, { signal: this.#closed.signal }).catch(() => {})
+        } finally {
+          round.abort()
+        }
+      }
+    })().finally(() => this.#watches.delete(id))
+    this.#watches.set(id, watching)
+  }
+
+  /** Until the container ends, or a deadline passes, which can move in the meantime. */
+  async #wait(over: Promise<unknown>, deadline: () => number, signal: AbortSignal): Promise<'over' | 'late'> {
+    const ended = over.then(() => true)
+    ended.catch(() => {})
+    while (true) {
+      const left = deadline() - Date.now()
+      if (left <= 0) return 'late'
+      if (await Promise.race([ended, sleep(Math.min(left, 60_000), false, { signal })])) return 'over'
+    }
+  }
+
+  #watchSignIn(id: string, labels: Labels, startedAt: number) {
+    this.#watch(id, labels[label.cell], async (signal) => {
+      const how = await this.#wait(this.#engine.wait(id, signal), () => startedAt + this.#config.limits.signInMs, signal)
+      if (how === 'late') await this.#endSignIn(id, labels, 'timed_out')
+    })
+  }
+
+  #watchFetch(id: string, labels: Labels, startedAt: number) {
+    this.#watch(id, labels[label.cell], async (signal) => {
+      const how = await this.#wait(this.#engine.wait(id, signal), () => startedAt + this.#config.limits.totalMs, signal)
+      if (how === 'late') await this.#endStage(id, { ...labels, [label.kind]: 'fetch' }, { outcome: 'timed_out', limit: 'total' })
+    })
+  }
+
+  #watchPush(id: string, labels: Labels, startedAt: number) {
+    this.#watch(id, labels[label.cell], async (signal) => {
+      const how = await this.#wait(this.#engine.wait(id, signal), () => startedAt + this.#config.pushMs, signal)
+      // Without a result it counts as unknown.
+      if (how === 'late') await ifThere(this.#engine.stopContainer(id, 'SIGKILL', 0))
+    })
+  }
+
+  #watchWork(id: string, labels: Labels, startedAt: number) {
+    const { limits, maxOutputBytes } = this.#config
+    const end = (how: StageEnd, atOnce = false) => this.#endStage(id, { ...labels, [label.kind]: 'agent' }, how, atOnce)
+    this.#watch(id, labels[label.cell], async (signal) => {
+      const others = await this.#containers({ [label.cell]: labels[label.cell] })
+      const gateway = others.find(({ Labels }) => Labels[label.kind] === 'gateway')
+      const tools = others.find(({ Labels }) => Labels[label.kind] === 'tools')
+      let last = Date.now()
+      const agentEnds = (async () => {
+        const output = this.#engine.entries(id, { follow: true, signal })
+        const tooMuch = await printsTooMuch(output, { bytes: maxOutputBytes, lineBytes: maxLineBytes }, () => {
+          last = Date.now()
+        })
+        // At once, or it could go on printing while it is asked to finish.
+        if (tooMuch) return end({ outcome: 'failed', reason: 'error', message: 'The agent printed too much.' }, true)
+        await this.#engine.wait(id, signal)
+      })()
+      const othersEnd = (async () => {
+        if (gateway && tools) {
+          if (!(await this.#isRunning(gateway.Id)) || !(await this.#isRunning(tools.Id))) return
+          // Answers that an earlier runner could not pass on.
+          for (const [request, answer] of await this.#answers(labels[label.run])) {
+            await this.#deliver(gateway.Id, { ...answer, id: request })
+          }
+          await Promise.race([
+            this.#turnDownMalformed(gateway.Id, signal),
+            this.#engine.wait(gateway.Id, signal),
+            this.#engine.wait(tools.Id, signal),
+          ])
+        }
+      })()
+      const deadline = () => Math.min(startedAt + limits.totalMs, last + limits.silenceMs)
+      const how = await this.#wait(Promise.race([agentEnds, othersEnd]), deadline, signal)
+      if (how === 'late') {
+        await end({ outcome: 'timed_out', limit: Date.now() >= startedAt + limits.totalMs ? 'total' : 'silence' })
+      } else if (!signal.aborted && (await this.#isRunning(id))) {
+        await end({ outcome: 'failed', reason: 'error', message: 'The container that runs commands has ended.' })
+      }
+    })
+  }
+
+  async #recover() {
+    const containers = await this.#containers({})
+    const cells = new Set<string>()
+    for (const { Id, State, Labels } of containers) {
+      const kind = Labels[label.kind] as Kind
+      if (!mainKinds.includes(kind)) {
+        // Nobody waits for these any more.
+        if (['prepare', 'probe', 'account'].includes(kind)) await ifThere(this.#engine.removeContainer(Id))
+        continue
+      }
+      if (State === 'created') continue
+      cells.add(Labels[label.cell])
+      const startedAt = Date.parse((await this.#engine.container(Id)).State.StartedAt)
+      // A container that has ended is seen as such at once, and the rest of its cell is taken away.
+      if (kind === 'signIn') this.#watchSignIn(Id, Labels, startedAt)
+      if (kind === 'fetch') this.#watchFetch(Id, Labels, startedAt)
+      if (kind === 'push') this.#watchPush(Id, Labels, startedAt)
+      if (kind === 'agent' && State === 'running') this.#watchWork(Id, Labels, startedAt)
+      else if (kind === 'agent') await this.#closeCell(Labels[label.cell])
+    }
+    // What was being set up when the runner stopped. Nothing in there has started its work.
+    const known = [...containers, ...(await this.#engine.networks(this.#own({})))].flatMap(({ Labels }) => Labels[label.cell] ?? [])
+    for (const cell of new Set(known)) if (!cells.has(cell)) await this.#removeCell(cell)
+  }
+
+  // Accounts
+
+  async #accountDetails(account: AccountId): Promise<AccountDetails | null> {
+    const id = await this.#once('account', {
+      program: this.#config.programs.account,
+      labels: { [label.account]: account },
+      volumes: { '/claude': { name: this.#accountVolume(account) } },
+      keep: true,
+    })
+    const result = await this.#result(id, accountResult)
+    await ifThere(this.#engine.removeContainer(id))
+    return result?.signedIn ? { kind: result.kind, expiresAt: result.expiresAt } : null
+  }
+
+  /** Two containers renewing the same sign-in is untested, so an account does one thing at a time. */
+  async #mustBeFree(account: AccountId) {
+    const running = await this.#running({ [label.account]: account })
+    if (running.some(({ Labels }) => Labels[label.kind] === 'agent')) throw new RunnerError('conflict', 'A run is using this account.')
+    if (running.some(({ Labels }) => Labels[label.kind] === 'signIn')) {
+      throw new RunnerError('conflict', 'Someone is signing in to this account.')
+    }
+  }
+
+  async #signInContainer(id: SignInId) {
+    parse(idSchema, id)
+    const [found] = await this.#containers({ [label.kind]: 'signIn', [label.signIn]: id })
+    if (!found) throw new RunnerError('not_found', 'No such sign-in.')
+    return this.#engine.container(found.Id)
+  }
+
+  async #signInState({ Id, State }: Container) {
+    const noted = await this.#readNote<SignInEnd>(`end-${Id}`)
+    if (noted) return noted
+    if (State.Running) return 'waiting'
+    return State.ExitCode === 0 ? 'done' : 'failed'
+  }
+
+  async #removeSignIns(account: AccountId) {
+    for (const { Id, Labels } of await this.#containers({ [label.kind]: 'signIn', [label.account]: account })) {
+      await this.#removeCell(Labels[label.cell])
+      await ifThere(this.#engine.removeVolume(this.#noteName(`end-${Id}`)))
+    }
+  }
+
+  async #endSignIn(id: string, labels: Labels, end: SignInEnd) {
+    const account = labels[label.account]
+    // The note shows the end at once. Whoever then wants the account waits here until it is free.
+    await this.#lock(account, async () => {
+      await this.#note(`end-${id}`, { [label.account]: account }, end)
+      await ifThere(this.#engine.stopContainer(id, 'SIGINT', 2))
+    })
+    await this.#closeCell(labels[label.cell])
+  }
+
+  // Cells and containers
+
+  async #openCell(
+    owner: Labels,
+    grants: { name: string; hosts: string[]; dropBox?: boolean }[],
+    gatewayLabels: Labels = {},
+  ): Promise<Cell> {
+    const { gatewayImage, privateHosts } = this.#config
+    const id = randomUUID()
+    const labels = { ...owner, [label.cell]: id }
+    const network = `${this.#config.name}-${id}`
+    const passwords = Object.fromEntries(grants.map(({ name }) => [name, randomBytes(24).toString('hex')]))
+    const config: GatewayConfig = {
+      grants: grants.map(({ name, hosts, dropBox = false }) => ({
+        name,
+        password: passwords[name],
+        hosts: hosts.map((host) => host.toLowerCase()),
+        dropBox,
+      })),
+      privateHosts,
+    }
+    const cell: Cell = { id, network, gateway: '', labels, passwords }
+    return this.#inCell(cell, async () => {
+      const outer = await this.#outerNetwork()
+      await this.#engine.createNetwork(network, {
+        Internal: true,
+        EnableIPv6: false,
+        // An internal network can normally still reach the host. An isolated one cannot.
+        Options: { 'com.docker.network.bridge.gateway_mode_ipv4': 'isolated' },
+        Labels: this.#labels('network', labels),
+      })
+      cell.gateway = await this.#start('gateway', {
+        program: { image: gatewayImage, command: ['node', '/app/gateway.ts'] },
+        labels: { ...labels, ...gatewayLabels },
+        networks: { [outer]: {}, [network]: { Aliases: ['gateway'] } },
+        env: { GATEWAY: JSON.stringify(config) },
+        stdin: 'open',
+      })
+      for await (const line of this.#engine.logs(cell.gateway, { follow: true, signal: AbortSignal.timeout(30_000) })) {
+        if (line.stream === 'stdout' && line.text !== null && 'ready' in (JSON.parse(line.text) as GatewayLine)) return cell
+      }
+      throw new Error('The gateway did not start.')
+    })
+  }
+
+  /** Takes the whole cell away if something goes wrong while filling it. */
+  async #inCell<T>(cell: Cell, work: () => Promise<T>) {
+    try {
+      return await work()
+    } catch (error) {
+      await this.#removeCell(cell.id)
+      throw error
+    }
+  }
+
+  /** Once the main container has ended. That one stays, because its log is still needed. */
+  #closeCell(cell: string) {
+    // Under a lock, because the one who ends a container and the one who watches it both do this,
+    // and a network cannot go while a container is still on its way out.
+    return this.#lock(cell, async () => {
+      for (const { Id, Labels } of await this.#containers({ [label.cell]: cell })) {
+        if (mainKinds.includes(Labels[label.kind] as Kind)) continue
+        // The log of this gateway holds the agent's requests.
+        if (Labels[label.request]) await ifThere(this.#engine.stopContainer(Id, 'SIGKILL', 0))
+        else await ifThere(this.#engine.removeContainer(Id))
+      }
+      await this.#removeNetworks(cell)
+    })
+  }
+
+  #removeCell(cell: string) {
+    return this.#lock(cell, async () => {
+      for (const { Id } of await this.#containers({ [label.cell]: cell })) await ifThere(this.#engine.removeContainer(Id))
+      await this.#removeNetworks(cell)
+    })
+  }
+
+  async #removeNetworks(cell: string) {
+    for (const { Name } of await this.#engine.networks(this.#own({ [label.cell]: cell }))) {
+      await ifThere(this.#engine.removeNetwork(Name))
+    }
+  }
+
+  /**
+   * The gateways' way out. They cannot reach each other on it. One that is there already is only
+   * used if this runner made it and it still has the settings that matter.
+   */
+  async #outerNetwork() {
+    const name = `${this.#config.name}-outer`
+    try {
+      await this.#engine.createNetwork(name, {
+        EnableIPv6: false,
+        Options: { 'com.docker.network.bridge.enable_icc': 'false' },
+        Labels: { [label.installation]: this.#config.name },
+      })
+    } catch (error) {
+      if (!hasStatus(error, 409)) throw error
+    }
+    // Also right after making it, because the daemon can be set to add options of its own.
+    const { Driver, Internal, EnableIPv6, Options, Labels } = await this.#engine.network(name)
+    const option = (key: string) => Options?.[`com.docker.network.bridge.${key}`]
+    const problems: string[] = []
+    if (Labels?.[label.installation] !== this.#config.name) problems.push('was not made by this runner')
+    if (Driver !== 'bridge') problems.push('is not a bridge')
+    if (Internal) problems.push('has no way out')
+    if (EnableIPv6) problems.push('uses IPv6')
+    if (option('enable_icc') !== 'false') problems.push('lets containers reach each other')
+    if ((option('gateway_mode_ipv4') ?? 'nat') !== 'nat' || option('trusted_host_interfaces')) {
+      problems.push('lets others reach its containers')
+    }
+    if (problems.length > 0) {
+      throw new RunnerError('not_ready', `The network ${name} cannot be used, because it ${problems.join(', ')}. Remove it, and the runner makes its own.`)
+    }
+    return name
+  }
+
+  #proxy(cell: Cell, name: string) {
+    const address = `http://${name}:${cell.passwords[name]}@gateway:8080`
+    return { HTTPS_PROXY: address, https_proxy: address, NO_PROXY: 'tools,gateway,localhost,127.0.0.1' }
+  }
+
+  /** The one place that decides what a container may do. */
+  #create(kind: Kind, options: CreateOptions) {
+    const { name = `${kind.toLowerCase()}-${randomUUID()}`, program, networks = {}, env = {}, volumes = {}, stdin } = options
+    const { memory, cpus } = options.resources ?? smallJob
+    return this.#engine.createContainer(`${this.#config.name}-${name}`, {
+      Image: program.image,
+      Entrypoint: program.command,
+      Cmd: [],
+      User: users[kind],
+      WorkingDir: volumes['/work'] ? '/work' : '/',
+      Hostname: kind.toLowerCase(),
+      Env: Object.entries({ HOME: '/home/run', ...env }).map(([key, value]) => `${key}=${value}`),
+      Labels: this.#labels(kind, options.labels),
+      Healthcheck: { Test: ['NONE'] },
+      OpenStdin: stdin !== undefined,
+      StdinOnce: stdin === 'once',
+      HostConfig: {
+        NetworkMode: Object.keys(networks)[0] ?? 'none',
+        CapDrop: ['ALL'],
+        CapAdd: options.capabilities ?? [],
+        SecurityOpt: ['no-new-privileges'],
+        Privileged: false,
+        ReadonlyRootfs: true,
+        Tmpfs: { '/tmp': 'exec,nosuid,nodev,mode=1777', '/home/run': 'exec,nosuid,nodev,mode=1777' },
+        Mounts: Object.entries(volumes).map(([target, volume]) => ({
+          Type: 'volume',
+          Source: volume.name,
+          Target: target,
+          ReadOnly: volume.readOnly ?? false,
+          // Otherwise Docker first fills an empty volume with what the image has there.
+          VolumeOptions: { NoCopy: true },
+        })),
+        Memory: memory,
+        MemorySwap: memory,
+        NanoCpus: cpus * 1e9,
+        PidsLimit: pidsLimit,
+        IpcMode: 'private',
+        Init: true,
+        RestartPolicy: { Name: 'no' },
+        // Logs are read back from the start, so they must not rotate, except where nobody reads them.
+        LogConfig: { Type: 'json-file', Config: kind === 'tools' ? { 'max-size': '10m' } : {} },
+      },
+      NetworkingConfig: { EndpointsConfig: networks },
+    })
+  }
+
+  async #start(kind: Kind, options: CreateOptions, input?: object) {
+    const id = await this.#create(kind, options)
+    if (!input) {
+      await this.#engine.startContainer(id)
+      return id
+    }
+    // Attached before the start, so a secret in the input is only ever in this stream.
+    const stream = await this.#engine.attach(id)
+    try {
+      await this.#engine.startContainer(id)
+      stream.end(`${JSON.stringify(input)}\n`)
+      return id
+    } catch (error) {
+      stream.destroy()
+      throw error
+    }
+  }
+
+  async #write(id: string, line: string) {
+    const stream = await this.#engine.attach(id)
+    await new Promise<void>((resolve) => stream.end(`${line}\n`, resolve))
+  }
+
+  /** Runs a small job without a network to its end. */
+  async #once(kind: 'prepare' | 'account', { keep = false, ...options }: CreateOptions & { keep?: boolean }) {
+    const id = await this.#start(kind, options)
+    let done = false
+    try {
+      await this.#engine.wait(id, AbortSignal.timeout(60_000))
+      const { ExitCode } = (await this.#engine.container(id)).State
+      if (ExitCode !== 0) throw new Error(`The ${kind} container ended with code ${ExitCode}.`)
+      done = true
+      return id
+    } finally {
+      if (!done || !keep) await ifThere(this.#engine.removeContainer(id))
+    }
+  }
+
+  /** Gives fresh volumes to those who will use them. This is the only container that runs as root. */
+  async #prepare(volumes: Record<string, { user: string; mode: string }>) {
+    const steps = Object.values(volumes).map(({ user, mode }, i) => `chown 0:0 /v/${i} && chmod ${mode} /v/${i} && chown ${user} /v/${i}`)
+    await this.#once('prepare', {
+      program: { image: this.#config.gatewayImage, command: ['sh', '-c', steps.join(' && ')] },
+      labels: {},
+      volumes: Object.fromEntries(Object.keys(volumes).map((name, i) => [`/v/${i}`, { name }])),
+      capabilities: ['CHOWN'],
+    })
+  }
+
+  /** The last line a program printed, if it has the right shape. */
+  async #result<T>(id: string, schema: z.ZodType<T>): Promise<T | null> {
+    let last = ''
+    for await (const line of this.#engine.logs(id)) if (line.stream === 'stdout') last = line.text ?? ''
+    try {
+      return schema.parse(JSON.parse(last))
+    } catch {
+      return null
+    }
+  }
+
+  // Whether work can start here
+
+  async #mustBeReady() {
+    if (Date.now() < this.#readyUntil) return
+    const { ready, problems } = await this.check()
+    if (!ready) throw new RunnerError('not_ready', problems.join(' '))
+  }
+
+  async #engineProblem() {
+    const { Version } = await this.#engine.version()
+    // Written so that a version that is not a number is refused as well.
+    return Number.parseInt(Version, 10) >= minEngine ? null : `Docker Engine ${minEngine} or newer is needed. This is ${Version}.`
+  }
+
+  async #problems() {
+    // Again, because Docker can be exchanged while the runner is up.
+    const engineProblem = await this.#engineProblem()
+    if (engineProblem) return [engineProblem]
+    const info = await this.#engine.info()
+    if (info.OSType !== 'linux') return ['Docker has to run Linux containers.']
+    const problems: string[] = []
+    if (!info.MemoryLimit) problems.push('Docker cannot limit memory here.')
+    if (!info.CpuCfsQuota) problems.push('Docker cannot limit CPU time here.')
+    if (!info.PidsLimit) problems.push('Docker cannot limit the number of processes here.')
+    const { gatewayImage, programs } = this.#config
+    for (const image of new Set([gatewayImage, ...Object.values(programs).map((program) => program.image)])) {
+      try {
+        await this.#engine.image(image)
+      } catch (error) {
+        if (!hasStatus(error, 404)) throw error
+        problems.push(`The image ${image} is missing.`)
+      }
+    }
+    try {
+      await this.#outerNetwork()
+    } catch (error) {
+      if (!(error instanceof RunnerError)) throw error
+      problems.push(error.message)
+    }
+    return problems.length > 0 ? problems : this.#probe()
+  }
+
+  /** Puts a container in place of the agent and one in place of the tools, and lets them try to get out. */
+  async #probe() {
+    const { gatewayImage, hosts, resources } = this.#config
+    const kinds = ['agent', 'tools'] as const
+    const cell = await this.#openCell({}, kinds.map((name) => ({ name, hosts: hosts[name] })))
+    try {
+      const outer = await this.#outerNetwork()
+      const outside = (await this.#engine.container(cell.gateway)).NetworkSettings.Networks[outer].IPAddress
+      const found = await Promise.all(
+        kinds.map(async (name) => {
+          const other = name === 'agent' ? 'tools' : 'agent'
+          const probe: ProbeConfig = {
+            name,
+            password: cell.passwords[name],
+            forbidden: hosts[other].filter((host) => !hosts[name].includes(host)),
+            outside,
+            memory: resources[name].memory,
+            pids: pidsLimit,
+          }
+          const id = await this.#start('probe', {
+            program: { image: gatewayImage, command: ['node', '/app/probe.ts'] },
+            labels: cell.labels,
+            networks: { [cell.network]: {} },
+            env: { PROBE: JSON.stringify(probe) },
+            resources: resources[name],
+          })
+          await this.#engine.wait(id, AbortSignal.timeout(60_000))
+          const problems = await this.#result(id, z.array(z.string()))
+          return (problems ?? ['did not finish']).map((problem) => `A test container in place of the ${name} ${problem}.`)
+        }),
+      )
+      return found.flat()
+    } finally {
+      await this.#removeCell(cell.id)
+    }
+  }
+
+  // Names, labels and notes
+
+  #labels(kind: Kind | 'network' | 'work' | 'clean' | 'account' | 'note', labels: Labels): Labels {
+    return { ...labels, [label.installation]: this.#config.name, [label.kind]: kind }
+  }
+
+  #own(labels: Labels): Labels {
+    return { ...labels, [label.installation]: this.#config.name }
+  }
+
+  #containers(labels: Labels) {
+    return this.#engine.containers(this.#own(labels))
+  }
+
+  async #running(labels: Labels) {
+    return (await this.#containers(labels)).filter(({ State }) => State === 'running')
+  }
+
+  async #isRunning(id: string) {
+    return (await this.#engine.container(id)).State.Running
+  }
+
+  /** The newest container of this kind that has started. */
+  async #latest(run: RunId, kind: Kind): Promise<Container | null> {
+    let latest: Container | null = null
+    for (const { Id, State } of await this.#containers({ [label.run]: run, [label.kind]: kind })) {
+      if (State === 'created') continue
+      try {
+        const container = await this.#engine.container(Id)
+        if (!latest || container.State.StartedAt > latest.State.StartedAt) latest = container
+      } catch (error) {
+        if (!hasStatus(error, 404)) throw error
+      }
+    }
+    return latest
+  }
+
+  #workVolume(run: RunId) {
+    return `${this.#config.name}-work-${run}`
+  }
+
+  #cleanVolume(run: RunId) {
+    return `${this.#config.name}-clean-${run}`
+  }
+
+  #accountVolume(account: AccountId) {
+    return `${this.#config.name}-account-${account}`
+  }
+
+  #noteName(key: string) {
+    return `${this.#config.name}-note-${key}`
+  }
+
+  async #hasVolume(name: string) {
+    try {
+      await this.#engine.volume(name)
+      return true
+    } catch (error) {
+      if (hasStatus(error, 404)) return false
+      throw error
+    }
+  }
+
+  /** Returns what the note says: this value, or that of an earlier note. */
+  async #note<T>(key: string, labels: Labels, value: T): Promise<T> {
+    const all = this.#labels('note', { ...labels, [label.value]: JSON.stringify(value) })
+    const { Labels } = await this.#engine.createVolume(this.#noteName(key), all)
+    return JSON.parse(Labels?.[label.value] ?? 'null') as T
+  }
+
+  async #readNote<T>(key: string): Promise<T | null> {
+    try {
+      const { Labels } = await this.#engine.volume(this.#noteName(key))
+      return JSON.parse(Labels?.[label.value] ?? 'null') as T
+    } catch (error) {
+      if (hasStatus(error, 404)) return null
+      throw error
+    }
+  }
+
+  async #mustExist(run: RunId) {
+    parse(idSchema, run)
+    if (!(await this.#hasVolume(this.#workVolume(run)))) throw new RunnerError('not_found', 'No such run.')
+  }
+
+  #isStopped(run: RunId) {
+    return this.#hasVolume(this.#noteName(`stop-${run}`))
+  }
+
+  async #mustNotBeStopped(run: RunId) {
+    if (await this.#isStopped(run)) throw new RunnerError('stopped', 'This run was stopped.')
+  }
+
+  /** One after the other for each run, account and cell. Whoever needs several takes them in that order. */
+  async #lock<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const mine = (this.#locks.get(key) ?? Promise.resolve()).then(work)
+    const settled = mine.then(
+      () => {},
+      () => {},
+    )
+    this.#locks.set(key, settled)
+    try {
+      return await mine
+    } finally {
+      if (this.#locks.get(key) === settled) this.#locks.delete(key)
+    }
+  }
+}
+
+/** The request on a line that the gateway printed, with `ask` null if it makes no sense. */
+function readRequest(text: string | null) {
+  if (text === null) return null
+  let line: GatewayLine
+  try {
+    line = JSON.parse(text) as GatewayLine
+  } catch {
+    return null
+  }
+  if (!('request' in line)) return null
+  return { id: line.request.id, ask: agentAskSchema.safeParse(line.request.ask).data ?? null }
+}
+
+function cut(event: RunnerEventBody): RunnerEventBody {
+  if (event.kind === 'message') return { ...event, text: cutText(event.text) }
+  if (event.kind === 'command') return { ...event, command: cutText(event.command), output: cutText(event.output) }
+  return event
+}

@@ -41,7 +41,9 @@ The API tests run against a separate `<database>_test` database, which they crea
 docker compose exec api pnpm test
 ```
 
-The web app only has a few tests, in `apps/web/test`, for what happens when a code host refuses something. The [CI workflow](../.github/workflows/ci.yaml) runs the typecheck, lint and API tests on every pull request, but not yet the web or runner tests.
+The web app only has a few tests, in `apps/web/test`, for what happens when a code host refuses something. The [CI workflow](../.github/workflows/ci.yaml) runs the typecheck, lint and all three sets of tests on every pull request.
+
+Some runner tests start real containers, with stand-ins for Claude Code and the code host. They need Docker Engine 28 or newer, take a few minutes and remove what they started. Without Docker they are skipped, except in CI, where they fail.
 
 ## Project layout
 
@@ -68,8 +70,11 @@ apps/api                 HTTP API
 apps/runner              Will run agents in containers; nothing uses it yet (see agents-design.md)
   src/runner.ts          What every backend does
   src/input.ts           What it accepts, and the checks on it
+  src/docker             The backend for Docker
+  src/gateway            The containers' only way out, and the test that this is so. Runs in its own image
   src/fake.ts            Stand-in that only exists in memory, for tests
   src/test/contract.ts   Tests that every backend must pass
+  src/test/isolation.test.ts  What a hostile repository can reach
 charts/sprout            Helm chart
 Dockerfile               One file with a build stage per service and environment
 compose.yaml             Development stack

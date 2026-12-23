@@ -95,7 +95,8 @@ const refuses = (promise: Promise<unknown>, code: RunnerErrorCode) =>
     return true
   })
 
-export function testRunner(name: string, create: CreateSetup, { patienceMs = 5000 } = {}) {
+/** `slowness` stretches the time limits that are tested, for backends that need a while to start something. */
+export function testRunner(name: string, create: CreateSetup, { patienceMs = 5000, slowness = 1 } = {}) {
   describe(name, () => {
     let setup: Setup
     let runner: Runner
@@ -191,7 +192,7 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
       })
 
       test('a wrong code, a cancelled attempt and a slow one connect nothing', async () => {
-        await use({ signInMs: 300 })
+        await use({ signInMs: 300 * slowness })
         const attempts = {
           failed: (id: string) => runner.enterCode(id, 'wrong-code-value'),
           cancelled: (id: string) => runner.cancelSignIn(id),
@@ -321,9 +322,9 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
       })
 
       test('ends a run that is silent or takes too long', async () => {
-        await use({ silenceMs: 200 })
+        await use({ silenceMs: 200 * slowness })
         assert.deepEqual(await ended(await work([{ do: 'hang' }])), { outcome: 'timed_out', limit: 'silence' })
-        await use({ totalMs: 200 })
+        await use({ totalMs: 200 * slowness })
         assert.deepEqual(await ended(await work([{ do: 'hang' }])), { outcome: 'timed_out', limit: 'total' })
       })
     })
