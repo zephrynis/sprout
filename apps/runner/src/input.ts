@@ -1,0 +1,152 @@
+/**
+ * Everything a runner accepts, and the checks on it. Each backend parses with these before
+ * acting, so that a caller can only fill in a few values and never choose an image, a mount,
+ * a user, a limit or a network. Unknown fields are refused, not ignored.
+ */
+import { z } from 'zod'
+import { RunnerError } from './error.ts'
+
+/** Ids end up in the names of containers and volumes. */
+export const idSchema = z.uuid()
+
+export const stageSchema = z.enum(['fetch', 'work'])
+
+export const cursorSchema = z.int().min(0)
+
+const commit = z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/, 'Must be a full commit ID')
+
+/** `owner/name`, with more levels on GitLab. It also names the repository's folder. */
+const repositoryName = z
+  .string()
+  .max(300)
+  .regex(/^[\w.-]+(\/[\w.-]+)+$/, 'Must look like owner/name')
+  .refine((name) => name.split('/').every((part) => !/^\.+$/.test(part) && !part.startsWith('-') && part !== '.git'), {
+    message: 'Has a part that is not allowed',
+  })
+
+/** Stricter than git's own rules for branch names, so it needs no quoting anywhere. */
+const branchName = z
+  .string()
+  .max(200)
+  .regex(/^[A-Za-z0-9_][\w.+@#-]*(\/[A-Za-z0-9_][\w.+@#-]*)*$/, 'Not an allowed branch name')
+  .refine((name) => !name.includes('..') && !name.split('/').some((part) => part.endsWith('.') || part.endsWith('.lock')), {
+    message: 'Not an allowed branch name',
+  })
+
+/** Where git connects. A password belongs in `token`, which is never shown or logged. */
+const gitUrl = z.string().max(500).refine(
+  (value) => {
+    if (!URL.canParse(value)) return false
+    const url = new URL(value)
+    return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash
+  },
+  { message: 'Must be an https address without a password, query or fragment' },
+)
+
+/** Handed over on standard input, so it must stay on one line. */
+const oneLine = (max: number) => z.string().min(1).max(max).regex(/^[^\p{Cc}]+$/u, 'Must be a single line')
+
+const unique = <T>(items: T[], key: (item: T) => string) => new Set(items.map(key)).size === items.length
+
+export const fetchInputSchema = z.strictObject({
+  repository: repositoryName,
+  url: gitUrl,
+  /** The commits the API read. If a branch has moved on, the exact commit is still what is fetched. */
+  branches: z.array(z.strictObject({ name: branchName, commit })).min(1).max(50),
+  /** Reads this one repository. */
+  token: oneLine(5000),
+})
+export type FetchInput = z.infer<typeof fetchInputSchema>
+
+export const workInputSchema = z.strictObject({
+  /** Whose Claude sign-in to use: `volume_id` of their account. */
+  account: idSchema,
+  /** The exact text the starter saw. */
+  prompt: z.string().min(1).max(200_000),
+})
+export type WorkInput = z.infer<typeof workInputSchema>
+
+export interface StageInput {
+  fetch: FetchInput
+  work: WorkInput
+}
+
+export const signInCodeSchema = oneLine(5000)
+
+/**
+ * What the agent may ask for. **Never trusted:** repository code can send these as well. A
+ * request that does not have this shape is turned down by the runner and never reaches the API.
+ */
+export const agentAskSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('open'), repository: repositoryName }),
+  z.strictObject({ kind: z.literal('sync'), repository: repositoryName }),
+  z.strictObject({
+    kind: z.literal('publish'),
+    repository: repositoryName,
+    /** From the bottom of the stack to the top. */
+    branches: z
+      .array(
+        z.strictObject({
+          name: branchName,
+          commit,
+          title: z.string().min(1).max(300),
+          description: z.string().max(60_000),
+        }),
+      )
+      .min(1)
+      .max(50)
+      .refine((branches) => unique(branches, (branch) => branch.name), { message: 'Names a branch twice' }),
+  }),
+])
+export type AgentAsk = z.infer<typeof agentAskSchema>
+
+/** What the API allows for one publish request, after its own checks. */
+export const allowedPushSchema = z
+  .strictObject({
+    repository: repositoryName,
+    url: gitUrl,
+    /** The run's own set of branches, such as `sprout/spr-57-k3f9`. Nothing outside it is pushed. */
+    prefix: branchName,
+    /** From the bottom of the stack to the top. All of them move, or none. */
+    branches: z
+      .array(
+        z.strictObject({
+          name: branchName,
+          commit,
+          /** Where the branch must be now. Null if it must not exist yet. */
+          expected: commit.nullable(),
+          /** False once anyone else has changed the branch. */
+          mayRewrite: z.boolean(),
+        }),
+      )
+      .min(1)
+      .max(50)
+      .refine((branches) => unique(branches, (branch) => branch.name), { message: 'Names a branch twice' }),
+    /** The run's starting commit. Older history is refused. */
+    startingCommit: commit,
+    /** The only committer the new commits may have. */
+    committerEmail: oneLine(320),
+    allowWorkflowChanges: z.boolean(),
+    /** Writes to this one repository. */
+    token: oneLine(5000),
+  })
+  .refine((allowed) => allowed.branches.every((branch) => branch.name.startsWith(`${allowed.prefix}/`)), {
+    message: 'Has a branch outside the prefix',
+    path: ['branches'],
+  })
+export type AllowedPush = z.infer<typeof allowedPushSchema>
+
+export const answerSchema = z.strictObject({ ok: z.boolean(), message: z.string().max(10_000) })
+/** The reply to an agent's request, passed on to it as text. */
+export type Answer = z.infer<typeof answerSchema>
+
+/** The checked value, or a RunnerError that says which field is wrong but never repeats a value. */
+export function parse<T>(schema: z.ZodType<T>, value: unknown): T {
+  const result = schema.safeParse(value)
+  if (result.success) return result.data
+  const problems = result.error.issues.map((issue) =>
+    // The names of unknown fields come from the caller too.
+    [issue.path.join('.'), issue.code === 'unrecognized_keys' ? 'Has unknown fields' : issue.message].filter(Boolean).join(': '),
+  )
+  throw new RunnerError('invalid', problems.join('; '))
+}
