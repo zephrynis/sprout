@@ -240,18 +240,13 @@ const stackUnclear = (actor: ActorClient) =>
 async function readStack(actor: ActorClient, repo: RepoRef, number: number): Promise<Stack | null> {
   const path = `${repoPath(repo)}/stacks`
   const found = await actor.request(`${actor.apiUrl}${path}?pull_request=${number}`)
-  if (found.status === 404) {
-    // An Enterprise Server that has no stacks yet, unless the pull request says that it is in one.
-    const { data } = await actor.api(`${repoPath(repo)}/pulls/${number}`)
-    if (parsed(actor, z.object({ stack: z.unknown().optional() }), data).stack) throw stackUnclear(actor)
-    return null
-  }
   const rows = found.status === 200 ? stackList.safeParse(found.data).data : undefined
   if (!rows) {
     const problem = found.status === 200 ? actor.unexpected() : actor.failure(found)
     // Being told to wait, or that the sign-in has ended, is about everything, so ask nothing more.
     if (problem.kind === 'unavailable' && !problem.retryAt && (await hasNothingBelow(actor, repo, number))) return null
-    throw problem
+    // Perhaps an Enterprise Server that has no stacks yet, but a 404 alone does not prove it. Trying again would not help.
+    throw found.status === 404 ? stackUnclear(actor) : problem
   }
   const listed = rows
   const mine = listed.filter((one) => one.pull_requests.some((layer) => layer.number === number))

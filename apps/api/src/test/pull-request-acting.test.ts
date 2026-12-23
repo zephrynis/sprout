@@ -717,7 +717,7 @@ describe('stacks at GitHub', () => {
   })
 
   // The stand-in answers a "refused" 200 with something that is not a list.
-  for (const [name, status] of [['refused', 403], ['down', 502], ['malformed', 200]] as const) {
+  for (const [name, status] of [['refused', 403], ['not found', 404], ['down', 502], ['malformed', 200]] as const) {
     test(`stacks ${name}: only what could have others below it has to wait`, async () => {
       const { state } = setup.host
       const [bottom, , top] = layers
@@ -765,9 +765,13 @@ describe('stacks at GitHub', () => {
     assert.equal((await go({ stack: seen() })).status, 404)
     assert.deepEqual([merged(), state.writes.length], [[false, false, false], 1])
     state.stacks = null
-    assert.equal((await abilities()).can.merge.reason, null)
-    assert.equal((await go({})).body.result, 'done')
-    assert.deepEqual(merged(), [false, false, true])
+    // Not finding any stacks does not prove that there are none, so one on the branch of another has to wait.
+    assert.match((await abilities()).can.merge.reason, /cannot tell which other pull requests/)
+    assert.deepEqual(refusal(await go({})), [409, 'refused'])
+    const bottomId = (await pullRow(setup, 1)).id
+    assert.equal((await abilities(bottomId)).can.merge.reason, null)
+    assert.equal((await send(client, bottomId, layers[0].sha, { kind: 'merge', method: 'merge' })).body.result, 'done')
+    assert.deepEqual(merged(), [true, false, false])
   })
 })
 
