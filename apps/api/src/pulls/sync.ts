@@ -228,11 +228,12 @@ async function save(tx: Transaction, repository: RepositoryRow, number: number, 
     .where(eq(pullRequests.id, before.id))
     .returning()
   await updateLinks(tx, repository.workspaceId, after.id, mentionedKeys(detail))
-  // Whoever merged it from Sprout may have closed the page before the host was done.
+  // Whoever asked for it from Sprout may have closed the page before the host was done. That it is merged
+  // does not show that theirs did it, and only they can ask the host: until then it is not certain.
   if (after.state === 'merged' && before.state !== 'merged') {
     await tx
       .update(pullRequestActions)
-      .set({ result: 'done' })
+      .set({ result: 'unknown' })
       .where(and(eq(pullRequestActions.pullRequestId, after.id), eq(pullRequestActions.action, 'merge'), eq(pullRequestActions.result, 'pending')))
   }
   await noteChanges(tx, repository, before, after, detail, reading.conversation)

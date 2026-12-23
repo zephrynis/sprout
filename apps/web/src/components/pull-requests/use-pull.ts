@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { ApiError } from '@/lib/api/client'
-import { type Action, type ActionKind, type PullRequest, abilitiesQuery, filesQuery, refreshPullRequest, useAct } from '@/lib/api/pull-requests'
+import { type Action, type ActionKind, type ActingAccount, type PullRequest, abilitiesQuery, filesQuery, refreshPullRequest, useAct, useChooseAccount } from '@/lib/api/pull-requests'
 
 export interface PullNotice {
   tone: 'error' | 'info'
@@ -9,9 +9,24 @@ export interface PullNotice {
 }
 
 /**
+ * The account someone was shown first. It stays the same even if another one is chosen meanwhile, in
+ * another tab for example: then `changedTo` is that one, and nothing may be sent until they `accept` it.
+ */
+export function useShownAccount(current: ActingAccount | null | undefined) {
+  const [shown, accept] = useState<ActingAccount | null>(null)
+  if (!shown && current) accept(current)
+  const account = shown ?? current ?? null
+  const changedTo = account && current && current.connectionId !== account.connectionId ? current : null
+  return { account, changedTo, accept }
+}
+
+/**
  * What the open page knows and can do. Everything that depends on the code uses `seenSha`, the
  * commit this person has in front of them. It only moves when they ask to see newer commits, so
  * nothing can be approved or merged that arrived behind their back.
+ *
+ * The account is held still in the same way, for everything on the page: whatever is open or half
+ * written when it changes elsewhere waits until they have agreed to go on as the other one.
  */
 export function usePull(pull: PullRequest) {
   const queryClient = useQueryClient()
@@ -25,6 +40,10 @@ export function usePull(pull: PullRequest) {
   })
   const [notice, setNotice] = useState<PullNotice | null>(null)
   const abilities = acting.data?.abilities ?? null
+  const choose = useChooseAccount(pull.id)
+  const { account, changedTo, accept } = useShownAccount(acting.data?.account)
+  /** Not while they are choosing here themselves. */
+  const accountChangedTo = choose.isPending ? null : changedTo
   const hasNewCommits = pull.headSha !== seenSha || (abilities !== null && abilities.headSha !== seenSha)
 
   const showNewest = useCallback(() => {
@@ -33,12 +52,29 @@ export function usePull(pull: PullRequest) {
     void refreshPullRequest(queryClient, pull.id)
   }, [queryClient, pull.id, pull.headSha])
 
-  /** Resolves to whether it was done, so that what was typed is only cleared then. */
+  const acceptAccount = (next: ActingAccount) => {
+    accept(next)
+    setNotice(null)
+  }
+  /** Theirs to change here, which is as good as agreeing to it. */
+  const chooseAccount = (next: ActingAccount) => choose.mutate(next.connectionId, { onSuccess: () => acceptAccount(next) })
+  const isHeld = choose.isPending || accountChangedTo !== null
+
+  /**
+   * Resolves to whether it was done, so that what was typed is only cleared then. It always goes out as
+   * the account on the page: callers cannot name another, and Sprout refuses if it is no longer in use.
+   */
   const run = useCallback(
     async (action: Action): Promise<boolean> => {
+      // The page says why, and what to do about it.
+      if (isHeld) return false
       setNotice(null)
+      if (!account) {
+        setNotice({ tone: 'error', text: `Sprout does not know yet which ${pull.integration.name} account you act with. Try again in a moment.` })
+        return false
+      }
       try {
-        const { result, message } = await act.mutateAsync({ action, headSha: seenSha })
+        const { result, message } = await act.mutateAsync({ action, headSha: seenSha, connectionId: account.connectionId })
         const worked = result === 'done' || result === 'partial' || result === 'pending'
         const text = message ?? (result === 'pending' ? `${pull.integration.name} is still working on it. This page shows when it is done.` : null)
         if (text) setNotice({ tone: result === 'done' || result === 'pending' ? 'info' : 'error', text })
@@ -50,17 +86,24 @@ export function usePull(pull: PullRequest) {
         return false
       }
     },
-    [act, seenSha, pull.integration.name],
+    [act, seenSha, account, isHeld, pull.integration.name],
   )
 
   return {
     acting: acting.data ?? null,
+    /** Whose name everything done here will carry. */
+    account,
+    /** Set when another account was chosen elsewhere. Nothing is sent until it is accepted. */
+    accountChangedTo,
+    acceptAccount,
+    chooseAccount,
     abilities,
     /** What to offer: undefined when it should not be shown at all. */
     can: (kind: ActionKind) => abilities?.can[kind],
     isElsewhere: (kind: ActionKind) => abilities?.elsewhere.includes(kind) ?? false,
     run,
-    isBusy: act.isPending,
+    /** Nothing can be sent right now. */
+    isBusy: act.isPending || isHeld,
     busyWith: act.isPending ? act.variables?.action.kind : undefined,
     seenSha,
     setSeenSha,

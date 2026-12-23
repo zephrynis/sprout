@@ -90,11 +90,30 @@ export async function actingAccounts(auth: Auth, integration: Pick<Integration, 
   return accounts.map((account) => ({ ...account, isChosen: account === first })).sort((a, b) => Number(b.isChosen) - Number(a.isChosen))
 }
 
-/** Runs something as the signed-in person, with the account they use in this repository. */
-export async function actAs<T>(auth: Auth, integration: Pick<Integration, 'id' | 'name'>, repositoryId: string, use: (actor: ActorClient) => Promise<T>): Promise<T> {
+/**
+ * Runs something as the signed-in person, with the account they use in this repository.
+ *
+ * Whatever changes something passes `confirmedId`: the connection whose name the person saw when they
+ * pressed the button. It is never a way to choose one. If Sprout would use another by now, nothing is
+ * done, because the action would carry a name they did not agree to.
+ */
+export async function actAs<T>(
+  auth: Auth,
+  integration: Pick<Integration, 'id' | 'name'>,
+  repositoryId: string,
+  use: (actor: ActorClient) => Promise<T>,
+  confirmedId?: string,
+): Promise<T> {
   requireSession(auth)
   const [account] = await actingAccounts(auth, integration, repositoryId)
   if (!account) throw new ApiError(403, 'no_account', `Connect your ${integration.name} account first.`)
+  if (confirmedId !== undefined && account.connectionId !== confirmedId) {
+    throw new ApiError(
+      409,
+      'account_changed',
+      `The ${integration.name} account you act with here has changed to ${account.name} since you opened this. Nothing was sent. Check the account, then try again.`,
+    )
+  }
   if (account.isIdentityOnly) {
     throw new ApiError(403, 'identity_only', `Your ${integration.name} account is connected only to say who you are. Connect it again to act with it.`)
   }

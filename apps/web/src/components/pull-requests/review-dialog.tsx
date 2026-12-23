@@ -6,6 +6,7 @@ import formStyles from '@/components/ui/form-dialog.module.css'
 import { Icon } from '@/components/ui/lib/icons'
 import SegmentedControl from '@/components/ui/segmented-control/segmented-control'
 import { Textarea } from '@/components/ui/textarea/textarea'
+import { AccountChanged } from './acting-as'
 import mergeStyles from './merge-dialog.module.css'
 import styles from './review-dialog.module.css'
 import type { useReviewDraft } from './review-draft'
@@ -54,7 +55,7 @@ export function ReviewDialog({
       <DialogContent
         className={formStyles.dialog}
         title="Review"
-        description={`As ${actions.acting?.account?.name ?? 'you'}, about commit ${actions.seenSha.slice(0, 7)}.`}
+        description={`As ${actions.account?.name ?? 'you'}, about commit ${actions.seenSha.slice(0, 7)}.`}
       >
         <form
           className={formStyles.form}
@@ -104,7 +105,8 @@ export function ReviewDialog({
           {actions.hasNewCommits && (
             <p className={mergeStyles.note}>New commits have arrived since you opened this. Close this and look at them first.</p>
           )}
-          {actions.notice?.tone === 'error' && (
+          <AccountChanged from={actions.account} to={actions.accountChangedTo} onAccept={actions.acceptAccount} />
+          {!actions.accountChangedTo && actions.notice?.tone === 'error' && (
             <p role="alert" className="text-sm text-destructive">
               {actions.notice.text}
             </p>

@@ -11,7 +11,7 @@ import { type Setup, ada, addMember, ben, cat, connectAccount, pullRow, setUp, s
 const { ActorClient } = await import('../connections/actor.ts')
 const { locate } = await import('../connections/code-host.ts')
 const { db } = await import('../db/client.ts')
-const { connections, integrations, pullRequestActions, pullRequests } = await import('../db/schema.ts')
+const { connections, integrations, pullRequestActions, pullRequests, repositories } = await import('../db/schema.ts')
 const { sealIntegration } = await import('../connections/credentials.ts')
 const { limitsForTests } = await import('../rate-limit.ts')
 
@@ -42,8 +42,16 @@ async function fresh(setup: Setup, given: Partial<StandInPull> = {}) {
   setup.host.state.requests = []
   return { one, id: (await pullRow(setup, 1)).id }
 }
-async function send(client: Client, id: string, headSha: string, action: object, requestId: string = randomUUID()) {
-  const response = await client.post(`/pull-requests/${id}/actions`, { requestId, headSha, action })
+/** The account someone would be shown if they have one there. Tests about having several name it themselves. */
+async function shownAccount(client: Client, integrationId: string | undefined): Promise<string> {
+  const { body } = await client.get('/connections?owner=personal')
+  const own = Array.isArray(body) ? body.find((one: any) => one.integration.id === integrationId) : undefined
+  return own?.id ?? randomUUID()
+}
+async function send(client: Client, id: string, headSha: string, action: object, requestId: string = randomUUID(), connectionId?: string) {
+  // Looked up here, because asking Sprout for the pull request can make it read from the host.
+  connectionId ??= await shownAccount(client, (await db.select({ id: repositories.integrationId }).from(pullRequests).innerJoin(repositories, eq(repositories.id, pullRequests.repositoryId)).where(eq(pullRequests.id, id)))[0]?.id)
+  const response = await client.post(`/pull-requests/${id}/actions`, { requestId, connectionId, headSha, action })
   transcript.push(JSON.stringify(response.body))
   return response
 }
@@ -64,7 +72,7 @@ describe('as whom', () => {
     const setup = setups.github
     const { one, id } = await fresh(setup)
     for (const action of EVERYTHING) assert.deepEqual(refusal(await send(setup.owner, id, one.sha, action)), [403, 'no_account'], JSON.stringify(action))
-    const opened = await setup.owner.post('/pull-requests', { requestId: randomUUID(), repositoryId: setup.repositoryId, title: 'x', source: 'feature', target: 'main' })
+    const opened = await setup.owner.post('/pull-requests', { requestId: randomUUID(), connectionId: randomUUID(), repositoryId: setup.repositoryId, title: 'x', source: 'feature', target: 'main' })
     assert.deepEqual(refusal(opened), [403, 'no_account'])
     assert.equal((await setup.owner.get(`/repositories/${setup.repositoryId}/branches`)).status, 403)
     assert.equal((await setup.owner.get(`/pull-requests/${id}/abilities`)).body.problem, 'no_account')
@@ -119,13 +127,13 @@ describe('as whom', () => {
     const { token } = (await client.post('/tokens', { name: 'Script' })).body
     const headers = { Authorization: `Bearer ${token}` }
     setup.host.state.requests = []
-    const body = { requestId: randomUUID(), headSha: one.sha, action: { kind: 'merge', method: 'merge' } }
+    const body = { requestId: randomUUID(), connectionId: await shownAccount(client, setup.integrationId), headSha: one.sha, action: { kind: 'merge', method: 'merge' } }
     const script = createClient()
     assert.equal((await script.request('POST', `/pull-requests/${id}/actions`, body, headers)).status, 403)
     assert.equal((await script.request('GET', `/pull-requests/${id}/abilities`, undefined, headers)).status, 403)
     assert.equal((await script.request('GET', `/pull-requests/${id}/choices`, undefined, headers)).status, 403)
     assert.equal((await script.request('GET', `/repositories/${setup.repositoryId}/branches`, undefined, headers)).status, 403)
-    assert.equal((await script.request('POST', '/pull-requests', { requestId: randomUUID(), repositoryId: setup.repositoryId, title: 'x', source: 'feature', target: 'main' }, headers)).status, 403)
+    assert.equal((await script.request('POST', '/pull-requests', { requestId: randomUUID(), connectionId: body.connectionId, repositoryId: setup.repositoryId, title: 'x', source: 'feature', target: 'main' }, headers)).status, 403)
     // What a form on another site could send with the person's cookie.
     const forged = await client.request('POST', `/pull-requests/${id}/actions`, body, { 'Content-Type': 'text/plain', Origin: 'https://evil.example' })
     assert.ok([400, 403, 415].includes(forged.status), String(forged.status))
@@ -159,8 +167,79 @@ describe('as whom', () => {
     await connectAccount(setup, client, cat)
     await client.request('PUT', `/pull-requests/${id}/account`, { connectionId: first })
     assert.equal((await client.get(`/pull-requests/${id}/abilities`)).body.account.name, 'ada')
-    await send(client, id, one.sha, { kind: 'comment', body: 'x' })
+    await send(client, id, one.sha, { kind: 'comment', body: 'x' }, randomUUID(), first)
     assert.equal(setup.host.state.writes[0].login, 'ada')
+  })
+
+  test('nothing is sent as another account than the one that was shown', async () => {
+    const setup = setups.github
+    const { one, id } = await fresh(setup)
+    const { client } = await addMember(setup, 'Switches')
+    const asAda = await connectAccount(setup, client, ada)
+    const asBen = await connectAccount(setup, client, ben)
+    const choose = (connectionId: string) => client.request('PUT', `/pull-requests/${id}/account`, { connectionId })
+    const shown = async () => (await client.get(`/pull-requests/${id}/abilities`)).body.account.connectionId
+    await choose(asAda)
+    assert.equal(await shown(), asAda)
+    // Chosen in another tab, while this one still says ada.
+    await choose(asBen)
+    setup.host.state.requests = []
+    for (const action of EVERYTHING) {
+      const refused = await send(client, id, one.sha, action, randomUUID(), asAda)
+      assert.deepEqual(refusal(refused), [409, 'account_changed'], JSON.stringify(action))
+      assert.match(refused.body.error.message, /has changed to ben .*Nothing was sent/)
+    }
+    const open = (connectionId?: string) =>
+      client.post('/pull-requests', { requestId: randomUUID(), connectionId, repositoryId: setup.repositoryId, title: 'x', source: 'feature', target: 'main' })
+    assert.deepEqual(refusal(await open(asAda)), [409, 'account_changed'])
+    assert.deepEqual(setup.host.state.requests, [], 'not one request reached the host')
+    assert.deepEqual((await client.get('/pull-requests/actions')).body, [], 'and nothing is recorded as done')
+
+    // Leaving it out is not a way around it.
+    assert.equal((await open()).status, 400)
+    const unnamed = await client.post(`/pull-requests/${id}/actions`, { requestId: randomUUID(), headSha: one.sha, action: { kind: 'merge', method: 'merge' } })
+    assert.equal(unnamed.status, 400)
+    assert.deepEqual(setup.host.state.writes, [])
+
+    // Having seen which one it is now, it goes out as that one.
+    assert.equal((await send(client, id, one.sha, { kind: 'merge', method: 'merge' }, randomUUID(), await shown())).status, 200)
+    assert.deepEqual(setup.host.state.writes.map(({ login }) => login), ['ben'])
+  })
+
+  test('an account that was disconnected, or is someone else\'s, is not replaced by another', async () => {
+    const setup = setups.github
+    const { one, id } = await fresh(setup)
+    const { client } = await addMember(setup, 'Disconnects')
+    await connectAccount(setup, client, ada)
+    const shown = await connectAccount(setup, client, cat)
+    await client.request('PUT', `/pull-requests/${id}/account`, { connectionId: shown })
+    await client.delete(`/connections/${shown}`)
+    const { client: other } = await addMember(setup, 'Other')
+    const theirs = await connectAccount(setup, other, ben)
+    setup.host.state.requests = []
+    for (const connectionId of [shown, theirs, setup.connectionId]) {
+      const refused = await send(client, id, one.sha, { kind: 'comment', body: 'x' }, randomUUID(), connectionId)
+      assert.deepEqual(refusal(refused), [409, 'account_changed'])
+      assert.ok(!refused.body.error.message.includes('ben'))
+    }
+    assert.deepEqual(setup.host.state.requests, [])
+  })
+
+  test('a repeated press is recognised after switching accounts, and not said to be unsent', async () => {
+    const setup = setups.github
+    const { one, id } = await fresh(setup)
+    const { client } = await addMember(setup, 'Repeats')
+    const asAda = await connectAccount(setup, client, ada)
+    const asBen = await connectAccount(setup, client, ben)
+    const choose = (connectionId: string) => client.request('PUT', `/pull-requests/${id}/account`, { connectionId })
+    await choose(asAda)
+    const requestId = randomUUID()
+    assert.equal((await send(client, id, one.sha, { kind: 'comment', body: 'Once' }, requestId, asAda)).status, 200)
+    await choose(asBen)
+    for (const shown of [asAda, asBen]) {
+      assert.deepEqual(refusal(await send(client, id, one.sha, { kind: 'comment', body: 'Once' }, requestId, shown)), [409, 'already_sent'])
+    }
+    assert.equal(one.comments.length, 1)
   })
 })
 
@@ -304,10 +383,42 @@ for (const kind of ['github', 'gitlab', 'forgejo'] as const) {
       assert.match(lost.body.message, /did not answer in time/)
       assert.equal(host.state.writes.length, 1)
       assert.equal((await lastAction()).result, 'unknown')
+      assert.match(lost.body.message, /What you see now is up to date/)
+      assert.equal(lost.body.isFresh, true)
       const merged = await go({ kind: 'merge', method: 'merge' })
       assert.equal(host.state.writes.length, 2)
-      // It did happen, and that can be seen.
-      assert.deepEqual([merged.body.result, merged.body.pullRequest.state], ['done', 'merged'])
+      // It is merged, and that can be seen. By whom is another matter.
+      assert.deepEqual([merged.body.result, merged.body.pullRequest.state], ['unknown', 'merged'])
+      assert.match(merged.body.message, /It is merged now, but .* has not confirmed that this was your doing/)
+      const row = await lastAction()
+      assert.deepEqual([row.action, row.result], ['merge', 'unknown'])
+      const again = (await client.get(`/pull-requests/${id}/actions/${merged.body.actionId}`)).body
+      assert.deepEqual([again.result, again.pullRequest.state], ['unknown', 'merged'])
+    })
+
+    test('a merge without an answer is not claimed when someone else merged it', async () => {
+      host.state.loseAnswers = true
+      // Theirs arrives first, so the host never carries out this one.
+      host.state.beforeWrite = () => void Object.assign(one, { merged: true, state: 'closed', endedBy: ben, updated: new Date().toISOString() })
+      host.state.refuseWrites = { status: 502 }
+      const merged = await go({ kind: 'merge', method: 'merge' })
+      host.state.beforeWrite = null
+      assert.equal(one.endedBy!.login, 'ben')
+      assert.deepEqual([merged.body.result, merged.body.pullRequest.state], ['unknown', 'merged'], JSON.stringify(merged.body))
+      assert.match(merged.body.message, /someone else may have merged it/)
+      assert.equal((await lastAction()).result, 'unknown')
+    })
+
+    test('without an answer or a new reading, nothing is said to be up to date', async () => {
+      host.state.loseAnswers = true
+      host.state.beforeWrite = () => void (host.state.outage = 503)
+      const lost = await go({ kind: 'merge', method: 'merge' })
+      Object.assign(host.state, { beforeWrite: null, outage: null })
+      assert.deepEqual([lost.status, lost.body.result, lost.body.isFresh], [200, 'unknown', false], JSON.stringify(lost.body))
+      assert.doesNotMatch(lost.body.message, /is up to date/)
+      assert.match(lost.body.message, /could not be read either, so what you see may be out of date\. Check at .* before trying again/)
+      assert.equal(lost.body.pullRequest.state, 'open', 'what was known before')
+      assert.equal(host.state.writes.length, 1)
     })
 
     test('a refusal is an answer: it is explained, recorded and does not break the connection', async () => {
@@ -369,7 +480,8 @@ for (const kind of ['github', 'gitlab', 'forgejo'] as const) {
     test('open one between two branches', async () => {
       const list = (await client.get(`/repositories/${setup.repositoryId}/branches`)).body
       assert.deepEqual([list.branches, list.defaultBranch], [['main', 'feature'], 'main'])
-      const open = (changes = {}) => client.post('/pull-requests', { requestId: randomUUID(), repositoryId: setup.repositoryId, title: 'New one', description: 'ENG-1', source: 'feature', target: 'main', ...changes })
+      assert.deepEqual(list.account, { connectionId, name: 'ada' })
+      const open = (changes = {}) => client.post('/pull-requests', { requestId: randomUUID(), connectionId: list.account.connectionId, repositoryId: setup.repositoryId, title: 'New one', description: 'ENG-1', source: 'feature', target: 'main', ...changes })
       for (const source of ['main', '../main', 'a..b', '-x', 'a b', 'x?y=1', '']) assert.equal((await open({ source })).status, 400, source)
       assert.deepEqual(host.state.writes, [])
       const made = await open({ draft: true })
@@ -506,6 +618,29 @@ describe('GitLab reviews, which take several requests', () => {
 })
 
 describe('GitHub', () => {
+  test('a merge still going on is not counted as done because it is merged by then', async () => {
+    const setup = setups.github
+    const { one, id } = await fresh(setup)
+    const { client } = await addMember(setup, 'Overtaken')
+    await connectAccount(setup, client, ada)
+    setup.host.state.holdMerges = true
+    const started = await send(client, id, one.sha, { kind: 'merge', method: 'merge' })
+    assert.equal(started.body.result, 'pending')
+    // Someone merges it at GitHub itself, and Sprout notices in the background.
+    Object.assign(one, { merged: true, state: 'closed', endedBy: ben, updated: new Date(Date.now() + 1000).toISOString() })
+    await sync(setup)
+    assert.equal((await pullRow(setup, 1)).state, 'merged')
+    assert.equal((await lastAction()).result, 'unknown')
+    const path = `/pull-requests/${id}/actions/${started.body.actionId}`
+    const asked = (await client.get(path)).body
+    assert.deepEqual([asked.result, asked.pullRequest.state, asked.pullRequest.isMerging], ['pending', 'merged', false])
+    assert.match(asked.message, /someone else may have merged it/)
+    // Only what GitHub says about this very merge settles it.
+    setup.host.state.holdMerges = false
+    assert.equal((await client.get(path)).body.result, 'done')
+    assert.equal((await lastAction()).result, 'done')
+  })
+
   test('a merge that takes a while is followed to its end', async () => {
     const setup = setups.github
     const { one, id } = await fresh(setup)

@@ -78,6 +78,7 @@
 .notice {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin: 0;
@@ -89,10 +90,11 @@
   line-height: 1.45;
 }
 .notice > svg { flex: none; }
-.notice > span { min-width: 0; flex: 1; padding-block: 5px; overflow-wrap: anywhere; }
+.notice > span { min-width: 0; flex: 1 1 12rem; padding-block: 5px; overflow-wrap: anywhere; }
 .notice[data-tone="error"] { background: color-mix(in oklab, var(--danger) 9%, var(--surface)); color: color-mix(in oklab, var(--danger) 70%, var(--foreground)); }
 .noticeAction,
 .noticeClose { min-height: var(--hit); flex: none; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--foreground); font: inherit; font-weight: 500; cursor: pointer; }
+.noticeAction { min-width: 0; max-width: 100%; flex: 0 1 auto; overflow-wrap: anywhere; }
 .noticeClose { display: grid; width: var(--hit); place-items: center; padding: 0; color: inherit; }
 @media (hover: hover) and (pointer: fine) {
   .noticeAction:hover,

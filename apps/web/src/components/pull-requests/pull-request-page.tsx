@@ -23,7 +23,7 @@ import { Icon } from '@/components/ui/lib/icons'
 import SegmentedControl from '@/components/ui/segmented-control/segmented-control'
 import { NotFoundError } from '@/lib/api/client'
 import { type PullRequest, pullRequestQuery, useRefreshPullRequest } from '@/lib/api/pull-requests'
-import { ActingAs } from './acting-as'
+import { AccountChanged, ActingAs } from './acting-as'
 import { MergeDialog, type MergeKind } from './merge-dialog'
 import { Overview } from './overview'
 import styles from './pull-request-page.module.css'
@@ -165,6 +165,17 @@ function Loaded({ pull, tab, file, onOpenNavigation }: { pull: PullRequest; tab:
           </button>
         </p>
       )}
+      {actions.accountChangedTo && (
+        <p role="alert" className={styles.notice} data-tone="error">
+          <Icon icon={AlertCircleIcon} size={16} />
+          <span>
+            You now act as {actions.accountChangedTo.name}, not {actions.account?.name}. Nothing can be sent from here until you agree to that.
+          </span>
+          <button type="button" className={styles.noticeAction} onClick={() => actions.acceptAccount(actions.accountChangedTo!)}>
+            Go on as {actions.accountChangedTo.name}
+          </button>
+        </p>
+      )}
       {actions.notice && (
         <p role={actions.notice.tone === 'error' ? 'alert' : 'status'} className={styles.notice} data-tone={actions.notice.tone}>
           <Icon icon={actions.notice.tone === 'error' ? AlertCircleIcon : InformationCircleIcon} size={16} />
@@ -190,9 +201,10 @@ function Loaded({ pull, tab, file, onOpenNavigation }: { pull: PullRequest; tab:
       <Dialog open={isClosing} onOpenChange={setIsClosing}>
         <DialogContent
           title={`Close #${pull.number}?`}
-          description={`It is closed on ${host} without being merged. Its branch stays, and it can be reopened.`}
+          description={`It is closed on ${host} as ${actions.account?.name ?? 'you'}, without being merged. Its branch stays, and it can be reopened.`}
           className={styles.confirm}
         >
+          <AccountChanged from={actions.account} to={actions.accountChangedTo} onAccept={actions.acceptAccount} />
           <div className={styles.confirmActions}>
             <Button type="button" variant="ghost" size="sm" onClick={() => setIsClosing(false)}>
               Cancel

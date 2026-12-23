@@ -134,9 +134,9 @@ See [Pull requests](pull-requests.md). Members can read those of the repositorie
 | `PUT /pull-requests/:id/issues/:key`, `DELETE /pull-requests/:id/issues/:key` | Link and unlink an issue |
 | `PUT /pull-requests/:id/reviewed` | Mark a file as reviewed (session) |
 | `GET /pull-requests/:id/abilities`, `.../choices`, `PUT .../account` | What you may do there; reviewers and labels to choose from; which of your accounts to use (session) |
-| `POST /pull-requests/:id/actions` | Do one thing: `action`, the `headSha` you have seen, and a new `requestId` for each attempt (session) |
+| `POST /pull-requests/:id/actions` | Do one thing: `action`, the `headSha` you have seen, the `connectionId` of the account you were shown (from `.../abilities`), and a new `requestId` for each attempt (session). `409 account_changed` if another account would be used by now. `result` is what the host said about this action; `pullRequest` is what is there now, unless `isFresh` is false |
 | `GET /pull-requests/:id/actions/:actionId` | What became of a merge that was `pending` (session) |
-| `POST /pull-requests` | Open one (session) |
+| `POST /pull-requests` | Open one, with the `connectionId` that `GET /repositories/:id/branches` gives as `account` (session) |
 | `GET /pull-requests/actions?scope=mine\|workspace` | What was done from Sprout; everyone's for owners (session) |
 
 ### Notifications

@@ -57,7 +57,9 @@ export const repositoryRoutes = new Hono<AppEnv>()
     const list = await readAsActor(c.var.auth, integration, repository, async (actor) => {
       // Makes sure that it is still the same repository and not another that took its name.
       const { defaultBranch } = await code.repository(actor, repository)
-      return { defaultBranch, ...(await code.branches(actor, repository)) }
+      // Whose name a pull request opened between them will carry, to be shown and sent back.
+      const account = { connectionId: actor.connection.id, name: actor.account.name }
+      return { defaultBranch, ...(await code.branches(actor, repository)), account }
     })
     return c.json(list)
   })

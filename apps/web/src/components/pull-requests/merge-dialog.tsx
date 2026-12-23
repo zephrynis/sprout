@@ -7,6 +7,7 @@ import { Select } from '@/components/ui/select/select'
 import { Textarea } from '@/components/ui/textarea/textarea'
 import type { MergeMethod, PullRequest } from '@/lib/api/pull-requests'
 import styles from './merge-dialog.module.css'
+import { AccountChanged } from './acting-as'
 import type { PullActions } from './use-pull'
 
 const METHOD_LABEL: Record<MergeMethod, string> = {
@@ -111,7 +112,7 @@ function MergeForm({ kind, pull, actions, onClose }: { kind: MergeKind; pull: Pu
       <dl className={styles.facts}>
         <div>
           <dt>As</dt>
-          <dd>{actions.acting?.account?.name}</dd>
+          <dd>{actions.account?.name}</dd>
         </div>
         <div>
           <dt>Commit</dt>
@@ -126,6 +127,7 @@ function MergeForm({ kind, pull, actions, onClose }: { kind: MergeKind; pull: Pu
           </div>
         )}
       </dl>
+      <AccountChanged from={actions.account} to={actions.accountChangedTo} onAccept={actions.acceptAccount} />
       <div className={formStyles.footer}>
         <Button type="button" variant="ghost" size="sm" onClick={onClose}>
           Cancel
