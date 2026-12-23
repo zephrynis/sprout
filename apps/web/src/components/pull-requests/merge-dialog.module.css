@@ -4,3 +4,16 @@
 .facts dt { color: var(--text-muted); }
 .facts dd { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
 .facts code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; }
+.stack { display: grid; min-width: 0; gap: 8px; color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.5; }
+.stack p { margin: 0; overflow-wrap: anywhere; }
+.stack strong { color: var(--foreground); font-weight: 500; }
+.stack ol { margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 10px; list-style: none; }
+.stack li { display: grid; min-height: 40px; grid-template-columns: minmax(0, 1fr) auto; align-items: center; align-content: center; gap: 2px 12px; padding: 8px 12px; }
+.stack li + li { border-top: 1px solid var(--border); }
+.stack small { grid-column: 1 / -1; color: var(--text-muted); font-size: var(--text-xs); }
+.stack small[data-waiting] { color: color-mix(in oklab, var(--warning) 80%, var(--text-secondary)); }
+.stack code { color: var(--text-muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; }
+.layer { color: var(--foreground); overflow-wrap: anywhere; }
+a.layer:hover { text-decoration: underline; text-underline-offset: 3px; }
+.changed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; color: color-mix(in oklab, var(--danger) 70%, var(--foreground)); font-size: var(--text-sm); }
+.changed > p { margin: 0; }

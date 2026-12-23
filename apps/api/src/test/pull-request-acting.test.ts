@@ -618,6 +618,163 @@ describe('GitLab reviews, which take several requests', () => {
   })
 })
 
+describe('stacks at GitHub', () => {
+  let setup: Setup
+  let client: Client
+  let layers: StandInPull[]
+  let id: string
+  before(async () => {
+    setup = setups.github
+    client = (await addMember(setup, 'Stacker')).client
+    await connectAccount(setup, client, ada)
+  })
+  /** main <- #1 <- #2 <- #3, looked at from #3. */
+  beforeEach(async () => {
+    const { one } = await fresh(setup)
+    layers = [one, ...[2, 3].map((number) => pull({ repoId: 1, number, author: ben, target: `branch-${number - 1}`, created: one.created, updated: one.updated }))]
+    setup.host.state.pulls.push(...layers.slice(1))
+    setup.host.state.stacks = [{ number: 7, base: 'main', pulls: [1, 2, 3] }]
+    await sync(setup)
+    id = (await pullRow(setup, 3)).id
+    setup.host.state.requests = []
+  })
+  const abilities = async (of = id) => (await client.get(`/pull-requests/${of}/abilities`)).body.abilities
+  const seen = () => ({ base: 'main', below: [layers[1], layers[0]].map(({ number, sha }) => ({ number, headSha: sha })) })
+  const go = (action: object) => send(client, id, layers[2].sha, { kind: 'merge', method: 'merge', ...action })
+  const merged = () => layers.map((layer) => layer.merged)
+
+  test('every layer that would be merged is listed, from the top down, with how it stands', async () => {
+    layers[0].checks = [{ name: 'test', state: 'failure' }]
+    const { stack, can } = await abilities()
+    assert.equal(stack.base, 'main')
+    assert.deepEqual(stack.below.map((layer: any) => [layer.number, layer.title, layer.headSha, layer.reason]), [[2, 'Change 2', layers[1].sha, null], [1, 'Greet people', layers[0].sha, null]])
+    assert.match(stack.below[1].note, /not required/)
+    assert.deepEqual(can.merge, { reason: null })
+    layers[0].draft = true
+    assert.match((await abilities()).can.merge.reason, /^#1 would be merged too, and is not ready: It is still a draft/)
+    // The bottom one takes nothing with it, and neither does what is already merged count.
+    assert.equal((await abilities((await pullRow(setup, 1)).id)).stack, null)
+    Object.assign(layers[0], { draft: false, merged: true, state: 'closed' })
+    layers[1].target = 'main'
+    assert.deepEqual((await abilities()).stack.below.map(({ number }: any) => number), [2])
+  })
+
+  for (const kind of ['merge', 'enable_auto_merge']) {
+    test(`${kind}: only what the person was shown is sent`, async () => {
+      const shown = seen()
+      const wrong = {
+        'nothing said about a stack': undefined,
+        'one missing': { ...shown, below: shown.below.slice(1) },
+        'another order': { ...shown, below: [...shown.below].reverse() },
+        'another branch': { ...shown, base: 'release' },
+      }
+      for (const [name, stack] of Object.entries(wrong)) assert.deepEqual(refusal(await go({ kind, stack })), [409, 'stack_changed'], name)
+      layers[0].sha = newSha()
+      assert.deepEqual(refusal(await go({ kind, stack: shown })), [409, 'stack_changed'], 'a push to the bottom one')
+      setup.host.state.stacks = []
+      assert.deepEqual(refusal(await go({ kind, stack: seen() })), [409, 'stack_changed'], 'no longer a stack')
+      assert.deepEqual(setup.host.state.writes, [])
+      assert.equal((await lastAction()).result, 'refused')
+    })
+  }
+
+  test('merging merges them all, and auto-merge covers them all', async () => {
+    const auto = await go({ kind: 'enable_auto_merge', stack: seen() })
+    assert.equal(auto.status, 200, JSON.stringify(auto.body))
+    assert.deepEqual(layers.map(({ autoMerge }) => autoMerge), [true, true, true])
+    const done = await go({ stack: seen() })
+    assert.deepEqual([done.status, done.body.result], [200, 'done'], JSON.stringify(done.body))
+    assert.deepEqual(merged(), [true, true, true])
+    const sent = setup.host.state.writes.at(-1)!
+    assert.match(sent.path, /\/pulls\/3\/merge-async$/)
+    assert.deepEqual(sent.body, { sha: layers[2].sha, merge_method: 'merge' })
+  })
+
+  test('a draft further down stops it before anything is sent', async () => {
+    layers[1].draft = true
+    assert.deepEqual(refusal(await go({ stack: seen() })), [409, 'refused'])
+    assert.deepEqual(setup.host.state.writes, [])
+  })
+
+  test('when the layers cannot be told for certain, nothing is merged', async () => {
+    const { state } = setup.host
+    const broken: [string, () => void][] = [
+      ['one not built on the one below', () => void (layers[1].target = 'elsewhere')],
+      ['the wrong way round', () => void (state.stacks = [{ number: 7, base: 'main', pulls: [3, 2, 1] }])],
+      ['in two stacks', () => void (state.stacks = [7, 8].map((number) => ({ number, base: 'main', pulls: [1, 2, 3] })))],
+    ]
+    for (const [name, change] of broken) {
+      change()
+      const { stack, can } = await abilities()
+      assert.equal(stack, null, name)
+      assert.match(can.merge.reason, /cannot tell which other pull requests/, name)
+      assert.ok(can.comment, 'the rest still works')
+      assert.deepEqual(refusal(await go({ stack: seen() })), [409, 'refused'], name)
+      layers[1].target = 'branch-1'
+      state.stacks = [{ number: 7, base: 'main', pulls: [1, 2, 3] }]
+    }
+    assert.deepEqual(state.writes, [])
+  })
+
+  // The stand-in answers a "refused" 200 with something that is not a list.
+  for (const [name, status] of [['refused', 403], ['not found', 404], ['down', 502], ['malformed', 200]] as const) {
+    test(`stacks ${name}: only what could have others below it has to wait`, async () => {
+      const { state } = setup.host
+      const [bottom, , top] = layers
+      const bottomId = (await pullRow(setup, 1)).id
+      const isOff = async (of: string, why: string) => {
+        const { stack, can } = await abilities(of)
+        assert.equal(stack, null, why)
+        assert.ok(can.merge.reason, why)
+        const { sha } = of === id ? top : bottom
+        for (const kind of ['merge', 'enable_auto_merge']) assert.notEqual((await send(client, of, sha, { kind, method: 'merge' })).status, 200, `${kind}: ${why}`)
+      }
+      state.refusal = (path) => (path.endsWith('/stacks') ? status : null)
+      try {
+        await isOff(id, 'the top of a stack')
+        state.stacks = []
+        await isOff(id, 'in no stack that GitHub tells of, but on the branch of another one')
+        layers[1].state = 'closed'
+        await isOff(id, 'on the branch of a closed one, which could have open ones below')
+        layers[1].state = 'open'
+        // Everything can end in another branch than the default one, which is then a layer itself.
+        const release = pull({ repoId: 1, number: 4, author: ben, source: 'main', target: 'release' })
+        state.pulls.push(release)
+        await isOff(bottomId, 'on the default branch, which is the branch of another one')
+        state.pulls.pop()
+        state.refusal = (path) => (path.endsWith('/stacks') ? status : path.endsWith('/pulls') ? 502 : null)
+        await isOff(bottomId, 'the other pull requests cannot be read either')
+        assert.deepEqual(state.writes, [])
+
+        state.refusal = (path) => (path.endsWith('/stacks') ? status : null)
+        state.stacks = [{ number: 7, base: 'main', pulls: [1, 2, 3] }]
+        assert.deepEqual((await abilities(bottomId)).can.merge, { reason: null }, 'the bottom of a stack')
+        state.stacks = []
+        assert.deepEqual((await abilities(bottomId)).can.merge, { reason: null }, 'an ordinary one')
+        assert.equal((await send(client, bottomId, bottom.sha, { kind: 'merge', method: 'merge' })).body.result, 'done')
+        assert.deepEqual(merged(), [true, false, false])
+      } finally {
+        state.refusal = null
+      }
+    })
+  }
+
+  test('the older way of merging is never used for a stack, but still is where there are none', async () => {
+    const { state } = setup.host
+    state.refuseWrites = { status: 404, path: /merge-async$/ }
+    assert.equal((await go({ stack: seen() })).status, 404)
+    assert.deepEqual([merged(), state.writes.length], [[false, false, false], 1])
+    state.stacks = null
+    // Not finding any stacks does not prove that there are none, so one on the branch of another has to wait.
+    assert.match((await abilities()).can.merge.reason, /cannot tell which other pull requests/)
+    assert.deepEqual(refusal(await go({})), [409, 'refused'])
+    const bottomId = (await pullRow(setup, 1)).id
+    assert.equal((await abilities(bottomId)).can.merge.reason, null)
+    assert.equal((await send(client, bottomId, layers[0].sha, { kind: 'merge', method: 'merge' })).body.result, 'done')
+    assert.deepEqual(merged(), [true, false, false])
+  })
+})
+
 describe('GitHub', () => {
   test('a merge still going on is not counted as done because it is merged by then', async () => {
     const setup = setups.github

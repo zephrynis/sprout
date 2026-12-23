@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { ActorClient } from '../actor.ts'
 import { ApiError } from '../../http.ts'
 import { ProviderError } from '../client.ts'
-import type { Abilities, ActingHost, ActionKind, ActionResult, HostUser, MergeMethod, RepoRef } from '../code-host.ts'
+import type { Abilities, ActingHost, ActionKind, ActionResult, HostUser, MergeMethod, RepoRef, Stack } from '../code-host.ts'
 import { graphql, ownerAndName, parsed, repoPath, requireSame } from './github-pulls.ts'
 
 /** What the app needs for people to act through it, by what it is needed for. */
@@ -69,9 +69,16 @@ const BLOCKED: Record<string, string> = {
   UNKNOWN: 'GitHub is still working out whether it can be merged. Try again in a moment.',
 }
 
+/** The same for every pull request that would be merged. A merge queue waits for what is missing by itself. */
+const whyNot = ({ isDraft, mergeStateStatus }: { isDraft: boolean; mergeStateStatus: string }, hasQueue: boolean) =>
+  isDraft ? 'It is still a draft.' : hasQueue && mergeStateStatus !== 'DIRTY' ? null : (BLOCKED[mergeStateStatus] ?? null)
+
 export const githubActions: ActingHost = {
   async abilities(actor, repo, number, granted) {
-    const data = await graphql(actor, answer, ABILITIES, { ...ownerAndName(repo), number })
+    const [data, { layers, problem: stackProblem }] = await Promise.all([
+      graphql(actor, answer, ABILITIES, { ...ownerAndName(repo), number }),
+      describeStack(actor, repo, number),
+    ])
     // A pasted token cannot be asked what it may do, so its first refusal has to say it.
     const names = granted ? lacking(NEEDED_TO_ACT, granted) : []
     requireSame(actor, repo, data.repository.databaseId)
@@ -79,6 +86,16 @@ export const githubActions: ActingHost = {
     const mayTriage = ['TRIAGE', 'WRITE', 'MAINTAIN', 'ADMIN'].includes(viewerPermission ?? '')
     const mayWrite = ['WRITE', 'MAINTAIN', 'ADMIN'].includes(viewerPermission ?? '')
     const isOpen = pull.state === 'OPEN'
+    // The bottom one is aimed at the branch they all end up in, so it knows best whether that has a queue.
+    const hasQueue = pull.isMergeQueueEnabled || (layers?.below.some((layer) => layer.isMergeQueueEnabled) ?? false)
+    const stack: Abilities['stack'] = layers && {
+      base: layers.base,
+      below: layers.below.map(({ isMergeQueueEnabled: _, mergeStateStatus, ...layer }) => ({
+        ...layer,
+        reason: whyNot({ ...layer, mergeStateStatus }, hasQueue),
+        note: mergeStateStatus === 'UNSTABLE' ? 'A check that is not required has not passed.' : null,
+      })),
+    }
     const can: Abilities['can'] = {}
     const offer = (kinds: ActionKind[], when: boolean, reason: string | null = null) => {
       if (when) for (const kind of kinds) can[kind] = { reason }
@@ -96,14 +113,15 @@ export const githubActions: ActingHost = {
       offer(['close'], isOpen && pull.viewerCanUpdate)
       offer(['reopen'], pull.state === 'CLOSED' && pull.viewerCanUpdate)
       const noContents = names.includes('contents') ? 'The GitHub App may not merge here yet: it needs access to contents.' : null
-      const state = pull.isDraft ? 'It is still a draft.' : (BLOCKED[pull.mergeStateStatus] ?? null)
-      offer(['merge'], isOpen && mayWrite && !pull.isInMergeQueue, noContents ?? (pull.isMergeQueueEnabled && pull.mergeStateStatus !== 'DIRTY' && !pull.isDraft ? null : state))
-      offer(['enable_auto_merge'], isOpen && mayWrite && pull.viewerCanEnableAutoMerge && !pull.autoMergeRequest, noContents)
+      const waiting = stack?.below.find(({ reason }) => reason !== null)
+      const state = whyNot(pull, hasQueue) ?? (waiting ? `#${waiting.number} would be merged too, and is not ready: ${waiting.reason}` : null)
+      offer(['merge'], isOpen && mayWrite && !pull.isInMergeQueue, noContents ?? stackProblem ?? state)
+      offer(['enable_auto_merge'], isOpen && mayWrite && pull.viewerCanEnableAutoMerge && !pull.autoMergeRequest, noContents ?? stackProblem)
       offer(['disable_auto_merge'], isOpen && Boolean(pull.autoMergeRequest) && (mayWrite || pull.viewerCanDisableAutoMerge), noContents)
       offer(['update_branch'], isOpen && pull.viewerCanUpdateBranch, noContents)
       offer(['rerun_checks'], mayWrite, names.includes('actions') ? 'The GitHub App may not re-run checks here yet: it needs access to Actions.' : null)
     }
-    const methods: Abilities['mergeMethods'] = pull.isMergeQueueEnabled
+    const methods: Abilities['mergeMethods'] = hasQueue
       ? [{ method: 'queue', title: '', message: '' }]
       : [
           ...(repository.mergeCommitAllowed ? [{ method: 'merge' as MergeMethod, title: pull.mergeTitle, message: pull.mergeBody }] : []),
@@ -116,6 +134,7 @@ export const githubActions: ActingHost = {
       can,
       elsewhere: [],
       mergeMethods: methods.sort((a, b) => Number(b.method === usual) - Number(a.method === usual)),
+      stack,
       missing: names.length > 0 ? { permissions: names.map((name) => describePermission(name, 'write')), who: 'account' } : null,
       multiLine: true,
     }
@@ -196,6 +215,8 @@ export const githubActions: ActingHost = {
     }
   },
 
+  stack: readStack,
+
   async outcome(actor, repo, number, hostRef) {
     const { data } = await actor.api(`${repoPath(repo)}/pulls/${number}/merge-async/${encodeURIComponent(hostRef)}`)
     const { status } = parsed(actor, mergeAnswer, data)
@@ -206,6 +227,116 @@ export const githubActions: ActingHost = {
     const { data } = await actor.api(`${repoPath(repo)}/pulls`, { method: 'POST', json: { title, body: description, head: source, base: target, draft } })
     return parsed(actor, z.object({ number: z.number() }), data).number
   },
+}
+
+const stackUnclear = (actor: ActorClient) =>
+  new ApiError(409, 'refused', `Sprout cannot tell which other pull requests of its stack ${actor.provider.name} would merge too. Merge it there instead.`)
+
+/**
+ * GitHub merges "all open downstack pull requests" along with the one it is asked to merge, and
+ * auto-merge covers them too. Its answer is only believed if every open one really is built on the one
+ * below it, down to the branch of the stack. If not, nobody could be told for certain what they merge.
+ */
+async function readStack(actor: ActorClient, repo: RepoRef, number: number): Promise<Stack | null> {
+  const path = `${repoPath(repo)}/stacks`
+  const found = await actor.request(`${actor.apiUrl}${path}?pull_request=${number}`)
+  const rows = found.status === 200 ? stackList.safeParse(found.data).data : undefined
+  if (!rows) {
+    const problem = found.status === 200 ? actor.unexpected() : actor.failure(found)
+    // Being told to wait, or that the sign-in has ended, is about everything, so ask nothing more.
+    if (problem.kind === 'unavailable' && !problem.retryAt && (await hasNothingBelow(actor, repo, number))) return null
+    // Perhaps an Enterprise Server that has no stacks yet, but a 404 alone does not prove it. Trying again would not help.
+    throw found.status === 404 ? stackUnclear(actor) : problem
+  }
+  const listed = rows
+  const mine = listed.filter((one) => one.pull_requests.some((layer) => layer.number === number))
+  if (mine.length === 0) return null
+  if (mine.length > 1) throw stackUnclear(actor)
+
+  const { base, pull_requests: layers } = parsed(actor, stackAnswer, (await actor.api(`${path}/${mine[0].number}`)).data)
+  for (const layer of layers) requireSame(actor, repo, layer.base.repo.id)
+  const at = layers.findIndex((layer) => layer.number === number)
+  const open = layers.slice(0, at + 1).filter(({ state }) => state === 'open')
+  const isChain = open.every((layer, index) => layer.base.ref === (index === 0 ? base.ref : open[index - 1].head.ref))
+  if (at === -1 || !isChain) throw stackUnclear(actor)
+  const below = open.filter((layer) => layer.number !== number).reverse()
+  if (below.length === 0) return null
+  return {
+    base: base.ref,
+    below: below.map((layer) => ({ number: layer.number, title: layer.title, url: actor.ownUrl(layer.html_url), headSha: layer.head.sha, isDraft: layer.draft })),
+  }
+}
+
+/**
+ * For when the stacks cannot be read: whether this one certainly has nothing below it, so that an
+ * ordinary merge does not have to wait. Either GitHub says that it is the bottom one, or it is in no
+ * stack and its target is not the branch of another pull request, which every layer but the bottom
+ * one needs. A target that is the default branch would not prove it: a stack can end in any branch,
+ * so the default branch can itself be the branch of a layer. Anything unclear counts as no.
+ */
+async function hasNothingBelow(actor: ActorClient, repo: RepoRef, number: number) {
+  try {
+    const pull = parsed(
+      actor,
+      z.object({ stack: z.object({ position: z.number().optional() }).nullish(), base: z.object({ ref: z.string(), repo: z.object({ id: z.number() }) }) }),
+      (await actor.api(`${repoPath(repo)}/pulls/${number}`)).data,
+    )
+    requireSame(actor, repo, pull.base.repo.id)
+    if (pull.stack) return pull.stack.position === 1
+    const query = { state: 'all', head: `${ownerAndName(repo).owner}:${pull.base.ref}`, per_page: 100 }
+    const { data } = await actor.api(`${repoPath(repo)}/pulls`, { query })
+    const from = parsed(actor, z.array(z.object({ merged_at: z.string().nullable() })), data)
+    // Stacks merge from the bottom up, so nothing is left below a merged one. Below a closed one there could be.
+    return from.length < 100 && from.every(({ merged_at }) => merged_at !== null)
+  } catch (error) {
+    if (!(error instanceof ProviderError) || error.kind === 'rejected') throw error
+    return false
+  }
+}
+
+const stackList = z.array(z.object({ number: z.number(), pull_requests: z.array(z.object({ number: z.number() })) }))
+
+/** Bottom first. */
+const stackAnswer = z.object({
+  base: z.object({ ref: z.string() }),
+  pull_requests: z.array(
+    z.object({
+      number: z.number(),
+      title: z.string(),
+      html_url: z.string(),
+      state: z.string(),
+      draft: z.boolean(),
+      head: z.object({ ref: z.string(), sha: z.string() }),
+      base: z.object({ ref: z.string(), repo: z.object({ id: z.number() }) }),
+    }),
+  ),
+})
+
+const layerState = z.object({ isDraft: z.boolean(), mergeStateStatus: z.string(), isMergeQueueEnabled: z.boolean() })
+
+/** The stack with how each one stands, for the page. A failure only stops merging, not everything else there. */
+async function describeStack(actor: ActorClient, repo: RepoRef, number: number) {
+  try {
+    const stack = await readStack(actor, repo, number)
+    if (!stack) return { layers: null, problem: null }
+    const fields = stack.below.map((layer) => `p${layer.number}: pullRequest(number: ${layer.number}) { isDraft mergeStateStatus isMergeQueueEnabled }`)
+    const { repository } = await graphql(
+      actor,
+      z.object({ repository: z.record(z.string(), layerState) }),
+      `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields.join(' ')} } }`,
+      ownerAndName(repo),
+    )
+    const below = stack.below.map((layer) => {
+      const state = repository[`p${layer.number}`]
+      if (!state) throw actor.unexpected()
+      return { ...layer, ...state }
+    })
+    return { layers: { base: stack.base, below }, problem: null }
+  } catch (error) {
+    if (error instanceof ApiError) return { layers: null, problem: error.message }
+    if (!(error instanceof ProviderError) || error.kind === 'rejected') throw error
+    return { layers: null, problem: `${actor.provider.name} did not say whether other pull requests would be merged too. Try again in a moment.` }
+  }
 }
 
 /** Names of the form "team:7" are teams, which GitHub wants apart. Sprout does not ask teams, so they are left alone. */
@@ -270,12 +401,13 @@ const mergeAnswer = z.object({
  * Merges in the background, as GitHub recommends. Rules are never bypassed: `bypass_rules` exists
  * and is deliberately not sent, even for those who could use it.
  */
-async function mergeNow(actor: ActorClient, path: string, { method, title, message }: { method: MergeMethod; title?: string; message?: string }, sha: string): Promise<ActionResult> {
+async function mergeNow(actor: ActorClient, path: string, { method, title, message, stack }: { method: MergeMethod; title?: string; message?: string; stack?: object }, sha: string): Promise<ActionResult> {
   const text = { ...(title ? { commit_title: title } : {}), ...(message !== undefined && method !== 'rebase' ? { commit_message: message } : {}) }
   const how = method === 'queue' ? { merge_action: 'merge_queue' } : { merge_method: method, ...text }
   const response = await actor.request(`${actor.apiUrl}${path}/merge-async`, { method: 'PUT', json: { sha, ...how } })
-  if (response.status === 404 && method !== 'queue') {
+  if (response.status === 404 && method !== 'queue' && !stack) {
     // An Enterprise Server that does not have it yet. The pull request itself has just been read.
+    // Not for a stack, which GitHub only merges in the background.
     await actor.api(`${path}/merge`, { method: 'PUT', json: { sha, merge_method: method, ...text } })
     return { result: 'done' }
   }

@@ -77,12 +77,18 @@ export function MergeBox({
   const update = actions.can('update_branch')
   const ready = pull.state === 'draft' ? actions.can('ready') : undefined
   const reason = actions.hasNewCommits ? 'New commits have arrived since you opened this. Look at them first.' : merge?.reason
+  const stack = actions.abilities?.stack
   const isRebase = pull.integration.provider === 'gitlab'
   return (
     <section className={styles.box} aria-label="Merging">
       <ul className={styles.lines}>
         <Line mark={<CheckGlyph state={REVIEW_MARK[pull.reviewState]} />}>{reviewSummary(pull)}</Line>
         {pull.checksState !== 'none' && <Line mark={<CheckGlyph state={pull.checksState} />}>{CHECKS_LABEL[pull.checksState]}</Line>}
+        {stack && (merge || auto) && (
+          <Line mark={<Icon icon={GitMergeIcon} size={16} />}>
+            Part of a stack: merging it also merges {names(stack.below.map(({ number }) => ({ name: `#${number}` })))} into {stack.base}.
+          </Line>
+        )}
         {pull.isMerging ? (
           <Line mark={<Icon icon={Clock01Icon} size={16} className={styles.waiting} />}>{host} is merging it…</Line>
         ) : pull.autoMerge ? (
@@ -147,7 +153,7 @@ export function MergeBox({
               )}
           {merge && (
             <Button size="sm" data-primary="" disabled={actions.isBusy || Boolean(reason)} onClick={() => onMerge('merge')}>
-              Merge
+              {!stack ? 'Merge' : stack.below.length === 1 ? 'Merge this and the one below' : `Merge this and the ${stack.below.length} below`}
             </Button>
           )}
         </div>

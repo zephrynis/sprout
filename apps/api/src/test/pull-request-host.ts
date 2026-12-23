@@ -153,11 +153,13 @@ export interface PullState {
   beforeWrite: (() => void) | null
   reruns: number[]
   version: string
+  /** GitHub's stacks, each from the bottom up. Null: a server that has none yet. */
+  stacks: { number: number; base: string; pulls: number[] }[] | null
 }
 export const newPullState = (): PullState => ({
   pulls: [], writes: [], loseAnswers: false, refuseWrites: null, pendingMerge: null, holdMerges: false,
   mergeMethods: ['merge', 'squash'], autoMergeAllowed: true, blocked: false, branches: ['main', 'feature'],
-  labels: ['bug', 'docs'], hideCheckRuns: false, beforeWrite: null, reruns: [], version: '17.0.0',
+  labels: ['bug', 'docs'], hideCheckRuns: false, beforeWrite: null, reruns: [], version: '17.0.0', stacks: [],
 })
 
 interface Repo {
@@ -249,6 +251,11 @@ export function answerPulls(state: PullState, call: Call): boolean {
     Object.assign(one, { merged: true, state: 'closed', autoMerge: false, endedBy: by })
     touch(one)
   }
+  /** The ones GitHub merges along with this one. */
+  const belowOf = (one: StandInPull) => {
+    const layers = state.stacks?.find((stack) => stack.pulls.includes(one.number))?.pulls ?? []
+    return pulls.filter((row) => row.state === 'open' && layers.slice(0, Math.max(0, layers.indexOf(one.number))).includes(row.number))
+  }
   const statusesOf = (sha: string) => state.pulls.filter((one) => one.sha === sha).flatMap((one) => one.checks)
 
   // --- Shapes ----------------------------------------------------------------------------------
@@ -273,6 +280,7 @@ export function answerPulls(state: PullState, call: Call): boolean {
       created_at: one.created, updated_at: one.updated, merged_at: one.merged ? one.updated : null, closed_at: one.state === 'closed' ? one.updated : null,
       merged: one.merged, mergeable: !one.conflicts, additions: total(one, '+'), deletions: total(one, '-'), changed_files: one.files.length,
       requested_reviewers: one.requested, requested_teams: [], merge_base: one.behind ? 'older' : one.base, auto_merge: one.autoMerge ? {} : null, merged_by: one.merged ? one.endedBy : null,
+      ...(state.stacks?.some((stack) => stack.pulls.includes(one.number)) ? { stack: { base: { ref: 'main', sha: 'base' }, position: state.stacks.find((stack) => stack.pulls.includes(one.number))!.pulls.indexOf(one.number) + 1 } } : {}),
     }
   }
   const showComment = (one: StandInPull, item: StandInComment) => ({
@@ -364,10 +372,24 @@ export function answerPulls(state: PullState, call: Call): boolean {
     }
     const since = url.searchParams.get('updated_after')
     const openOnly = ['open', 'opened'].includes(url.searchParams.get('state') ?? '')
-    const rows = pulls.filter((one) => (!since || one.updated >= since) && (!openOnly || one.state === 'open')).sort((a, b) => b.updated.localeCompare(a.updated))
+    const head = kind === 'github' ? url.searchParams.get('head') : null
+    const rows = pulls.filter((one) => (!head || head === `${repo!.name.split('/')[0]}:${one.source}`) && (!since || one.updated >= since) && (!openOnly || one.state === 'open')).sort((a, b) => b.updated.localeCompare(a.updated))
     const etag = `"${rows.map((one) => one.number + one.updated).join()}"`
     if (kind === 'github' && call.headers['if-none-match'] === etag) return call.empty(304), true
     json(page(rows).map(show), 200, { ...total_(rows), ...(kind === 'github' ? { ETag: etag } : {}) })
+    return true
+  }
+
+  // --- Stacks ---------------------------------------------------------------------------------------------
+  const [, stackNumber] = /^\/stacks(?:\/(\d+))?$/.exec(rest) ?? []
+  if (kind === 'github' && method === 'GET' && rest.startsWith('/stacks')) {
+    const showStack = (stack: { number: number; base: string; pulls: number[] }) => ({
+      number: stack.number, base: { ref: stack.base }, open: true, pull_requests: stack.pulls.map((number) => show(pulls.find((row) => row.number === number)!)),
+    })
+    const wantedPull = Number(url.searchParams.get('pull_request'))
+    const found = state.stacks?.find((stack) => stack.number === Number(stackNumber))
+    if (!state.stacks || (stackNumber && !found)) refuse(404)
+    else json(found ? showStack(found) : state.stacks.filter((stack) => stack.pulls.includes(wantedPull)).map(showStack))
     return true
   }
 
@@ -531,7 +553,9 @@ export function answerPulls(state: PullState, call: Call): boolean {
     if (part === '/merge-async') {
       if (one.draft || one.conflicts) return json({ status: 'failed', details: { message: `refused ${call.body}` } }, 400), true
       const uuid = randomBytes(8).toString('hex')
-      state.pendingMerge = { uuid, run: () => problem === null && merge(one, me) }
+      const all = [...belowOf(one), one]
+      const isReady = problem === null && all.every((row) => !row.draft && !row.conflicts)
+      state.pendingMerge = { uuid, run: () => isReady && all.forEach((row) => merge(row, me)) }
       if (!state.holdMerges) state.pendingMerge.run()
       return done({ status: 'pending', details: { message: 'queued', uuid, merge_method: 'default', merge_action: 'default', expected_head_sha: expected ?? one.sha } }, 202)
     }
@@ -601,7 +625,7 @@ export function answerPulls(state: PullState, call: Call): boolean {
       touch(byNode)
       if (query.includes('enablePullRequestAutoMerge')) {
         if (variables.expectedHeadOid !== byNode.sha) return no('UNPROCESSABLE')
-        byNode.autoMerge = true
+        for (const row of [...belowOf(byNode), byNode]) row.autoMerge = true
       } else if (query.includes('disablePullRequestAutoMerge')) byNode.autoMerge = false
       else if (query.includes('convertPullRequestToDraft')) byNode.draft = true
       else if (query.includes('markPullRequestReadyForReview')) byNode.draft = false
@@ -612,6 +636,11 @@ export function answerPulls(state: PullState, call: Call): boolean {
       const owner = state.pulls.find((row) => row.threads.some((thread) => thread.id === variables.threadId))
       const thread = owner?.threads.find(({ id: found }) => found === variables.threadId)
       return owner ? ok({ node: { pullRequest: { id: `PR_${owner.number}` }, comments: { nodes: thread!.comments.slice(0, 1).map((item) => ({ fullDatabaseId: String(item.id) })) } } }) : no('NOT_FOUND')
+    }
+    const statusOf = (row: StandInPull) => (row.conflicts ? 'DIRTY' : state.blocked ? 'BLOCKED' : row.behind ? 'BEHIND' : row.checks.some((check) => check.state !== 'success') ? 'UNSTABLE' : 'CLEAN')
+    const several = [...query.matchAll(/p(\d+): pullRequest/g)].map(([, number]) => pulls.find((row) => row.number === Number(number))!)
+    if (several.length > 0) {
+      return ok({ repository: Object.fromEntries(several.map((row) => [`p${row.number}`, { isDraft: row.draft, mergeStateStatus: statusOf(row), isMergeQueueEnabled: false }])) })
     }
     const found = pulls.find((row) => row.number === variables.number)
     if (!found) return no('NOT_FOUND')
@@ -640,7 +669,7 @@ export function answerPulls(state: PullState, call: Call): boolean {
         mergeCommitAllowed: state.mergeMethods.includes('merge'), squashMergeAllowed: state.mergeMethods.includes('squash'), rebaseMergeAllowed: state.mergeMethods.includes('rebase'),
         pullRequest: {
           id: `PR_${found.number}`, headRefOid: found.sha, state: found.merged ? 'MERGED' : isOpen ? 'OPEN' : 'CLOSED', isDraft: found.draft, locked: false,
-          mergeable: found.conflicts ? 'CONFLICTING' : 'MERGEABLE', mergeStateStatus: found.conflicts ? 'DIRTY' : state.blocked ? 'BLOCKED' : found.behind ? 'BEHIND' : 'CLEAN',
+          mergeable: found.conflicts ? 'CONFLICTING' : 'MERGEABLE', mergeStateStatus: statusOf(found),
           reviewDecision: null, viewerDidAuthor: isAuthor, viewerCanUpdate: mayWrite || isAuthor, viewerCanUpdateBranch: mayWrite && found.behind,
           viewerCanEnableAutoMerge: mayWrite && state.autoMergeAllowed && state.blocked, viewerCanDisableAutoMerge: mayWrite && found.autoMerge,
           autoMergeRequest: found.autoMerge ? { enabledAt: found.updated } : null, isInMergeQueue: false, isMergeQueueEnabled: false,
