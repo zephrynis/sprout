@@ -8,7 +8,7 @@ import { Textarea } from '@/components/ui/textarea/textarea'
 import type { MergeMethod, PullRequest } from '@/lib/api/pull-requests'
 import styles from './merge-dialog.module.css'
 import { AccountChanged } from './acting-as'
-import { type PullActions, useShownAccount } from './use-pull'
+import type { PullActions } from './use-pull'
 
 const METHOD_LABEL: Record<MergeMethod, string> = {
   merge: 'Merge commit',
@@ -51,17 +51,16 @@ function MergeForm({ kind, pull, actions, onClose }: { kind: MergeKind; pull: Pu
   /** Null until edited: then the host writes its usual message. */
   const [title, setTitle] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
-  const { account, changedTo } = useShownAccount(actions.acting?.account)
   const host = pull.integration.name
   const hasText = method === 'merge' || method === 'squash'
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (!method || !account || changedTo || actions.isBusy) return
+    if (!method || actions.isBusy) return
     const text = hasText ? { ...(title?.trim() ? { title: title.trim() } : {}), ...(message === null ? {} : { message }) } : {}
     // The page behind shows how it went, good or bad.
     onClose()
-    void actions.run({ kind, method, ...text }, account)
+    void actions.run({ kind, method, ...text })
   }
 
   if (!method) {
@@ -113,7 +112,7 @@ function MergeForm({ kind, pull, actions, onClose }: { kind: MergeKind; pull: Pu
       <dl className={styles.facts}>
         <div>
           <dt>As</dt>
-          <dd>{account?.name}</dd>
+          <dd>{actions.account?.name}</dd>
         </div>
         <div>
           <dt>Commit</dt>
@@ -128,12 +127,12 @@ function MergeForm({ kind, pull, actions, onClose }: { kind: MergeKind; pull: Pu
           </div>
         )}
       </dl>
-      <AccountChanged from={account} to={changedTo} />
+      <AccountChanged from={actions.account} to={actions.accountChangedTo} onAccept={actions.acceptAccount} />
       <div className={formStyles.footer}>
         <Button type="button" variant="ghost" size="sm" onClick={onClose}>
           Cancel
         </Button>
-        <Button type="submit" size="sm" data-primary="" disabled={!account || changedTo !== null || actions.isBusy || actions.hasNewCommits}>
+        <Button type="submit" size="sm" data-primary="" disabled={actions.isBusy || actions.hasNewCommits}>
           {kind === 'enable_auto_merge' ? 'Merge when ready' : method === 'queue' ? 'Add to queue' : 'Merge'}
         </Button>
       </div>

@@ -431,7 +431,12 @@ export function useChooseAccount(id: string) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (connectionId: string) => pullApi.chooseAccount(id, connectionId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: abilitiesQuery(id).queryKey }),
+    onSuccess: () => {
+      // It counts for the whole repository, so other pages must not start from the account before it.
+      queryClient.removeQueries({ queryKey: ['pull-requests', 'abilities'], type: 'inactive' })
+      queryClient.removeQueries({ queryKey: ['branches'], type: 'inactive' })
+      return queryClient.invalidateQueries({ queryKey: abilitiesQuery(id).queryKey })
+    },
   })
 }
 

@@ -70,7 +70,7 @@ function BranchesForm({ repositoryId, issue, onClose }: { repositoryId: string; 
   const navigate = useNavigate()
   const list = useQuery(branchesQuery(repositoryId))
   const openPull = useOpenPullRequest()
-  const { account, changedTo } = useShownAccount(list.data?.account)
+  const { account, changedTo, accept } = useShownAccount(list.data?.account)
   const [source, setSource] = useState<string>()
   const [target, setTarget] = useState<string>()
   const [title, setTitle] = useState(issue ? `${issue.title} (${issue.key})` : '')
@@ -125,7 +125,7 @@ function BranchesForm({ repositoryId, issue, onClose }: { repositoryId: string; 
       <Textarea label="Description" rows={4} placeholder="What changes, and why. Markdown works." value={description} onChange={(event) => setDescription(event.target.value)} />
       <Toggle label="Draft" description="Not ready for review yet." checked={draft} onChange={setDraft} />
       {account && <p className="text-sm text-muted-foreground">It is opened as {account.name}.</p>}
-      <AccountChanged from={account} to={changedTo} />
+      <AccountChanged from={account} to={changedTo} onAccept={accept} />
       {!changedTo && openPull.isError && (
         <p role="alert" className="text-sm text-destructive">
           {openPull.error instanceof ApiError ? openPull.error.message : 'It could not be opened. Try again.'}

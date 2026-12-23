@@ -35,7 +35,7 @@ export function Byline({ name, at, url, suffix, isBot }: { name: string; at: str
 /** One comment, with editing and deleting for whoever wrote it. */
 export function CommentBody({ comment, pull, actions }: { comment: PullComment; pull: PullRequest; actions: PullActions }) {
   const [mode, setMode] = useState<'edit' | 'delete' | null>(null)
-  const isMine = comment.author !== null && comment.author.name === actions.acting?.account?.name
+  const isMine = comment.author !== null && comment.author.name === actions.account?.name
   const mayEdit = isMine && actions.can('edit_comment') !== undefined
   return (
     <div className={styles.comment}>
@@ -84,7 +84,7 @@ export function CommentBody({ comment, pull, actions }: { comment: PullComment; 
       )}
       {mode === 'delete' && (
         <p className={styles.confirm}>
-          Delete this comment?
+          Delete this comment as {actions.account?.name}?
           <button type="button" data-danger="" disabled={actions.isBusy} onClick={() => void actions.run({ kind: 'delete_comment', commentId: comment.id })}>
             Delete
           </button>

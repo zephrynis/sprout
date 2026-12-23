@@ -2,16 +2,17 @@ import { ArrowDown01Icon } from '@hugeicons/core-free-icons'
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { Avatar } from '@/components/ui/avatar/avatar'
+import { Button } from '@/components/ui/button/button'
 import { Icon } from '@/components/ui/lib/icons'
 import { PickMenu } from '@/components/ui/option-menu'
-import { type ActingAccount, type PullRequest, useChooseAccount } from '@/lib/api/pull-requests'
+import type { ActingAccount, PullRequest } from '@/lib/api/pull-requests'
 import styles from './acting-as.module.css'
 import type { PullActions } from './use-pull'
 
 /** Whose name an action will carry at the host. With several accounts there, also where to choose. */
 export function ActingAs({ pull, actions }: { pull: PullRequest; actions: PullActions }) {
-  const choose = useChooseAccount(pull.id)
-  const { account, accounts = [], problem } = actions.acting ?? {}
+  const { account } = actions
+  const { accounts = [], problem } = actions.acting ?? {}
   if (!account || problem === 'off') return null
   const label = `Acting as ${account.name}`
   const content = (
@@ -40,9 +41,12 @@ export function ActingAs({ pull, actions }: { pull: PullRequest; actions: PullAc
         icon: <Avatar name={name} size="sm" className={styles.avatar} />,
       }))}
       value={account.connectionId}
-      onChange={(connectionId) => choose.mutate(connectionId)}
+      onChange={(connectionId) => {
+        const next = accounts.find((one) => one.connectionId === connectionId)
+        if (next) actions.chooseAccount(next)
+      }}
       trigger={
-        <button type="button" className={styles.account} aria-label={`${label}. Change account`} disabled={choose.isPending || actions.isBusy}>
+        <button type="button" className={styles.account} aria-label={`${label}. Change account`} disabled={actions.isBusy && !actions.accountChangedTo}>
           {content}
           <Icon icon={ArrowDown01Icon} size={14} />
         </button>
@@ -51,13 +55,26 @@ export function ActingAs({ pull, actions }: { pull: PullRequest; actions: PullAc
   )
 }
 
-/** In a dialog that was opened as one account, after another has been chosen. */
-export function AccountChanged({ from, to }: { from: ActingAccount | null; to: ActingAccount | null }) {
+/** In a dialog, after another account than the one it shows has been chosen elsewhere. */
+export function AccountChanged({
+  from,
+  to,
+  onAccept,
+}: {
+  from: ActingAccount | null
+  to: ActingAccount | null
+  onAccept: (account: ActingAccount) => void
+}) {
   if (!from || !to) return null
   return (
-    <p role="alert" className="text-sm text-destructive">
-      You now act as {to.name}, not {from.name}. Close this and open it again to go on as {to.name}.
-    </p>
+    <div role="alert" className={styles.changed}>
+      <p>
+        You now act as {to.name}, not {from.name}.
+      </p>
+      <Button type="button" variant="secondary" size="sm" onClick={() => onAccept(to)}>
+        Go on as {to.name}
+      </Button>
+    </div>
   )
 }
 

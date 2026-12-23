@@ -9,3 +9,4 @@ button.account { cursor: pointer; }
 .problem a { color: color-mix(in oklab, var(--link-accent) 75%, var(--foreground)); text-underline-offset: 3px; }
 .problem a:hover { text-decoration: underline; }
 @container (max-width: 1000px) { .prefix { display: none; } }
+.changed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; color: color-mix(in oklab, var(--danger) 70%, var(--foreground)); font-size: var(--text-sm); }
