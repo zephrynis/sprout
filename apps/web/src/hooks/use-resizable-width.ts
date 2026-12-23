@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 
 interface Options {
   /** localStorage key the chosen width is remembered under. */
@@ -28,6 +28,8 @@ export function useResizableWidth({ storageKey, defaultWidth, min, max }: Option
   const clamp = (value: number) => Math.min(max, Math.max(min, value))
   const [width, setWidth] = useState(() => clamp(readStored(storageKey) ?? defaultWidth))
   const [dragging, setDragging] = useState(false)
+  // How far from the panel's right edge the handle was grabbed, so that dragging does not jump.
+  const grabOffset = useRef(0)
 
   useEffect(() => {
     try {
@@ -38,8 +40,10 @@ export function useResizableWidth({ storageKey, defaultWidth, min, max }: Option
   }, [storageKey, width])
 
   function onPointerDown(event: PointerEvent<HTMLElement>) {
-    if (event.button !== 0) return
+    const panel = event.currentTarget.parentElement
+    if (event.button !== 0 || !panel) return
     event.preventDefault()
+    grabOffset.current = event.clientX - panel.getBoundingClientRect().right
     // Capture the pointer so the drag keeps tracking outside the thin handle.
     event.currentTarget.setPointerCapture(event.pointerId)
     setDragging(true)
@@ -49,7 +53,8 @@ export function useResizableWidth({ storageKey, defaultWidth, min, max }: Option
     if (!dragging) return
     const panel = event.currentTarget.parentElement
     if (!panel) return
-    setWidth(clamp(event.clientX - panel.getBoundingClientRect().left))
+    const left = panel.getBoundingClientRect().left
+    setWidth(clamp(Math.round(event.clientX - grabOffset.current - left)))
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
