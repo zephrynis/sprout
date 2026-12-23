@@ -11,6 +11,7 @@ import type { ProviderClient } from '../client.ts'
 import { ProviderError } from '../client.ts'
 import { readPages } from '../pages.ts'
 import type { AppCredentials, Provider, Repository, RepositoryList } from '../registry.ts'
+import { githubPulls } from './github-pulls.ts'
 
 const user = z.object({ id: z.number(), login: z.string() })
 const repository = z.object({
@@ -24,6 +25,7 @@ const installation = z.object({
   id: z.number(),
   account: z.object({ id: z.number(), login: z.string().optional(), slug: z.string().optional() }),
   suspended_at: z.string().nullish(),
+  permissions: z.record(z.string(), z.string()).nullish(),
 })
 const registration = z.object({
   id: z.number(),
@@ -48,7 +50,11 @@ const toInstallation = (row: z.infer<typeof installation>) => ({
   accountId: String(row.account.id),
   accountName: row.account.login ?? row.account.slug ?? String(row.account.id),
   suspended: Boolean(row.suspended_at),
+  permissions: row.permissions ?? {},
 })
+
+/** All that background work may do. An installation's token is narrowed to these, even if the app can do more. */
+const READS = ['metadata', 'contents', 'pull_requests', 'checks', 'statuses', 'issues']
 
 /** Both lists of an installation's repositories wrap them in an object. */
 async function wrappedRepositories(client: ProviderClient, path: string): Promise<RepositoryList> {
@@ -142,6 +148,7 @@ export const github: Provider = {
   },
 
   code: {
+    ...githubPulls,
     async listRepositories(client, method) {
       if (method === 'app') return wrappedRepositories(client, '/installation/repositories')
       if (method === 'token') {
@@ -236,10 +243,12 @@ export const github: Provider = {
       return toInstallation(parsed.data)
     },
 
-    async installationToken(client, app, { installationId, repositoryIds }) {
+    async installationToken(client, app, { installationId, repositoryIds, granted }) {
+      // Asking for a permission the account has not approved is refused, so leave those out.
+      const permissions = Object.fromEntries(READS.filter((name) => granted[name]).map((name) => [name, 'read']))
       const response = await client.request(
         `${client.apiUrl}/app/installations/${encodeURIComponent(installationId)}/access_tokens`,
-        { method: 'POST', json: { repository_ids: repositoryIds.map(Number) }, ...(await asApp(app)) },
+        { method: 'POST', json: { repository_ids: repositoryIds.map(Number), permissions: { metadata: 'read', ...permissions } }, ...(await asApp(app)) },
       )
       if (response.status === 404) throw new ProviderError('rejected', 'The GitHub App is no longer installed there.', 404)
       if (response.status === 403) throw new ProviderError('unavailable', 'The GitHub App is suspended there.', 403)

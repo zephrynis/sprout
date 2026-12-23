@@ -25,7 +25,7 @@ export interface OutboundTarget {
 }
 
 export interface OutboundRequest {
-  method?: 'GET' | 'POST' | 'DELETE'
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   headers?: Record<string, string>
   body?: string
   timeoutMs?: number
@@ -39,7 +39,15 @@ export interface OutboundResponse {
 }
 
 /** The request could not be made or finished. The message is safe to show: it never quotes the response. */
-export class OutboundError extends Error {}
+export class OutboundError extends Error {
+  /** True when the server may have received the request and acted on it, even though no answer came back. */
+  readonly mayHaveArrived: boolean
+
+  constructor(message: string, mayHaveArrived = false) {
+    super(message)
+    this.mayHaveArrived = mayHaveArrived
+  }
+}
 
 type Address = { address: string; family: number }
 export type Resolver = (hostname: string) => Promise<Address[]>
@@ -204,7 +212,7 @@ async function send(
         response.on('data', (chunk: Buffer) => {
           size += chunk.length
           if (size > maxBytes) {
-            response.destroy(new OutboundError('The server sent too much data.'))
+            response.destroy(new OutboundError('The server sent too much data.', true))
             return
           }
           chunks.push(chunk)
@@ -243,13 +251,13 @@ export async function outboundRequest(
     }
   } catch (error) {
     if (error instanceof OutboundError) throw error
-    if (signal.aborted) throw new OutboundError('The server took too long to answer.')
+    if (signal.aborted) throw new OutboundError('The server took too long to answer.', true)
     // The code says what went wrong (ECONNREFUSED, a certificate problem) without quoting the server.
     const code = error instanceof Error && 'code' in error ? String(error.code) : ''
     if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') throw new OutboundError('Could not find that server.')
     if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY/.test(code)) {
       throw new OutboundError('Could not make a secure connection: its certificate is not trusted.')
     }
-    throw new OutboundError('Could not reach the server.')
+    throw new OutboundError('Could not reach the server.', code !== 'ECONNREFUSED')
   }
 }

@@ -4,6 +4,7 @@ import type { ProviderClient } from '../client.ts'
 import { ProviderError } from '../client.ts'
 import { readPages } from '../pages.ts'
 import type { Provider, Repository } from '../registry.ts'
+import { gitlabPulls } from './gitlab-pulls.ts'
 
 const user = z.object({ id: z.number(), username: z.string() })
 const tokenDetails = z.object({ scopes: z.array(z.string()).optional(), expires_at: z.string().nullish() })
@@ -87,6 +88,7 @@ export const gitlab: Provider = {
   },
 
   code: {
+    ...gitlabPulls,
     async listRepositories(client) {
       const { items, truncated } = await listProjects(client)
       return { repositories: items.map((row) => toRepository(client, row)), truncated }

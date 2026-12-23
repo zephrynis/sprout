@@ -5,6 +5,7 @@
  */
 import type { OutboundResponse } from '../outbound.ts'
 import type { ProviderClient } from './client.ts'
+import type { CodeHost } from './code-host.ts'
 import { forgejo } from './providers/forgejo.ts'
 import { github } from './providers/github.ts'
 import { gitlab } from './providers/gitlab.ts'
@@ -39,10 +40,6 @@ export interface Account {
   expiresAt?: Date
 }
 
-export interface CodeHost {
-  listRepositories(client: ProviderClient, method: Method): Promise<RepositoryList>
-}
-
 export interface OAuthEndpoints {
   authorizeUrl(baseUrl: string): string
   tokenUrl(baseUrl: string): string
@@ -62,6 +59,8 @@ export interface AppInstallation {
   accountId: string
   accountName: string
   suspended: boolean
+  /** What the account has approved, such as `{ contents: 'read' }`. */
+  permissions: Record<string, string>
 }
 
 export interface AppRegistration {
@@ -97,11 +96,11 @@ export interface AppSupport {
   installationRepositories(client: ProviderClient, installationId: string): Promise<RepositoryList>
   /** Asked as the app itself. Null once the app has been uninstalled. */
   installation(client: ProviderClient, app: AppCredentials, installationId: string): Promise<AppInstallation | null>
-  /** A short-lived token limited to the given repositories. */
+  /** A short-lived token that can only read, and only the given repositories. */
   installationToken(
     client: ProviderClient,
     app: AppCredentials,
-    installation: { installationId: string; repositoryIds: string[] },
+    installation: { installationId: string; repositoryIds: string[]; granted: Record<string, string> },
   ): Promise<{ token: string; expiresAt: Date }>
   /** Confirms the app's details are accepted. */
   checkApp(client: ProviderClient, app: AppCredentials): Promise<void>

@@ -157,7 +157,8 @@ async function appAccess({ connection, integration, provider }: LoadedConnection
   const installation = await provider.app.installation(client, app, installationId)
   if (!installation) throw new ProviderError('rejected', 'The GitHub App has been uninstalled from this account.')
   if (installation.suspended) throw new ProviderError('unavailable', 'The GitHub App is suspended on this account.')
-  const issued = await provider.app.installationToken(client, app, { installationId, repositoryIds })
+  // Only reading, whatever the app itself may do: people act with their own connection.
+  const issued = await provider.app.installationToken(client, app, { installationId, repositoryIds, granted: installation.permissions })
   appTokens.set(connection.id, { ...issued, for: purpose })
   return { token: issued.token, stored: null }
 }
@@ -225,11 +226,16 @@ function accessTo(loaded: LoadedConnection, options: { fresh?: boolean; rejected
 const unchanged = (id: string, stored: string | null) =>
   and(eq(connections.id, id), stored === null ? isNull(connections.secrets) : eq(connections.secrets, stored))
 
-/** Runs something with a signed-in client, and records whether the connection worked. Throws `ProviderError`. */
+/**
+ * Runs something with a signed-in client, and records whether the connection worked. Throws `ProviderError`.
+ *
+ * With `answers`, a refusal (such as 404 or 409) is about what was asked for, so it leaves the
+ * connection's status alone, and so does being asked to slow down.
+ */
 export async function useConnection<T>(
   id: string,
   use: (client: ProviderClient, loaded: LoadedConnection) => Promise<T>,
-  { isCheck = false }: { isCheck?: boolean } = {},
+  { isCheck = false, answers = false }: { isCheck?: boolean; answers?: boolean } = {},
 ): Promise<T> {
   requireKey()
   const loaded = await loadConnection(id)
@@ -241,8 +247,10 @@ export async function useConnection<T>(
   }
 
   let stored = connection.secrets
+  let inUse = false
   const attempt = async (access: Access) => {
     stored = access.stored
+    inUse = true
     return use(new ProviderClient(provider, integration, access.token), loaded)
   }
   try {
@@ -254,6 +262,7 @@ export async function useConnection<T>(
       // The provider may have ended the token early. Try once more with a new one, if there can be one.
       const renewable = connection.method !== 'token'
       if (!(error instanceof ProviderError) || error.kind !== 'rejected' || !renewable) throw error
+      inUse = false
       result = await attempt(await accessTo(loaded, { rejectedToken: access.token }))
     }
     const now = new Date()
@@ -267,7 +276,8 @@ export async function useConnection<T>(
     }
     return result
   } catch (error) {
-    if (error instanceof ProviderError) {
+    const aboutRequest = answers && inUse && error instanceof ProviderError && (error.isAnswer || error.retryAt !== null)
+    if (error instanceof ProviderError && !aboutRequest) {
       await db
         .update(connections)
         .set({

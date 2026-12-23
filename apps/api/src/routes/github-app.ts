@@ -244,7 +244,10 @@ export const installationRoutes = new Hono<AppEnv>()
 
     try {
       // Tried before saving, so a suspended installation is reported here.
-      await app.installationToken(new ProviderClient(provider, integration), appCredentials(integration), config)
+      await app.installationToken(new ProviderClient(provider, integration), appCredentials(integration), {
+        ...config,
+        granted: installation.permissions,
+      })
     } catch (error) {
       return asApiError(error)
     }

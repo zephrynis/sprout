@@ -4,6 +4,7 @@ import type { ProviderClient } from '../client.ts'
 import { ProviderError } from '../client.ts'
 import { readPages } from '../pages.ts'
 import type { Provider, Repository } from '../registry.ts'
+import { forgejoPulls } from './forgejo-pulls.ts'
 
 const user = z.object({ id: z.number(), login: z.string() })
 const repository = z.object({
@@ -73,6 +74,7 @@ export const forgejo: Provider = {
   },
 
   code: {
+    ...forgejoPulls,
     async listRepositories(client) {
       try {
         const { items, truncated } = await readPages(client, '/user/repos', { ...paging, page: z.array(repository) })
