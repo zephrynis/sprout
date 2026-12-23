@@ -34,6 +34,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 
 - [x] Notification list with read/unread state and issue state icons
   - Issue notifications are real: assignments, comments, replies and status changes, refreshed every 30 seconds.
+  - Pull requests too: reviews, comments, failed checks and merges.
 - [x] Resizable list column
 - [x] Actions menu: mark all as read, delete all read, delete all
 - [x] Show-unread-only toggle and filter by notification type
@@ -51,7 +52,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
   - Still missing: sorting options, keeping filters in the URL.
 - [x] Issue page as a standalone route (`/issues/<key>`) — **REQUIRED**
   - Editable, with a delete action behind a confirmation. Labels and projects can be created from their pickers.
-  - Still missing: moving an issue to another team, editing linked PRs, blockers and related issues.
+  - Still missing: moving an issue to another team, editing blockers and related issues.
 - [x] Create issue dialog — **REQUIRED**
   - Opened from the inbox button and the issues list. Sets team, title, description, status, priority, assignee and labels, then opens the new issue.
   - Sets the project too. Still missing: a deadline field.
@@ -61,8 +62,13 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 
 ## Pull requests
 
-- [ ] Pull request page as a standalone route
-  - Needed once PRs are linked from issues and elsewhere.
+- [x] Pull requests list (`/pull-requests`): to review, created and all, with filters, and opening one by pasting its address
+- [x] Pull request page (`/pull-requests/<id>`): conversation, reviewers, checks, linked issues, and acting as yourself ([docs/pull-requests.md](docs/pull-requests.md))
+- [x] Diff viewer: highlighting, unified and split, line comments, files grouped by what they are for, reviewed marks
+  - Still missing: groups set by a repository's `.gitattributes`, applying suggestions, one commit at a time.
+- [x] Open a pull request, from the list or an issue
+- [ ] AI-written guide through a pull request
+- [ ] Moving linked issues to Done on merging, as a team setting
 
 ## Projects
 
@@ -96,7 +102,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
   - Account: Profile (picture, full name, username, job title and email) and Security & access (password, sessions, connected apps, API tokens) are built.
   - Sessions lists each browser and device with its last activity and address, and any can be signed out. The address comes from the proxy and is not located on a map; there is no alert for a new sign-in.
   - Connected accounts links and unlinks single sign-on providers, and connects GitHub, GitLab and Forgejo.
-  - Placeholders, not built yet: Preferences → General, Appearance and Notifications.
+  - Placeholders, not built yet: Preferences → General and Appearance. Notifications has switches for pull requests only.
   - Profile pictures show in the sidebar, the profile page and the workspace members list. Still missing: showing them on issues, comments and the inbox, which still use initials.
   - Usernames are saved but not used anywhere yet (meant for mentions).
   - Still missing: deleting your account.
@@ -144,12 +150,13 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [x] API tests (`pnpm test`), run against a separate test database
 - [ ] Tests for the web app
 - [x] Notifications for assignments, comments, replies and status changes
-- [ ] Notifications for mentions; email or push delivery; per-person notification settings
+- [ ] Notifications for mentions; email or push delivery; per-person settings for issue notifications
 - [~] Connections to GitHub, GitLab and Forgejo, with a token or by signing in ([docs/integrations.md](docs/integrations.md))
-  - Tested against stand-in servers, not yet with real accounts.
-  - Still missing: anything that uses them beyond listing repositories, webhooks for repositories, and other providers.
-- [ ] Pull requests, synced from a connected git host
-- [ ] Issue relations: linked pull requests, blocked by / blocking, related issues (the API returns these empty)
+  - Still missing: other providers.
+- [~] Pull requests: synced by polling and webhooks, linked to issues, and acted on with each person's own account
+  - Reading was checked against github.com. Acting, webhooks, GitLab and Forgejo are tested against stand-in servers, not yet for real; GitLab actions are off by default for that reason.
+  - Each API instance reads at most four connections at once and one thing at a time for each; several instances do not share that limit.
+- [ ] Issue relations: blocked by / blocking, related issues (the API returns these empty)
 - [x] Deleting issues
 - [ ] Renaming and deleting labels and projects; removing teams
 - [ ] File uploads for attachments (only the file name and size are stored)

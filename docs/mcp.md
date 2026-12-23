@@ -57,12 +57,17 @@ The token is shown once. It can do what you can do in that workspace, so treat i
 | `create_label` | Creates a label |
 | `create_team` | Creates a team with an ID of your choosing, and joins you to it |
 | `list_notifications` | The inbox of the person the token acts as |
+| `list_pull_requests` | Pull requests of the repositories the workspace shows, or only those you opened or should review |
+| `get_pull_request` | One in full: state, checks, changed files, description, comments, reviews and threads |
+| `get_pull_request_diff` | Its changes, for all files or some |
 
 `create_issue`, `update_issue` and `add_comment` answer with a short summary rather than the whole issue, so filing or moving many issues in a row stays cheap. Use `get_issue` to read one in full.
 
 Tools take the names people use: a team's ID (`ENG`), a person's name or email (or `me`), and label and project names. Names made with `create_project`, `create_label` and `create_team` work in the issue tools straight away. Changes made through MCP show up in the issue's activity and send the same notifications as changes made in the app.
 
 `delete_issue` cannot be undone, so MCP clients that ask before running destructive tools will ask before this one. There are no tools yet for renaming or deleting labels, projects or teams, because the API has no endpoints for them.
+
+**Pull requests can only be read.** There are no tools to comment on, review or merge one, and an assistant's token is refused by the API as well. What is written in a pull request comes from outside, and could be meant to talk an assistant into approving it.
 
 ## Notes for operators
 

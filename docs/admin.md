@@ -57,7 +57,7 @@ People can link a provider to the account they are signed in to, or unlink it, u
 
 ## Integrations
 
-Choose which outside services people and workspaces can connect to: GitHub, GitLab and Forgejo. See [Integrations](integrations.md) for setting each one up.
+Choose which outside services people and workspaces can connect to: GitHub, GitLab and Forgejo. See [Integrations](integrations.md) for setting each one up. **Edit** also has a switch for whether people may change [pull requests](pull-requests.md) there from Sprout.
 
 - Only administrators can add a service or enter a server's address.
 - The page shows how many connections each service has, but not whose they are.
