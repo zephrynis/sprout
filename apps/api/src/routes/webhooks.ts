@@ -9,6 +9,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm'
 import { type Context, Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
+import { forgetAppAnswers } from '../connections/app-answers.ts'
 import { ProviderError } from '../connections/client.ts'
 import { checkConnection, integrationsEnabled, openIntegration, openRepository } from '../connections/credentials.ts'
 import { type PullHint, type WebhookSupport, findProvider } from '../connections/registry.ts'
@@ -103,6 +104,7 @@ export const webhookRoutes = new Hono()
     }
     const affected = webhook.affected?.(c.req.raw.headers, payload)
     if (affected) {
+      if (affected.installationId !== undefined) forgetAppAnswers(integration.id)
       const rows = await db
         .select({ id: connections.id })
         .from(connections)

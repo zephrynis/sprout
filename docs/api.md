@@ -130,7 +130,8 @@ See [Pull requests](pull-requests.md). Members can read those of the repositorie
 | `GET /pull-requests?view=&state=&repositoryId=` | List them. `view` is `review`, `created` or `all`; `state` a list of `draft`, `open`, `merged` and `closed`, the first two unless given |
 | `GET /pull-requests/find?url=` | The one at an address of the host |
 | `GET /pull-requests/:id`, `POST /pull-requests/:id/sync` | What Sprout knows of one; read it again now |
-| `GET /pull-requests/:id/conversation`, `.../checks`, `.../files`, `.../files/contents?path=&sha=` | Live from the host. What people wrote is passed on as it is: treat it as untrusted |
+| `GET /pull-requests/:id/conversation`, `.../checks`, `.../files`, `.../files/contents?path=&sha=` | Live from the host, or as it was at most a minute ago. With `?last=1`, the conversation may be an older copy: `asOf` then says from when, and is null otherwise. What people wrote is passed on as it is: treat it as untrusted |
+| `GET /pull-requests/account` | Whether you have connected an account at a code host: `{ hasAccount }` |
 | `PUT /pull-requests/:id/issues/:key`, `DELETE /pull-requests/:id/issues/:key` | Link and unlink an issue |
 | `PUT /pull-requests/:id/reviewed` | Mark a file as reviewed (session) |
 | `GET /pull-requests/:id/abilities`, `.../choices`, `PUT .../account` | What you may do there; reviewers and labels to choose from; which of your accounts to use (session) |

@@ -7,7 +7,8 @@ import { CHECKS_LABEL, CheckGlyph, LineCount, PULL_STATE_LABEL, PullStateIcon } 
 import { Button } from '@/components/ui/button/button'
 import { Icon } from '@/components/ui/lib/icons'
 import { NotFoundError, type PullRequestNotification } from '@/lib/api/client'
-import { conversationQuery, pullRequestQuery } from '@/lib/api/pull-requests'
+import { conversationQuery, pullRequestQuery, shownOf } from '@/lib/api/pull-requests'
+import { ago } from '@/lib/dates'
 import { BarButton, EventHeader, PreviewBar } from './issue-preview'
 import styles from './issue-preview.module.css'
 import { describePullEvent } from './notifications'
@@ -27,6 +28,7 @@ export function PullPreview({
   const { id, number, title, state, repository } = notification.pullRequest
   const pull = useQuery(pullRequestQuery(id))
   const conversation = useQuery(conversationQuery(id))
+  const talk = shownOf(conversation)
   const { actor, verb } = describePullEvent(notification)
   const missing = pull.error instanceof NotFoundError
   const shownState = pull.data?.state ?? state
@@ -34,9 +36,9 @@ export function PullPreview({
   const isWritten = ['commented', 'reviewed', 'approved', 'changes_requested'].includes(notification.event)
   const written = isWritten
     ? [
-        ...(conversation.data?.comments ?? []).map((comment) => ({ author: comment.author, body: comment.body, at: comment.createdAt })),
-        ...(conversation.data?.threads ?? []).flatMap((thread) => thread.comments).map((comment) => ({ author: comment.author, body: comment.body, at: comment.createdAt })),
-        ...(conversation.data?.reviews ?? []),
+        ...(talk?.comments ?? []).map((comment) => ({ author: comment.author, body: comment.body, at: comment.createdAt })),
+        ...(talk?.threads ?? []).flatMap((thread) => thread.comments).map((comment) => ({ author: comment.author, body: comment.body, at: comment.createdAt })),
+        ...(talk?.reviews ?? []),
       ]
         .filter((one) => one.author?.name === notification.actor && one.body.trim() !== '')
         .sort((a, b) => b.at.localeCompare(a.at))[0]
@@ -128,12 +130,20 @@ export function PullPreview({
                       </div>
                     )}
                   </dl>
-                  {conversation.data &&
-                    (conversation.data.description.trim() ? (
-                      <Markdown base={pull.data.url}>{conversation.data.description}</Markdown>
+                  {talk &&
+                    (talk.description.trim() ? (
+                      <Markdown base={pull.data.url}>{talk.description}</Markdown>
                     ) : (
                       <p className={styles.descriptionEmpty}>No description.</p>
                     ))}
+                  {conversation.isError && (
+                    <p role="alert" className={styles.descriptionEmpty}>
+                      {talk
+                        ? `The text was read ${ago(talk.asOf ?? new Date(conversation.dataUpdatedAt).toISOString())} and could not be updated.`
+                        : 'The description could not be loaded.'}
+                    </p>
+                  )}
+                  {talk?.asOf && !conversation.isError && <p className={styles.descriptionEmpty}>Last copy, read {ago(talk.asOf)}. Updating…</p>}
                 </>
               ) : (
                 <div className={styles.issueLoading} aria-busy="true" aria-label="Loading pull request">

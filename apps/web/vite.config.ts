@@ -17,6 +17,24 @@ export default defineConfig({
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            // Libraries every page needs. They change far less often than Sprout, so browsers can keep them
+            // when it is updated.
+            { name: 'vendor', test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler|@tanstack|@radix-ui|@floating-ui|motion|motion-dom|motion-utils|framer-motion)[\\/]/, minShareCount: 4, priority: 1 },
+            // Buttons, menus, icons and the like, which most pages share. Left alone they become dozens of
+            // files of a few hundred bytes, each a request of its own.
+            { name: 'ui', test: /[\\/]src[\\/](?:components[\\/](?:ui|shell|settings)|hooks|lib)[\\/]|[\\/]core-free-icons[\\/]/, minShareCount: 4 },
+            // What every route says about itself, without the pages, which are marked with a query.
+            { name: 'routes', test: /[\\/]src[\\/]routes[\\/][^?]*$/ },
+          ],
+        },
+      },
+    },
+  },
   server: {
     // Bind to all interfaces so the dev server is reachable from outside its container.
     host: true,

@@ -152,7 +152,8 @@ export interface ReadingHost {
   headSha(client: ProviderClient, repo: RepoRef, number: number): Promise<string>
   checks(client: ProviderClient, repo: RepoRef, headSha: string, number: number): Promise<Checks>
   conversation(client: ProviderClient, repo: RepoRef, number: number): Promise<Conversation>
-  files(client: ProviderClient, repo: RepoRef, number: number): Promise<ChangedFiles>
+  /** `expected`: about how many there are, if known, so that long lists can be read faster. */
+  files(client: ProviderClient, repo: RepoRef, number: number, expected?: number | null): Promise<ChangedFiles>
   /** A whole file, for showing more around a change. Null when there is no such file. */
   fileContents(client: ProviderClient, repo: RepoRef, path: string, sha: string): Promise<string | null>
   /** Who can be asked for a review, and which labels there are. */

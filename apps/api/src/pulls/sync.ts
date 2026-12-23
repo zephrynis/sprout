@@ -12,7 +12,7 @@ import { pullRequestActions, pullRequests, repositories } from '../db/schema.ts'
 import { countLines } from './categories.ts'
 import { noteChanges, noteChecks } from './changes.ts'
 import { mentionedKeys, updateLinks } from './links.ts'
-import { forgetPages } from './pages-cache.ts'
+import { outdatePages } from './pages-cache.ts'
 import { enqueue } from './queue.ts'
 import type { RepositoryRow } from './repositories.ts'
 
@@ -148,7 +148,7 @@ async function refreshChecks(repository: RepositoryRow, except: Set<number>) {
       const [after] = await tx.update(pullRequests).set({ checksState: checks.state }).where(eq(pullRequests.id, row.id)).returning()
       await noteChecks(tx, repository, current, after)
     })
-    forgetPages(row.id)
+    outdatePages(row.id)
   }
 }
 
@@ -174,14 +174,14 @@ export async function syncPullRequest(repository: RepositoryRow, number: number)
     const mayHaveComments = detail.updatedAt > repository.createdAt && (!before?.syncedAt || detail.updatedAt.getTime() !== before.hostUpdatedAt.getTime())
     const [checks, files, conversation] = await Promise.all([
       isOpen || !before?.syncedAt ? code.checks(client, repository, detail.headSha, number) : null,
-      isNewCode ? code.files(client, repository, number) : null,
+      isNewCode ? code.files(client, repository, number, detail.changedFiles) : null,
       mayHaveComments ? code.conversation(client, repository, number).catch(withoutAnswer) : null,
     ])
     // With only some of the files, the host's own totals are better than wrong ones.
     return { detail, checks, lines: files && !files.truncated ? countLines(files.files) : null, conversation }
   })
   const row = await db.transaction((tx) => save(tx, repository, number, reading))
-  if (row) forgetPages(row.id)
+  if (row) outdatePages(row.id)
   return row
 }
 

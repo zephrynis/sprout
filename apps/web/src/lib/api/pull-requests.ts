@@ -100,6 +100,8 @@ export interface PullThread {
 }
 
 export interface Conversation {
+  /** When this copy was read, or null if it is what the host says now. */
+  asOf: string | null
   description: string
   comments: PullComment[]
   reviews: PullReview[]
@@ -260,10 +262,12 @@ export const pullApi = {
       'GET',
       `/pull-requests?view=${view}&state=${states.join(',')}`,
     ),
+  account: () => request<{ hasAccount: boolean }>('GET', '/pull-requests/account'),
   find: (url: string) => request<{ id: string }>('GET', `/pull-requests/find?url=${encodeURIComponent(url)}`),
   get: (id: string) => request<PullRequest>('GET', path(id)),
   sync: (id: string) => request<PullRequest>('POST', path(id, '/sync'), {}),
-  conversation: (id: string) => request<Conversation>('GET', path(id, '/conversation')),
+  /** With `last`, the last copy will do if there is one. */
+  conversation: (id: string, last = false) => request<Conversation>('GET', path(id, `/conversation${last ? '?last=1' : ''}`)),
   checks: (id: string) => request<{ state: ChecksState; checks: Check[] }>('GET', path(id, '/checks')),
   files: (id: string) => request<ChangedFiles>('GET', path(id, '/files')),
   fileContents: (id: string, file: string, sha: string) =>
@@ -288,7 +292,15 @@ const MINUTE = 60_000
 /** What a host said is asked for again only when something is known to have changed, or on returning later. */
 const live = { staleTime: MINUTE, retry: false } as const
 
+/** The host said no, as opposed to being out of reach. Then what was shown before has to go as well. */
+const isRefusal = (error: unknown) => error instanceof ApiError && (error.status === 404 || error.code === 'refused')
+
+/** What may still be shown of something read from the host. */
+export const shownOf = <T>({ data, error }: { data: T | undefined; error: Error | null }) => (isRefusal(error) ? undefined : data)
+
 export const shownRepositoriesQuery = queryOptions({ queryKey: ['repositories-shown'], queryFn: pullApi.repositories })
+/** Whether Sprout knows an account at a code host as theirs. */
+export const hostAccountQuery = queryOptions({ queryKey: ['pull-requests', 'account'], queryFn: pullApi.account })
 export const pullRequestsQuery = (view: PullView, states: PullRequestState[]) =>
   queryOptions({
     queryKey: ['pull-requests', 'list', view, [...states].sort().join()],
@@ -303,7 +315,16 @@ export const pullRequestQuery = (id: string) =>
     refetchInterval: (query) => (query.state.data?.isMerging ? 3000 : 30_000),
   })
 export const conversationQuery = (id: string) =>
-  queryOptions({ queryKey: ['pull-requests', 'conversation', id], queryFn: () => pullApi.conversation(id), ...live })
+  queryOptions({
+    queryKey: ['pull-requests', 'conversation', id],
+    // Only to start with. Afterwards, such as after writing a comment, it has to be what is there now.
+    queryFn: ({ client, queryKey }): Promise<Conversation> => pullApi.conversation(id, client.getQueryData(queryKey) === undefined),
+    ...live,
+    // Starts with the last copy, and asks at once for what is there now. After that failed it does not go
+    // on by itself: the page says so, and offers to try again.
+    refetchInterval: ({ state }) => (state.data?.asOf && state.status !== 'error' && state.fetchStatus === 'idle' ? 1 : false),
+    refetchIntervalInBackground: true,
+  })
 export const checksQuery = (id: string, headSha: string) =>
   queryOptions({ queryKey: ['pull-requests', 'checks', id, headSha], queryFn: () => pullApi.checks(id), ...live })
 export const filesQuery = (id: string) =>
@@ -326,8 +347,30 @@ export const webhookQuery = (repositoryId: string) =>
 export const recordedActionsQuery = (scope: 'mine' | 'workspace') =>
   queryOptions({ queryKey: ['pull-requests', 'actions', scope], queryFn: () => pullApi.actions(scope) })
 
+const OPEN: PullRequestState[] = ['draft', 'open']
+
+/** Starts reading what the list needs, while its code is still on its way. */
+export function preloadPullRequests(queryClient: QueryClient, view: PullView = 'review') {
+  void queryClient.prefetchQuery(shownRepositoriesQuery)
+  void queryClient.prefetchQuery(hostAccountQuery)
+  void queryClient.prefetchQuery(pullRequestsQuery(view, OPEN))
+}
+
+/** The same for one pull request. */
+export function preloadPullRequest(queryClient: QueryClient, id: string, { files = false }: { files?: boolean } = {}) {
+  void queryClient.prefetchQuery(pullRequestQuery(id))
+  void queryClient.prefetchQuery(conversationQuery(id))
+  void queryClient.prefetchQuery(abilitiesQuery(id))
+  if (files) void queryClient.prefetchQuery(filesQuery(id))
+}
+
 /** Everything about one pull request that may be different now. */
 export function refreshPullRequest(queryClient: QueryClient, id: string, { files = true }: { files?: boolean } = {}) {
+  if (files) {
+    const { queryKey } = filesQuery(id)
+    // Nobody is reading those fetched ahead, so opening them must not start with the old ones.
+    for (const query of queryClient.getQueryCache().findAll({ queryKey, type: 'inactive' })) query.reset()
+  }
   const parts = ['detail', 'conversation', 'checks', 'abilities', ...(files ? ['files'] : [])]
   return Promise.all([
     ...parts.map((part) => queryClient.invalidateQueries({ queryKey: ['pull-requests', part, id] })),

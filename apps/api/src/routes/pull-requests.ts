@@ -12,6 +12,7 @@ import { act, chooseAccount, followUp, listActions, openPull, readAsActor, showA
 import { linkIssue, unlinkIssue } from '../pulls/links.ts'
 import {
   PULL_STATES,
+  accountsOf,
   findByUrl,
   findPull,
   listPulls,
@@ -45,6 +46,9 @@ const reviewedBody = z.object({
 
 /** Reads from the host on someone's behalf, which costs the workspace's connection a request. */
 const countRead = (c: Context<AppEnv>) => countAttempt(c, LIMITS.readPullRequestPerUser, c.var.auth.user.id)
+
+/** Whether the last known copy will do for now. Whoever asks for one shows that it is, and asks again without this. */
+const takesLast = (c: Context<AppEnv>) => ({ last: c.req.query('last') === '1' })
 
 async function findIssue(c: Context<AppEnv>, key: string) {
   const [issue] = await db
@@ -148,6 +152,9 @@ export const pullRequestRoutes = new Hono<AppEnv>()
     return c.json(await listActions(db, c.var.auth, everyone))
   })
 
+  /** Whether Sprout knows any host account as this person's, for screens that need no list. */
+  .get('/account', async (c) => c.json({ hasAccount: (await accountsOf(c.var.auth.user.id)).length > 0 }))
+
   /** The one at an address of the host, for opening it by pasting that. */
   .get('/find', async (c) => {
     const found = await findByUrl(c.var.auth, c.req.query('url') ?? '')
@@ -179,7 +186,7 @@ export const pullRequestRoutes = new Hono<AppEnv>()
   .get('/:id/conversation', async (c) => {
     const found = await findPull(c.var.auth, c.req.param('id'))
     countRead(c)
-    return c.json(await readConversation(found).catch(readingFailed))
+    return c.json(await readConversation(found, takesLast(c)).catch(readingFailed))
   })
 
   .get('/:id/checks', async (c) => {

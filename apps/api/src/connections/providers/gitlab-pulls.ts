@@ -252,10 +252,11 @@ export const gitlabPulls: ReadingHost = {
     }
   },
 
-  async files(client, repo, number) {
+  async files(client, repo, number, expected) {
     const { items, truncated } = await readPages(client, `${mergeRequestPath(repo, number)}/diffs`, {
       size: ['per_page', 50],
       maxPages: 20,
+      expected,
       page: z.array(
         z.object({
           old_path: z.string(),

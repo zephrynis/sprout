@@ -1,8 +1,10 @@
 import type { ZodType } from 'zod'
-import type { ProviderClient } from './client.ts'
+import type { ProviderClient, ProviderResponse } from './client.ts'
 
 /** Nobody picks from more than this, and it bounds how long a listing can take. */
 const MAX_PAGES = 10
+/** How many pages are asked for at the same time when it is known how many to expect. */
+const AT_ONCE = 6
 
 /**
  * Reads a list a page at a time. Pages are asked for by number rather than by following the
@@ -21,12 +23,21 @@ export async function readPages<T>(
     totalHeader?: string
     /** Reads fewer or more pages than usual. */
     maxPages?: number
+    /** About how many items there are, if known: those pages are read at the same time. More or fewer does no harm. */
+    expected?: number | null
   },
 ): Promise<{ items: T[]; truncated: boolean }> {
   const items: T[] = []
   const [sizeName, size] = options.size
-  for (let page = 1; page <= (options.maxPages ?? MAX_PAGES); page++) {
-    const response = await client.api(path, { query: { ...options.query, [sizeName]: size, page } })
+  const maxPages = options.maxPages ?? MAX_PAGES
+  const ask = (page: number) => client.api(path, { query: { ...options.query, [sizeName]: size, page } })
+  const likely = Math.min(Math.ceil((options.expected ?? 0) / size), maxPages)
+  let ahead: ProviderResponse[] = []
+  for (let page = 1; page <= maxPages; page++) {
+    if (ahead.length === 0 && page < likely) {
+      ahead = await Promise.all(Array.from({ length: Math.min(AT_ONCE, likely - page + 1) }, (_, index) => ask(page + index)))
+    }
+    const response = ahead.shift() ?? (await ask(page))
     const parsed = options.page.safeParse(response.data)
     if (!parsed.success) throw client.unexpected()
     items.push(...parsed.data)

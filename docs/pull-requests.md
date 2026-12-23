@@ -88,4 +88,5 @@ The app does not ask to change workflow files. If GitHub refuses to merge a pull
 
 - Actions need a browser session. API tokens and AI assistants connected through [MCP](mcp.md) can read pull requests, but never comment, review or merge.
 - What people write at a host is shown without HTML, and pictures become links. The bundled web server sends a Content Security Policy that only lets Sprout's own code run; if you serve the web app yourself, copy the header from [`apps/web/Caddyfile`](../apps/web/Caddyfile).
-- Descriptions, comments and code are fetched when someone opens a pull request, and not stored.
+- Descriptions, comments and code are fetched when someone opens a pull request. They are never written to the database.
+- The last copy of an opened pull request's description and comments stays in the API's memory for up to a day, or until it restarts, so that opening it again shows something at once. The page says that it is a copy until the host has confirmed or replaced it, and nothing can be sent before that. A copy is not used once the repository is hidden, its connection or integration has changed, or the host has refused to show it.

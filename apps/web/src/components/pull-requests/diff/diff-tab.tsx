@@ -8,7 +8,7 @@ import { EmptyState } from '@/components/ui/empty-state/empty-state'
 import { Icon } from '@/components/ui/lib/icons'
 import SegmentedControl from '@/components/ui/segmented-control/segmented-control'
 import { Tooltip } from '@/components/ui/tooltip/tooltip'
-import { type ChangedFile, type FileCategory, type PullRequest, type PullThread, conversationQuery, filesQuery, useSetReviewed } from '@/lib/api/pull-requests'
+import { type ChangedFile, type FileCategory, type PullRequest, type PullThread, conversationQuery, filesQuery, shownOf, useSetReviewed } from '@/lib/api/pull-requests'
 import { PickDialog } from '../pick-dialog'
 import type { useReviewDraft } from '../review-draft'
 import type { PullActions } from '../use-pull'
@@ -46,7 +46,7 @@ export function DiffTab({
   openFile?: string
 }) {
   const files = useQuery(filesQuery(pull.id))
-  const conversation = useQuery(conversationQuery(pull.id))
+  const threads = shownOf(useQuery(conversationQuery(pull.id)))?.threads
   const setReviewed = useSetReviewed(pull.id)
   const [view, setView] = useState(() => (window.localStorage.getItem(VIEW_KEY) === 'split' ? 'split' : 'unified'))
   const [hidesReviewed, setHidesReviewed] = useState(false)
@@ -81,9 +81,9 @@ export function DiffTab({
   const listed = shown.filter((file) => file.path.toLowerCase().includes(filter.trim().toLowerCase()))
   const threadsByPath = useMemo(() => {
     const byPath = new Map<string, PullThread[]>()
-    for (const thread of conversation.data?.threads ?? []) byPath.set(thread.path, [...(byPath.get(thread.path) ?? []), thread])
+    for (const thread of threads ?? []) byPath.set(thread.path, [...(byPath.get(thread.path) ?? []), thread])
     return byPath
-  }, [conversation.data])
+  }, [threads])
   const reviewedCount = sorted.filter((file) => file.reviewed).length
   const isOpen = (file: ChangedFile) => toggled.get(file.path) ?? startsOpen(file)
 

@@ -1,6 +1,6 @@
 /** Acting on pull requests: as whom, on what, how often, and what is never sent. */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 import { after, before, beforeEach, describe, test } from 'node:test'
 import { and, desc, eq } from 'drizzle-orm'
 import type { CodeHostStandIn } from './code-host.ts'
@@ -8,6 +8,7 @@ import { type Client, closeDatabase, createClient, signUpOwner } from './helpers
 import { type StandInPull, comment, newPullState, newSha, pull } from './pull-request-host.ts'
 import { type Setup, ada, addMember, ben, cat, connectAccount, pullRow, setUp, sync } from './pull-request-setup.ts'
 
+const { forgetAppAnswers } = await import('../connections/app-answers.ts')
 const { ActorClient } = await import('../connections/actor.ts')
 const { locate } = await import('../connections/code-host.ts')
 const { db } = await import('../db/client.ts')
@@ -700,10 +701,27 @@ describe('GitHub', () => {
     assert.equal(setup.host.state.writes[0].login, 'ada')
     assert.equal(await statusOf(connection), 'active')
 
+    const lacking = async () => (await client.get(`/pull-requests/${id}/abilities`)).body.abilities
+    // What the app may do is remembered for a moment. What the person may do is asked every time, as them.
+    const asked = (path: RegExp) => host.state.requests.filter((request) => path.test(request.path)).length
+    host.state.requests = []
+    for (let times = 0; times < 2; times++) assert.ok((await lacking()).can.merge)
+    assert.deepEqual([asked(/\/website\/installation$/), asked(/\/app$/), asked(/graphql$/)], [1, 1, 2])
+    host.state.repos[0].writers = []
+    assert.equal((await lacking()).can.merge, undefined)
+    host.state.repos[0].writers = ['ada', 'ben']
+    assert.deepEqual([asked(/\/website\/installation$/), asked(/graphql$/)], [1, 3])
+
     // An app made by an older version, and then an account that has not approved the change.
     const old = { metadata: 'read', contents: 'read', pull_requests: 'read', checks: 'read', statuses: 'read' }
     host.state.installations[0].permissions = old
-    const lacking = async () => (await client.get(`/pull-requests/${id}/abilities`)).body.abilities
+    // GitHub says so with an event, which is what makes Sprout ask again.
+    forgetAppAnswers(randomUUID())
+    assert.ok((await lacking()).can.merge)
+    const event = JSON.stringify({ action: 'new_permissions_accepted', installation: { id: 77 } })
+    const signature = `sha256=${createHmac('sha256', app.webhookSecret).update(event).digest('hex')}`
+    const told = await createClient().request('POST', `/webhooks/${integrationId}`, JSON.parse(event), { 'X-GitHub-Event': 'installation', 'X-Hub-Signature-256': signature })
+    assert.equal(told.status, 202, JSON.stringify(told.body))
     let found = await lacking()
     assert.deepEqual([found.can, found.missing.who], [{}, 'account'])
     assert.ok(found.missing.permissions.includes('Pull requests: read and write'))

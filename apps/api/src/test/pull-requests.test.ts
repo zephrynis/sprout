@@ -10,7 +10,7 @@ import { type Setup, ada, addMember, ben, connectAccount, pullRow, setUp, sync }
 const { db } = await import('../db/client.ts')
 const { pullRequests } = await import('../db/schema.ts')
 const { mentionedKeys } = await import('../pulls/links.ts')
-const { forgetPages } = await import('../pulls/pages-cache.ts')
+const { outdatePages } = await import('../pulls/pages-cache.ts')
 
 let setup: Setup
 let host: CodeHostStandIn
@@ -95,7 +95,11 @@ describe('reading', () => {
   test('"To review" and "Created" need to know who you are', async () => {
     const numbers = async (client: Client, view: string) => (await client.get(`/pull-requests?view=${view}`)).body.pullRequests.map((one: any) => one.number).sort()
     assert.deepEqual((await member.get('/pull-requests?view=review')).body, { hasAccount: false, pullRequests: [], truncated: false })
+    assert.deepEqual((await member.get('/pull-requests/account')).body, { hasAccount: false })
+    assert.equal((await createClient().get('/pull-requests/account')).status, 401)
     await connectAccount(setup, member, ada)
+    assert.deepEqual((await member.get('/pull-requests/account')).body, { hasAccount: true })
+    assert.deepEqual((await owner.get('/pull-requests/account')).body, { hasAccount: false })
     assert.deepEqual(await numbers(member, 'review'), [2])
     assert.deepEqual(await numbers(member, 'created'), [1])
     assert.deepEqual(await numbers(member, 'all'), [1, 2])
@@ -119,7 +123,7 @@ describe('reading', () => {
     // Passed on as text; showing it safely is up to the page.
     assert.equal(first.body.comments[0].body, '<script>alert(1)</script>')
     assert.equal(host.state.requests.filter(({ path }) => path.endsWith('/issues/1/comments')).length, 1)
-    forgetPages(id)
+    outdatePages(id)
     await member.get(`/pull-requests/${id}/conversation`)
     assert.equal(host.state.requests.filter(({ path }) => path.endsWith('/issues/1/comments')).length, 2)
   })
@@ -173,7 +177,7 @@ describe('files and reviewed marks', () => {
 
   test('changes are never paired with the wrong commit', async () => {
     const id = await idOf(1)
-    forgetPages(id)
+    outdatePages(id)
     let pushed = 0
     host.state.beforeAnswer = async (path) => {
       if (path.endsWith('/pulls/1/files') && pushed++ === 0) host.state.pulls[0].sha = newSha()

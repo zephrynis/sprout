@@ -379,10 +379,11 @@ export const githubPulls: ReadingHost = {
     }
   },
 
-  async files(client, repo, number) {
+  async files(client, repo, number, expected) {
     const { items, truncated } = await readPages(client, `${repoPath(repo)}/pulls/${number}/files`, {
       size: ['per_page', PAGE],
       maxPages: 20,
+      expected,
       page: z.array(
         z.object({
           filename: z.string(),

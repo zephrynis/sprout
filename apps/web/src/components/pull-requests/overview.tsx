@@ -6,7 +6,7 @@ import { messageOf } from '@/components/settings/form-footer'
 import { Button } from '@/components/ui/button/button'
 import { EditableText } from '@/components/ui/editable-text'
 import { Icon } from '@/components/ui/lib/icons'
-import { type PullRequest, conversationQuery } from '@/lib/api/pull-requests'
+import { type PullRequest, conversationQuery, shownOf } from '@/lib/api/pull-requests'
 import { ago } from '@/lib/dates'
 import { ActingProblem } from './acting-as'
 import { Markdown } from './markdown'
@@ -23,8 +23,10 @@ import type { PullActions } from './use-pull'
 export function Overview({ pull, actions, onMerge }: { pull: PullRequest; actions: PullActions; onMerge: (kind: MergeKind) => void }) {
   const conversation = useQuery(conversationQuery(pull.id))
   const [isEditing, setIsEditing] = useState(false)
+  // Still there when it could not be read again, which the page says above.
+  const shown = shownOf(conversation)
   const mayEdit = actions.can('edit') !== undefined
-  const description = conversation.data?.description ?? ''
+  const description = shown?.description ?? ''
 
   return (
     <div className={styles.scroll}>
@@ -70,10 +72,11 @@ export function Overview({ pull, actions, onMerge }: { pull: PullRequest; action
               <span className={styles.placeholder} style={{ width: '78%' }} />
             </div>
           ) : (
-            conversation.isSuccess && (
+            shown && (
               <div className={styles.description}>
                 {description.trim() ? <Markdown base={pull.url}>{description}</Markdown> : <p className={activityStyles.muted}>No description.</p>}
-                {mayEdit && (
+                {/* Not from an old copy: saving that would undo what others wrote since. */}
+                {mayEdit && shown.asOf === null && (
                   <button type="button" className={activityStyles.replyButton} onClick={() => setIsEditing(true)}>
                     <Icon icon={PencilEdit01Icon} size={14} />
                     Edit description
@@ -96,7 +99,9 @@ export function Overview({ pull, actions, onMerge }: { pull: PullRequest; action
               Conversation
             </h2>
           </div>
-          {conversation.isError ? (
+          {shown ? (
+            <Timeline conversation={shown} pull={pull} actions={actions} />
+          ) : conversation.isError ? (
             <div className={styles.failed} role="alert">
               <Icon icon={AlertCircleIcon} size={16} />
               <span>{messageOf(conversation.error, conversation.error.message)}</span>
@@ -104,8 +109,6 @@ export function Overview({ pull, actions, onMerge }: { pull: PullRequest; action
                 Try again
               </Button>
             </div>
-          ) : conversation.isSuccess ? (
-            <Timeline conversation={conversation.data} pull={pull} actions={actions} />
           ) : (
             <p className={activityStyles.muted}>Loading…</p>
           )}
