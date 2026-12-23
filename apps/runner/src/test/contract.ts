@@ -41,6 +41,51 @@ export interface Setup {
   close(): Promise<void>
 }
 
+/** Addresses that must never reach git. `URL` accepts many of them, after quietly repairing them. */
+const badUrls = [
+  'file:///etc',
+  'ssh://git@example.com/a/b',
+  'http://example.com/a/b',
+  '--upload-pack=x',
+  // Without a proper `https://` and host.
+  'https:example.org/a',
+  'https:/example.org/a',
+  'https:///example.org/a',
+  'https:\\\\example.org\\a',
+  'https://example.org\\a',
+  'https://',
+  'https://example.org',
+  'https://:443/a',
+  'https://example.org:/a',
+  'https://example.org:99999/a',
+  // With control characters or spaces, raw or escaped.
+  'https://example.org/a\n',
+  'https://example.org/a\nb',
+  'https://exam\nple.org/a',
+  'ht\ntps://example.org/a',
+  'https://example.org/a\rb',
+  'https://example.org/a\tb',
+  'https://example.org/a\0b',
+  'https://example.org/a\0',
+  'https://example.org/a\x7fb',
+  '\0https://example.org/a',
+  ' https://example.org/a',
+  'https://example.org/a ',
+  'https://example.org/a b',
+  'https://example.org/a%0ab',
+  'https://example.org/a%00b',
+  // With more than an address, or a path that changes when it is read.
+  'https://me:secret@example.com/a/b',
+  'https://me@example.com/a/b',
+  'https://@example.com/a/b',
+  'https://example.org/a?b',
+  'https://example.org/a?',
+  'https://example.org/a#b',
+  'https://example.org/a#',
+  'https://example.org/a/../b',
+  'https://example.org//a',
+]
+
 export type CreateSetup = (limits?: Partial<Limits>) => Promise<Setup>
 
 const refuses = (promise: Promise<unknown>, code: RunnerErrorCode) =>
@@ -244,8 +289,8 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
         await refuses(start('push', fetch), 'invalid')
         await refuses(start('work', { account: '../someone', prompt: 'x' }), 'invalid')
         await refuses(start('fetch', fetch, '--privileged'), 'invalid')
-        for (const url of ['file:///etc', 'ssh://git@example.com/a/b', 'https://me:secret@example.com/a/b', '--upload-pack=x']) {
-          await refuses(start('fetch', { ...fetch, url }), 'invalid')
+        for (const url of badUrls) {
+          await assert.rejects(start('fetch', { ...fetch, url }), { code: 'invalid' }, JSON.stringify(url))
         }
         for (const repository of ['../../etc', 'a/..', 'a/.git', 'a', '/a/b', 'a/-b']) {
           await refuses(start('fetch', { ...fetch, repository }), 'invalid')
@@ -377,6 +422,7 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
           { ...allowed, branches: [branch, branch] },
           { ...allowed, branches: [] },
           { ...allowed, force: true } as AllowedPush,
+          ...badUrls.map((url) => ({ ...allowed, url })),
         ]
         for (const input of wrong) await refuses(runner.publish(run, request.id, input), 'invalid')
         await refuses(runner.publish(run, randomUUID(), allowed), 'not_found')
@@ -479,6 +525,30 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
       await runner.answer(run, request.id, { ok: true, message: 'Published.' })
       assert.deepEqual(texts(await read(run, before.cursor)), ['Published.', 'after'])
       assert.deepEqual(await ended(run), { outcome: 'done' })
+    })
+
+    test('a push is not repeated after a restart, and its result can still be read', async () => {
+      const run = await work([ask()])
+      const request = await nextRequest(run)
+      const result = await runner.publish(run, request.id, allow())
+      assert.equal(result.result, 'pushed')
+
+      runner = await setup.restart()
+      // The branch is where the push expects it, so a runner that forgot would push again.
+      const moved = setup.commits[1]
+      await setup.moveBranch(first, moved)
+      const again = allow()
+      again.branches[0].expected = moved
+      assert.deepEqual(await runner.publish(run, request.id, again), result)
+      assert.equal(await setup.branch(first), moved)
+      assert.deepEqual(await runner.requests(run), [request])
+
+      // Also once the request is closed.
+      await runner.answer(run, request.id, { ok: true, message: 'Published.' })
+      await ended(run)
+      runner = await setup.restart()
+      assert.deepEqual(await runner.publish(run, request.id, again), result)
+      assert.equal(await setup.branch(first), moved)
     })
   })
 }

@@ -33,15 +33,23 @@ const branchName = z
     message: 'Not an allowed branch name',
   })
 
-/** Where git connects. A password belongs in `token`, which is never shown or logged. */
-const gitUrl = z.string().max(500).refine(
-  (value) => {
-    if (!URL.canParse(value)) return false
-    const url = new URL(value)
-    return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash
-  },
-  { message: 'Must be an https address without a password, query or fragment' },
-)
+/**
+ * Where git connects. A password belongs in `token`, which is never shown or logged.
+ *
+ * The text itself is checked, because git gets the text. `URL` repairs what it reads: it drops
+ * newlines, escapes other control characters and adds missing slashes. Here it only checks the
+ * host and port. Escapes such as `%0a` are refused, because git decodes them.
+ */
+const gitUrl = z
+  .string()
+  .max(500)
+  .refine(
+    (value) =>
+      /^https:\/\/([\w.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]+)?(\/[\w.~+-]+)+\/?$/.test(value) &&
+      !value.split('/').some((part) => /^\.+$/.test(part)) &&
+      URL.canParse(value),
+    { message: 'Must be a plain https:// address of a repository, without a password, query, fragment or escapes' },
+  )
 
 /** Handed over on standard input, so it must stay on one line. */
 const oneLine = (max: number) => z.string().min(1).max(max).regex(/^[^\p{Cc}]+$/u, 'Must be a single line')
