@@ -6,7 +6,7 @@ import issueStyles from '@/components/issues/issue-properties.module.css'
 import { messageOf } from '@/components/settings/form-footer'
 import { Icon } from '@/components/ui/lib/icons'
 import { PropertySection } from '@/components/ui/property'
-import { pullApi, pullRequestsQuery, shownRepositoriesQuery } from '@/lib/api/pull-requests'
+import { hostAccountQuery, pullApi, pullRequestsQuery, shownRepositoriesQuery } from '@/lib/api/pull-requests'
 import type { Issue } from '@/lib/types'
 import { OpenPullDialog } from './open-pull-dialog'
 import { PickDialog } from './pick-dialog'
@@ -19,8 +19,7 @@ export function IssuePullRequests({ issue }: { issue: Issue }) {
   const hasRepositories = (useQuery(shownRepositoriesQuery).data?.length ?? 0) > 0
   const [dialog, setDialog] = useState<'link' | 'open' | null>(null)
   const pulls = useQuery({ ...pullRequestsQuery('all', PULL_STATES), enabled: hasRepositories && dialog === 'link' })
-  // Fetched with the list above, and the same for everyone in it.
-  const open = useQuery({ ...pullRequestsQuery('all', ['draft', 'open']), enabled: hasRepositories, refetchInterval: false })
+  const account = useQuery({ ...hostAccountQuery, enabled: hasRepositories })
   const link = useMutation({
     mutationFn: (id: string) => pullApi.link(id, issue.key),
     onSuccess: () => {
@@ -60,7 +59,7 @@ export function IssuePullRequests({ issue }: { issue: Issue }) {
           <Icon icon={Link01Icon} size={14} />
           Link
         </button>
-        {open.data?.hasAccount && (
+        {account.data?.hasAccount && (
           <button type="button" className={styles.textButton} onClick={() => setDialog('open')}>
             <Icon icon={GitPullRequestCreateIcon} size={14} />
             Open pull request

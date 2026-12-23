@@ -12,6 +12,7 @@ import { act, chooseAccount, followUp, listActions, openPull, readAsActor, showA
 import { linkIssue, unlinkIssue } from '../pulls/links.ts'
 import {
   PULL_STATES,
+  accountsOf,
   findByUrl,
   findPull,
   listPulls,
@@ -147,6 +148,9 @@ export const pullRequestRoutes = new Hono<AppEnv>()
     if (everyone && c.var.auth.role !== 'owner') throw new ApiError(403, 'forbidden', 'Only workspace owners can do this.')
     return c.json(await listActions(db, c.var.auth, everyone))
   })
+
+  /** Whether Sprout knows any host account as this person's, for screens that need no list. */
+  .get('/account', async (c) => c.json({ hasAccount: (await accountsOf(c.var.auth.user.id)).length > 0 }))
 
   /** The one at an address of the host, for opening it by pasting that. */
   .get('/find', async (c) => {

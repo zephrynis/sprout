@@ -21,6 +21,12 @@ declare module '@tanstack/react-router' {
   }
 }
 
+// The code of the page being opened, without waiting to hear who is signed in. If this fails, the
+// router tries again when it gets there.
+for (const { routeId } of router.matchRoutes(router.latestLocation)) {
+  router.loadRouteChunk(router.routesById[routeId as keyof typeof router.routesById])?.catch(() => {})
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>

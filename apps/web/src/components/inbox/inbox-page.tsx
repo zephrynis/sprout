@@ -12,7 +12,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { Suspense, lazy, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { CreateIssueDialog } from '@/components/issues/create-issue-dialog'
 import { Button } from '@/components/ui/button/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
@@ -37,7 +37,9 @@ import styles from './inbox-page.module.css'
 import { IssuePreview } from './issue-preview'
 import { NotificationList, NotificationListLoading } from './notification-list'
 import { NOTIFICATION_TYPES, describePullEvent, findComment, verbFor, type InboxItem } from './notifications'
-import { PullPreview } from './pull-preview'
+
+// It brings what is needed to show Markdown, which is a third of this page and often not needed at all.
+const PullPreview = lazy(() => import('./pull-preview').then((module) => ({ default: module.PullPreview })))
 
 type Show = 'all' | 'unread'
 
@@ -249,13 +251,21 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
   let preview: ReactNode
   if (selected?.type === 'pull_request') {
     preview = (
-      <PullPreview
-        key={selected.id}
-        notification={selected}
-        onBack={() => setSelectedId(null)}
-        onMarkUnread={() => setUnread(selected.id, true)}
-        onDelete={() => remove(selected.id)}
-      />
+      <Suspense
+        fallback={
+          <div className={styles.previewEmpty} aria-busy="true">
+            <p className={styles.previewEmptyText}>Loading…</p>
+          </div>
+        }
+      >
+        <PullPreview
+          key={selected.id}
+          notification={selected}
+          onBack={() => setSelectedId(null)}
+          onMarkUnread={() => setUnread(selected.id, true)}
+          onDelete={() => remove(selected.id)}
+        />
+      </Suspense>
     )
   } else if (selected) {
     preview = (

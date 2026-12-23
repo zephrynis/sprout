@@ -95,7 +95,11 @@ describe('reading', () => {
   test('"To review" and "Created" need to know who you are', async () => {
     const numbers = async (client: Client, view: string) => (await client.get(`/pull-requests?view=${view}`)).body.pullRequests.map((one: any) => one.number).sort()
     assert.deepEqual((await member.get('/pull-requests?view=review')).body, { hasAccount: false, pullRequests: [], truncated: false })
+    assert.deepEqual((await member.get('/pull-requests/account')).body, { hasAccount: false })
+    assert.equal((await createClient().get('/pull-requests/account')).status, 401)
     await connectAccount(setup, member, ada)
+    assert.deepEqual((await member.get('/pull-requests/account')).body, { hasAccount: true })
+    assert.deepEqual((await owner.get('/pull-requests/account')).body, { hasAccount: false })
     assert.deepEqual(await numbers(member, 'review'), [2])
     assert.deepEqual(await numbers(member, 'created'), [1])
     assert.deepEqual(await numbers(member, 'all'), [1, 2])

@@ -20,7 +20,7 @@ import { Icon } from '@/components/ui/lib/icons'
 import { MultiMenu } from '@/components/ui/option-menu'
 import { SearchField } from '@/components/ui/search-field/search-field'
 import SegmentedControl from '@/components/ui/segmented-control/segmented-control'
-import { type PullView, pullApi, pullRequestsQuery, shownRepositoriesQuery } from '@/lib/api/pull-requests'
+import { type PullView, hostAccountQuery, pullApi, pullRequestsQuery, shownRepositoriesQuery } from '@/lib/api/pull-requests'
 import { useSession } from '@/lib/session'
 import type { PullRequestState } from '@/lib/types'
 import { OpenPullDialog } from './open-pull-dialog'
@@ -48,11 +48,11 @@ export function PullRequestsPage({ view, onView, onOpenNavigation }: { view: Pul
   const [opening, setOpening] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
 
-  // Everything is asked for first, which also says whether the other two views can mean anything.
-  const everything = useQuery(pullRequestsQuery('all', states.length ? states : PULL_STATES))
-  const hasAccount = everything.data?.hasAccount ?? false
-  const shownView = hasAccount ? (view ?? 'review') : 'all'
-  const pulls = useQuery({ ...pullRequestsQuery(shownView, states.length ? states : PULL_STATES), enabled: everything.isSuccess })
+  // Two of the views only mean something with an account. Most people have one, so theirs is asked for without waiting to hear.
+  const account = useQuery(hostAccountQuery)
+  const hasAccount = account.data?.hasAccount ?? false
+  const shownView = account.data?.hasAccount === false ? 'all' : (view ?? 'review')
+  const pulls = useQuery(pullRequestsQuery(shownView, states.length ? states : PULL_STATES))
 
   // "/" jumps to search, as on Issues.
   useEffect(() => {
@@ -98,9 +98,9 @@ export function PullRequestsPage({ view, onView, onOpenNavigation }: { view: Pul
     setLabels([])
   }
 
-  const problem = repositories.error ?? everything.error ?? pulls.error
+  const problem = repositories.error ?? account.error ?? pulls.error
   let body: ReactNode
-  if (problem && !pulls.data) {
+  if (problem && !(pulls.data && account.data)) {
     body = (
       <EmptyState
         className={pageStyles.state}
@@ -108,13 +108,13 @@ export function PullRequestsPage({ view, onView, onOpenNavigation }: { view: Pul
         title="Pull requests could not be loaded"
         description="Check your connection, then try again."
         action={
-          <Button size="sm" variant="secondary" onClick={() => void Promise.all([repositories.refetch(), everything.refetch(), pulls.refetch()])}>
+          <Button size="sm" variant="secondary" onClick={() => void Promise.all([repositories.refetch(), account.refetch(), pulls.refetch()])}>
             Try again
           </Button>
         }
       />
     )
-  } else if (repositories.isPending || pulls.isPending) {
+  } else if (repositories.isPending || account.isPending || pulls.isPending) {
     body = <PullListLoading />
   } else if (repositories.data?.length === 0) {
     body = (
@@ -256,7 +256,7 @@ export function PullRequestsPage({ view, onView, onOpenNavigation }: { view: Pul
       </div>
 
       <div className={pageStyles.content}>
-        {everything.isSuccess && !hasAccount && (repositories.data?.length ?? 0) > 0 && (
+        {account.data?.hasAccount === false && (repositories.data?.length ?? 0) > 0 && (
           <p className={styles.connect}>
             <Link to="/account/connected-accounts">Connect your own account</Link> to see what is waiting for your review, and to comment, review and merge from here.
           </p>

@@ -2,7 +2,7 @@
 import { type SQL, and, desc, eq, gt, inArray, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Auth } from '../auth.ts'
-import type { ChangedFiles } from '../connections/code-host.ts'
+import { type ChangedFiles, type PullVersion, isSameVersion } from '../connections/code-host.ts'
 import { ProviderError } from '../connections/client.ts'
 import { db } from '../db/client.ts'
 import { connections, integrations, pullRequestActions, pullRequestReviewed, pullRequests, repositories } from '../db/schema.ts'
@@ -11,7 +11,7 @@ import { categoryOf, patchHash } from './categories.ts'
 import { issuesOf } from './links.ts'
 import { keptPage } from './pages-cache.ts'
 import { enqueue } from './queue.ts'
-import { type PullRow, readThrough } from './sync.ts'
+import { type PullRow, isRefusal, readThrough } from './sync.ts'
 
 export const PULL_STATES = ['draft', 'open', 'merged', 'closed'] as const
 const LIST_LIMIT = 300
@@ -167,6 +167,8 @@ export async function showPull(found: FoundPull) {
 export function readingFailed(error: unknown): never {
   if (!(error instanceof ProviderError)) throw error
   if (error.status === 404) throw new ApiError(404, 'gone', 'It is no longer there, or Sprout can no longer read it.')
+  // A clear no, as opposed to being out of reach: a page that still shows what it read before has to take it away.
+  if (isRefusal(error)) throw new ApiError(502, 'refused', error.message)
   throw new ApiError(502, 'provider_failed', error.message)
 }
 
@@ -176,18 +178,24 @@ export const readConversation = ({ pull, repository }: FoundPull) =>
 export const readChecks = ({ pull, repository }: FoundPull) =>
   keptPage(pull.id, `checks/${pull.headSha}`, () => readThrough(repository, (client, code) => code.checks(client, repository, pull.headSha, pull.number)))
 
+/** Up to this many arrive in one answer. */
+const FILES_AT_ONCE = 50
+
 /** The changes, and the commit they belong to: reviews and merges are about that commit and no other. */
 export async function readFiles({ pull, repository }: FoundPull): Promise<ChangedFiles & { headSha: string }> {
-  const read = await keptPage(pull.id, `files`, () =>
+  const read = await keptPage(pull.id, 'files', () =>
     readThrough(repository, async (client, code) => {
-      let headSha = await code.headSha(client, repository, pull.number)
+      // What is there afterwards has to be what was there before. For a single answer, what Sprout knew
+      // already will do as before, which saves a request. Several need the host's own word on it.
+      const known: PullVersion = { headSha: pull.headSha, targetBranch: pull.targetBranch, baseSha: null, updatedAt: pull.hostUpdatedAt }
+      let before = (pull.changedFiles ?? 0) > FILES_AT_ONCE ? await code.version(client, repository, pull.number) : known
       for (let attempt = 0; ; attempt++) {
-        const files = await code.files(client, repository, pull.number)
-        const now = await code.headSha(client, repository, pull.number)
-        if (now === headSha) return { ...files, headSha }
-        // Something was pushed in between, so it is not certain what was read.
-        if (attempt === 2) throw new ProviderError('unavailable', 'It is changing at the moment. Try again shortly.')
-        headSha = now
+        const files = await code.files(client, repository, pull.number, pull.changedFiles)
+        const now = await code.version(client, repository, pull.number)
+        if (isSameVersion(before, now, files)) return { ...files, headSha: now.headSha }
+        // Something changed in between, or since Sprout last looked, so it is not certain what was read.
+        if (attempt === 3) throw new ProviderError('unavailable', 'It is changing at the moment. Try again shortly.')
+        before = now
       }
     }),
   )

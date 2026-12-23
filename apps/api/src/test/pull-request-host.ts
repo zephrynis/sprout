@@ -58,6 +58,8 @@ export interface StandInPull {
   source: string
   target: string
   sha: string
+  /** The commit of the target branch it is compared with. */
+  base: string
   labels: string[]
   requested: Person[]
   reviews: StandInReview[]
@@ -99,6 +101,7 @@ export function pull(given: Partial<StandInPull> & Pick<StandInPull, 'repoId' | 
     source: `branch-${given.number}`,
     target: 'main',
     sha: newSha(),
+    base: 'base',
     labels: [],
     requested: [],
     reviews: [],
@@ -260,16 +263,16 @@ export function answerPulls(state: PullState, call: Call): boolean {
         reviewers: [...one.requested, ...one.reviews.map(({ user }) => user)].map(lab), merge_when_pipeline_succeeds: one.autoMerge,
         merge_user: one.merged ? lab(one.endedBy) : null, closed_by: one.merged ? null : lab(one.endedBy),
         detailed_merge_status: one.merged || one.state === 'closed' ? 'not_open' : one.draft ? 'draft_status' : one.conflicts ? 'conflict' : state.blocked ? 'not_approved' : one.behind ? 'need_rebase' : 'mergeable',
-        user: { can_merge: mayWrite }, diff_refs: { base_sha: 'base', start_sha: 'start', head_sha: one.sha },
+        user: { can_merge: mayWrite }, diff_refs: { base_sha: one.base, start_sha: 'start', head_sha: one.sha },
       }
     }
     const branch = (ref: string, sha: string) => ({ ref, sha, repo: { id: one.repoId }, repo_id: one.repoId })
     return {
       number: one.number, node_id: `PR_${one.number}`, title: kind === 'forgejo' && one.draft ? `WIP: ${one.title}` : one.title, body: one.body, html_url: web(one), state: one.state, draft: one.draft,
-      user: one.author, head: branch(one.source, one.sha), base: branch(one.target, 'base'), labels: one.labels.map((name) => ({ name })),
+      user: one.author, head: branch(one.source, one.sha), base: branch(one.target, one.base), labels: one.labels.map((name) => ({ name })),
       created_at: one.created, updated_at: one.updated, merged_at: one.merged ? one.updated : null, closed_at: one.state === 'closed' ? one.updated : null,
       merged: one.merged, mergeable: !one.conflicts, additions: total(one, '+'), deletions: total(one, '-'), changed_files: one.files.length,
-      requested_reviewers: one.requested, requested_teams: [], merge_base: one.behind ? 'older' : 'base', auto_merge: one.autoMerge ? {} : null, merged_by: one.merged ? one.endedBy : null,
+      requested_reviewers: one.requested, requested_teams: [], merge_base: one.behind ? 'older' : one.base, auto_merge: one.autoMerge ? {} : null, merged_by: one.merged ? one.endedBy : null,
     }
   }
   const showComment = (one: StandInPull, item: StandInComment) => ({

@@ -11,9 +11,9 @@ import {
   RefreshIcon,
   Search01Icon,
 } from '@hugeicons/core-free-icons'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { Suspense, lazy, useState } from 'react'
+import { Suspense, lazy, useEffect, useState } from 'react'
 import { ActionItem, ActionMenu, ActionSeparator } from '@/components/inbox/action-menu'
 import { messageOf } from '@/components/settings/form-footer'
 import { Button } from '@/components/ui/button/button'
@@ -22,8 +22,9 @@ import { EmptyState } from '@/components/ui/empty-state/empty-state'
 import { Icon } from '@/components/ui/lib/icons'
 import SegmentedControl from '@/components/ui/segmented-control/segmented-control'
 import { NotFoundError } from '@/lib/api/client'
-import { type PullRequest, pullRequestQuery, useRefreshPullRequest } from '@/lib/api/pull-requests'
+import { type PullRequest, preloadFiles, pullRequestQuery, useRefreshPullRequest } from '@/lib/api/pull-requests'
 import { AccountChanged, ActingAs } from './acting-as'
+import { loadDiffTab } from './load-diff-tab'
 import { MergeDialog, type MergeKind } from './merge-dialog'
 import { Overview } from './overview'
 import styles from './pull-request-page.module.css'
@@ -31,13 +32,18 @@ import { ReviewDialog } from './review-dialog'
 import { useReviewDraft } from './review-draft'
 import { usePull } from './use-pull'
 
-// The diff viewer and its highlighter are large, and many visits never open them.
-const DiffTab = lazy(() => import('./diff/diff-tab').then((module) => ({ default: module.DiffTab })))
+const DiffTab = lazy(() => loadDiffTab().then((module) => ({ default: module.DiffTab })))
+
+/** Changes to more files than this are only fetched when someone opens them: each fifty cost the host a request. */
+const PRELOAD_FILES = 300
+/** For people who asked their browser to be careful with data. */
+const savesData = () => (navigator as { connection?: { saveData?: boolean } }).connection?.saveData === true
 
 export type PullTab = 'overview' | 'diff'
 
 function Loaded({ pull, tab, file, onOpenNavigation }: { pull: PullRequest; tab: PullTab; file?: string; onOpenNavigation: () => void }) {
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const actions = usePull(pull)
   const review = useReviewDraft(pull.id)
   const refresh = useRefreshPullRequest(pull.id)
@@ -47,6 +53,19 @@ function Loaded({ pull, tab, file, onOpenNavigation }: { pull: PullRequest; tab:
   const host = pull.integration.name
   const merge = actions.can('merge')
   const waiting = review.draft.comments.length
+
+  // The changes are often next. Fetched once this page is complete, so that they do not slow it down.
+  const isComplete = actions.acting !== null
+  const isSmall = pull.changedFiles !== null && pull.changedFiles <= PRELOAD_FILES
+  useEffect(() => {
+    if (tab !== 'overview' || !isComplete || !isSmall || savesData()) return
+    const soon = window.setTimeout(() => {
+      // If either fails, opening the tab tries again and says so.
+      loadDiffTab().catch(() => {})
+      preloadFiles(queryClient, pull.id)
+    }, 300)
+    return () => window.clearTimeout(soon)
+  }, [tab, isComplete, isSmall, queryClient, pull.id, actions.seenSha])
 
   const setTab = (next: string) =>
     void navigate({
@@ -243,14 +262,15 @@ export function PullRequestPage({
 }) {
   const navigate = useNavigate()
   const pull = useQuery(pullRequestQuery(pullRequestId))
-  if (pull.data) {
+  const missing = pull.error instanceof NotFoundError
+  // Not from an earlier visit either, once it is no longer shown here.
+  if (pull.data && !missing) {
     return (
       <div className={styles.page}>
         <Loaded key={pull.data.id} pull={pull.data} tab={tab} file={file} onOpenNavigation={onOpenNavigation} />
       </div>
     )
   }
-  const missing = pull.error instanceof NotFoundError
   return (
     <div className={styles.page}>
       <header className={styles.header}>

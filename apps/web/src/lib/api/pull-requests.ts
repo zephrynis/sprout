@@ -1,5 +1,5 @@
 /** Pull requests: their shapes, the endpoints behind them, and the queries screens use. */
-import { queryOptions, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { queryOptions, useMutation, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query'
 import { randomId } from '@/lib/random-id'
 import type { IssueRef, PullRequestState } from '@/lib/types'
 import { ApiError, request } from './client'
@@ -260,6 +260,7 @@ export const pullApi = {
       'GET',
       `/pull-requests?view=${view}&state=${states.join(',')}`,
     ),
+  account: () => request<{ hasAccount: boolean }>('GET', '/pull-requests/account'),
   find: (url: string) => request<{ id: string }>('GET', `/pull-requests/find?url=${encodeURIComponent(url)}`),
   get: (id: string) => request<PullRequest>('GET', path(id)),
   sync: (id: string) => request<PullRequest>('POST', path(id, '/sync'), {}),
@@ -288,7 +289,52 @@ const MINUTE = 60_000
 /** What a host said is asked for again only when something is known to have changed, or on returning later. */
 const live = { staleTime: MINUTE, retry: false } as const
 
+/** The host said no, as opposed to being out of reach. */
+const isRefusal = (error: unknown) => error instanceof ApiError && (error.status === 404 || error.code === 'refused')
+
+/**
+ * Each part of a page keeps its own refusal, as the error of its query: a token may read the
+ * conversation and not the changes, or the other way round. What was refused is only asked for again
+ * when someone presses "Try again", which is `refetch`. That works on a disabled query, and nothing else does.
+ */
+const unlessRefused = ({ state }: { state: { error: Error | null } }) => !isRefusal(state.error)
+
+/**
+ * Reads something from the host. If that is refused, what was read before is thrown away rather than
+ * hidden, so that nothing can bring it back but the host.
+ */
+async function readLive<T>(client: QueryClient, queryKey: QueryKey, read: () => Promise<T>): Promise<T> {
+  try {
+    return await read()
+  } catch (error) {
+    if (isRefusal(error)) client.getQueryCache().find({ queryKey, exact: true })?.setState({ data: undefined, dataUpdatedAt: 0, status: 'pending' })
+    throw error
+  }
+}
+
+/**
+ * The same for what may show that the whole pull request is off limits by now. What was read of its
+ * other parts goes too, and those on screen are asked for once more, to answer for themselves. Parts
+ * that were refused have nothing left to throw away, so two of them never keep asking for each other.
+ */
+async function readGuarded<T>(client: QueryClient, queryKey: QueryKey, id: string, read: () => Promise<T>): Promise<T> {
+  try {
+    return await readLive(client, queryKey, read)
+  } catch (error) {
+    if (isRefusal(error)) {
+      for (const part of ['conversation', 'files', 'checks', 'contents']) {
+        for (const query of client.getQueryCache().findAll({ queryKey: ['pull-requests', part, id] })) {
+          if (query.state.data !== undefined) void client.resetQueries({ queryKey: query.queryKey, exact: true })
+        }
+      }
+    }
+    throw error
+  }
+}
+
 export const shownRepositoriesQuery = queryOptions({ queryKey: ['repositories-shown'], queryFn: pullApi.repositories })
+/** Whether Sprout knows an account at a code host as theirs. */
+export const hostAccountQuery = queryOptions({ queryKey: ['pull-requests', 'account'], queryFn: pullApi.account })
 export const pullRequestsQuery = (view: PullView, states: PullRequestState[]) =>
   queryOptions({
     queryKey: ['pull-requests', 'list', view, [...states].sort().join()],
@@ -303,14 +349,20 @@ export const pullRequestQuery = (id: string) =>
     refetchInterval: (query) => (query.state.data?.isMerging ? 3000 : 30_000),
   })
 export const conversationQuery = (id: string) =>
-  queryOptions({ queryKey: ['pull-requests', 'conversation', id], queryFn: () => pullApi.conversation(id), ...live })
+  queryOptions({
+    queryKey: ['pull-requests', 'conversation', id],
+    queryFn: ({ client, queryKey }) => readGuarded(client, queryKey, id, () => pullApi.conversation(id)),
+    ...live,
+    enabled: unlessRefused,
+  })
 export const checksQuery = (id: string, headSha: string) =>
-  queryOptions({ queryKey: ['pull-requests', 'checks', id, headSha], queryFn: () => pullApi.checks(id), ...live })
+  queryOptions({ queryKey: ['pull-requests', 'checks', id, headSha], queryFn: ({ client, queryKey }) => readLive(client, queryKey, () => pullApi.checks(id)), ...live })
 export const filesQuery = (id: string) =>
   queryOptions({
     queryKey: ['pull-requests', 'files', id],
-    queryFn: () => pullApi.files(id),
+    queryFn: ({ client, queryKey }) => readGuarded(client, queryKey, id, () => pullApi.files(id)),
     ...live,
+    enabled: unlessRefused,
     // The lines someone is reading must not move under them. The page says when there is something newer.
     staleTime: Infinity,
     refetchOnWindowFocus: false,
@@ -326,8 +378,38 @@ export const webhookQuery = (repositoryId: string) =>
 export const recordedActionsQuery = (scope: 'mine' | 'workspace') =>
   queryOptions({ queryKey: ['pull-requests', 'actions', scope], queryFn: () => pullApi.actions(scope) })
 
+const OPEN: PullRequestState[] = ['draft', 'open']
+
+/** Starts reading what the list needs, while its code is still on its way. */
+export function preloadPullRequests(queryClient: QueryClient, view: PullView = 'review') {
+  void queryClient.prefetchQuery(shownRepositoriesQuery)
+  void queryClient.prefetchQuery(hostAccountQuery)
+  void queryClient.prefetchQuery(pullRequestsQuery(view, OPEN))
+}
+
+/** The same for one pull request. */
+export function preloadPullRequest(queryClient: QueryClient, id: string, { files = false }: { files?: boolean } = {}) {
+  void queryClient.prefetchQuery(pullRequestQuery(id))
+  if (!wasRefused(queryClient, conversationQuery(id).queryKey)) void queryClient.prefetchQuery(conversationQuery(id))
+  void queryClient.prefetchQuery(abilitiesQuery(id))
+  if (files) preloadFiles(queryClient, id)
+}
+
+/** The changes, for when they are likely to be opened next. */
+export function preloadFiles(queryClient: QueryClient, id: string) {
+  if (!wasRefused(queryClient, filesQuery(id).queryKey)) void queryClient.prefetchQuery(filesQuery(id))
+}
+
+// Fetching ahead does not care whether a query is disabled.
+const wasRefused = (queryClient: QueryClient, queryKey: QueryKey) => isRefusal(queryClient.getQueryState(queryKey)?.error)
+
 /** Everything about one pull request that may be different now. */
 export function refreshPullRequest(queryClient: QueryClient, id: string, { files = true }: { files?: boolean } = {}) {
+  if (files) {
+    const { queryKey } = filesQuery(id)
+    // Nobody is reading those fetched ahead, so opening them must not start with the old ones.
+    for (const query of queryClient.getQueryCache().findAll({ queryKey, type: 'inactive', predicate: unlessRefused })) query.reset()
+  }
   const parts = ['detail', 'conversation', 'checks', 'abilities', ...(files ? ['files'] : [])]
   return Promise.all([
     ...parts.map((part) => queryClient.invalidateQueries({ queryKey: ['pull-requests', part, id] })),

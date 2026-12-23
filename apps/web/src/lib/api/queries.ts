@@ -1,4 +1,4 @@
-import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
+import { type QueryClient, queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { Issue } from '@/lib/types'
 import {
   type CommentBody,
@@ -255,12 +255,21 @@ export const useLinkSignIn = () => useMutation({ mutationFn: (provider: string) 
 export const useAuthorizeConnection = () =>
   useMutation({ mutationFn: (input: Parameters<typeof api.authorizeConnection>[0]) => api.authorizeConnection(input).then(leave) })
 
+/** What was read through a connection must not outlast it. */
+function forgetPullRequests(queryClient: QueryClient) {
+  queryClient.removeQueries({ queryKey: ['pull-requests'], type: 'inactive' })
+  void queryClient.invalidateQueries({ queryKey: ['pull-requests'] })
+}
+
 /** For anything that changes a connection: the lists show the outcome. */
 function useConnectionMutation<TInput, TResult>(mutationFn: (input: TInput) => Promise<TResult>) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn,
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['connections'] }),
+    onSettled: () => {
+      forgetPullRequests(queryClient)
+      return queryClient.invalidateQueries({ queryKey: ['connections'] })
+    },
   })
 }
 export const useConnectWithToken = () => useConnectionMutation(api.connectWithToken)
@@ -278,11 +287,13 @@ function useIntegrationMutation<TInput, TResult>(mutationFn: (input: TInput) => 
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn,
-    onSuccess: () =>
-      Promise.all([
+    onSuccess: () => {
+      forgetPullRequests(queryClient)
+      return Promise.all([
         queryClient.invalidateQueries({ queryKey: integrationSettingsQuery.queryKey }),
         queryClient.invalidateQueries({ queryKey: ['connections'] }),
-      ]),
+      ])
+    },
   })
 }
 /** Adds an integration, or updates the one with `id`. */

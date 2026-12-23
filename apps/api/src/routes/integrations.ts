@@ -6,6 +6,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { type AppEnv, requireAdmin } from '../auth.ts'
 import { cancelAttempts } from '../connections/attempts.ts'
+import { forgetAppAnswers } from '../connections/app-answers.ts'
 import { ProviderClient, ProviderError } from '../connections/client.ts'
 import {
   type Integration,
@@ -252,6 +253,7 @@ export const integrationRoutes = new Hono<AppEnv>()
     if (!provider.app || !integration.config.appId) throw notFound('App')
     const client = new ProviderClient(provider, integration)
     const app = appCredentials(integration)
+    forgetAppAnswers(integration.id)
     const missing = await provider.app.missing(client, app).catch(asApiError)
     const connected = await db
       .selectDistinct({ installationId: sql<string>`${connections.config} ->> 'installationId'`, accountName: connections.accountName })

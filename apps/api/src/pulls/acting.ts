@@ -10,6 +10,7 @@
 import { and, desc, eq } from 'drizzle-orm'
 import { type Auth, requireSession } from '../auth.ts'
 import { type ActorClient, actAs, actingAccounts } from '../connections/actor.ts'
+import { appAnswer } from '../connections/app-answers.ts'
 import { ProviderClient, ProviderError } from '../connections/client.ts'
 import { type Abilities, type Action, type LineComment, type NewPull, type Side, locate } from '../connections/code-host.ts'
 import { appCredentials } from '../connections/credentials.ts'
@@ -44,13 +45,7 @@ function requireActions(integration: Integration) {
 async function appPermissions(actor: ActorClient, integration: Integration, repository: RepositoryRow) {
   const provider = findProvider(integration.provider)
   if (!provider.app || actor.connection.method !== 'oauth') return null
-  const client = new ProviderClient(provider, integration)
-  const app = appCredentials(integration)
-  const [granted, wanted] = await Promise.all([
-    provider.app.repositoryPermissions(client, app, repository.name),
-    provider.app.missing(client, app),
-  ])
-  return { granted: granted ?? {}, appLacks: wanted.permissions }
+  return appAnswer(provider.app, new ProviderClient(provider, integration), appCredentials(integration), integration, repository)
 }
 
 export async function showAbilities(auth: Auth, { pull, repository, integration }: FoundPull) {
@@ -242,7 +237,7 @@ export async function act(auth: Auth, found: FoundPull, input: { requestId: stri
     { requestId, connectionId, action: nameOf(action), pullRequestId: pull.id, number: pull.number, headSha, isHeadBound },
     async (actor) => {
       // Read as the person, just now. This also makes sure that the repository is still the same one.
-      const now = await code.headSha(actor, repository, pull.number)
+      const { headSha: now } = await code.version(actor, repository, pull.number)
       if (isHeadBound && now !== headSha) {
         await enqueue(db, repository.id, [pull.number])
         throw headMoved()
