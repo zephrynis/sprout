@@ -3,7 +3,7 @@
  * `state` the provider returns, works once, and only for the person who started it.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
-import { and, eq, gt, lt, ne } from 'drizzle-orm'
+import { and, eq, gt, inArray, lt, ne } from 'drizzle-orm'
 import { z } from 'zod'
 import { hashToken } from '../auth.ts'
 import { db } from '../db/client.ts'
@@ -36,13 +36,26 @@ type NewAttempt = Omit<typeof connectionAttempts.$inferInsert, 'stateHash' | 'ex
 }
 
 /**
+ * Clears away attempts nobody finished in time, of every integration. It locks none of them, so it
+ * must not wait for an attempt either: one that is in use is left for the next time.
+ */
+export async function deleteExpiredAttempts() {
+  const expired = db
+    .select({ id: connectionAttempts.id })
+    .from(connectionAttempts)
+    .where(lt(connectionAttempts.expiresAt, new Date()))
+    .for('update', { skipLocked: true })
+  await db.delete(connectionAttempts).where(inArray(connectionAttempts.id, expired))
+}
+
+/**
  * Records an attempt, unless the integration has changed since it was read. Returns its id and
  * the `state` to send, which is stored only as a hash.
  */
 export async function startAttempt(integration: Integration, attempt: NewAttempt) {
   const state = randomBytes(32).toString('base64url')
   const id = attempt.id ?? randomUUID()
-  await db.delete(connectionAttempts).where(lt(connectionAttempts.expiresAt, new Date()))
+  await deleteExpiredAttempts()
   await savingFor(integration, METHOD[attempt.purpose], (tx) =>
     tx.insert(connectionAttempts).values({
       ...attempt,

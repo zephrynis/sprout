@@ -4,7 +4,8 @@
  */
 import { and, eq, isNull, lt, ne, or } from 'drizzle-orm'
 import { db, pool } from '../db/client.ts'
-import { connectionAttempts, connections, integrations } from '../db/schema.ts'
+import { connections, integrations } from '../db/schema.ts'
+import { deleteExpiredAttempts } from './attempts.ts'
 import { checkConnection, integrationsEnabled } from './credentials.ts'
 
 /** Any fixed number: every API instance asks Postgres for the same lock by using it. */
@@ -15,7 +16,7 @@ const LOOK_EVERY_MS = 60 * 60_000
 
 /** Checks the connections that are due. Returns how many, or null if another instance is doing it. */
 export async function checkDueConnections(): Promise<number | null> {
-  await db.delete(connectionAttempts).where(lt(connectionAttempts.expiresAt, new Date()))
+  await deleteExpiredAttempts()
   if (!integrationsEnabled()) return 0
   // The lock belongs to this one connection, so hold on to it until the work is done.
   const client = await pool.connect()

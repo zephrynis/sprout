@@ -8,7 +8,8 @@ import { type Client, closeDatabase, signUpOwner } from './helpers.ts'
 
 // Loaded after the helpers, which choose the test database.
 const { github: githubProvider } = await import('../connections/providers/github.ts')
-const { db } = await import('../db/client.ts')
+const { deleteExpiredAttempts } = await import('../connections/attempts.ts')
+const { db, pool } = await import('../db/client.ts')
 const { connectionAttempts, connections, integrations } = await import('../db/schema.ts')
 
 const ada = { id: 11, login: 'ada' }
@@ -267,6 +268,77 @@ describe('choosing repositories more than once', () => {
     // Tokens are not limited, and neither is another installation.
     await db.insert(connections).values({ ...copy, method: 'token' })
     await db.insert(connections).values({ ...copy, config: { installationId: '78', repositoryIds: ['1'] } })
+  })
+})
+
+describe('disconnecting while someone reconnects', () => {
+  /** Waits until this many queries are waiting for a lock. */
+  async function blocked(expected: number) {
+    for (let tries = 0; tries < 500; tries++) {
+      const { rows } = await pool.query(
+        "select count(*)::int as waiting from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+      )
+      if (rows[0].waiting >= expected) return
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.fail(`Fewer than ${expected} queries were waiting.`)
+  }
+  /** Connects, then stops where the owner is choosing repositories to reconnect. */
+  async function reconnecting() {
+    await addGitHub()
+    assert.equal((await choose(admin, await startChoice(admin), ['1'])).status, 201)
+    const [{ id: connectionId }] = await saved()
+    const choice = await startChoice(admin)
+    await db.update(connectionAttempts).set({ connectionId }).where(eq(connectionAttempts.id, choice))
+    return { connectionId, choice }
+  }
+
+  for (const first of ['disconnect', 'reconnect'] as const) {
+    test(`both finish when the ${first} comes first`, async () => {
+      const { connectionId, choice } = await reconnecting()
+      const disconnect = () => admin.delete(`/connections/${connectionId}`)
+      const reconnect = () => choose(admin, choice, ['1', '2'])
+      const order = first === 'disconnect' ? [disconnect, reconnect] : [reconnect, disconnect]
+
+      // Holding the connection stops each request once it has the locks it takes before that one.
+      const holder = await pool.connect()
+      const running: ReturnType<typeof disconnect>[] = []
+      try {
+        await holder.query('begin')
+        await holder.query('select 1 from connections where id = $1 for update', [connectionId])
+        for (const send of order) {
+          running.push(send())
+          await blocked(running.length)
+        }
+      } finally {
+        await holder.query('rollback')
+        holder.release()
+      }
+      const results = await Promise.all(running)
+      const [disconnected, reconnected] = first === 'disconnect' ? results : results.reverse()
+
+      assert.equal(disconnected.status, 200, JSON.stringify(disconnected.body))
+      // Saved before it was removed, the answer may still find the connection or not.
+      const allowed = first === 'disconnect' ? [404] : [201, 404]
+      assert.ok(allowed.includes(reconnected.status), JSON.stringify(reconnected))
+      assert.deepEqual(await saved(), [])
+      assert.deepEqual(await pending(), [])
+    })
+  }
+
+  test('clearing expired attempts does not wait for one that is in use', async () => {
+    await addGitHub()
+    const [used] = [await startChoice(admin), await startChoice(admin)]
+    await db.update(connectionAttempts).set({ expiresAt: new Date(0) }).where(eq(connectionAttempts.integrationId, id))
+    await db.transaction(async (tx) => {
+      await tx.select().from(connectionAttempts).where(eq(connectionAttempts.id, used)).for('update')
+      // Fails instead of hanging if it does wait.
+      const waited = new Promise((_, reject) => setTimeout(reject, 5_000, new Error('It waited.')).unref())
+      await Promise.race([deleteExpiredAttempts(), waited])
+    })
+    assert.deepEqual((await pending()).map((attempt) => attempt.id), [used])
+    await deleteExpiredAttempts()
+    assert.deepEqual(await pending(), [])
   })
 })
 

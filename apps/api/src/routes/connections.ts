@@ -17,7 +17,7 @@ import {
   requireKey,
   useConnection,
 } from '../connections/credentials.ts'
-import { savingFor } from '../connections/lock.ts'
+import { lockIntegration, savingFor } from '../connections/lock.ts'
 import { returnOrigin } from '../connections/oauth.ts'
 import { type Method, findProvider } from '../connections/registry.ts'
 import {
@@ -158,7 +158,11 @@ export const connectionRoutes = new Hono<AppEnv>()
   .delete('/:id', async (c) => {
     const loaded = await managedConnection(c.var.auth, c.req.param('id'))
     const revoked = await revoke(loaded)
-    await db.delete(connections).where(eq(connections.id, loaded.connection.id))
+    await db.transaction(async (tx) => {
+      // Deleting a connection also deletes the attempts to renew it, which someone may be finishing now.
+      await lockIntegration(tx, loaded.integration.id)
+      await tx.delete(connections).where(eq(connections.id, loaded.connection.id))
+    })
     forgetAppToken(loaded.connection.id)
     return c.json({
       /** Whether the provider has cancelled the access. If not, `manageUrl` is where to remove it by hand. */
