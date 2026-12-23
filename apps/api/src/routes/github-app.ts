@@ -41,6 +41,7 @@ import { type Database, db } from '../db/client.ts'
 import { connections, integrations } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
 import { classifyAddress } from '../outbound.ts'
+import { hideUncovered } from '../pulls/repositories.ts'
 import { LIMITS, countAttempt } from '../rate-limit.ts'
 import { isUniqueViolation } from './auth.ts'
 import { expireSignIns, findIntegration } from './integrations.ts'
@@ -272,6 +273,7 @@ export const installationRoutes = new Hono<AppEnv>()
       }
       try {
         await replaceCredentials(tx, current.id, credentials)
+        await hideUncovered(tx, current.id, repositoryIds)
       } catch (error) {
         if (!(error instanceof DifferentAccountError)) throw error
         throw new ApiError(

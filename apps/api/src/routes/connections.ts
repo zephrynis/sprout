@@ -39,6 +39,7 @@ import {
 import { db } from '../db/client.ts'
 import { connections, integrations } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
+import { shownThrough } from '../pulls/repositories.ts'
 import { LIMITS, countAttempt } from '../rate-limit.ts'
 
 const name = z.string().trim().min(1).max(100)
@@ -151,7 +152,11 @@ export const connectionRoutes = new Hono<AppEnv>()
     const list = await useConnection(connection.id, (client) =>
       code.listRepositories(client, connection.method as Method),
     ).catch(asApiError)
-    return c.json(list)
+    return c.json({
+      ...list,
+      /** Those whose pull requests the workspace shows. */
+      shown: connection.ownerType === 'workspace' ? await shownThrough(connection.id) : [],
+    })
   })
 
   /** Disconnects, first asking the provider to cancel a sign-in where it can. */
