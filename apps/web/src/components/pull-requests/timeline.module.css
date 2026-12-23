@@ -1,0 +1,6 @@
+.timeline [data-verdict="approved"] { color: color-mix(in oklab, var(--success) 85%, var(--text-secondary)); }
+.timeline [data-verdict="changes_requested"] { color: color-mix(in oklab, var(--danger) 85%, var(--text-secondary)); }
+.card { min-width: 0; padding: 10px 14px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); }
+.place { min-width: 0; overflow: hidden; color: var(--text-secondary); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: var(--text-xs); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; direction: ltr; }
+.place:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 3px; }
+.link { color: color-mix(in oklab, var(--link-accent) 75%, var(--foreground)); text-underline-offset: 3px; }

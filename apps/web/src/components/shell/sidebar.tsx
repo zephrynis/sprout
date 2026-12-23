@@ -1,6 +1,7 @@
 import {
   ArrowDown01Icon,
   Folder01Icon,
+  GitPullRequestIcon,
   InboxIcon,
   Logout03Icon,
   PanelLeftCloseIcon,
@@ -32,15 +33,18 @@ import {
   teamsQuery,
   workspacesQuery,
 } from '@/lib/api/queries'
+import { shownRepositoriesQuery } from '@/lib/api/pull-requests'
 import { useSession } from '@/lib/session'
 import styles from './sidebar.module.css'
 
-export type NavKey = 'inbox' | 'issues' | 'projects'
+export type NavKey = 'inbox' | 'issues' | 'projects' | 'pull-requests'
 
 const NAV = [
   { key: 'inbox', label: 'Inbox', to: '/inbox', icon: InboxIcon },
   { key: 'issues', label: 'Issues', to: '/issues', icon: Task01Icon },
   { key: 'projects', label: 'Projects', to: '/projects', icon: Folder01Icon },
+  // Only once a repository is shown.
+  { key: 'pull-requests', label: 'Pull requests', to: '/pull-requests', icon: GitPullRequestIcon },
 ] as const
 
 /** In the icon-only rail every row names itself in a tooltip; at full width the label is already visible. */
@@ -310,6 +314,7 @@ export function Sidebar({
   onToggleCollapsed?: () => void
 }) {
   const unread = (useQuery(notificationsQuery).data ?? []).filter((item) => !item.read).length
+  const showsPulls = (useQuery(shownRepositoriesQuery).data?.length ?? 0) > 0 || active === 'pull-requests'
   const toggleLabel = collapsed ? 'Expand sidebar' : 'Collapse sidebar'
 
   return (
@@ -333,7 +338,7 @@ export function Sidebar({
 
       <nav className={styles.scroll} aria-label="Workspace">
         <ul className={styles.list}>
-          {NAV.map((item) => {
+          {NAV.filter((item) => item.key !== 'pull-requests' || showsPulls).map((item) => {
             const current = item.key === active
             return (
               <li key={item.key}>

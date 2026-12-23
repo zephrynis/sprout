@@ -1,27 +1,49 @@
-import type { IssueNotification } from '@/lib/api/client'
-import type { Issue, IssueStatus } from '@/lib/types'
+import type { InboxNotification, IssueNotification, PullRequestEvent, PullRequestNotification } from '@/lib/api/client'
+import type { Issue, IssueStatus, PullRequestState } from '@/lib/types'
 
-export const NOTIFICATION_TYPES: { value: IssueNotification['type']; label: string }[] = [
+export const NOTIFICATION_TYPES: { value: InboxNotification['type']; label: string }[] = [
   { value: 'assignment', label: 'Assignments' },
   { value: 'comment', label: 'Comments' },
   { value: 'status', label: 'Status changes' },
+  { value: 'pull_request', label: 'Pull requests' },
 ]
 
-/** One row in the list: an issue notification from the API, shaped for display. */
+/** One row in the list: a notification from the API, shaped for display. */
 export interface InboxItem {
   id: string
-  type: IssueNotification['type']
+  type: InboxNotification['type']
   actor: string
   /** What happened, phrased to follow the actor's name ("commented", "moved to Done"). */
   verb: string
-  /** Issue key. */
+  /** Issue key, or a pull request's number. */
   ref: string
   title: string
   time: string
   unread: boolean
   status?: IssueStatus
+  /** Set for pull requests. */
+  pull?: { id: string; state: PullRequestState }
   /** Text written by the actor, when there is some (comments): the row's preview line. */
   excerpt?: string
+}
+
+/** What happened, after the name of who did it. Those without one start with the pull request's own part in it. */
+const PULL_VERB: Record<PullRequestEvent, { by: string; alone: [subject: string, verb: string] }> = {
+  review_requested: { by: 'asked for your review', alone: ['Your review', 'was requested'] },
+  approved: { by: 'approved it', alone: ['Someone', 'approved it'] },
+  changes_requested: { by: 'asked for changes', alone: ['Someone', 'asked for changes'] },
+  reviewed: { by: 'reviewed it', alone: ['Someone', 'reviewed it'] },
+  commented: { by: 'commented', alone: ['Someone', 'commented'] },
+  checks_failed: { by: 'made checks fail', alone: ['Checks', 'failed'] },
+  merged: { by: 'merged it', alone: ['Pull request', 'was merged'] },
+  closed: { by: 'closed it', alone: ['Pull request', 'was closed'] },
+  opened: { by: 'opened it for your issue', alone: ['Pull request', 'was opened for your issue'] },
+  auto_merge_stopped: { by: 'stopped it from merging by itself', alone: ['Merging by itself', 'was stopped'] },
+}
+
+export function describePullEvent({ event, actor }: Pick<PullRequestNotification, 'event' | 'actor'>) {
+  const words = PULL_VERB[event]
+  return actor === null ? { actor: words.alone[0], verb: words.alone[1] } : { actor, verb: words.by }
 }
 
 export function verbFor(notification: IssueNotification) {

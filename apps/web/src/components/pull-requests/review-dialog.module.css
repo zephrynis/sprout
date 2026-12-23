@@ -1,0 +1,8 @@
+.waiting h3 { margin: 0 0 6px; color: var(--text-secondary); font-size: var(--text-sm); font-weight: 500; }
+.waiting ul { max-height: 200px; overflow-y: auto; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 10px; list-style: none; scrollbar-width: thin; }
+.waiting li { position: relative; display: grid; gap: 2px; padding: 8px 40px 8px 12px; }
+.waiting li + li { border-top: 1px solid var(--border-subtle); }
+.place { overflow: hidden; color: var(--text-muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
+.text { overflow: hidden; color: var(--foreground); font-size: var(--text-sm); text-overflow: ellipsis; white-space: nowrap; }
+.waiting li button { position: absolute; top: 50%; right: 4px; display: grid; width: 32px; min-height: 32px; place-items: center; translate: 0 -50%; border: 0; background: none; color: var(--text-muted); cursor: pointer; }
+.waiting li button:hover { color: var(--foreground); }

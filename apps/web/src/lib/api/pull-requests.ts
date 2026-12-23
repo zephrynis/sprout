@@ -1,0 +1,458 @@
+/** Pull requests: their shapes, the endpoints behind them, and the queries screens use. */
+import { queryOptions, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { randomId } from '@/lib/random-id'
+import type { IssueRef, PullRequestState } from '@/lib/types'
+import { ApiError, request } from './client'
+
+export type ReviewState = 'none' | 'pending' | 'approved' | 'changes_requested'
+export type ChecksState = 'none' | 'pending' | 'passing' | 'failing' | 'unknown'
+
+/** Someone's account at the host, which may be nobody in this workspace. */
+export interface HostUser {
+  id: string
+  name: string
+}
+
+export interface ShownRepository {
+  id: string
+  name: string
+  url: string | null
+  private: boolean
+  defaultBranch: string | null
+  connectionId: string
+  integration: { id: string; name: string; provider: string }
+  syncedAt: string | null
+  lastEventAt: string | null
+  error: string | null
+}
+
+export interface PullRequestSummary {
+  id: string
+  number: number
+  title: string
+  /** Its page at the host. */
+  url: string | null
+  state: PullRequestState
+  author: HostUser | null
+  repository: { id: string; name: string }
+  integration: { id: string; name: string; provider: string }
+  /** Null until its details have been read. */
+  additions: number | null
+  deletions: number | null
+  /** Without tests, documentation, configuration and generated files. */
+  coreAdditions: number | null
+  coreDeletions: number | null
+  reviewState: ReviewState
+  checksState: ChecksState
+  autoMerge: boolean
+  labels: string[]
+  openedAt: string
+  updatedAt: string
+}
+
+export interface ListedPullRequest extends PullRequestSummary {
+  /** Keys of the issues it is about. */
+  issues: string[]
+}
+
+export interface PullRequest extends PullRequestSummary {
+  sourceBranch: string
+  targetBranch: string
+  headSha: string
+  changedFiles: number | null
+  reviewers: (HostUser & { state: 'pending' | 'approved' | 'changes_requested' | 'commented' })[]
+  mergedAt: string | null
+  closedAt: string | null
+  syncedAt: string | null
+  isMerging: boolean
+  issues: IssueRef[]
+}
+
+export interface PullComment {
+  id: string
+  author: HostUser | null
+  isBot: boolean
+  body: string
+  createdAt: string
+  editedAt: string | null
+  url: string | null
+}
+
+export interface PullReview {
+  id: string
+  author: HostUser | null
+  verdict: 'approved' | 'changes_requested' | 'commented'
+  body: string
+  at: string
+}
+
+export type Side = 'old' | 'new'
+
+export interface PullThread {
+  id: string
+  path: string
+  line: number | null
+  startLine: number | null
+  side: Side
+  isResolved: boolean
+  isOutdated: boolean
+  comments: PullComment[]
+}
+
+export interface Conversation {
+  description: string
+  comments: PullComment[]
+  reviews: PullReview[]
+  threads: PullThread[]
+  truncated: boolean
+}
+
+export interface Check {
+  name: string
+  state: 'pending' | 'passing' | 'failing' | 'skipped'
+  url: string | null
+}
+
+export type FileCategory = 'implementation' | 'tests' | 'documentation' | 'configuration' | 'generated'
+
+export interface ChangedFile {
+  path: string
+  previousPath: string | null
+  status: 'added' | 'modified' | 'removed' | 'renamed'
+  additions: number
+  deletions: number
+  /** Null for a binary file, or one the host will not send. */
+  patch: string | null
+  category: FileCategory
+  /** Changes whenever its diff does. */
+  hash: string
+  reviewed: boolean
+}
+
+export interface ChangedFiles {
+  /** The commit these changes belong to. Reviews and merges are about this one. */
+  headSha: string
+  truncated: boolean
+  files: ChangedFile[]
+}
+
+export type ActionKind =
+  | 'comment'
+  | 'edit_comment'
+  | 'delete_comment'
+  | 'review'
+  | 'approve'
+  | 'request_changes'
+  | 'reply'
+  | 'resolve'
+  | 'request_reviewers'
+  | 'merge'
+  | 'enable_auto_merge'
+  | 'disable_auto_merge'
+  | 'update_branch'
+  | 'draft'
+  | 'ready'
+  | 'close'
+  | 'reopen'
+  | 'edit'
+  | 'labels'
+  | 'rerun_checks'
+
+export type MergeMethod = 'merge' | 'squash' | 'rebase' | 'queue'
+
+export interface Abilities {
+  headSha: string
+  /** Missing: never possible for this person. A reason: not at the moment. */
+  can: Partial<Record<ActionKind, { reason: string | null }>>
+  /** What the host only lets people do on its own site. */
+  elsewhere: ActionKind[]
+  mergeMethods: { method: MergeMethod; title: string; message: string }[]
+  missing: { permissions: string[]; who: 'you' | 'account' | 'administrator' } | null
+  multiLine: boolean
+}
+
+export interface Acting {
+  problem: 'off' | 'no_account' | 'identity_only' | 'expired' | 'no_access' | null
+  account: { connectionId: string; name: string } | null
+  accounts: { connectionId: string; name: string; usable: boolean }[]
+  abilities: Abilities | null
+}
+
+export interface DraftComment {
+  path: string
+  side: Side
+  line: number
+  startLine?: number
+  body: string
+}
+
+export type Action =
+  | { kind: 'comment'; body: string }
+  | { kind: 'edit_comment'; commentId: string; body: string }
+  | { kind: 'delete_comment'; commentId: string }
+  | { kind: 'review'; verdict: 'comment' | 'approve' | 'request_changes'; body: string; comments: DraftComment[] }
+  | { kind: 'reply'; threadId: string; body: string }
+  | { kind: 'resolve'; threadId: string; resolved: boolean }
+  | { kind: 'request_reviewers'; add: HostUser[]; remove: HostUser[] }
+  | { kind: 'merge' | 'enable_auto_merge'; method: MergeMethod; title?: string; message?: string }
+  | { kind: 'edit'; title?: string; description?: string }
+  | { kind: 'labels'; labels: string[] }
+  | { kind: 'disable_auto_merge' | 'update_branch' | 'draft' | 'ready' | 'close' | 'reopen' | 'rerun_checks' }
+
+export interface ActionOutcome {
+  actionId: string
+  /** `unknown`: the host did not answer, so it may or may not have happened. */
+  result: 'done' | 'partial' | 'pending' | 'refused' | 'unknown' | 'started' | 'failed'
+  message: string | null
+  pullRequest: PullRequest
+}
+
+export interface RecordedAction {
+  id: string
+  action: string
+  result: ActionOutcome['result']
+  repository: string
+  number: number | null
+  pullRequestId: string | null
+  headSha: string | null
+  account: string
+  person: string | null
+  createdAt: string
+}
+
+/** How a host reports changes to a repository. */
+export interface WebhookSetup {
+  /** `app`: it does so by itself. `ours`: Sprout makes the secret. `theirs`: the host does. */
+  kind: 'app' | 'ours' | 'theirs' | null
+  url: string | null
+  settingsUrl: string | null
+  events: string[]
+  hasSecret: boolean
+  lastEventAt: string | null
+  /** Shown once, right after it was made. */
+  newSecret?: string
+}
+
+export type PullView = 'review' | 'created' | 'all'
+
+const path = (id: string, part = '') => `/pull-requests/${encodeURIComponent(id)}${part}`
+
+export const pullApi = {
+  repositories: () => request<ShownRepository[]>('GET', '/repositories'),
+  chooseRepositories: (connectionId: string, repositoryIds: string[]) =>
+    request<ShownRepository[]>('PUT', `/connections/${encodeURIComponent(connectionId)}/repositories`, { repositoryIds }),
+  syncRepository: (id: string) => request<void>('POST', `/repositories/${encodeURIComponent(id)}/sync`, {}),
+  webhook: (id: string) => request<WebhookSetup>('GET', `/repositories/${encodeURIComponent(id)}/webhook`),
+  saveWebhook: (id: string, secret?: string) => request<WebhookSetup>('PUT', `/repositories/${encodeURIComponent(id)}/webhook`, { secret }),
+  branches: (id: string) =>
+    request<{ branches: string[]; defaultBranch: string | null; truncated: boolean }>('GET', `/repositories/${encodeURIComponent(id)}/branches`),
+  list: (view: PullView, states: PullRequestState[]) =>
+    request<{ hasAccount: boolean; truncated: boolean; pullRequests: ListedPullRequest[] }>(
+      'GET',
+      `/pull-requests?view=${view}&state=${states.join(',')}`,
+    ),
+  find: (url: string) => request<{ id: string }>('GET', `/pull-requests/find?url=${encodeURIComponent(url)}`),
+  get: (id: string) => request<PullRequest>('GET', path(id)),
+  sync: (id: string) => request<PullRequest>('POST', path(id, '/sync'), {}),
+  conversation: (id: string) => request<Conversation>('GET', path(id, '/conversation')),
+  checks: (id: string) => request<{ state: ChecksState; checks: Check[] }>('GET', path(id, '/checks')),
+  files: (id: string) => request<ChangedFiles>('GET', path(id, '/files')),
+  fileContents: (id: string, file: string, sha: string) =>
+    request<{ contents: string }>('GET', path(id, `/files/contents?path=${encodeURIComponent(file)}&sha=${sha}`)),
+  setReviewed: (id: string, mark: { path: string; hash: string; reviewed: boolean }) => request<void>('PUT', path(id, '/reviewed'), mark),
+  link: (id: string, key: string) => request<PullRequest>('PUT', path(id, `/issues/${encodeURIComponent(key)}`)),
+  unlink: (id: string, key: string) => request<PullRequest>('DELETE', path(id, `/issues/${encodeURIComponent(key)}`)),
+  abilities: (id: string) => request<Acting>('GET', path(id, '/abilities')),
+  choices: (id: string) => request<{ reviewers: HostUser[]; labels: string[] }>('GET', path(id, '/choices')),
+  chooseAccount: (id: string, connectionId: string) => request<void>('PUT', path(id, '/account'), { connectionId }),
+  act: (id: string, input: { requestId: string; headSha: string; action: Action }) => request<ActionOutcome>('POST', path(id, '/actions'), input),
+  followUp: (id: string, actionId: string) => request<ActionOutcome>('GET', path(id, `/actions/${encodeURIComponent(actionId)}`)),
+  open: (input: { requestId: string; repositoryId: string; title: string; description: string; source: string; target: string; draft: boolean }) =>
+    request<{ id: string | null; number: number }>('POST', '/pull-requests', input),
+  actions: (scope: 'mine' | 'workspace') => request<RecordedAction[]>('GET', `/pull-requests/actions?scope=${scope}`),
+}
+
+// ---------------------------------------------------------------------------
+// Queries
+
+const MINUTE = 60_000
+/** What a host said is asked for again only when something is known to have changed, or on returning later. */
+const live = { staleTime: MINUTE, retry: false } as const
+
+export const shownRepositoriesQuery = queryOptions({ queryKey: ['repositories-shown'], queryFn: pullApi.repositories })
+export const pullRequestsQuery = (view: PullView, states: PullRequestState[]) =>
+  queryOptions({
+    queryKey: ['pull-requests', 'list', view, [...states].sort().join()],
+    queryFn: () => pullApi.list(view, states),
+    refetchInterval: MINUTE,
+  })
+export const pullRequestQuery = (id: string) =>
+  queryOptions({
+    queryKey: ['pull-requests', 'detail', id],
+    queryFn: () => pullApi.get(id),
+    // Answered from Sprout's own copy, which is kept up to date in the background.
+    refetchInterval: (query) => (query.state.data?.isMerging ? 3000 : 30_000),
+  })
+export const conversationQuery = (id: string) =>
+  queryOptions({ queryKey: ['pull-requests', 'conversation', id], queryFn: () => pullApi.conversation(id), ...live })
+export const checksQuery = (id: string, headSha: string) =>
+  queryOptions({ queryKey: ['pull-requests', 'checks', id, headSha], queryFn: () => pullApi.checks(id), ...live })
+export const filesQuery = (id: string) =>
+  queryOptions({
+    queryKey: ['pull-requests', 'files', id],
+    queryFn: () => pullApi.files(id),
+    ...live,
+    // The lines someone is reading must not move under them. The page says when there is something newer.
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  })
+export const abilitiesQuery = (id: string) =>
+  queryOptions({ queryKey: ['pull-requests', 'abilities', id], queryFn: () => pullApi.abilities(id), staleTime: 15_000, retry: false })
+export const choicesQuery = (id: string) =>
+  queryOptions({ queryKey: ['pull-requests', 'choices', id], queryFn: () => pullApi.choices(id), staleTime: 5 * MINUTE, retry: false })
+export const branchesQuery = (repositoryId: string) =>
+  queryOptions({ queryKey: ['branches', repositoryId], queryFn: () => pullApi.branches(repositoryId), staleTime: 0, retry: false })
+export const webhookQuery = (repositoryId: string) =>
+  queryOptions({ queryKey: ['repository-webhook', repositoryId], queryFn: () => pullApi.webhook(repositoryId), staleTime: 0 })
+export const recordedActionsQuery = (scope: 'mine' | 'workspace') =>
+  queryOptions({ queryKey: ['pull-requests', 'actions', scope], queryFn: () => pullApi.actions(scope) })
+
+/** Everything about one pull request that may be different now. */
+export function refreshPullRequest(queryClient: QueryClient, id: string, { files = true }: { files?: boolean } = {}) {
+  const parts = ['detail', 'conversation', 'checks', 'abilities', ...(files ? ['files'] : [])]
+  return Promise.all([
+    ...parts.map((part) => queryClient.invalidateQueries({ queryKey: ['pull-requests', part, id] })),
+    queryClient.invalidateQueries({ queryKey: ['pull-requests', 'list'] }),
+  ])
+}
+
+/** Asks the host for the present state, then shows it. */
+export function useRefreshPullRequest(id: string) {
+  const queryClient = useQueryClient()
+  return useMutation({ mutationFn: () => pullApi.sync(id), onSettled: () => refreshPullRequest(queryClient, id) })
+}
+
+const FOLLOW_EVERY = 2000
+const FOLLOW_TIMES = 45
+
+/** Waits for a merge that the host has accepted but not finished. Gives up looking after a while, not on the merge. */
+async function follow(id: string, first: ActionOutcome): Promise<ActionOutcome> {
+  let outcome = first
+  for (let times = 0; outcome.result === 'pending' && times < FOLLOW_TIMES; times++) {
+    await new Promise((resolve) => setTimeout(resolve, FOLLOW_EVERY))
+    outcome = await pullApi.followUp(id, first.actionId)
+  }
+  return outcome
+}
+
+/**
+ * Does something at the host. Each press of a button has an id of its own, so that it is carried
+ * out once however often it arrives. After losing the connection to Sprout itself, pressing again
+ * sends the same id: if the first one did arrive, Sprout says so instead of doing it twice.
+ */
+export function useAct(id: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ action, headSha }: { action: Action; headSha: string }) => {
+      const same = JSON.stringify([id, headSha, action])
+      const requestId = unanswered.get(same) ?? randomId()
+      unanswered.set(same, requestId)
+      let outcome: ActionOutcome
+      try {
+        outcome = await pullApi.act(id, { requestId, headSha, action })
+      } catch (error) {
+        if (error instanceof ApiError) unanswered.delete(same)
+        throw error
+      }
+      unanswered.delete(same)
+      if (action.kind !== 'merge' || outcome.result !== 'pending') return outcome
+      queryClient.setQueryData(pullRequestQuery(id).queryKey, outcome.pullRequest)
+      return follow(id, outcome)
+    },
+    onSuccess: ({ pullRequest }) => queryClient.setQueryData(pullRequestQuery(id).queryKey, pullRequest),
+    onSettled: (_outcome, _error, { action }) => {
+      void queryClient.invalidateQueries({ queryKey: ['issues', 'detail'] })
+      // What is on screen in the diff stays put unless the code itself may have changed.
+      void refreshPullRequest(queryClient, id, { files: action.kind === 'update_branch' })
+    },
+  })
+}
+const unanswered = new Map<string, string>()
+
+export function useOpenPullRequest() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: pullApi.open,
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['pull-requests', 'list'] }),
+        queryClient.invalidateQueries({ queryKey: ['issues', 'detail'] }),
+      ]),
+  })
+}
+
+export function useLinkIssue(id: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ key, linked }: { key: string; linked: boolean }) => (linked ? pullApi.link(id, key) : pullApi.unlink(id, key)),
+    onSuccess: (pullRequest) => {
+      queryClient.setQueryData(pullRequestQuery(id).queryKey, pullRequest)
+      void queryClient.invalidateQueries({ queryKey: ['issues', 'detail'] })
+      void queryClient.invalidateQueries({ queryKey: ['pull-requests', 'list'] })
+    },
+  })
+}
+
+/** Marks a file as reviewed at once, and takes the mark back if it could not be saved. */
+export function useSetReviewed(id: string) {
+  const queryClient = useQueryClient()
+  const key = filesQuery(id).queryKey
+  const set = (file: string, reviewed: boolean) =>
+    queryClient.setQueryData(key, (data) => data && { ...data, files: data.files.map((one) => (one.path === file ? { ...one, reviewed } : one)) })
+  return useMutation({
+    mutationFn: ({ file, reviewed }: { file: ChangedFile; reviewed: boolean }) => pullApi.setReviewed(id, { path: file.path, hash: file.hash, reviewed }),
+    onMutate: ({ file, reviewed }) => set(file.path, reviewed),
+    onError: (_error, { file, reviewed }) => set(file.path, !reviewed),
+  })
+}
+
+export function useChooseAccount(id: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (connectionId: string) => pullApi.chooseAccount(id, connectionId),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: abilitiesQuery(id).queryKey }),
+  })
+}
+
+export function useChooseRepositories() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ connectionId, repositoryIds }: { connectionId: string; repositoryIds: string[] }) => pullApi.chooseRepositories(connectionId, repositoryIds),
+    onSuccess: (repositories) => {
+      queryClient.setQueryData(shownRepositoriesQuery.queryKey, repositories)
+      void queryClient.invalidateQueries({ queryKey: ['repositories'] })
+      void queryClient.invalidateQueries({ queryKey: ['pull-requests'] })
+    },
+  })
+}
+
+export function useSyncRepository() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: pullApi.syncRepository,
+    // It is read in the background, which takes a few seconds.
+    onSuccess: () =>
+      void setTimeout(() => {
+        void queryClient.invalidateQueries({ queryKey: shownRepositoriesQuery.queryKey })
+        void queryClient.invalidateQueries({ queryKey: ['pull-requests', 'list'] })
+      }, 5000),
+  })
+}
+
+export function useSaveWebhook(repositoryId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (secret?: string) => pullApi.saveWebhook(repositoryId, secret),
+    onSuccess: ({ newSecret: _shownOnce, ...setup }) => queryClient.setQueryData(webhookQuery(repositoryId).queryKey, setup),
+  })
+}

@@ -35,6 +35,8 @@ import { Route as AppIssuesIndexRouteImport } from './routes/_app/issues.index'
 import { Route as AppIssuesIssueKeyRouteImport } from './routes/_app/issues.$issueKey'
 import { Route as AppProjectsIndexRouteImport } from './routes/_app/projects.index'
 import { Route as AppProjectsProjectIdRouteImport } from './routes/_app/projects.$projectId'
+import { Route as AppPullRequestsIndexRouteImport } from './routes/_app/pull-requests.index'
+import { Route as AppPullRequestsPullRequestIdRouteImport } from './routes/_app/pull-requests.$pullRequestId'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings.index'
 import { Route as AppSettingsIntegrationsRouteImport } from './routes/_app/settings.integrations'
 import { Route as AppSettingsInvitesRouteImport } from './routes/_app/settings.invites'
@@ -176,6 +178,17 @@ const AppProjectsProjectIdRoute = AppProjectsProjectIdRouteImport.update({
   path: '/projects/$projectId',
   getParentRoute: () => AppRoute,
 } as any)
+const AppPullRequestsIndexRoute = AppPullRequestsIndexRouteImport.update({
+  id: '/pull-requests/',
+  path: '/pull-requests/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppPullRequestsPullRequestIdRoute =
+  AppPullRequestsPullRequestIdRouteImport.update({
+    id: '/pull-requests/$pullRequestId',
+    path: '/pull-requests/$pullRequestId',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppSettingsIndexRoute = AppSettingsIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -249,6 +262,7 @@ export interface FileRoutesByFullPath {
   '/admin/single-sign-on': typeof AppAdminSingleSignOnRoute
   '/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/projects/$projectId': typeof AppProjectsProjectIdRoute
+  '/pull-requests/$pullRequestId': typeof AppPullRequestsPullRequestIdRoute
   '/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/settings/invites': typeof AppSettingsInvitesRoute
   '/settings/members': typeof AppSettingsMembersRoute
@@ -257,6 +271,7 @@ export interface FileRoutesByFullPath {
   '/admin/': typeof AppAdminIndexRoute
   '/issues/': typeof AppIssuesIndexRoute
   '/projects/': typeof AppProjectsIndexRoute
+  '/pull-requests/': typeof AppPullRequestsIndexRoute
   '/settings/': typeof AppSettingsIndexRoute
   '/teams/$teamKey/docs': typeof AppTeamsTeamKeyDocsRoute
   '/teams/$teamKey/issues': typeof AppTeamsTeamKeyIssuesRoute
@@ -283,6 +298,7 @@ export interface FileRoutesByTo {
   '/admin/single-sign-on': typeof AppAdminSingleSignOnRoute
   '/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/projects/$projectId': typeof AppProjectsProjectIdRoute
+  '/pull-requests/$pullRequestId': typeof AppPullRequestsPullRequestIdRoute
   '/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/settings/invites': typeof AppSettingsInvitesRoute
   '/settings/members': typeof AppSettingsMembersRoute
@@ -290,6 +306,7 @@ export interface FileRoutesByTo {
   '/admin': typeof AppAdminIndexRoute
   '/issues': typeof AppIssuesIndexRoute
   '/projects': typeof AppProjectsIndexRoute
+  '/pull-requests': typeof AppPullRequestsIndexRoute
   '/settings': typeof AppSettingsIndexRoute
   '/teams/$teamKey/docs': typeof AppTeamsTeamKeyDocsRoute
   '/teams/$teamKey/issues': typeof AppTeamsTeamKeyIssuesRoute
@@ -321,6 +338,7 @@ export interface FileRoutesById {
   '/_app/admin/single-sign-on': typeof AppAdminSingleSignOnRoute
   '/_app/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/_app/projects/$projectId': typeof AppProjectsProjectIdRoute
+  '/_app/pull-requests/$pullRequestId': typeof AppPullRequestsPullRequestIdRoute
   '/_app/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/_app/settings/invites': typeof AppSettingsInvitesRoute
   '/_app/settings/members': typeof AppSettingsMembersRoute
@@ -329,6 +347,7 @@ export interface FileRoutesById {
   '/_app/admin/': typeof AppAdminIndexRoute
   '/_app/issues/': typeof AppIssuesIndexRoute
   '/_app/projects/': typeof AppProjectsIndexRoute
+  '/_app/pull-requests/': typeof AppPullRequestsIndexRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
   '/_app/teams/$teamKey/docs': typeof AppTeamsTeamKeyDocsRoute
   '/_app/teams/$teamKey/issues': typeof AppTeamsTeamKeyIssuesRoute
@@ -360,6 +379,7 @@ export interface FileRouteTypes {
     | '/admin/single-sign-on'
     | '/issues/$issueKey'
     | '/projects/$projectId'
+    | '/pull-requests/$pullRequestId'
     | '/settings/integrations'
     | '/settings/invites'
     | '/settings/members'
@@ -368,6 +388,7 @@ export interface FileRouteTypes {
     | '/admin/'
     | '/issues/'
     | '/projects/'
+    | '/pull-requests/'
     | '/settings/'
     | '/teams/$teamKey/docs'
     | '/teams/$teamKey/issues'
@@ -394,6 +415,7 @@ export interface FileRouteTypes {
     | '/admin/single-sign-on'
     | '/issues/$issueKey'
     | '/projects/$projectId'
+    | '/pull-requests/$pullRequestId'
     | '/settings/integrations'
     | '/settings/invites'
     | '/settings/members'
@@ -401,6 +423,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/issues'
     | '/projects'
+    | '/pull-requests'
     | '/settings'
     | '/teams/$teamKey/docs'
     | '/teams/$teamKey/issues'
@@ -431,6 +454,7 @@ export interface FileRouteTypes {
     | '/_app/admin/single-sign-on'
     | '/_app/issues/$issueKey'
     | '/_app/projects/$projectId'
+    | '/_app/pull-requests/$pullRequestId'
     | '/_app/settings/integrations'
     | '/_app/settings/invites'
     | '/_app/settings/members'
@@ -439,6 +463,7 @@ export interface FileRouteTypes {
     | '/_app/admin/'
     | '/_app/issues/'
     | '/_app/projects/'
+    | '/_app/pull-requests/'
     | '/_app/settings/'
     | '/_app/teams/$teamKey/docs'
     | '/_app/teams/$teamKey/issues'
@@ -639,6 +664,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppProjectsProjectIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/pull-requests/': {
+      id: '/_app/pull-requests/'
+      path: '/pull-requests'
+      fullPath: '/pull-requests/'
+      preLoaderRoute: typeof AppPullRequestsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/pull-requests/$pullRequestId': {
+      id: '/_app/pull-requests/$pullRequestId'
+      path: '/pull-requests/$pullRequestId'
+      fullPath: '/pull-requests/$pullRequestId'
+      preLoaderRoute: typeof AppPullRequestsPullRequestIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/settings/': {
       id: '/_app/settings/'
       path: '/'
@@ -802,9 +841,11 @@ interface AppRouteChildren {
   AppIndexRoute: typeof AppIndexRoute
   AppIssuesIssueKeyRoute: typeof AppIssuesIssueKeyRoute
   AppProjectsProjectIdRoute: typeof AppProjectsProjectIdRoute
+  AppPullRequestsPullRequestIdRoute: typeof AppPullRequestsPullRequestIdRoute
   AppTeamsTeamKeyRoute: typeof AppTeamsTeamKeyRouteWithChildren
   AppIssuesIndexRoute: typeof AppIssuesIndexRoute
   AppProjectsIndexRoute: typeof AppProjectsIndexRoute
+  AppPullRequestsIndexRoute: typeof AppPullRequestsIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -815,9 +856,11 @@ const AppRouteChildren: AppRouteChildren = {
   AppIndexRoute: AppIndexRoute,
   AppIssuesIssueKeyRoute: AppIssuesIssueKeyRoute,
   AppProjectsProjectIdRoute: AppProjectsProjectIdRoute,
+  AppPullRequestsPullRequestIdRoute: AppPullRequestsPullRequestIdRoute,
   AppTeamsTeamKeyRoute: AppTeamsTeamKeyRouteWithChildren,
   AppIssuesIndexRoute: AppIssuesIndexRoute,
   AppProjectsIndexRoute: AppProjectsIndexRoute,
+  AppPullRequestsIndexRoute: AppPullRequestsIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

@@ -36,7 +36,8 @@ import { ActionItem, ActionMenu, ActionSeparator } from './action-menu'
 import styles from './inbox-page.module.css'
 import { IssuePreview } from './issue-preview'
 import { NotificationList, NotificationListLoading } from './notification-list'
-import { NOTIFICATION_TYPES, findComment, verbFor, type InboxItem } from './notifications'
+import { NOTIFICATION_TYPES, describePullEvent, findComment, verbFor, type InboxItem } from './notifications'
+import { PullPreview } from './pull-preview'
 
 type Show = 'all' | 'unread'
 
@@ -71,7 +72,8 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
     max: 720,
   })
 
-  const issueNotifications = useMemo(() => notifications.data ?? [], [notifications.data])
+  const all = useMemo(() => notifications.data ?? [], [notifications.data])
+  const issueNotifications = useMemo(() => all.filter((item) => item.type !== 'pull_request'), [all])
 
   // Comment text for the list's preview lines comes from each issue's activity. Shares the cache with the preview pane
   // and the issue page, so opening one of these is instant.
@@ -94,23 +96,27 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
   commentIssues.forEach((query) => query.data && issuesByKey.set(query.data.key, query.data))
 
   // The API's own order (newest first).
-  const items: InboxItem[] = issueNotifications.map((notification) => ({
-    id: notification.id,
-    type: notification.type,
-    actor: notification.actor,
-    verb: verbFor(notification),
-    ref: notification.issue.key,
-    title: notification.issue.title,
-    time: notification.time,
-    unread: !notification.read,
-    status: notification.issue.status,
-    excerpt:
-      notification.type === 'comment'
-        ? findComment(issuesByKey.get(notification.issue.key), notification)?.body
-        : undefined,
-  }))
+  const items: InboxItem[] = all.map((notification) => {
+    const common = { id: notification.id, type: notification.type, time: notification.time, unread: !notification.read }
+    if (notification.type === 'pull_request') {
+      const { id, state, number, title } = notification.pullRequest
+      return { ...common, ...describePullEvent(notification), ref: `#${number}`, title, pull: { id, state } }
+    }
+    return {
+      ...common,
+      actor: notification.actor,
+      verb: verbFor(notification),
+      ref: notification.issue.key,
+      title: notification.issue.title,
+      status: notification.issue.status,
+      excerpt:
+        notification.type === 'comment'
+          ? findComment(issuesByKey.get(notification.issue.key), notification)?.body
+          : undefined,
+    }
+  })
 
-  const selected = issueNotifications.find((item) => item.id === selectedId)
+  const selected = all.find((item) => item.id === selectedId)
 
   function setUnread(id: string, unread: boolean) {
     setRead.mutate({ id, read: !unread })
@@ -123,6 +129,7 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
 
   function openIssue(item: InboxItem) {
     if (item.unread) setUnread(item.id, false)
+    if (item.pull) return void navigate({ to: '/pull-requests/$pullRequestId', params: { pullRequestId: item.pull.id } })
     void navigate({
       to: '/issues/$issueKey',
       params: { issueKey: item.ref },
@@ -195,7 +202,7 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
         className={styles.state}
         icon={<Icon icon={InboxCheckIcon} size={20} />}
         title="You're all caught up"
-        description="Assignments, comments and status changes on your issues show up here."
+        description="Assignments, comments and changes on your issues and pull requests show up here."
       />
     )
   } else if (visible.length === 0) {
@@ -240,7 +247,17 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
   }
 
   let preview: ReactNode
-  if (selected) {
+  if (selected?.type === 'pull_request') {
+    preview = (
+      <PullPreview
+        key={selected.id}
+        notification={selected}
+        onBack={() => setSelectedId(null)}
+        onMarkUnread={() => setUnread(selected.id, true)}
+        onDelete={() => remove(selected.id)}
+      />
+    )
+  } else if (selected) {
     preview = (
       <IssuePreview
         key={selected.id}
@@ -266,7 +283,7 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
                 : 'Select a notification'}
         </p>
         {ready && items.length > 0 && (
-          <p className={styles.previewEmptyText}>What changed and its issue appear here.</p>
+          <p className={styles.previewEmptyText}>What changed, and what it is about, appear here.</p>
         )}
       </div>
     )
@@ -425,7 +442,7 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
       <Dialog open={confirmingDeleteAll} onOpenChange={setConfirmingDeleteAll}>
         <DialogContent
           title="Delete all notifications?"
-          description="This removes every notification in your inbox, read or not. The issues themselves are not changed."
+          description="This removes every notification in your inbox, read or not. What they are about is not changed."
           className={styles.confirm}
         >
           <div className={styles.confirmActions}>

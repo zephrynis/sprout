@@ -1,0 +1,30 @@
+/* How a pull request's state, checks and size read. Colour comes from the data attributes, so every place stays in step. */
+.glyph { display: inline-grid; width: 16px; height: 16px; flex: none; place-items: center; color: var(--text-muted); }
+.glyph[data-pull-state="open"], .pill[data-pull-state="open"] { color: color-mix(in oklab, var(--success) 85%, var(--text-secondary)); }
+.glyph[data-pull-state="merged"], .pill[data-pull-state="merged"] { color: color-mix(in oklab, var(--link-accent) 88%, var(--text-secondary)); }
+.glyph[data-pull-state="closed"], .pill[data-pull-state="closed"] { color: color-mix(in oklab, var(--danger) 72%, var(--text-secondary)); }
+.glyph[data-check="passing"] { color: color-mix(in oklab, var(--success) 85%, var(--text-secondary)); }
+.glyph[data-check="failing"] { color: color-mix(in oklab, var(--danger) 85%, var(--text-secondary)); }
+.glyph[data-check="pending"] { color: color-mix(in oklab, var(--warning) 80%, var(--text-secondary)); }
+
+.pill {
+  display: inline-flex;
+  height: 24px;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 0 8px;
+  border: 1px solid color-mix(in oklab, currentColor 28%, var(--surface));
+  border-radius: 99px;
+  background: color-mix(in oklab, currentColor 10%, var(--surface));
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.lines { display: inline-flex; gap: 5px; font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.added { color: color-mix(in oklab, var(--success) 78%, var(--text-secondary)); }
+.removed { color: color-mix(in oklab, var(--danger) 78%, var(--text-secondary)); }
+.partial { margin-left: -3px; color: var(--text-muted); }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

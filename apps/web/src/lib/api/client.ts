@@ -10,6 +10,8 @@ import type {
   IssuePriority,
   IssueStatus,
   Named,
+  PullRequestRef,
+  PullRequestState,
 } from '@/lib/types'
 
 export type { Named }
@@ -34,7 +36,8 @@ export class NotFoundError extends ApiError {}
 /** The session is missing or has expired. */
 export class UnauthorizedError extends ApiError {}
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** Calls one endpoint. Also used by `pull-requests.ts`, which holds that feature's endpoints. */
+export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(`/api${path}`, {
     method,
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
@@ -188,6 +191,7 @@ export interface LinkedSignIn {
 }
 
 export type ConnectionOwner = 'personal' | 'workspace'
+export type ConnectionAccess = 'act' | 'identify'
 /** `oauth`: you sign in. `app`: an app installed on an account. `token`: you paste one. */
 export type ConnectionMethod = 'oauth' | 'app' | 'token'
 /** `failing` may recover by itself; `expired` needs someone to reconnect. */
@@ -202,7 +206,14 @@ export interface AvailableIntegration {
   baseUrl: string
   /** The best way first. Empty when an owner of that kind cannot connect it. */
   methods: Record<ConnectionOwner, ConnectionMethod[]>
-  token: { url: string; permissions: string[]; hint: string }
+  token: {
+    url: string
+    permissions: string[]
+    /** For your own token that Sprout may also act with. */
+    actUrl: string
+    actPermissions: string[]
+    hint: string
+  }
   signInWarning: string | null
 }
 
@@ -219,6 +230,8 @@ export interface ConnectionSummary {
 export interface Connection extends ConnectionSummary {
   /** Null when the token is not allowed to say whose it is. */
   accountName: string | null
+  /** For your own: whether Sprout may act with it, or only know whose it is. */
+  access: ConnectionAccess | null
   scopes: string | null
   /** When a pasted token stops working, if the service says. */
   expiresAt: string | null
@@ -243,6 +256,8 @@ export interface RepositoryList {
   repositories: Repository[]
   truncated: boolean
   note?: string
+  /** Ids of those whose pull requests the workspace shows. */
+  shown?: string[]
 }
 
 /** Choosing what an installed app may read, after signing in at the service. */
@@ -260,6 +275,10 @@ export interface Integration {
   baseUrl: string
   allowPrivateNetwork: boolean
   enabled: boolean
+  /** Whether people may change pull requests there from Sprout. */
+  actionsEnabled: boolean
+  /** False where that has never been tried on a real server. */
+  actionsProven: boolean
   clientId: string | null
   app: { name: string; url: string | null } | null
   /** Null until Sprout knows its own address. */
@@ -289,8 +308,20 @@ export interface IntegrationInput {
   baseUrl?: string
   allowPrivateNetwork: boolean
   enabled: boolean
+  actionsEnabled?: boolean
   clientId?: string
   clientSecret?: string
+}
+
+/** What a GitHub App still needs for pull requests. */
+export interface AppStatus {
+  /** What the app itself does not ask for yet. */
+  permissions: string[]
+  events: string[]
+  hasWebhook: boolean
+  /** Accounts that have not approved everything yet, and what they lack. */
+  accounts: { name: string | null; waiting: string[] }[]
+  settingsUrl: string | null
 }
 
 /** An app the user has connected, such as an MCP client. */
@@ -399,6 +430,40 @@ export interface CommentBody {
   parentId?: string
 }
 
+/** What happened to a pull request. */
+export type PullRequestEvent =
+  | 'review_requested'
+  | 'approved'
+  | 'changes_requested'
+  | 'reviewed'
+  | 'commented'
+  | 'checks_failed'
+  | 'merged'
+  | 'closed'
+  | 'opened'
+  | 'auto_merge_stopped'
+
+/** One entry in the inbox about a pull request. */
+export interface PullRequestNotification {
+  id: string
+  type: 'pull_request'
+  event: PullRequestEvent
+  read: boolean
+  time: string
+  /** The account that caused it, or null when nobody in particular did. */
+  actor: string | null
+  pullRequest: { id: string; number: number; title: string; state: PullRequestState; repository: string }
+}
+
+export type InboxNotification = IssueNotification | PullRequestNotification
+
+/** Which news about pull requests reaches someone's inbox. */
+export interface NotificationSettings {
+  pullRequestComments: boolean
+  pullRequestChecks: boolean
+  pullRequestActivity: boolean
+}
+
 /** One entry in the inbox about an issue. */
 export interface IssueNotification {
   id: string
@@ -432,6 +497,12 @@ interface WireEvent extends WireReply {
 type WireIssue = Omit<Issue, 'activity' | 'linkedPullRequests' | 'blockedBy' | 'blocking' | 'related'> & {
   /** Present on a single issue; omitted from lists. */
   activity?: WireEvent[]
+  pullRequests?: PullRequestRef[]
+}
+
+type WirePullRequestNotification = Omit<PullRequestNotification, 'time' | 'actor'> & {
+  createdAt: string
+  actor: { name: string } | null
 }
 
 type WireNotification = Omit<IssueNotification, 'time' | 'actor'> & {
@@ -448,7 +519,7 @@ const DAY = 24 * HOUR
 const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
 
 /** "now", "12m", "3h", "5d", then a date once it is more than a month old. */
-function relativeTime(iso: string) {
+export function relativeTime(iso: string) {
   const then = new Date(iso)
   const elapsed = Date.now() - then.getTime()
   if (elapsed < MINUTE) return 'now'
@@ -491,8 +562,8 @@ function toIssue(issue: WireIssue): Issue {
     deadline: issue.deadline,
     project: issue.project,
     labels: issue.labels,
+    linkedPullRequests: issue.pullRequests ?? [],
     // The backend does not store these relations yet.
-    linkedPullRequests: [],
     blockedBy: [],
     blocking: [],
     related: [],
@@ -588,12 +659,12 @@ export const api = {
   /** Members who are not owners only get the summary of a workspace's connections. */
   listConnections: (owner: ConnectionOwner) =>
     request<(ConnectionSummary & Partial<Connection>)[]>('GET', `/connections?owner=${owner}`),
-  connectWithToken: (input: { integrationId: string; owner: ConnectionOwner; token: string; name?: string }) =>
+  connectWithToken: (input: { integrationId: string; owner: ConnectionOwner; token: string; name?: string; access?: ConnectionAccess }) =>
     request<Connection>('POST', '/connections', input),
   /** Starts signing in at the service. Answers with the address to send the browser to. */
-  authorizeConnection: (input: { integrationId: string; owner: ConnectionOwner; connectionId?: string }) =>
+  authorizeConnection: (input: { integrationId: string; owner: ConnectionOwner; connectionId?: string; access?: ConnectionAccess }) =>
     request<{ redirectTo: string }>('POST', '/connections/authorize', input),
-  updateConnection: (id: string, changes: { name?: string; token?: string }) =>
+  updateConnection: (id: string, changes: { name?: string; token?: string; access?: ConnectionAccess }) =>
     request<Connection>('PATCH', `/connections/${segment(id)}`, changes),
   testConnection: (id: string) => request<Connection>('POST', `/connections/${segment(id)}/test`, {}),
   /** `manageUrl` is where to remove Sprout's access by hand, when the service was not able to. */
@@ -632,6 +703,7 @@ export const api = {
   deleteIntegration: (id: string) => request<void>('DELETE', `/admin/integrations/${segment(id)}`),
   testIntegration: (id: string) =>
     request<{ ok: boolean; message: string }>('POST', `/admin/integrations/${segment(id)}/test`, {}),
+  getAppStatus: (id: string) => request<AppStatus>('GET', `/admin/integrations/${segment(id)}/app-status`),
   /** Answers with a form to post to the service, which then shows the app to confirm. */
   startGitHubApp: (id: string, input: { public: boolean; organization?: string }) =>
     request<{ action: string; manifest: string }>('POST', `/admin/integrations/${segment(id)}/github-app`, input),
@@ -683,14 +755,17 @@ export const api = {
   addComment: async (key: string, body: CommentBody) =>
     toIssue(await request<WireIssue>('POST', `/issues/${segment(key)}/comments`, body)),
 
-  listNotifications: async (): Promise<IssueNotification[]> =>
-    (await request<WireNotification[]>('GET', '/notifications')).map(
-      ({ createdAt, actor, ...notification }) => ({
-        ...notification,
-        time: relativeTime(createdAt),
-        actor: actorName(actor),
-      }),
+  listNotifications: async (): Promise<InboxNotification[]> =>
+    (await request<(WireNotification | WirePullRequestNotification)[]>('GET', '/notifications?include=pull_requests')).map(
+      (wire): InboxNotification => {
+        const time = relativeTime(wire.createdAt)
+        if (wire.type === 'pull_request') return { ...wire, time, actor: wire.actor?.name ?? null }
+        return { ...wire, time, actor: actorName(wire.actor) }
+      },
     ),
+  getNotificationSettings: () => request<NotificationSettings>('GET', '/account/notifications'),
+  updateNotificationSettings: (changes: Partial<NotificationSettings>) =>
+    request<NotificationSettings>('PATCH', '/account/notifications', changes),
 
   setNotificationRead: (id: string, read: boolean) =>
     request<void>('PATCH', `/notifications/${segment(id)}`, { read }),

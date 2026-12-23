@@ -166,6 +166,7 @@ export function MultiMenu({
   empty,
   footer,
   align = 'start',
+  onOpenChange,
 }: {
   label: string
   options: MenuOption[]
@@ -177,9 +178,11 @@ export function MultiMenu({
   /** Extra content under the options, e.g. a field for adding one. */
   footer?: ReactNode
   align?: 'start' | 'end'
+  /** For loading the options when it opens, or saving once it closes. */
+  onOpenChange?: (open: boolean) => void
 }) {
   return (
-    <Menu.Root>
+    <Menu.Root onOpenChange={onOpenChange}>
       <Menu.Trigger asChild>{trigger}</Menu.Trigger>
       <Content label={label} align={align}>
         {options.length === 0 && empty && <p className={styles.empty}>{empty}</p>}
