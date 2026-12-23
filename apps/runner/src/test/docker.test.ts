@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { after, afterEach, before, describe, test } from 'node:test'
+import type { DockerRunner } from '../docker/docker.ts'
+import { defaultLimits, maxEventText } from '../runner.ts'
+import { testRunner } from './contract.ts'
+import { type World, commit, connect, createWorld, docker, ended, say, signInCode, skip, until, work } from './docker/world.ts'
+
+describe('Docker', { skip }, () => {
+  let world: World
+  before(async () => {
+    world = await createWorld()
+  })
+  after(() => world?.close())
+
+  testRunner(
+    'the Docker runner',
+    async (limits) => {
+      const config = { limits: { ...defaultLimits, ...limits } }
+      const repository = await world.createRepository()
+      const runner = await world.open(config)
+      let latest = runner
+      return {
+        runner,
+        signInCode,
+        repository: repository.input,
+        prompt: say,
+        branch: async (name) => (await repository.branches())[name] ?? null,
+        moveBranch: (name, to) => repository.set({ [name]: to }),
+        commits: [commit('b'), commit('c')],
+        restart: async () => {
+          await latest.close()
+          latest = await world.open(config)
+          return latest
+        },
+        close: async () => {
+          for (const run of await latest.list()) await latest.remove(run)
+          await latest.close()
+          await world.clear()
+        },
+      }
+    },
+    { patienceMs: 60_000, slowness: 15 },
+  )
+
+  describe('what only happens with containers', () => {
+    let runner: DockerRunner
+    afterEach(async () => {
+      await runner?.close()
+      await world.clear()
+    })
+
+    test('says what happened to a container that was ended from outside', async () => {
+      runner = await world.open()
+      const killed = await work(runner, [{ do: 'hang' }])
+      const [agent] = await world.containers(killed, 'agent')
+      await docker('kill', agent)
+      const end = await ended(runner, killed)
+      assert.ok(end.outcome === 'failed' && end.reason === 'lost')
+
+      const gone = await work(runner, [{ do: 'hang' }])
+      await docker('rm', '-f', ...(await world.containers(gone, 'agent')))
+      const lost = await ended(runner, gone)
+      assert.ok(lost.outcome === 'failed' && lost.reason === 'lost')
+      await assert.rejects(runner.startStage(gone, 'work', { account: await connect(runner), prompt: say([]) }), { code: 'conflict' })
+
+      const withoutTools = await work(runner, [{ do: 'hang' }])
+      await docker('kill', ...(await world.containers(withoutTools, 'tools')))
+      const alone = await ended(runner, withoutTools)
+      assert.ok(alone.outcome === 'failed' && alone.reason === 'error', JSON.stringify(alone))
+    })
+
+    test('ends an agent that prints without end, and joins lines that Docker cut', async () => {
+      runner = await world.open({ maxOutputBytes: 100_000 })
+      const text = `start${'é'.repeat(20_000)}the end`
+      const run = await work(runner, [
+        { do: 'say', text },
+        { do: 'say', text },
+        { do: 'say', text },
+        { do: 'say', text },
+        { do: 'say', text },
+        { do: 'hang' },
+      ])
+      const end = await ended(runner, run)
+      assert.ok(end.outcome === 'failed' && end.message.includes('too much'), JSON.stringify(end))
+      for await (const event of runner.events(run, 0)) {
+        assert.ok(event.kind === 'message')
+        assert.equal(event.text, `…${text.slice(1 - maxEventText)}`)
+      }
+    })
+
+    test('enforces the limits of a run that an earlier runner started', async () => {
+      runner = await world.open()
+      const run = await work(runner, [{ do: 'hang' }])
+      await runner.close()
+      runner = await world.open({ limits: { ...defaultLimits, totalMs: 1000 } })
+      assert.deepEqual(await ended(runner, run), { outcome: 'timed_out', limit: 'total' })
+    })
+
+    test('passes on an answer that was given while the gateway could not hear it', async () => {
+      runner = await world.open()
+      const run = await work(runner, [{ do: 'ask', request: { kind: 'open', repository: 'acme/app' } }])
+      const [request] = await until('the request', async () => {
+        const found = await runner.requests(run)
+        return found.length > 0 && found
+      })
+      await runner.close()
+      // As if the runner had stopped between remembering the answer and passing it on.
+      const { name } = world.config
+      const labels = { 'sprout.kind': 'note', 'sprout.run': run, 'sprout.request': request.id }
+      const value = JSON.stringify({ ok: true, message: 'Opened.' })
+      await world.engine.createVolume(`${name}-note-answer-${request.id}`, { 'sprout.agents': name, ...labels, 'sprout.value': value })
+      runner = await world.open()
+      assert.deepEqual(await ended(runner, run), { outcome: 'done' })
+    })
+
+    test('takes away what was half set up when an earlier runner stopped', async () => {
+      const { name } = world.config
+      const labels = ['--label', `sprout.agents=${name}`, '--label', 'sprout.cell=half']
+      await docker('network', 'create', ...labels, `${name}-half`)
+      await docker('create', ...labels, '--label', 'sprout.kind=fetch', '--network', `${name}-half`, world.config.gatewayImage)
+      runner = await world.open()
+      assert.equal(await docker('ps', '-aq', '--filter', 'label=sprout.cell=half'), '')
+      assert.equal(await docker('network', 'ls', '-q', '--filter', 'label=sprout.cell=half'), '')
+    })
+
+    test('a removed account leaves no sign-in, also while an ended run still holds the volume', async () => {
+      runner = await world.open()
+      const account = await connect(runner)
+      const run = await work(runner, [], account)
+      await ended(runner, run)
+      const volume = `${world.config.name}-account-${account}`
+      await runner.removeAccount(account)
+      const list = await docker('run', '--rm', '-u', '1000', '-v', `${volume}:/claude`, world.config.gatewayImage, 'ls', '-A', '/claude')
+      assert.equal(list, '')
+      await assert.rejects(runner.startStage(randomUUID(), 'work', { account, prompt: say([]) }), { code: 'not_found' })
+      await runner.remove(run)
+      assert.equal(await docker('volume', 'ls', '-q', '--filter', `name=${account}`), '')
+    })
+
+    test('a removed run leaves no container, network or volume', async () => {
+      runner = await world.open()
+      const run = await work(runner, [{ do: 'hang' }])
+      await runner.startStage(run, 'fetch', (await world.createRepository()).input)
+      await runner.remove(run)
+      const filter = ['--filter', `label=sprout.run=${run}`]
+      assert.equal(await docker('ps', '-aq', ...filter), '')
+      assert.equal(await docker('network', 'ls', '-q', ...filter), '')
+      assert.equal(await docker('volume', 'ls', '-q', ...filter), '')
+    })
+
+    test('nothing starts if an image is missing or Docker is not there', async () => {
+      runner = await world.open({ gatewayImage: 'sprout-agents-missing:test' })
+      const { ready, problems } = await runner.check()
+      assert.deepEqual([ready, problems], [false, ['The image sprout-agents-missing:test is missing.']])
+      await assert.rejects(runner.startSignIn(randomUUID()), { code: 'not_ready' })
+      assert.equal(await docker('volume', 'ls', '-q', '--filter', `label=sprout.agents=${world.config.name}`), '')
+    })
+  })
+})

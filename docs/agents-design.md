@@ -1,6 +1,6 @@
 # AI development in Sprout: design
 
-**Status: being built in the steps of section 12. So far the tables and settings of step 2 and the runner interface of step 3 exist, and no agent can run.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
+**Status: being built in the steps of section 12. So far there are the tables and settings of step 2, the runner interface of step 3, and the Docker containers and gateway of step 4. What runs in those containers is still a stand-in, so no agent can run.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
 
 First release: someone presses **Start work** on an issue. An agent works on it in isolated containers, with the browser closed if they like. It pushes to its own branches as often as it wants, in one or more repositories, and opens linked draft pull requests. They are reviewed and merged in Sprout by people. Claude Code comes first; GitHub's native stacks, Codex, triage and summaries come later.
 
@@ -63,7 +63,7 @@ Headless use on a plan is currently normal use: Anthropic's [help article](https
 | --- | --- | --- | --- |
 | **API** (existing) | Permissions, queue, history, deciding what may be pushed, opening pull requests | Database, encryption key, code host tokens | Docker or cluster access |
 | **Runner** (new, one instance) | Starts, stops and watches containers from fixed templates | Docker socket, or a namespaced Role | Database, encryption key, a public port |
-| **Gateway** (new) | Forwards allowed traffic for run containers. Holds publish requests until the runner collects them | A list of hosts, a password per run container, files waiting to be checked | Any credential for those hosts |
+| **Gateway** (new, one small container for each private network) | Forwards allowed traffic for run containers. Holds publish requests until the runner collects them | A list of hosts, a password per run container, files waiting to be checked | Any credential for those hosts |
 
 **The API calls the runner**, never the other way round, so the runner knows nothing about Sprout's data and any API instance can reach it. Run state lives in Postgres and on container labels, so either side can restart.
 
@@ -98,9 +98,9 @@ The exact types and promises are in `apps/runner/src/runner.ts`, and what a call
 | Working files | Named volume per run | Volume claim per run, default storage class |
 | Claude sign-in | Named volume per person | Volume claim per person |
 | Fetch and push tokens | Sent over standard input | Short-lived Secret, mounted only by that container |
-| Network limits | `internal` network; only the gateway is also outside | A NetworkPolicy per kind of pod. All direct exits are blocked, including DNS, the cluster API and cloud metadata addresses |
+| Network limits | `internal` network in `isolated` mode, which has no address on the host either; only the gateway is also outside. Needs Docker Engine 28 | A NetworkPolicy per kind of pod. All direct exits are blocked, including DNS, the cluster API and cloud metadata addresses |
 
-Containers in one Kubernetes pod share a network address, so a NetworkPolicy cannot tell them apart. That is why nothing with different network limits shares a pod. The gateway also asks for a password that differs per container, and the MCP server accepts only its own run's Claude container.
+Containers in one Kubernetes pod share a network address, so a NetworkPolicy cannot tell them apart. That is why nothing with different network limits shares a pod. The gateway also asks for a password that differs per container, and the MCP server accepts only its own run's Claude container. It is given a hash of that token and not the token, because repository code beside it can read all it has.
 
 ### The work stage
 
@@ -385,7 +385,7 @@ The page asks for new entries every 2 seconds while open. That suits the app tod
 
 Three separate consents: the **operator** installs it, an **administrator** turns it on, and a **workspace owner** turns it on for their workspace.
 
-**Compose.** The existing files do not change. A new `compose.agents.yaml` adds the runner, the gateway and their networks:
+**Compose.** The existing files do not change. A new `compose.agents.yaml` adds the runner, which starts the gateways itself:
 
 ```sh
 docker compose -f compose.prod.yaml -f compose.agents.yaml up --build -d
@@ -463,6 +463,15 @@ The two-container split worked with a real sign-in on Docker Desktop, and Sprout
 5. The tools image needs Node 24, git, CA certificates, Postgres 17, pnpm's native program, Python (preferably) and writable, executable `/tmp` and home folders.
 
 Not tested: sign-in renewal or sign-in through the gateway, stopping and restarting runs, long tasks, hostile repositories, the open, publish and sync tools, Linux or rootless Docker, Kubernetes, and anything on GitHub.
+
+### What step 4 settled
+
+- **A gateway for each private network, not one for all.** Fetching, working, each push and each sign-in get a network and a gateway of their own. One that is broken into then knows only its own passwords, and a restart of one ends one run. The runner reads the agent's requests from the gateway's output and writes answers to its standard input, so nothing on the network can answer them.
+- **The runner keeps no files.** What it must remember (a stop, an answer, why a stage was ended) is in the labels of small empty volumes, because the labels of a container cannot change later. A push container stays until the run is removed, which is what prevents a second push.
+- **Fetching never mounts the working files.** It holds a token, and those files are hostile. It writes the clean copy, and the tools container can only read that.
+- **A name that does not exist is still a leak.** The question has left by then. The network check therefore accepts only that no server answered at all.
+
+Left to later steps: the real programs (5 to 7), the check before a push and the commits in the drop box (7), and a limit on disk space, which Docker cannot set for ordinary volumes.
 
 ## 13. Decisions for the owner
 
