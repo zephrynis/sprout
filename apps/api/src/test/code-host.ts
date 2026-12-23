@@ -267,7 +267,7 @@ export async function startCodeHost(kind: Kind, port = 0) {
 
     if (kind === 'forgejo' && person) {
       // A token from signing in has no scopes, and can do everything.
-      const may = (scope: string) => scopes.length === 0 || scopes.includes(scope)
+      const may = (scope: string) => scopes.length === 0 || scopes.includes(scope) || scopes.includes(scope.replace('read:', 'write:'))
       if (route === '/user') return may('read:user') ? json(person) : refuse(403)
       if (route === '/user/repos') {
         if (!may('read:user') || !may('read:repository')) return refuse(403)

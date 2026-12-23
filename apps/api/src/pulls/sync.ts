@@ -4,12 +4,13 @@
  */
 import { and, eq, gt, inArray, or, sql } from 'drizzle-orm'
 import { type ProviderClient, ProviderError } from '../connections/client.ts'
-import type { Checks, CodeHost, PullDetail, PullSummary } from '../connections/code-host.ts'
+import type { Checks, CodeHost, Conversation, PullDetail, PullSummary } from '../connections/code-host.ts'
 import { useConnection } from '../connections/credentials.ts'
 import type { Transaction } from '../connections/lock.ts'
 import { db } from '../db/client.ts'
 import { pullRequests, repositories } from '../db/schema.ts'
 import { countLines } from './categories.ts'
+import { noteChanges, noteChecks } from './changes.ts'
 import { mentionedKeys, updateLinks } from './links.ts'
 import { forgetPages } from './pages-cache.ts'
 import { enqueue } from './queue.ts'
@@ -144,7 +145,8 @@ async function refreshChecks(repository: RepositoryRow, except: Set<number>) {
       const [current] = await tx.select().from(pullRequests).where(eq(pullRequests.id, row.id)).for('update')
       // Something newer has been pushed: these results are about an older commit.
       if (!current || current.headSha !== row.headSha) return
-      await tx.update(pullRequests).set({ checksState: checks.state }).where(eq(pullRequests.id, row.id))
+      const [after] = await tx.update(pullRequests).set({ checksState: checks.state }).where(eq(pullRequests.id, row.id)).returning()
+      await noteChecks(tx, repository, current, after)
     })
     forgetPages(row.id)
   }
@@ -155,6 +157,8 @@ export interface Reading {
   detail: PullDetail
   checks: Checks | null
   lines: ReturnType<typeof countLines> | null
+  /** Only read when someone may have written something since. */
+  conversation: Conversation | null
 }
 
 /** Reads one pull request in full. Returns its row, or null if the repository is no longer shown. */
@@ -167,16 +171,24 @@ export async function syncPullRequest(repository: RepositoryRow, number: number)
     const detail = await code.pullRequest(client, repository, number)
     const isOpen = detail.state === 'open' || detail.state === 'draft'
     const isNewCode = before?.headSha !== detail.headSha || before.coreAdditions === null
-    const [checks, files] = await Promise.all([
+    const mayHaveComments = detail.updatedAt > repository.createdAt && (!before?.syncedAt || detail.updatedAt.getTime() !== before.hostUpdatedAt.getTime())
+    const [checks, files, conversation] = await Promise.all([
       isOpen || !before?.syncedAt ? code.checks(client, repository, detail.headSha, number) : null,
       isNewCode ? code.files(client, repository, number) : null,
+      mayHaveComments ? code.conversation(client, repository, number).catch(withoutAnswer) : null,
     ])
     // With only some of the files, the host's own totals are better than wrong ones.
-    return { detail, checks, lines: files && !files.truncated ? countLines(files.files) : null }
+    return { detail, checks, lines: files && !files.truncated ? countLines(files.files) : null, conversation }
   })
   const row = await db.transaction((tx) => save(tx, repository, number, reading))
   if (row) forgetPages(row.id)
   return row
+}
+
+/** Some tokens may read a pull request but not its conversation. Everything else about it is still worth having. */
+function withoutAnswer(error: unknown) {
+  if (error instanceof ProviderError && error.isAnswer) return null
+  throw error
 }
 
 async function save(tx: Transaction, repository: RepositoryRow, number: number, reading: Reading): Promise<PullRow | null> {
@@ -216,5 +228,6 @@ async function save(tx: Transaction, repository: RepositoryRow, number: number, 
     .where(eq(pullRequests.id, before.id))
     .returning()
   await updateLinks(tx, repository.workspaceId, after.id, mentionedKeys(detail))
+  await noteChanges(tx, repository, before, after, detail, reading.conversation)
   return after
 }
