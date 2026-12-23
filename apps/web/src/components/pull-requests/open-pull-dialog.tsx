@@ -13,6 +13,8 @@ import { Textarea } from '@/components/ui/textarea/textarea'
 import { ApiError } from '@/lib/api/client'
 import { branchesQuery, shownRepositoriesQuery, useOpenPullRequest } from '@/lib/api/pull-requests'
 import { randomId } from '@/lib/random-id'
+import { AccountChanged } from './acting-as'
+import { useShownAccount } from './use-pull'
 
 /** Opens a pull request between two branches of a repository, as yourself. */
 export function OpenPullDialog({
@@ -68,6 +70,7 @@ function BranchesForm({ repositoryId, issue, onClose }: { repositoryId: string; 
   const navigate = useNavigate()
   const list = useQuery(branchesQuery(repositoryId))
   const openPull = useOpenPullRequest()
+  const { account, changedTo } = useShownAccount(list.data?.account)
   const [source, setSource] = useState<string>()
   const [target, setTarget] = useState<string>()
   const [title, setTitle] = useState(issue ? `${issue.title} (${issue.key})` : '')
@@ -89,20 +92,23 @@ function BranchesForm({ repositoryId, issue, onClose }: { repositoryId: string; 
   const into = target ?? defaultBranch ?? branches[0]
   const sources = branches.filter((branch) => branch !== into).sort((a, b) => Number(mentions(b)) - Number(mentions(a)) || a.localeCompare(b))
   const from = source ?? sources.find(mentions)
-  const canSubmit = Boolean(from && into && from !== into && title.trim()) && !openPull.isPending
+  const canSubmit = Boolean(from && into && from !== into && title.trim()) && account !== null && !changedTo && !openPull.isPending
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (!canSubmit) return
+    if (!canSubmit || !account) return
     openPull.mutate(
-      { requestId: requestId.current, repositoryId, title: title.trim(), description, source: from!, target: into!, draft },
+      { requestId: requestId.current, connectionId: account.connectionId, repositoryId, title: title.trim(), description, source: from!, target: into!, draft },
       {
         onSuccess: ({ id }) => {
           onClose()
           if (id) void navigate({ to: '/pull-requests/$pullRequestId', params: { pullRequestId: id } })
         },
         onError: (error) => {
-          if (error instanceof ApiError) requestId.current = randomId()
+          if (!(error instanceof ApiError)) return
+          requestId.current = randomId()
+          // Shows which account it is now.
+          if (error.code === 'account_changed') void list.refetch()
         },
       },
     )
@@ -118,7 +124,9 @@ function BranchesForm({ repositoryId, issue, onClose }: { repositoryId: string; 
       <Input label="Title" value={title} maxLength={250} onChange={(event) => setTitle(event.target.value)} />
       <Textarea label="Description" rows={4} placeholder="What changes, and why. Markdown works." value={description} onChange={(event) => setDescription(event.target.value)} />
       <Toggle label="Draft" description="Not ready for review yet." checked={draft} onChange={setDraft} />
-      {openPull.isError && (
+      {account && <p className="text-sm text-muted-foreground">It is opened as {account.name}.</p>}
+      <AccountChanged from={account} to={changedTo} />
+      {!changedTo && openPull.isError && (
         <p role="alert" className="text-sm text-destructive">
           {openPull.error instanceof ApiError ? openPull.error.message : 'It could not be opened. Try again.'}
         </p>

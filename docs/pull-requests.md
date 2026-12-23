@@ -20,8 +20,9 @@ The first time, Sprout reads open pull requests and those finished in the last 9
 Comment, review with comments on lines, approve, ask for changes, reply, resolve threads, ask for reviewers, merge, merge when ready, update the branch, close, reopen, turn into a draft and back, edit the title and description, change labels, run failed checks again, and open a pull request between two branches of a repository.
 
 - **The host decides.** Sprout shows what your account may do, and the host checks again. Branch protection is never bypassed, even for those who could.
+- **Only as the account you were shown.** If you have switched to another of your accounts since, in another tab for example, nothing is sent until you have seen which one it is now.
 - **Only what you have seen.** Reviews and merges are about the commit on your screen. If someone has pushed since, nothing is sent until you have looked.
-- **Once.** Pressing twice acts once. If the host does not answer, Sprout says that the outcome is uncertain and shows what is there now. It never tries again by itself.
+- **Once.** Pressing twice acts once. If the host does not answer, Sprout says that the outcome is uncertain and shows what is there now, or says that it could not read that either. A pull request that turns out to be merged is not counted as your doing unless the host confirms it. It never tries again by itself.
 - Merging does not change the status of linked issues.
 
 What was done from Sprout is kept for 90 days, without the text: yours under **Connected accounts**, and everyone's for owners under the workspace's **Integrations**.

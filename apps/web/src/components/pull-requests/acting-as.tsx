@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Icon } from '@/components/ui/lib/icons'
 import { PickMenu } from '@/components/ui/option-menu'
-import { type PullRequest, useChooseAccount } from '@/lib/api/pull-requests'
+import { type ActingAccount, type PullRequest, useChooseAccount } from '@/lib/api/pull-requests'
 import styles from './acting-as.module.css'
 import type { PullActions } from './use-pull'
 
@@ -48,6 +48,16 @@ export function ActingAs({ pull, actions }: { pull: PullRequest; actions: PullAc
         </button>
       }
     />
+  )
+}
+
+/** In a dialog that was opened as one account, after another has been chosen. */
+export function AccountChanged({ from, to }: { from: ActingAccount | null; to: ActingAccount | null }) {
+  if (!from || !to) return null
+  return (
+    <p role="alert" className="text-sm text-destructive">
+      You now act as {to.name}, not {from.name}. Close this and open it again to go on as {to.name}.
+    </p>
   )
 }
 

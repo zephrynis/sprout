@@ -106,12 +106,15 @@ const action = z.discriminatedUnion('kind', [
 const actionBody = z.object({
   /** Made by the browser for each press of a button. Sending the same one twice acts once. */
   requestId: z.uuid(),
+  /** The account the person was shown. Refused if another one would be used by now. */
+  connectionId: z.uuid(),
   /** The commit the person was looking at. */
   headSha: sha,
   action,
 })
 const openBody = z.object({
   requestId: z.uuid(),
+  connectionId: z.uuid(),
   repositoryId: z.uuid(),
   title,
   description: text.default(''),

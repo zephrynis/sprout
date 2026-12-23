@@ -171,10 +171,16 @@ export interface Abilities {
   multiLine: boolean
 }
 
+/** One of someone's own accounts at the host. */
+export interface ActingAccount {
+  connectionId: string
+  name: string
+}
+
 export interface Acting {
   problem: 'off' | 'no_account' | 'identity_only' | 'expired' | 'no_access' | null
-  account: { connectionId: string; name: string } | null
-  accounts: { connectionId: string; name: string; usable: boolean }[]
+  account: ActingAccount | null
+  accounts: (ActingAccount & { usable: boolean })[]
   abilities: Abilities | null
 }
 
@@ -204,7 +210,10 @@ export interface ActionOutcome {
   /** `unknown`: the host did not answer, so it may or may not have happened. */
   result: 'done' | 'partial' | 'pending' | 'refused' | 'unknown' | 'started' | 'failed'
   message: string | null
+  /** What is there now, which does not say whether this action was the cause. */
   pullRequest: PullRequest
+  /** False if that could not be read again, so it may be out of date. */
+  isFresh: boolean
 }
 
 export interface RecordedAction {
@@ -245,7 +254,7 @@ export const pullApi = {
   webhook: (id: string) => request<WebhookSetup>('GET', `/repositories/${encodeURIComponent(id)}/webhook`),
   saveWebhook: (id: string, secret?: string) => request<WebhookSetup>('PUT', `/repositories/${encodeURIComponent(id)}/webhook`, { secret }),
   branches: (id: string) =>
-    request<{ branches: string[]; defaultBranch: string | null; truncated: boolean }>('GET', `/repositories/${encodeURIComponent(id)}/branches`),
+    request<{ branches: string[]; defaultBranch: string | null; truncated: boolean; account: ActingAccount }>('GET', `/repositories/${encodeURIComponent(id)}/branches`),
   list: (view: PullView, states: PullRequestState[]) =>
     request<{ hasAccount: boolean; truncated: boolean; pullRequests: ListedPullRequest[] }>(
       'GET',
@@ -265,9 +274,9 @@ export const pullApi = {
   abilities: (id: string) => request<Acting>('GET', path(id, '/abilities')),
   choices: (id: string) => request<{ reviewers: HostUser[]; labels: string[] }>('GET', path(id, '/choices')),
   chooseAccount: (id: string, connectionId: string) => request<void>('PUT', path(id, '/account'), { connectionId }),
-  act: (id: string, input: { requestId: string; headSha: string; action: Action }) => request<ActionOutcome>('POST', path(id, '/actions'), input),
+  act: (id: string, input: { requestId: string; connectionId: string; headSha: string; action: Action }) => request<ActionOutcome>('POST', path(id, '/actions'), input),
   followUp: (id: string, actionId: string) => request<ActionOutcome>('GET', path(id, `/actions/${encodeURIComponent(actionId)}`)),
-  open: (input: { requestId: string; repositoryId: string; title: string; description: string; source: string; target: string; draft: boolean }) =>
+  open: (input: { requestId: string; connectionId: string; repositoryId: string; title: string; description: string; source: string; target: string; draft: boolean }) =>
     request<{ id: string | null; number: number }>('POST', '/pull-requests', input),
   actions: (scope: 'mine' | 'workspace') => request<RecordedAction[]>('GET', `/pull-requests/actions?scope=${scope}`),
 }
@@ -349,17 +358,19 @@ async function follow(id: string, first: ActionOutcome): Promise<ActionOutcome> 
  * Does something at the host. Each press of a button has an id of its own, so that it is carried
  * out once however often it arrives. After losing the connection to Sprout itself, pressing again
  * sends the same id: if the first one did arrive, Sprout says so instead of doing it twice.
+ * `connectionId` is the account that was on screen. Sprout refuses if it would use another by now.
  */
 export function useAct(id: string) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async ({ action, headSha }: { action: Action; headSha: string }) => {
+    mutationFn: async ({ action, headSha, connectionId }: { action: Action; headSha: string; connectionId: string }) => {
+      // Not the account: switching it must not turn a second press into a second action.
       const same = JSON.stringify([id, headSha, action])
       const requestId = unanswered.get(same) ?? randomId()
       unanswered.set(same, requestId)
       let outcome: ActionOutcome
       try {
-        outcome = await pullApi.act(id, { requestId, headSha, action })
+        outcome = await pullApi.act(id, { requestId, connectionId, headSha, action })
       } catch (error) {
         if (error instanceof ApiError) unanswered.delete(same)
         throw error

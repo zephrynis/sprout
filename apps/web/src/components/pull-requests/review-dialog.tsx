@@ -6,10 +6,11 @@ import formStyles from '@/components/ui/form-dialog.module.css'
 import { Icon } from '@/components/ui/lib/icons'
 import SegmentedControl from '@/components/ui/segmented-control/segmented-control'
 import { Textarea } from '@/components/ui/textarea/textarea'
+import { AccountChanged } from './acting-as'
 import mergeStyles from './merge-dialog.module.css'
 import styles from './review-dialog.module.css'
 import type { useReviewDraft } from './review-draft'
-import type { PullActions } from './use-pull'
+import { type PullActions, useShownAccount } from './use-pull'
 
 type Verdict = 'comment' | 'approve' | 'request_changes'
 
@@ -27,6 +28,7 @@ export function ReviewDialog({
 }) {
   const [verdict, setVerdict] = useState<Verdict>('comment')
   const { body, comments } = review.draft
+  const { account, changedTo } = useShownAccount(actions.acting?.account, open)
   const verdicts = [
     { value: 'comment', label: 'Comment' },
     ...(actions.can('approve') ? [{ value: 'approve', label: 'Approve' }] : []),
@@ -34,15 +36,18 @@ export function ReviewDialog({
   ]
   const chosen = verdicts.some(({ value }) => value === verdict) ? verdict : 'comment'
   const isStale = comments.some(({ headSha }) => headSha !== actions.seenSha)
-  const canSend = !actions.isBusy && !actions.hasNewCommits && (chosen === 'approve' || body.trim() !== '' || comments.length > 0)
+  const canSend = account !== null && !changedTo && !actions.isBusy && !actions.hasNewCommits && (chosen === 'approve' || body.trim() !== '' || comments.length > 0)
 
   async function send() {
-    const worked = await actions.run({
-      kind: 'review',
-      verdict: chosen,
-      body,
-      comments: comments.map(({ path, side, line, startLine, body: text }) => ({ path, side, line, ...(startLine ? { startLine } : {}), body: text })),
-    })
+    const worked = await actions.run(
+      {
+        kind: 'review',
+        verdict: chosen,
+        body,
+        comments: comments.map(({ path, side, line, startLine, body: text }) => ({ path, side, line, ...(startLine ? { startLine } : {}), body: text })),
+      },
+      account,
+    )
     if (!worked) return
     review.clear()
     setVerdict('comment')
@@ -54,7 +59,7 @@ export function ReviewDialog({
       <DialogContent
         className={formStyles.dialog}
         title="Review"
-        description={`As ${actions.acting?.account?.name ?? 'you'}, about commit ${actions.seenSha.slice(0, 7)}.`}
+        description={`As ${account?.name ?? 'you'}, about commit ${actions.seenSha.slice(0, 7)}.`}
       >
         <form
           className={formStyles.form}
@@ -104,7 +109,8 @@ export function ReviewDialog({
           {actions.hasNewCommits && (
             <p className={mergeStyles.note}>New commits have arrived since you opened this. Close this and look at them first.</p>
           )}
-          {actions.notice?.tone === 'error' && (
+          <AccountChanged from={account} to={changedTo} />
+          {!changedTo && actions.notice?.tone === 'error' && (
             <p role="alert" className="text-sm text-destructive">
               {actions.notice.text}
             </p>
