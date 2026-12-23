@@ -11,7 +11,7 @@ import { type Setup, ada, addMember, ben, cat, connectAccount, pullRow, setUp, s
 const { ActorClient } = await import('../connections/actor.ts')
 const { locate } = await import('../connections/code-host.ts')
 const { db } = await import('../db/client.ts')
-const { connections, integrations, pullRequestActions, pullRequests } = await import('../db/schema.ts')
+const { connections, integrations, pullRequestActions, pullRequests, repositories } = await import('../db/schema.ts')
 const { sealIntegration } = await import('../connections/credentials.ts')
 const { limitsForTests } = await import('../rate-limit.ts')
 
@@ -49,7 +49,8 @@ async function shownAccount(client: Client, integrationId: string | undefined): 
   return own?.id ?? randomUUID()
 }
 async function send(client: Client, id: string, headSha: string, action: object, requestId: string = randomUUID(), connectionId?: string) {
-  connectionId ??= await shownAccount(client, (await client.get(`/pull-requests/${id}`)).body?.integration?.id)
+  // Looked up here, because asking Sprout for the pull request can make it read from the host.
+  connectionId ??= await shownAccount(client, (await db.select({ id: repositories.integrationId }).from(pullRequests).innerJoin(repositories, eq(repositories.id, pullRequests.repositoryId)).where(eq(pullRequests.id, id)))[0]?.id)
   const response = await client.post(`/pull-requests/${id}/actions`, { requestId, connectionId, headSha, action })
   transcript.push(JSON.stringify(response.body))
   return response
