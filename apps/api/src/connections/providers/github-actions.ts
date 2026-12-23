@@ -246,8 +246,14 @@ async function readStack(actor: ActorClient, repo: RepoRef, number: number): Pro
     if (parsed(actor, z.object({ stack: z.unknown().optional() }), data).stack) throw stackUnclear(actor)
     return null
   }
-  if (found.status !== 200) throw actor.failure(found)
-  const listed = parsed(actor, z.array(z.object({ number: z.number(), pull_requests: z.array(z.object({ number: z.number() })) })), found.data)
+  const rows = found.status === 200 ? stackList.safeParse(found.data).data : undefined
+  if (!rows) {
+    const problem = found.status === 200 ? actor.unexpected() : actor.failure(found)
+    // Being told to wait, or that the sign-in has ended, is about everything, so ask nothing more.
+    if (problem.kind === 'unavailable' && !problem.retryAt && (await hasNothingBelow(actor, repo, number))) return null
+    throw problem
+  }
+  const listed = rows
   const mine = listed.filter((one) => one.pull_requests.some((layer) => layer.number === number))
   if (mine.length === 0) return null
   if (mine.length > 1) throw stackUnclear(actor)
@@ -265,6 +271,35 @@ async function readStack(actor: ActorClient, repo: RepoRef, number: number): Pro
     below: below.map((layer) => ({ number: layer.number, title: layer.title, url: actor.ownUrl(layer.html_url), headSha: layer.head.sha, isDraft: layer.draft })),
   }
 }
+
+/**
+ * For when the stacks cannot be read: whether this one certainly has nothing below it, so that an
+ * ordinary merge does not have to wait. Either GitHub says that it is the bottom one, or it is in no
+ * stack and its target is not the branch of another pull request, which every layer but the bottom
+ * one needs. A target that is the default branch would not prove it: a stack can end in any branch,
+ * so the default branch can itself be the branch of a layer. Anything unclear counts as no.
+ */
+async function hasNothingBelow(actor: ActorClient, repo: RepoRef, number: number) {
+  try {
+    const pull = parsed(
+      actor,
+      z.object({ stack: z.object({ position: z.number().optional() }).nullish(), base: z.object({ ref: z.string(), repo: z.object({ id: z.number() }) }) }),
+      (await actor.api(`${repoPath(repo)}/pulls/${number}`)).data,
+    )
+    requireSame(actor, repo, pull.base.repo.id)
+    if (pull.stack) return pull.stack.position === 1
+    const query = { state: 'all', head: `${ownerAndName(repo).owner}:${pull.base.ref}`, per_page: 100 }
+    const { data } = await actor.api(`${repoPath(repo)}/pulls`, { query })
+    const from = parsed(actor, z.array(z.object({ merged_at: z.string().nullable() })), data)
+    // Stacks merge from the bottom up, so nothing is left below a merged one. Below a closed one there could be.
+    return from.length < 100 && from.every(({ merged_at }) => merged_at !== null)
+  } catch (error) {
+    if (!(error instanceof ProviderError) || error.kind === 'rejected') throw error
+    return false
+  }
+}
+
+const stackList = z.array(z.object({ number: z.number(), pull_requests: z.array(z.object({ number: z.number() })) }))
 
 /** Bottom first. */
 const stackAnswer = z.object({

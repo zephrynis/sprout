@@ -254,7 +254,7 @@ export type Action =
   | { kind: 'reply'; threadId: string; body: string }
   | { kind: 'resolve'; threadId: string; resolved: boolean }
   | { kind: 'request_reviewers'; add: HostUser[]; remove: HostUser[] }
-  /** `stack`: what the person was told would be merged too. It has just been compared with what is there. */
+  /** `stack`: what the person was told would be merged too. It was compared with what is there just before, which the host does not do again. */
   | { kind: 'merge' | 'enable_auto_merge'; method: MergeMethod; title?: string; message?: string; stack?: SeenStack }
   | { kind: 'edit'; title?: string; description?: string }
   | { kind: 'labels'; labels: string[] }

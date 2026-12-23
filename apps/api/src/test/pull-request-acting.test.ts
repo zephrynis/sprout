@@ -716,6 +716,49 @@ describe('stacks at GitHub', () => {
     assert.deepEqual(state.writes, [])
   })
 
+  // The stand-in answers a "refused" 200 with something that is not a list.
+  for (const [name, status] of [['refused', 403], ['down', 502], ['malformed', 200]] as const) {
+    test(`stacks ${name}: only what could have others below it has to wait`, async () => {
+      const { state } = setup.host
+      const [bottom, , top] = layers
+      const bottomId = (await pullRow(setup, 1)).id
+      const isOff = async (of: string, why: string) => {
+        const { stack, can } = await abilities(of)
+        assert.equal(stack, null, why)
+        assert.ok(can.merge.reason, why)
+        const { sha } = of === id ? top : bottom
+        for (const kind of ['merge', 'enable_auto_merge']) assert.notEqual((await send(client, of, sha, { kind, method: 'merge' })).status, 200, `${kind}: ${why}`)
+      }
+      state.refusal = (path) => (path.endsWith('/stacks') ? status : null)
+      try {
+        await isOff(id, 'the top of a stack')
+        state.stacks = []
+        await isOff(id, 'in no stack that GitHub tells of, but on the branch of another one')
+        layers[1].state = 'closed'
+        await isOff(id, 'on the branch of a closed one, which could have open ones below')
+        layers[1].state = 'open'
+        // Everything can end in another branch than the default one, which is then a layer itself.
+        const release = pull({ repoId: 1, number: 4, author: ben, source: 'main', target: 'release' })
+        state.pulls.push(release)
+        await isOff(bottomId, 'on the default branch, which is the branch of another one')
+        state.pulls.pop()
+        state.refusal = (path) => (path.endsWith('/stacks') ? status : path.endsWith('/pulls') ? 502 : null)
+        await isOff(bottomId, 'the other pull requests cannot be read either')
+        assert.deepEqual(state.writes, [])
+
+        state.refusal = (path) => (path.endsWith('/stacks') ? status : null)
+        state.stacks = [{ number: 7, base: 'main', pulls: [1, 2, 3] }]
+        assert.deepEqual((await abilities(bottomId)).can.merge, { reason: null }, 'the bottom of a stack')
+        state.stacks = []
+        assert.deepEqual((await abilities(bottomId)).can.merge, { reason: null }, 'an ordinary one')
+        assert.equal((await send(client, bottomId, bottom.sha, { kind: 'merge', method: 'merge' })).body.result, 'done')
+        assert.deepEqual(merged(), [true, false, false])
+      } finally {
+        state.refusal = null
+      }
+    })
+  }
+
   test('the older way of merging is never used for a stack, but still is where there are none', async () => {
     const { state } = setup.host
     state.refuseWrites = { status: 404, path: /merge-async$/ }

@@ -119,6 +119,12 @@ function MergeForm({ kind, pull, actions, onClose }: { kind: MergeKind; pull: Pu
               </li>
             ))}
           </ol>
+          {kind === 'merge' && (
+            <p>
+              {host} only checks the commit of #{pull.number}. If someone pushes to one below just before the merge, that goes in too. If that matters, merge one at a time,
+              starting from the bottom.
+            </p>
+          )}
         </section>
       )}
       {hasChanged && (

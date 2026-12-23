@@ -280,7 +280,7 @@ export function answerPulls(state: PullState, call: Call): boolean {
       created_at: one.created, updated_at: one.updated, merged_at: one.merged ? one.updated : null, closed_at: one.state === 'closed' ? one.updated : null,
       merged: one.merged, mergeable: !one.conflicts, additions: total(one, '+'), deletions: total(one, '-'), changed_files: one.files.length,
       requested_reviewers: one.requested, requested_teams: [], merge_base: one.behind ? 'older' : one.base, auto_merge: one.autoMerge ? {} : null, merged_by: one.merged ? one.endedBy : null,
-      ...(state.stacks?.some((stack) => stack.pulls.includes(one.number)) ? { stack: { base: { ref: 'main', sha: 'base' } } } : {}),
+      ...(state.stacks?.some((stack) => stack.pulls.includes(one.number)) ? { stack: { base: { ref: 'main', sha: 'base' }, position: state.stacks.find((stack) => stack.pulls.includes(one.number))!.pulls.indexOf(one.number) + 1 } } : {}),
     }
   }
   const showComment = (one: StandInPull, item: StandInComment) => ({
@@ -372,7 +372,8 @@ export function answerPulls(state: PullState, call: Call): boolean {
     }
     const since = url.searchParams.get('updated_after')
     const openOnly = ['open', 'opened'].includes(url.searchParams.get('state') ?? '')
-    const rows = pulls.filter((one) => (!since || one.updated >= since) && (!openOnly || one.state === 'open')).sort((a, b) => b.updated.localeCompare(a.updated))
+    const head = kind === 'github' ? url.searchParams.get('head') : null
+    const rows = pulls.filter((one) => (!head || head === `${repo!.name.split('/')[0]}:${one.source}`) && (!since || one.updated >= since) && (!openOnly || one.state === 'open')).sort((a, b) => b.updated.localeCompare(a.updated))
     const etag = `"${rows.map((one) => one.number + one.updated).join()}"`
     if (kind === 'github' && call.headers['if-none-match'] === etag) return call.empty(304), true
     json(page(rows).map(show), 200, { ...total_(rows), ...(kind === 'github' ? { ETag: etag } : {}) })
