@@ -7,6 +7,7 @@ import { ApiError, errorBody } from './http.ts'
 import { mcpRoutes } from './mcp.ts'
 import { adminRoutes } from './routes/admin.ts'
 import { accountRoutes, userRoutes } from './routes/account.ts'
+import { agentRoutes } from './routes/agents.ts'
 import { authRoutes } from './routes/auth.ts'
 import { authorizeRoutes, connectRoutes } from './routes/connect.ts'
 import { connectionRoutes } from './routes/connections.ts'
@@ -41,6 +42,7 @@ const signedIn = new Hono<AppEnv>()
   .route('/connections', chooseRepositoryRoutes)
   .route('/repositories', repositoryRoutes)
   .route('/pull-requests', pullRequestRoutes)
+  .route('/agents', agentRoutes)
   .route('/admin/integrations', createAppRoutes)
   .route('/admin/integrations', integrationRoutes)
   .route('/admin', adminRoutes)
