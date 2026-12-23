@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { type SQL, and, desc, eq, gt, inArray, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Auth } from '../auth.ts'
-import type { ChangedFiles } from '../connections/code-host.ts'
+import { type ChangedFiles, type PullVersion, isSameVersion } from '../connections/code-host.ts'
 import { ProviderError } from '../connections/client.ts'
 import { db } from '../db/client.ts'
 import { connections, integrations, pullRequestActions, pullRequestReviewed, pullRequests, repositories } from '../db/schema.ts'
@@ -12,7 +12,7 @@ import { categoryOf, patchHash } from './categories.ts'
 import { issuesOf } from './links.ts'
 import { type PageKey, forgetRepository, keptPage } from './pages-cache.ts'
 import { enqueue } from './queue.ts'
-import { type PullRow, readThrough } from './sync.ts'
+import { type PullRow, isRefusal, readThrough } from './sync.ts'
 
 export const PULL_STATES = ['draft', 'open', 'merged', 'closed'] as const
 const LIST_LIMIT = 300
@@ -172,12 +172,9 @@ export function readingFailed(error: unknown): never {
   if (!(error instanceof ProviderError)) throw error
   if (error.status === 404) throw new ApiError(404, 'gone', 'It is no longer there, or Sprout can no longer read it.')
   // A clear no, as opposed to being out of reach: a page still showing an older copy has to take it away.
-  if (error.isAnswer || error.kind === 'rejected') throw new ApiError(502, 'refused', error.message)
+  if (isRefusal(error)) throw new ApiError(502, 'refused', error.message)
   throw new ApiError(502, 'provider_failed', error.message)
 }
-
-/** The background looks at every repository at least this often, so by then it knows if one can no longer be read. */
-const CONFIRMED_WITHIN = 35 * 60_000
 
 /**
  * Where a part of a page is kept. Anything that changes what the workspace may read makes it another
@@ -200,12 +197,10 @@ function placeOf({ pull, repository, integration, connection }: FoundPull, part:
 }
 
 /**
- * Whether a last known copy may be shown before the host has been asked again. Only while all is well
- * with the connection, and the repository could be read not long ago: access that was withdrawn at the
- * host shows up there first.
+ * Whether any copy counts, however new. Not while something is wrong with the connection or the
+ * repository: access that was withdrawn at the host shows up there first.
  */
-const mayShowLast = ({ repository, connection }: FoundPull) =>
-  connection.status === 'active' && repository.error === null && repository.syncedAt !== null && repository.syncedAt.getTime() > Date.now() - CONFIRMED_WITHIN
+const isTrusted = ({ repository, connection }: FoundPull) => connection.status === 'active' && repository.error === null
 
 /** With `last`, the last known copy will do, if there is one. `asOf` then says from when it is. */
 export async function readConversation(found: FoundPull, { last = false } = {}) {
@@ -213,7 +208,12 @@ export async function readConversation(found: FoundPull, { last = false } = {}) 
   const { value, asOf } = await keptPage(
     placeOf(found, 'conversation'),
     () => readThrough(repository, (client, code) => code.conversation(client, repository, pull.number)),
-    { last: last && mayShowLast(found) },
+    {
+      last,
+      isTrusted: isTrusted(found),
+      confirmedAt: repository.syncedAt,
+      confirm: () => readThrough(repository, (client, code) => code.version(client, repository, pull.number)),
+    },
   )
   return { ...value, asOf }
 }
@@ -222,8 +222,11 @@ export async function readConversation(found: FoundPull, { last = false } = {}) 
 export async function readChecks(found: FoundPull) {
   const { pull, repository } = found
   const read = () => readThrough(repository, (client, code) => code.checks(client, repository, pull.headSha, pull.number))
-  return (await keptPage(placeOf(found, `checks/${pull.headSha}`), read, { isBrief: true })).value
+  return (await keptPage(placeOf(found, `checks/${pull.headSha}`), read, { isBrief: true, isTrusted: isTrusted(found) })).value
 }
+
+/** Up to this many arrive in one answer. */
+const FILES_AT_ONCE = 50
 
 /** The changes, and the commit they belong to: reviews and merges are about that commit and no other. */
 export async function readFiles(found: FoundPull): Promise<ChangedFiles & { headSha: string }> {
@@ -232,19 +235,20 @@ export async function readFiles(found: FoundPull): Promise<ChangedFiles & { head
     placeOf(found, 'files'),
     () =>
       readThrough(repository, async (client, code) => {
-        // The commit Sprout knew before asking. If it is still the newest one afterwards, nothing was pushed
-        // while the pages were being read. It only counts because it was known first.
-        let headSha = pull.headSha
+        // What is there afterwards has to be what was there before. For a single answer, what Sprout knew
+        // already will do as before, which saves a request. Several need the host's own word on it.
+        const known: PullVersion = { headSha: pull.headSha, targetBranch: pull.targetBranch, baseSha: null, updatedAt: pull.hostUpdatedAt }
+        let before = (pull.changedFiles ?? 0) > FILES_AT_ONCE ? await code.version(client, repository, pull.number) : known
         for (let attempt = 0; ; attempt++) {
           const files = await code.files(client, repository, pull.number, pull.changedFiles)
-          const now = await code.headSha(client, repository, pull.number)
-          if (now === headSha) return { ...files, headSha }
-          // Something was pushed in between, or since Sprout last looked, so it is not certain what was read.
+          const now = await code.version(client, repository, pull.number)
+          if (isSameVersion(before, now, files)) return { ...files, headSha: now.headSha }
+          // Something changed in between, or since Sprout last looked, so it is not certain what was read.
           if (attempt === 3) throw new ProviderError('unavailable', 'It is changing at the moment. Try again shortly.')
-          headSha = now
+          before = now
         }
       }),
-    { isBrief: true },
+    { isBrief: true, isTrusted: isTrusted(found) },
   )
   if (read.headSha !== pull.headSha) await enqueue(db, repository.id, [pull.number])
   return read
@@ -280,7 +284,7 @@ export async function readFile(found: FoundPull, path: string, sha: string) {
   const { value: contents } = await keptPage(
     placeOf(found, `contents/${sha}/${path}`),
     () => readThrough(repository, (client, code) => code.fileContents(client, repository, path, sha)),
-    { isBrief: true },
+    { isBrief: true, isTrusted: isTrusted(found) },
   )
   if (contents === null) throw notFound('File')
   if (contents.length > MAX_FILE_CHARACTERS) throw new ApiError(400, 'too_large', 'This file is too large to show in full.')

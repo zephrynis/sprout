@@ -6,7 +6,7 @@ import { messageOf } from '@/components/settings/form-footer'
 import { Button } from '@/components/ui/button/button'
 import { EditableText } from '@/components/ui/editable-text'
 import { Icon } from '@/components/ui/lib/icons'
-import { type PullRequest, conversationQuery, shownOf } from '@/lib/api/pull-requests'
+import { type PullRequest, conversationQuery } from '@/lib/api/pull-requests'
 import { ago } from '@/lib/dates'
 import { ActingProblem } from './acting-as'
 import { Markdown } from './markdown'
@@ -24,7 +24,7 @@ export function Overview({ pull, actions, onMerge }: { pull: PullRequest; action
   const conversation = useQuery(conversationQuery(pull.id))
   const [isEditing, setIsEditing] = useState(false)
   // Still there when it could not be read again, which the page says above.
-  const shown = shownOf(conversation)
+  const shown = conversation.data
   const mayEdit = actions.can('edit') !== undefined
   const description = shown?.description ?? ''
 

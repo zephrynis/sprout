@@ -252,6 +252,7 @@ export const githubPulls: ReadingHost = {
     ]
     return {
       ...base,
+      baseSha: row.base.sha,
       nodeId: row.node_id,
       description: row.body ?? '',
       additions: row.additions,
@@ -264,11 +265,11 @@ export const githubPulls: ReadingHost = {
     }
   },
 
-  async headSha(client, repo, number) {
+  async version(client, repo, number) {
     const { data } = await client.api(`${repoPath(repo)}/pulls/${number}`)
-    const row = parsed(client, z.object({ head: branch, base: branch }), data)
+    const row = parsed(client, z.object({ head: branch, base: branch, updated_at: z.string() }), data)
     requireSame(client, repo, row.base.repo?.id)
-    return row.head.sha
+    return { headSha: row.head.sha, targetBranch: row.base.ref, baseSha: row.base.sha, updatedAt: new Date(row.updated_at) }
   },
 
   async checks(client, repo, headSha) {
@@ -380,7 +381,7 @@ export const githubPulls: ReadingHost = {
   },
 
   async files(client, repo, number, expected) {
-    const { items, truncated } = await readPages(client, `${repoPath(repo)}/pulls/${number}/files`, {
+    const { items, truncated, pages } = await readPages(client, `${repoPath(repo)}/pulls/${number}/files`, {
       size: ['per_page', PAGE],
       maxPages: 20,
       expected,
@@ -397,6 +398,7 @@ export const githubPulls: ReadingHost = {
     })
     return {
       truncated,
+      pages,
       files: items.map((file) => ({
         path: file.filename,
         previousPath: file.status === 'renamed' ? (file.previous_filename ?? null) : null,

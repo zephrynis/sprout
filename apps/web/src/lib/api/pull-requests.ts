@@ -1,5 +1,5 @@
 /** Pull requests: their shapes, the endpoints behind them, and the queries screens use. */
-import { queryOptions, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { queryOptions, useMutation, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query'
 import { randomId } from '@/lib/random-id'
 import type { IssueRef, PullRequestState } from '@/lib/types'
 import { ApiError, request } from './client'
@@ -292,11 +292,47 @@ const MINUTE = 60_000
 /** What a host said is asked for again only when something is known to have changed, or on returning later. */
 const live = { staleTime: MINUTE, retry: false } as const
 
-/** The host said no, as opposed to being out of reach. Then what was shown before has to go as well. */
+/** The host said no, as opposed to being out of reach. */
 const isRefusal = (error: unknown) => error instanceof ApiError && (error.status === 404 || error.code === 'refused')
 
-/** What may still be shown of something read from the host. */
-export const shownOf = <T>({ data, error }: { data: T | undefined; error: Error | null }) => (isRefusal(error) ? undefined : data)
+/**
+ * Whether the host refused to show a pull request and has not shown it since. Kept apart from the
+ * error of the request, which the next attempt replaces: being out of reach after a refusal does not
+ * make anything allowed again.
+ */
+export const deniedQuery = (id: string) =>
+  queryOptions({ queryKey: ['pull-requests', 'denied', id], queryFn: () => false, enabled: false, initialData: false, staleTime: Infinity, gcTime: Infinity })
+
+const isDenied = (client: QueryClient, id: string) => client.getQueryData(deniedQuery(id).queryKey) === true
+
+/**
+ * Reads something from the host. If that is refused, what was read before is thrown away rather than
+ * hidden, so that nothing can bring it back but the host.
+ */
+async function readLive<T>(client: QueryClient, queryKey: QueryKey, read: () => Promise<T>): Promise<T> {
+  try {
+    return await read()
+  } catch (error) {
+    if (isRefusal(error)) client.getQueryCache().find({ queryKey, exact: true })?.setState({ data: undefined, dataUpdatedAt: 0, status: 'pending' })
+    throw error
+  }
+}
+
+/** The same for what shows whether the pull request itself may be read. Then everything else from the host goes too. */
+async function readGuarded<T>(client: QueryClient, queryKey: QueryKey, id: string, read: () => Promise<T>): Promise<T> {
+  try {
+    return await readLive(client, queryKey, read)
+  } catch (error) {
+    if (isRefusal(error) && !isDenied(client, id)) {
+      client.setQueryData(deniedQuery(id).queryKey, true)
+      for (const part of ['conversation', 'files', 'checks']) {
+        // Those on screen are asked for again, and say for themselves that they are refused.
+        if (part !== queryKey[1]) void client.resetQueries({ queryKey: ['pull-requests', part, id] })
+      }
+    }
+    throw error
+  }
+}
 
 export const shownRepositoriesQuery = queryOptions({ queryKey: ['repositories-shown'], queryFn: pullApi.repositories })
 /** Whether Sprout knows an account at a code host as theirs. */
@@ -318,7 +354,16 @@ export const conversationQuery = (id: string) =>
   queryOptions({
     queryKey: ['pull-requests', 'conversation', id],
     // Only to start with. Afterwards, such as after writing a comment, it has to be what is there now.
-    queryFn: ({ client, queryKey }): Promise<Conversation> => pullApi.conversation(id, client.getQueryData(queryKey) === undefined),
+    // After a refusal only that will do, too.
+    queryFn: async ({ client, queryKey }): Promise<Conversation> => {
+      const wasDenied = isDenied(client, id)
+      const conversation = await readGuarded(client, queryKey, id, () => pullApi.conversation(id, !wasDenied && client.getQueryData(queryKey) === undefined))
+      if (wasDenied) {
+        client.setQueryData(deniedQuery(id).queryKey, false)
+        for (const part of ['files', 'checks']) void client.invalidateQueries({ queryKey: ['pull-requests', part, id] })
+      }
+      return conversation
+    },
     ...live,
     // Starts with the last copy, and asks at once for what is there now. After that failed it does not go
     // on by itself: the page says so, and offers to try again.
@@ -326,11 +371,11 @@ export const conversationQuery = (id: string) =>
     refetchIntervalInBackground: true,
   })
 export const checksQuery = (id: string, headSha: string) =>
-  queryOptions({ queryKey: ['pull-requests', 'checks', id, headSha], queryFn: () => pullApi.checks(id), ...live })
+  queryOptions({ queryKey: ['pull-requests', 'checks', id, headSha], queryFn: ({ client, queryKey }) => readLive(client, queryKey, () => pullApi.checks(id)), ...live })
 export const filesQuery = (id: string) =>
   queryOptions({
     queryKey: ['pull-requests', 'files', id],
-    queryFn: () => pullApi.files(id),
+    queryFn: ({ client, queryKey }) => readGuarded(client, queryKey, id, () => pullApi.files(id)),
     ...live,
     // The lines someone is reading must not move under them. The page says when there is something newer.
     staleTime: Infinity,

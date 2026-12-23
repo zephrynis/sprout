@@ -4,7 +4,7 @@
  */
 import { and, eq, gt, inArray, or, sql } from 'drizzle-orm'
 import { type ProviderClient, ProviderError } from '../connections/client.ts'
-import type { Checks, CodeHost, Conversation, PullDetail, PullSummary } from '../connections/code-host.ts'
+import { type Checks, type CodeHost, type Conversation, type PullDetail, type PullSummary, isSameVersion } from '../connections/code-host.ts'
 import { useConnection } from '../connections/credentials.ts'
 import type { Transaction } from '../connections/lock.ts'
 import { db } from '../db/client.ts'
@@ -12,7 +12,7 @@ import { pullRequestActions, pullRequests, repositories } from '../db/schema.ts'
 import { countLines } from './categories.ts'
 import { noteChanges, noteChecks } from './changes.ts'
 import { mentionedKeys, updateLinks } from './links.ts'
-import { outdatePages } from './pages-cache.ts'
+import { forgetRepository, outdatePages } from './pages-cache.ts'
 import { enqueue } from './queue.ts'
 import type { RepositoryRow } from './repositories.ts'
 
@@ -28,15 +28,24 @@ const OVERLAP = 10 * MINUTE
 /** Checks often start a while after a push, and finishing them does not count as a change. */
 const RECENT_PUSH = 30 * MINUTE
 const CHECKS_PER_POLL = 20
+/** How often to start over when a pull request changes while it is being read, and when to try again after that. */
+const READ_TIMES = 3
+const CHANGING_DELAY = MINUTE / 2
 
 export async function loadRepository(id: string): Promise<RepositoryRow | null> {
   const [row] = await db.select().from(repositories).where(eq(repositories.id, id))
   return row ?? null
 }
 
-/** Reads from the host of a repository, through the workspace's connection. */
-export const readThrough = <T>(repository: Pick<RepositoryRow, 'connectionId'>, read: (client: ProviderClient, code: CodeHost) => Promise<T>) =>
-  useConnection(repository.connectionId, (client, { provider }) => read(client, provider.code!), { answers: true })
+/**
+ * Reads from the host of a repository, through the workspace's connection. Whatever was being read, once
+ * the host refuses nothing kept from this repository is shown any more.
+ */
+export const readThrough = <T>(repository: Pick<RepositoryRow, 'id' | 'connectionId'>, read: (client: ProviderClient, code: CodeHost) => Promise<T>) =>
+  useConnection(repository.connectionId, (client, { provider }) => read(client, provider.code!), { answers: true }).catch((error: unknown) => {
+    if (isRefusal(error)) forgetRepository(repository.id)
+    throw error
+  })
 
 const summaryColumns = (pull: PullSummary) => ({
   title: pull.title,
@@ -159,6 +168,8 @@ export interface Reading {
   lines: ReturnType<typeof countLines> | null
   /** Only read when someone may have written something since. */
   conversation: Conversation | null
+  /** It kept changing, so its lines could not be counted. */
+  isChanging: boolean
 }
 
 /** Reads one pull request in full. Returns its row, or null if the repository is no longer shown. */
@@ -168,22 +179,36 @@ export async function syncPullRequest(repository: RepositoryRow, number: number)
     .from(pullRequests)
     .where(and(eq(pullRequests.repositoryId, repository.id), eq(pullRequests.number, number)))
   const reading = await readThrough(repository, async (client, code): Promise<Reading> => {
-    const detail = await code.pullRequest(client, repository, number)
-    const isOpen = detail.state === 'open' || detail.state === 'draft'
-    const isNewCode = before?.headSha !== detail.headSha || before.coreAdditions === null
-    const mayHaveComments = detail.updatedAt > repository.createdAt && (!before?.syncedAt || detail.updatedAt.getTime() !== before.hostUpdatedAt.getTime())
-    const [checks, files, conversation] = await Promise.all([
-      isOpen || !before?.syncedAt ? code.checks(client, repository, detail.headSha, number) : null,
-      isNewCode ? code.files(client, repository, number, detail.changedFiles) : null,
-      mayHaveComments ? code.conversation(client, repository, number).catch(withoutAnswer) : null,
-    ])
-    // With only some of the files, the host's own totals are better than wrong ones.
-    return { detail, checks, lines: files && !files.truncated ? countLines(files.files) : null, conversation }
+    for (let times = 1; ; times++) {
+      const detail = await code.pullRequest(client, repository, number)
+      const isOpen = detail.state === 'open' || detail.state === 'draft'
+      const isNewCode = before?.headSha !== detail.headSha || before.coreAdditions === null
+      const mayHaveComments = detail.updatedAt > repository.createdAt && (!before?.syncedAt || detail.updatedAt.getTime() !== before.hostUpdatedAt.getTime())
+      const [checks, files, conversation] = await Promise.all([
+        isOpen || !before?.syncedAt ? code.checks(client, repository, detail.headSha, number) : null,
+        isNewCode ? code.files(client, repository, number, detail.changedFiles) : null,
+        mayHaveComments
+          ? code.conversation(client, repository, number).catch((error: unknown) => {
+              if (isRefusal(error)) forgetRepository(repository.id)
+              return withoutAnswer(error)
+            })
+          : null,
+      ])
+      // The files do not say which commit they are from, so they only count if nothing has changed since.
+      const isChanging = files !== null && !isSameVersion(detail, await code.version(client, repository, number), files)
+      if (isChanging && times < READ_TIMES) continue
+      // With only some of the files, the host's own totals are better than wrong ones.
+      return { detail, checks, lines: files && !files.truncated && !isChanging ? countLines(files.files) : null, conversation, isChanging }
+    }
   })
   const row = await db.transaction((tx) => save(tx, repository, number, reading))
+  if (row && reading.isChanging) await enqueue(db, repository.id, [number], CHANGING_DELAY)
   if (row) outdatePages(row.id)
   return row
 }
+
+/** The host said no, as opposed to being out of reach or asking for a pause. */
+export const isRefusal = (error: unknown): boolean => error instanceof ProviderError && (error.isAnswer || error.kind === 'rejected')
 
 /** Some tokens may read a pull request but not its conversation. Everything else about it is still worth having. */
 function withoutAnswer(error: unknown) {

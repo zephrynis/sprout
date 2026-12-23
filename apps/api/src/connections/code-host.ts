@@ -57,6 +57,8 @@ export interface Review {
 }
 
 export interface PullDetail extends PullSummary {
+  /** See `PullVersion`. */
+  baseSha: string
   /** GitHub's GraphQL id. */
   nodeId: string | null
   description: string
@@ -133,7 +135,28 @@ export interface ChangedFile {
 export interface ChangedFiles {
   files: ChangedFile[]
   truncated: boolean
+  /** How many answers it was put together from. Several may each be about something else. */
+  pages: number
 }
+
+/** What the changes of a pull request depend on, to tell whether they were all read from the same state. */
+export interface PullVersion {
+  headSha: string
+  targetBranch: string
+  /** Where the host compares from. Null if that is not known. */
+  baseSha: string | null
+  /** Also changes when commits are pushed and taken back again. */
+  updatedAt: Date
+}
+
+/** Whether nothing happened between two looks that could have changed what was read in between. */
+export const isSameVersion = (before: PullVersion, after: PullVersion, { pages }: Pick<ChangedFiles, 'pages'>) =>
+  before.headSha === after.headSha &&
+  before.targetBranch === after.targetBranch &&
+  before.updatedAt.getTime() === after.updatedAt.getTime() &&
+  // The target moving on may change the comparison without anything else to show for it. One answer is
+  // still right in itself, but several could be a mixture.
+  (pages <= 1 || (before.baseSha !== null && before.baseSha === after.baseSha))
 
 export interface ChangedPulls {
   /** Null when nothing has changed since `etag`. */
@@ -148,8 +171,8 @@ export interface ReadingHost {
   /** Pull requests changed since a moment, newest change first, at most `limit`. */
   changedPullRequests(client: ProviderClient, repo: RepoRef, options: { since: Date; limit: number; etag?: string | null; openOnly?: boolean }): Promise<ChangedPulls>
   pullRequest(client: ProviderClient, repo: RepoRef, number: number): Promise<PullDetail>
-  /** The commit it is at now. */
-  headSha(client: ProviderClient, repo: RepoRef, number: number): Promise<string>
+  /** The commit it is at now, and what else its changes depend on. The quickest way to ask whether it can be read. */
+  version(client: ProviderClient, repo: RepoRef, number: number): Promise<PullVersion>
   checks(client: ProviderClient, repo: RepoRef, headSha: string, number: number): Promise<Checks>
   conversation(client: ProviderClient, repo: RepoRef, number: number): Promise<Conversation>
   /** `expected`: about how many there are, if known, so that long lists can be read faster. */

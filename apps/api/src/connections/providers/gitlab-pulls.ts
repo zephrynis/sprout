@@ -29,6 +29,7 @@ export const mergeRequest = z.object({
   source_branch: z.string(),
   target_branch: z.string(),
   sha: z.string().nullish(),
+  diff_refs: z.object({ base_sha: z.string().nullish(), start_sha: z.string().nullish() }).nullish(),
   labels: z.array(z.string()),
   created_at: z.string(),
   updated_at: z.string(),
@@ -85,6 +86,8 @@ function toSummary(client: ProviderClient, row: z.infer<typeof mergeRequest>): P
     closedAt: dateOrNull(row.closed_at),
   }
 }
+
+const baseOf = ({ diff_refs: refs }: z.infer<typeof mergeRequest>) => `${refs?.base_sha ?? ''} ${refs?.start_sha ?? ''}`
 
 const CHECK_STATE: Record<string, Check['state']> = {
   success: 'passing',
@@ -163,6 +166,7 @@ export const gitlabPulls: ReadingHost = {
       .filter(({ id }) => !answered.has(id))
     return {
       ...base,
+      baseSha: baseOf(row),
       nodeId: null,
       description: row.description ?? '',
       additions: null,
@@ -175,8 +179,9 @@ export const gitlabPulls: ReadingHost = {
     }
   },
 
-  async headSha(client, repo, number) {
-    return parsed(client, mergeRequest, (await client.api(mergeRequestPath(repo, number))).data).sha ?? ''
+  async version(client, repo, number) {
+    const row = parsed(client, mergeRequest, (await client.api(mergeRequestPath(repo, number))).data)
+    return { headSha: row.sha ?? '', targetBranch: row.target_branch, baseSha: baseOf(row), updatedAt: new Date(row.updated_at) }
   },
 
   async checks(client, repo, headSha) {
@@ -253,7 +258,7 @@ export const gitlabPulls: ReadingHost = {
   },
 
   async files(client, repo, number, expected) {
-    const { items, truncated } = await readPages(client, `${mergeRequestPath(repo, number)}/diffs`, {
+    const { items, truncated, pages } = await readPages(client, `${mergeRequestPath(repo, number)}/diffs`, {
       size: ['per_page', 50],
       maxPages: 20,
       expected,
@@ -270,6 +275,7 @@ export const gitlabPulls: ReadingHost = {
     })
     return {
       truncated,
+      pages,
       files: items.map((file) => {
         const start = file.diff.search(/^@@ /m)
         const patch = start === -1 ? null : file.diff.slice(start).replace(/\n$/, '')

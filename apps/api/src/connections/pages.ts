@@ -26,7 +26,7 @@ export async function readPages<T>(
     /** About how many items there are, if known: those pages are read at the same time. More or fewer does no harm. */
     expected?: number | null
   },
-): Promise<{ items: T[]; truncated: boolean }> {
+): Promise<{ items: T[]; truncated: boolean; pages: number }> {
   const items: T[] = []
   const [sizeName, size] = options.size
   const maxPages = options.maxPages ?? MAX_PAGES
@@ -43,7 +43,7 @@ export async function readPages<T>(
     items.push(...parsed.data)
     const total = options.totalHeader ? Number(response.headers[options.totalHeader] ?? NaN) : NaN
     const isLast = Number.isNaN(total) ? parsed.data.length < size : items.length >= total
-    if (isLast || parsed.data.length === 0) return { items, truncated: false }
+    if (isLast || parsed.data.length === 0) return { items, truncated: false, pages: page }
   }
-  return { items, truncated: true }
+  return { items, truncated: true, pages: maxPages }
 }

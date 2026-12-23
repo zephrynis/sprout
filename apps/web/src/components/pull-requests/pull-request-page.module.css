@@ -4,7 +4,6 @@
 :root:has(.page) { --radius-control: 10px; --radius-panel: 10px; }
 
 .page {
-  position: relative;
   display: flex;
   height: 100%;
   min-height: 0;
@@ -102,8 +101,8 @@
   .noticeClose:hover { background: color-mix(in oklab, currentColor 10%, transparent); }
 }
 
-/* Over the page rather than in it, because it is usually gone in a moment and must not push things around. */
-.copy { position: absolute; z-index: 5; bottom: 16px; left: 50%; max-width: calc(100% - 32px); margin: 0; padding: 6px 12px; transform: translateX(-50%); border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--surface); color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.45; pointer-events: none; }
+/* Usually gone in a moment. A row of its own under what scrolls, so that it neither covers the buttons below nor moves what someone reads. */
+.copy { flex: none; margin: 0; padding: 6px 16px; border-top: 1px solid var(--border-subtle); background: var(--surface); color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.45; text-align: center; }
 
 /* Overview */
 .scroll { min-height: 0; flex: 1; overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }

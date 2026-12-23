@@ -9,7 +9,7 @@ import { comment, newPullState, newSha, pull } from './pull-request-host.ts'
 import { type Setup, ada, addMember, ben, connectAccount, pullRow, reader, setUp, showRepository, sync } from './pull-request-setup.ts'
 
 const { db, pool } = await import('../db/client.ts')
-const { connections, integrations, pullRequests, repositories } = await import('../db/schema.ts')
+const { connections, integrations, pullRequests, repositories, syncJobs } = await import('../db/schema.ts')
 const { ProviderError } = await import('../connections/client.ts')
 const { keptPage, pagesForTests } = await import('../pulls/pages-cache.ts')
 
@@ -191,20 +191,79 @@ describe('who may see a copy', () => {
   for (const [what, change, undo] of [
     ['the connection stopped working', () => db.update(connections).set({ status: 'failing' }).where(eq(connections.id, setup.connectionId)), () => db.update(connections).set({ status: 'active' }).where(eq(connections.id, setup.connectionId))],
     ['the repository could not be read in the background', () => db.update(repositories).set({ error: 'No' }).where(eq(repositories.id, setup.repositoryId)), () => db.update(repositories).set({ error: null }).where(eq(repositories.id, setup.repositoryId))],
-    ['the repository has not been read for a while', () => db.update(repositories).set({ syncedAt: new Date(Date.now() - 60 * MINUTE) }).where(eq(repositories.id, setup.repositoryId)), () => db.update(repositories).set({ syncedAt: new Date() }).where(eq(repositories.id, setup.repositoryId))],
   ] as const) {
     test(`not before asking the host when ${what}`, async () => {
-      const { one, url } = await opened()
-      one.body = 'Edited'
-      await change()
-      try {
-        const { asOf, description } = (await member.get(`${url}/conversation?last=1`)).body
-        assert.deepEqual([asOf, description], [null, 'Edited'])
-      } finally {
-        await undo()
+      for (const minutes of [5, 0]) {
+        const { one, url } = await opened()
+        // Not even one from a moment ago.
+        pagesForTests.age((minutes - 5) * MINUTE)
+        one.body = 'Edited'
+        await change()
+        try {
+          const { asOf, description } = (await member.get(`${url}/conversation?last=1`)).body
+          assert.deepEqual([asOf, description], [null, 'Edited'], `${minutes} minutes old`)
+        } finally {
+          await undo()
+        }
       }
     })
   }
+
+  /** The host was last heard from longer ago than an old copy may rely on. */
+  async function quietSince(minutes: number) {
+    const shown = await opened()
+    await db.update(repositories).set({ syncedAt: new Date(Date.now() - minutes * MINUTE) }).where(eq(repositories.id, setup.repositoryId))
+    return shown
+  }
+
+  test('without word from the host for a few minutes, it is asked whether the copy may be shown', async () => {
+    const { one, url } = await quietSince(4)
+    one.body = 'Edited'
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    // Everything but the quick question takes long.
+    host.state.beforeAnswer = (path) => (path.endsWith('graphql') ? held : Promise.resolve())
+    const { asOf, description } = (await member.get(`${url}/conversation?last=1`)).body
+    assert.notEqual(asOf, null)
+    assert.equal(description, SECRET_WORDS)
+    release()
+    assert.equal((await member.get(`${url}/conversation`)).body.description, 'Edited')
+  })
+
+  test('access withdrawn at the host since then: the copy is not shown even once', async () => {
+    const { url } = await quietSince(4)
+    host.state.repos[0].readers = []
+    try {
+      const { status, body } = await member.get(`${url}/conversation?last=1`)
+      assert.equal(status, 404)
+      assert.ok(!JSON.stringify(body).includes(SECRET_WORDS))
+      assert.equal(pagesForTests.count(), 0)
+    } finally {
+      host.state.repos[0].readers = ['ada', 'ben', 'cat', 'reader']
+    }
+  })
+
+  test('nor when the host cannot be asked', async () => {
+    const { url } = await quietSince(4)
+    host.state.outage = 503
+    const { status, body } = await member.get(`${url}/conversation?last=1`)
+    assert.deepEqual([status, body.error.code], [502, 'provider_failed'])
+    host.state.outage = null
+    await db.update(connections).set({ status: 'active' }).where(eq(connections.id, setup.connectionId))
+  })
+
+  test('a refusal in the background takes the copies with it', async () => {
+    await opened()
+    assert.ok(pagesForTests.count() > 0)
+    host.state.repos[0].readers = []
+    try {
+      await sync(setup)
+      assert.equal(pagesForTests.count(), 0)
+    } finally {
+      host.state.repos[0].readers = ['ada', 'ben', 'cat', 'reader']
+      await sync(setup)
+    }
+  })
 
   test('not after the integration is turned off, even within the minute', async () => {
     const { url } = await opened()
@@ -287,7 +346,7 @@ describe('reading many files', () => {
     return seen
   }
 
-  test('the pages are asked for together, then the commit is confirmed', async () => {
+  test('the pages are asked for together, and the commit is confirmed before and after', async () => {
     const { one, url } = await opened()
     Object.assign(one, { files: files(120), sha: newSha(), updated: new Date().toISOString() })
     await sync(setup)
@@ -296,8 +355,81 @@ describe('reading many files', () => {
     const { body } = await member.get(`${url}/files`)
     assert.deepEqual(body.files.map(({ path }: any) => path), one.files.map(({ path }) => path))
     assert.deepEqual([seen.most, seen.pages], [3, 3])
-    assert.match(host.state.requests.at(-1)!.path, /\/pulls\/1$/)
-    assert.equal(host.state.requests.length, 4)
+    for (const at of [0, -1]) assert.match(host.state.requests.at(at)!.path, /\/pulls\/1$/)
+    assert.equal(host.state.requests.length, 5)
+  })
+
+  test('a single page costs one request to confirm', async () => {
+    const { url } = await opened()
+    assert.equal((await member.get(`${url}/files`)).status, 200)
+    assert.deepEqual(host.state.requests.map(({ path }) => path.replace(/.*\/pulls/, '')), ['/1/files', '/1'])
+  })
+
+  /** Acts out something that happens before the second page is answered, and is over before the third. */
+  function meanwhile(begin: () => void, end: () => void) {
+    let asked = 0
+    host.state.beforeAnswer = async (path) => {
+      if (!path.endsWith('/pulls/1/files')) return
+      asked++
+      if (asked === 2) begin()
+      if (asked === 3) end()
+    }
+  }
+  const later = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString()
+  const others = files(120).map((file) => ({ ...file, path: `other/${file.path}` }))
+
+  test('commits pushed and taken back while they are being read are noticed', async () => {
+    const { one, url } = await opened()
+    const [mine, sha] = [files(120), newSha()]
+    Object.assign(one, { files: mine, sha, updated: later(1) })
+    await sync(setup)
+    meanwhile(
+      () => Object.assign(one, { files: others, sha: newSha(), updated: later(2) }),
+      () => Object.assign(one, { files: mine, sha, updated: later(3) }),
+    )
+    const { body } = await member.get(`${url}/files`)
+    assert.equal(body.headSha, sha)
+    assert.deepEqual(body.files.map(({ path }: any) => path), mine.map(({ path }) => path))
+  })
+
+  test('so is another target branch, or one that moved on, with the same commit', async () => {
+    for (const change of [{ target: 'next', updated: later(9) }, { base: newSha() }]) {
+      const { one, url } = await opened()
+      Object.assign(one, { files: files(120), sha: newSha(), updated: later(1) })
+      await sync(setup)
+      meanwhile(() => Object.assign(one, change, { files: others }), () => {})
+      const { body } = await member.get(`${url}/files`)
+      assert.deepEqual(body.files.map(({ path }: any) => path), others.map(({ path }) => path), Object.keys(change)[0])
+    }
+  })
+
+  test('lines counted in the background are never from two states', async () => {
+    const { one } = await opened()
+    // As many files, with twice the lines.
+    const longer = files(120).map((file, n) => ({ ...file, patch: `@@ -1 +1,2 @@\n-${n}\n+a\n+b` }))
+    Object.assign(one, { files: files(120), sha: newSha(), updated: later(1) })
+    meanwhile(() => Object.assign(one, { files: longer, sha: newSha(), updated: later(2) }), () => {})
+    await sync(setup)
+    const row = await pullRow(setup, 1)
+    assert.deepEqual([row.headSha, row.coreAdditions, row.coreDeletions], [one.sha, 240, 120])
+  })
+
+  test('one that keeps changing is saved without counts, and read again later', async () => {
+    const { one } = await opened()
+    Object.assign(one, { files: files(60), sha: newSha(), updated: later(1) })
+    let changes = 1
+    host.state.beforeAnswer = async (path) => {
+      if (path.endsWith('/pulls/1/files')) Object.assign(one, { sha: newSha(), updated: later(++changes) })
+    }
+    await sync(setup)
+    assert.equal((await pullRow(setup, 1)).coreAdditions, null)
+    const jobs = await db.select().from(syncJobs).where(eq(syncJobs.repositoryId, setup.repositoryId))
+    assert.deepEqual(jobs.map(({ number }) => number), [1])
+    assert.ok(jobs[0].runAt.getTime() > Date.now() + 10_000)
+    host.state.beforeAnswer = null
+    await db.update(syncJobs).set({ runAt: new Date() }).where(eq(syncJobs.repositoryId, setup.repositoryId))
+    await sync(setup)
+    assert.equal((await pullRow(setup, 1)).coreAdditions, 60)
   })
 
   test('a push while they are being read is noticed, and all are read again', async () => {
@@ -345,6 +477,32 @@ describe('how much is kept', () => {
     assert.equal(pagesForTests.count(), pagesForTests.MAX_ENTRIES)
     assert.equal((await keptPage(place(0), async () => 'read again')).value, 0)
     assert.equal((await keptPage(place(1), async () => 'read again')).value, 'read again')
+  })
+
+  test('those still being read count too, and only so many are read at once', async () => {
+    const { MAX_ENTRIES, MAX_READING, MAX_READING_EACH } = pagesForTests
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const begin = (n: number, repositoryId: string) => keptPage({ ...place(n), repositoryId }, () => held).then(() => 'read', () => 'refused')
+    // One slow repository leaves room for the others.
+    const all = Array.from({ length: 50 }, (_, n) => begin(n, 'slow'))
+    assert.equal(pagesForTests.reading(), MAX_READING_EACH)
+    for (let n = 50; n < 300; n++) all.push(begin(n, `repo-${n}`))
+    assert.equal(pagesForTests.reading(), MAX_READING)
+    assert.equal(pagesForTests.count(), MAX_READING)
+    // Throwing the entries away does not make room, because the reading goes on.
+    pagesForTests.clear()
+    await assert.rejects(keptPage(place(999), async () => 'one more'), /Too much/)
+    release()
+    const ended = await Promise.all(all)
+    assert.equal(ended.filter((how) => how === 'read').length, MAX_READING)
+    assert.equal(pagesForTests.reading(), 0)
+    // Full of copies, a new reading takes the place of the oldest from the start.
+    for (let n = 0; n < MAX_ENTRIES; n++) await keptPage(place(n), async () => n)
+    const late = keptPage(place(1000), () => new Promise((resolve) => setTimeout(resolve, 20, 'late')))
+    assert.equal(pagesForTests.count(), MAX_ENTRIES)
+    await late
+    assert.equal(pagesForTests.count(), MAX_ENTRIES)
   })
 
   test('only so large, together', async () => {

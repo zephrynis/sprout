@@ -8,9 +8,9 @@ import {
   type PullRequest,
   abilitiesQuery,
   conversationQuery,
+  deniedQuery,
   filesQuery,
   refreshPullRequest,
-  shownOf,
   useAct,
   useChooseAccount,
 } from '@/lib/api/pull-requests'
@@ -41,7 +41,7 @@ export function useShownAccount(current: ActingAccount | null | undefined) {
  * written when it changes elsewhere waits until they have agreed to go on as the other one.
  *
  * Nothing can be sent either while the conversation is the last copy, until the host has said what is
- * there now.
+ * there now. The same goes for one the host has refused to show, until it does so again.
  */
 export function usePull(pull: PullRequest) {
   const queryClient = useQueryClient()
@@ -55,8 +55,10 @@ export function usePull(pull: PullRequest) {
   })
   const [notice, setNotice] = useState<PullNotice | null>(null)
   const conversation = useQuery(conversationQuery(pull.id))
-  const talk = shownOf(conversation)
+  const talk = conversation.data
   const isCopy = talk !== undefined && talk.asOf !== null
+  const { data: isDenied } = useQuery(deniedQuery(pull.id))
+  const denied = isDenied ? { isFetching: conversation.isFetching, retry: () => void conversation.refetch() } : null
   const copy =
     talk && (isCopy || conversation.isError)
       ? {
@@ -98,6 +100,10 @@ export function usePull(pull: PullRequest) {
     async (action: Action): Promise<boolean> => {
       // The page says why, and what to do about it.
       if (isHeld) return false
+      if (isDenied) {
+        setNotice({ tone: 'error', text: 'Nothing was sent, because Sprout may not read this pull request at the moment.' })
+        return false
+      }
       if (isCopy) {
         setNotice({ tone: 'error', text: 'Nothing was sent, because what you see is not up to date yet. Try again once it is.' })
         return false
@@ -120,7 +126,7 @@ export function usePull(pull: PullRequest) {
         return false
       }
     },
-    [act, seenSha, account, isHeld, isCopy, pull.integration.name],
+    [act, seenSha, account, isHeld, isCopy, isDenied, pull.integration.name],
   )
 
   return {
@@ -137,9 +143,11 @@ export function usePull(pull: PullRequest) {
     isElsewhere: (kind: ActionKind) => abilities?.elsewhere.includes(kind) ?? false,
     run,
     /** Nothing can be sent right now. */
-    isBusy: act.isPending || isHeld || isCopy,
+    isBusy: act.isPending || isHeld || isCopy || isDenied,
     /** Set while the page shows something the host has not confirmed. */
     copy,
+    /** Set from when the host refused to show it until it does so again. */
+    denied,
     busyWith: act.isPending ? act.variables?.action.kind : undefined,
     seenSha,
     setSeenSha,

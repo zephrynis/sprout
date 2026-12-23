@@ -7,6 +7,10 @@
  * Who may read a pull request is checked before this is asked, each time. A copy also belongs to a
  * `scope`, which says how it was read: one made through another connection, or before anything about
  * the connection changed, is thrown away. What someone may do is never kept here.
+ *
+ * The host may have withdrawn access without telling anyone. So no copy is used while something is
+ * wrong with the repository or its connection, and an older one only if the host has let Sprout read
+ * there in the last few minutes, or does so when asked just before.
  */
 import { ProviderError } from '../connections/client.ts'
 
@@ -16,6 +20,11 @@ const LAST_MS = 24 * 60 * 60_000
 const MAX_ENTRIES = 200
 /** In characters, for everything together. */
 const MAX_SIZE = 32_000_000
+/** How many readings may be going on at once, in all and for one repository, so that a slow host cannot hold up the others. */
+const MAX_READING = 100
+const MAX_READING_EACH = 40
+/** An older copy is given without asking first only if the host let Sprout read there this recently. */
+const CONFIRMED_MS = 3 * 60_000
 
 interface Entry {
   repositoryId: string
@@ -29,6 +38,8 @@ interface Entry {
 }
 
 const entries = new Map<string, Entry>()
+/** Every reading that has not ended, also those whose entry is gone, with its repository. */
+const readings = new Map<Promise<unknown>, string>()
 
 export interface PageKey {
   pullRequestId: string
@@ -36,6 +47,19 @@ export interface PageKey {
   part: string
   /** How it is read. A copy made in any other way does not count. */
   scope: string
+}
+
+export interface CopyRules {
+  /** An older copy will do for now. */
+  last?: boolean
+  /** Only useful for a minute, not as a last known copy. */
+  isBrief?: boolean
+  /** False while something is known to be wrong with the repository or its connection: then no copy counts. */
+  isTrusted?: boolean
+  /** When the host last let Sprout read in this repository, as far as the caller knows. */
+  confirmedAt?: Date | null
+  /** Asks the host whether this pull request may still be read. Quicker than reading it all. */
+  confirm?: () => Promise<unknown>
 }
 
 export interface KeptPage<T> {
@@ -46,29 +70,59 @@ export interface KeptPage<T> {
 
 /**
  * Part of a pull request's page: as kept within the last minute, or read now. With `last`, an older
- * copy is given at once instead, and read again in the background.
+ * copy is given instead, and read again in the background. It is given at once if the host was heard
+ * from lately, and otherwise as soon as the host has confirmed that it may still be read.
  */
 export async function keptPage<T>(
   { pullRequestId, repositoryId, part, scope }: PageKey,
   read: () => Promise<T>,
-  { last = false, isBrief = false }: { last?: boolean; isBrief?: boolean } = {},
+  { last = false, isBrief = false, isTrusted = true, confirmedAt = null, confirm }: CopyRules = {},
 ): Promise<KeptPage<T>> {
   sweep()
   const key = `${pullRequestId}/${part}`
   let entry = entries.get(key)
   if (entry?.scope !== scope) entry = { repositoryId, scope, copy: null, isOutdated: false, isBrief, reading: null }
+  const copy = isTrusted ? entry.copy : null
+  const isFresh = copy !== null && !entry.isOutdated && copy.readAt > Date.now() - KEEP_MS
+  if (!isFresh && !entry.reading) refuseTooMany(repositoryId)
   // The one asked for longest ago is first, and the first to go.
   entries.delete(key)
   entries.set(key, entry)
-  const { copy } = entry
-  if (copy && !entry.isOutdated && copy.readAt > Date.now() - KEEP_MS) return { value: copy.value as T, asOf: null }
+  if (isFresh) return { value: copy.value as T, asOf: null }
   const reading = (entry.reading ?? begin(key, entry, read)) as Promise<T>
+  trim()
   if (copy && last) {
     // Whoever asks next for what is there now is told if this fails.
     reading.catch(() => {})
-    return { value: copy.value as T, asOf: new Date(copy.readAt) }
+    const isConfirmed = isRecent(confirmedAt?.getTime()) || wasReadLately(scope)
+    if (isConfirmed || (await mayStillRead(reading, confirm))) {
+      // It is gone if the host refused something else meanwhile, and replaced if the reading has ended.
+      if (entries.get(key) === entry && entry.copy === copy) return { value: copy.value as T, asOf: new Date(copy.readAt) }
+    }
   }
   return { value: await reading, asOf: null }
+}
+
+const isRecent = (time: number | undefined) => time !== undefined && time > Date.now() - CONFIRMED_MS
+
+/** Whether anything kept was read in the same way a moment ago: then the host allowed it a moment ago. */
+function wasReadLately(scope: string) {
+  for (const entry of entries.values()) if (entry.scope === scope && isRecent(entry.copy?.readAt)) return true
+  return false
+}
+
+/** Whichever comes first: the host's word that it may be read, or all of it. */
+const mayStillRead = (reading: Promise<unknown>, confirm: CopyRules['confirm']) => {
+  const isRead = reading.then(() => false)
+  if (!confirm) return isRead.catch(() => false)
+  return Promise.race([confirm().then(() => true), isRead]).catch(() => false)
+}
+
+function refuseTooMany(repositoryId: string) {
+  let same = 0
+  for (const id of readings.values()) if (id === repositoryId) same++
+  if (readings.size < MAX_READING && same < MAX_READING_EACH) return
+  throw new ProviderError('unavailable', 'Too much is being read at the moment. Try again shortly.')
 }
 
 function begin(key: string, entry: Entry, read: () => Promise<unknown>) {
@@ -96,14 +150,19 @@ function begin(key: string, entry: Entry, read: () => Promise<unknown>) {
     },
   )
   entry.reading = reading
+  readings.set(reading, entry.repositoryId)
+  const ended = () => void readings.delete(reading)
+  reading.then(ended, ended)
   return reading
 }
 
 function trim() {
   let size = 0
   for (const { copy } of entries.values()) size += copy?.size ?? 0
-  for (const [key, { copy }] of entries) {
+  for (const [key, { copy, reading }] of entries) {
     if (entries.size <= MAX_ENTRIES && size <= MAX_SIZE) return
+    // Others may be waiting for the same. There are never enough of these to fill it.
+    if (reading && !copy) continue
     entries.delete(key)
     size -= copy?.size ?? 0
   }
@@ -136,10 +195,13 @@ export function forgetRepository(repositoryId: string) {
 export const pagesForTests = {
   clear: () => entries.clear(),
   count: () => entries.size,
+  reading: () => readings.size,
   /** As if everything had been read this much earlier. */
   age(ms: number) {
     for (const { copy } of entries.values()) if (copy) copy.readAt -= ms
   },
   MAX_ENTRIES,
   MAX_SIZE,
+  MAX_READING,
+  MAX_READING_EACH,
 }

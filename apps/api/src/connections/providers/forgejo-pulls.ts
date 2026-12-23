@@ -169,6 +169,7 @@ export const forgejoPulls: ReadingHost = {
     const answered = new Set(reviews.map(({ author }) => author?.id))
     return {
       ...base,
+      baseSha: row.base.sha,
       nodeId: null,
       description: row.body ?? '',
       additions: row.additions ?? null,
@@ -181,10 +182,10 @@ export const forgejoPulls: ReadingHost = {
     }
   },
 
-  async headSha(client, repo, number) {
+  async version(client, repo, number) {
     const row = parsed(client, pullRow, (await client.api(`${repoPath(repo)}/pulls/${number}`)).data)
     requireSame(client, repo, row.base.repo_id)
-    return row.head.sha
+    return { headSha: row.head.sha, targetBranch: row.base.ref, baseSha: row.base.sha, updatedAt: new Date(row.updated_at) }
   },
 
   async checks(client, repo, headSha) {
@@ -266,12 +267,12 @@ export const forgejoPulls: ReadingHost = {
     try {
       const response = await client.request(`${client.apiUrl}${path}.diff`, { headers: { Accept: 'text/plain' }, text: true })
       if (response.status !== 200) throw client.failure(response)
-      return { files: splitDiff(response.text), truncated: false }
+      return { files: splitDiff(response.text), truncated: false, pages: 1 }
     } catch (error) {
       // Without a status there was no complete answer, most likely because the diff is too large.
       if (!(error instanceof ProviderError) || error.status !== null) throw error
     }
-    const { items, truncated } = await readPages(client, `${path}/files`, {
+    const { items, truncated, pages } = await readPages(client, `${path}/files`, {
       ...paging,
       maxPages: 20,
       page: z.array(
@@ -286,6 +287,7 @@ export const forgejoPulls: ReadingHost = {
     })
     return {
       truncated,
+      pages,
       files: items.map((file) => ({
         path: file.filename,
         previousPath: file.status === 'renamed' ? (file.previous_filename ?? null) : null,

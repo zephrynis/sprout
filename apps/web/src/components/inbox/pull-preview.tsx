@@ -7,7 +7,7 @@ import { CHECKS_LABEL, CheckGlyph, LineCount, PULL_STATE_LABEL, PullStateIcon } 
 import { Button } from '@/components/ui/button/button'
 import { Icon } from '@/components/ui/lib/icons'
 import { NotFoundError, type PullRequestNotification } from '@/lib/api/client'
-import { conversationQuery, pullRequestQuery, shownOf } from '@/lib/api/pull-requests'
+import { conversationQuery, pullRequestQuery } from '@/lib/api/pull-requests'
 import { ago } from '@/lib/dates'
 import { BarButton, EventHeader, PreviewBar } from './issue-preview'
 import styles from './issue-preview.module.css'
@@ -28,7 +28,7 @@ export function PullPreview({
   const { id, number, title, state, repository } = notification.pullRequest
   const pull = useQuery(pullRequestQuery(id))
   const conversation = useQuery(conversationQuery(id))
-  const talk = shownOf(conversation)
+  const talk = conversation.data
   const { actor, verb } = describePullEvent(notification)
   const missing = pull.error instanceof NotFoundError
   const shownState = pull.data?.state ?? state

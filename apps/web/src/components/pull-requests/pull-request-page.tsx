@@ -56,7 +56,7 @@ function Loaded({ pull, tab, file, onOpenNavigation }: { pull: PullRequest; tab:
   const waiting = review.draft.comments.length
 
   // The changes are often next. Fetched once this page is complete, so that they do not slow it down.
-  const isComplete = actions.acting !== null && actions.copy === null
+  const isComplete = actions.acting !== null && actions.copy === null && actions.denied === null
   const isSmall = pull.changedFiles !== null && pull.changedFiles <= PRELOAD_FILES
   useEffect(() => {
     if (tab !== 'overview' || !isComplete || !isSmall || savesData()) return
@@ -176,9 +176,13 @@ function Loaded({ pull, tab, file, onOpenNavigation }: { pull: PullRequest; tab:
         </div>
       </header>
 
-      {actions.copy && !actions.copy.error && (
-        <p role="status" className={styles.copy}>
-          Last copy, read {ago(actions.copy.asOf)}. Updating…
+      {actions.denied && (
+        <p role="alert" className={styles.notice} data-tone="error">
+          <Icon icon={AlertCircleIcon} size={16} />
+          <span>{host} did not let Sprout read this pull request. Nothing can be sent from here until it does.</span>
+          <button type="button" className={styles.noticeAction} disabled={actions.denied.isFetching} onClick={actions.denied.retry}>
+            {actions.denied.isFetching ? 'Trying…' : 'Try again'}
+          </button>
         </p>
       )}
       {actions.copy?.error && (
@@ -231,6 +235,11 @@ function Loaded({ pull, tab, file, onOpenNavigation }: { pull: PullRequest; tab:
         </Suspense>
       )}
 
+      {actions.copy && !actions.copy.error && (
+        <p role="status" className={styles.copy}>
+          Last copy, read {ago(actions.copy.asOf)}. Updating…
+        </p>
+      )}
       {(actions.can('review') || merge) && <div className={styles.bottomBar}>{mainActions}</div>}
 
       <MergeDialog kind={merging} pull={pull} actions={actions} onClose={() => setMerging(null)} />

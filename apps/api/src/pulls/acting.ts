@@ -237,7 +237,7 @@ export async function act(auth: Auth, found: FoundPull, input: { requestId: stri
     { requestId, connectionId, action: nameOf(action), pullRequestId: pull.id, number: pull.number, headSha, isHeadBound },
     async (actor) => {
       // Read as the person, just now. This also makes sure that the repository is still the same one.
-      const now = await code.headSha(actor, repository, pull.number)
+      const { headSha: now } = await code.version(actor, repository, pull.number)
       if (isHeadBound && now !== headSha) {
         await enqueue(db, repository.id, [pull.number])
         throw headMoved()
