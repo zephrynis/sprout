@@ -1,6 +1,6 @@
 # AI development in Sprout: design
 
-**Status: being built in the steps of section 12. So far only the tables and settings of step 2 exist here, and no agent can run.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
+**Status: being built in the steps of section 12. So far the tables and settings of step 2 and the runner interface of step 3 exist, and no agent can run.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
 
 First release: someone presses **Start work** on an issue. An agent works on it in isolated containers, with the browser closed if they like. It pushes to its own branches as often as it wants, in one or more repositories, and opens linked draft pull requests. They are reviewed and merged in Sprout by people. Claude Code comes first; GitHub's native stacks, Codex, triage and summaries come later.
 
@@ -72,19 +72,24 @@ Headless use on a plan is currently normal use: Anthropic's [help article](https
 ```ts
 interface Runner {
   check(): Promise<{ ready: boolean; problems: string[] }>        // includes a real network test
-  startSignIn(account: AccountId): Promise<SignInId>              // output and input are relayed
+  startSignIn(account: AccountId): Promise<SignInId>
+  signIn(id: SignInId): Promise<SignInStatus>                     // output so far, and how it ended
+  enterCode(id: SignInId, code: string): Promise<void>
+  cancelSignIn(id: SignInId): Promise<void>
   removeAccount(account: AccountId): Promise<void>
   startStage(run: RunId, stage: 'fetch' | 'work', input: StageInput): Promise<void>
-  requests(run: RunId): Promise<PublishRequest[]>                 // what the agent asks for; never trusted
+  requests(run: RunId): Promise<AgentRequest[]>                   // open, sync or publish; never trusted
   publish(run: RunId, request: RequestId, allowed: AllowedPush): Promise<PublishResult>
   answer(run: RunId, request: RequestId, answer: Answer): Promise<void>
-  status(run: RunId): Promise<StageStatus>
+  status(run: RunId): Promise<RunStatus>                          // of both stages
   events(run: RunId, after: Cursor): AsyncIterable<RunnerEvent>
   stop(run: RunId): Promise<void>
   remove(run: RunId): Promise<void>
   list(): Promise<RunId[]>                                        // for tidying up after a restart
 }
 ```
+
+The exact types and promises are in `apps/runner/src/runner.ts`, and what a call may contain is in `input.ts` beside it. Fetching can happen again while work goes on, which is how *open* and *sync* are met. Each publish request is pushed at most once: asking again returns the first result, so an API that restarted can still learn it.
 
 | | Docker | Kubernetes |
 | --- | --- | --- |

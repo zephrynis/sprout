@@ -158,6 +158,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
   - Each API instance reads at most four connections at once and one thing at a time for each; several instances do not share that limit.
 - [~] Agents that work on issues ([docs/agents-design.md](docs/agents-design.md))
   - Database tables, and endpoints for owners to turn agents on and exclude repositories. Off by default.
+  - The runner's interface, a stand-in for tests, and the tests every backend must pass (`apps/runner`). Nothing uses it yet.
   - Still missing: everything that runs an agent, and all screens.
 - [ ] Issue relations: blocked by / blocking, related issues (the API returns these empty)
 - [x] Deleting issues
