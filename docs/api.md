@@ -140,6 +140,17 @@ See [Pull requests](pull-requests.md). Members can read those of the repositorie
 | `POST /pull-requests` | Open one, with the `connectionId` that `GET /repositories/:id/branches` gives as `account` (session) |
 | `GET /pull-requests/actions?scope=mine\|workspace` | What was done from Sprout; everyone's for owners (session) |
 
+### Agents
+
+Settings for [agents](agents-design.md), which are off by default. Agents cannot run yet: turning them on only saves the choice. For workspace owners, from a browser session.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /agents/settings` | Whether agents are `enabled` in the workspace, and its `excludedRepositories` |
+| `PATCH /agents/settings` | Turn them on or off (`enabled`) |
+| `POST /agents/excluded-repositories` | Keep agents out of a repository the workspace shows (`repositoryId`). It stays excluded if it is hidden and shown again |
+| `DELETE /agents/excluded-repositories/:id` | Let them use it again. `:id` is that of the exclusion, not the repository |
+
 ### Notifications
 
 | Method and path | Purpose |

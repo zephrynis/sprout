@@ -1,0 +1,495 @@
+# AI development in Sprout: design
+
+**Status: being built in the steps of section 12. So far only the tables and settings of step 2 exist here, and no agent can run.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
+
+First release: someone presses **Start work** on an issue. An agent works on it in isolated containers, with the browser closed if they like. It pushes to its own branches as often as it wants, in one or more repositories, and opens linked draft pull requests. They are reviewed and merged in Sprout by people. Claude Code comes first; GitHub's native stacks, Codex, triage and summaries come later.
+
+## 1. The design in short
+
+- **Three things never share a container:** the Claude sign-in, the repository's code while it runs, and the token that can push.
+- **A separate, optional runner service** controls containers. The main app never gets Docker or cluster access.
+- **Each person signs in to their own Claude account** inside the unmodified Claude Code program. Sprout never reads, copies or stores the credential in its database.
+- **Off by default.** Without the extra install step there is no runner, no container permission and no button.
+- **An agent pushes freely, but only to its own branches.** A trusted part of Sprout enforces this. The agent never holds a token that can write.
+- **Sprout never merges, approves or marks ready for an agent.** That is guaranteed: the code path does not exist. **Whether the agent's code can get itself merged is not Sprout's to guarantee**, because the repository's own CI runs that code, sometimes with write access. Only rules on the code host can stop that (section 5).
+
+```
+ Browser ── web ── API ── Postgres
+                    │  private network, shared secret
+                    ▼
+                  Runner ── Docker socket, or a Kubernetes Role in one namespace
+                    │ creates
+   ┌────────────────┼──────────────────────────────────────────────┐
+   │ FETCH     WORK                         PUBLISH, on each push   │
+   │ read      ┌─────────┐  MCP  ┌───────┐  ┌──────────┐  ┌───────┐ │
+   │ token     │ Claude  │──────►│ Tools │  │ Check    │─►│ Push  │ │
+   │           │ sign-in │       │ repo  │  │ no token │  │ write │ │
+   │           │ no shell│       │ code  │  │          │  │ token │ │
+   │           └────┬────┘       └───┬───┘  └────▲─────┘  └───┬───┘ │
+   └────────────────┼────────────────┼───────────┼────────────┼─────┘
+                    ▼                ▼ commits   │            ▼
+              Gateway: the only way out, with a separate list of allowed
+              hosts for each container. Also a drop box for commits
+              waiting to be published.
+```
+
+## 2. What Anthropic's terms allow
+
+Quoted from [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance), read on 23 December 2026. This is my reading, not legal advice.
+
+| Condition | What it means here |
+| --- | --- |
+| "preinstalling or running Claude Code in your products or services (e.g. in hosted sandboxes or other agent infrastructure) requires agreeing to our Commercial Terms of Service" | This applies to whoever hosts it for others, **even if they built the image themselves**. Building it only means Sprout does not distribute it. |
+| "The Claude Code binary must not be modified" and customers "may not remove, disable, or restrict any authentication method built into it" | Install it as published. Never set `forceLoginMethod`. The network list must be extendable, so that Bedrock and similar can be reached. |
+| "Each end user must authenticate with their own Anthropic API key, Claude subscription plan credentials, or 3P inference provider credential" | A run always uses the account of the person who started it. No shared or fallback account. |
+| "developers may not collect, store, or intermediate Claude.ai credentials or session tokens — sign-in to a Claude account must complete through Anthropic's own flow" | No "Sign in with Claude" button of our own, no pasted `claude setup-token` value, no copy in Postgres, and no proxy that adds the subscription token. |
+| Nor does it "prevent an end user from signing in to the unmodified Claude Code binary with their own Claude subscription, including where a platform hosts Claude Code" | This allows hosting the unmodified program, on the conditions above. It does not clearly allow Sprout to relay a sign-in or keep the resulting file. |
+| Products using the Agent SDK "should use API key authentication" | Run the `claude` program itself, not the SDK. |
+| You can't use the names or logos "as part of your own product, feature, or company name" | The feature is called **Agents**. "Runs Claude Code" in plain text is fine. |
+
+**Owner's decision: subscription sign-in ships without waiting for Anthropic.** Sprout is open source and self-hosted, with no hosted version planned. Running Claude Code through it on your own server is treated like running it there directly. This relies on the following, which the build must keep:
+
+- Claude Code is unmodified and does the sign-in with Anthropic itself.
+- Sprout passes the one-time code straight to it, without saving or logging it.
+- Only Claude Code reads or writes the credential file, in a volume for that person alone.
+
+The terms do not address the code passing through Sprout's page, so this remains an interpretation. Someone who runs an instance for other people holds their sign-in files on that server, and should read the conditions above.
+
+Headless use on a plan is currently normal use: Anthropic's [help article](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan) says `claude -p` still draws from subscription limits. A change to that was announced and then paused in 2026, so it may return. "Advertised usage limits … assume ordinary, individual usage".
+
+## 3. Architecture
+
+| Part | Does | Holds | Must never have |
+| --- | --- | --- | --- |
+| **API** (existing) | Permissions, queue, history, deciding what may be pushed, opening pull requests | Database, encryption key, code host tokens | Docker or cluster access |
+| **Runner** (new, one instance) | Starts, stops and watches containers from fixed templates | Docker socket, or a namespaced Role | Database, encryption key, a public port |
+| **Gateway** (new) | Forwards allowed traffic for run containers. Holds publish requests until the runner collects them | A list of hosts, a password per run container, files waiting to be checked | Any credential for those hosts |
+
+**The API calls the runner**, never the other way round, so the runner knows nothing about Sprout's data and any API instance can reach it. Run state lives in Postgres and on container labels, so either side can restart.
+
+**The runner does not take orders for arbitrary containers.** A request names a stage and a run, plus a few checked values. Images, mounts, users, limits and networks come from the runner's own configuration. This matters because access to the Docker socket is, in effect, root on the host.
+
+```ts
+interface Runner {
+  check(): Promise<{ ready: boolean; problems: string[] }>        // includes a real network test
+  startSignIn(account: AccountId): Promise<SignInId>              // output and input are relayed
+  removeAccount(account: AccountId): Promise<void>
+  startStage(run: RunId, stage: 'fetch' | 'work', input: StageInput): Promise<void>
+  requests(run: RunId): Promise<PublishRequest[]>                 // what the agent asks for; never trusted
+  publish(run: RunId, request: RequestId, allowed: AllowedPush): Promise<PublishResult>
+  answer(run: RunId, request: RequestId, answer: Answer): Promise<void>
+  status(run: RunId): Promise<StageStatus>
+  events(run: RunId, after: Cursor): AsyncIterable<RunnerEvent>
+  stop(run: RunId): Promise<void>
+  remove(run: RunId): Promise<void>
+  list(): Promise<RunId[]>                                        // for tidying up after a restart
+}
+```
+
+| | Docker | Kubernetes |
+| --- | --- | --- |
+| Fetch, check and push | Containers, one after the other | One pod each, never restarted automatically |
+| Work stage | Two containers on a private network for that run | **Two pods**, kept on one node so they can share the working files |
+| Working files | Named volume per run | Volume claim per run, default storage class |
+| Claude sign-in | Named volume per person | Volume claim per person |
+| Fetch and push tokens | Sent over standard input | Short-lived Secret, mounted only by that container |
+| Network limits | `internal` network; only the gateway is also outside | A NetworkPolicy per kind of pod. All direct exits are blocked, including DNS, the cluster API and cloud metadata addresses |
+
+Containers in one Kubernetes pod share a network address, so a NetworkPolicy cannot tell them apart. That is why nothing with different network limits shares a pod. The gateway also asks for a password that differs per container, and the MCP server accepts only its own run's Claude container.
+
+### The work stage
+
+The agent program and the code it works on are separate:
+
+- **Claude container:** Claude Code, the sign-in volume and the working files. It has no shell tool, no git and no repository toolchain. It can only reach Anthropic.
+- **Tools container:** the repository's toolchain, git and the working files. It has one small MCP server with four tools: run a command, *open* a repository, *publish* and *sync* (section 6). It has no code host or Claude credentials, and can only reach package registries and the drop box.
+
+Claude edits files directly and runs commands, including git, through the MCP server. The proposed command uses documented options:
+
+```
+claude --restricted -p … --tools Read,Edit,Write,Glob,Grep
+       --strict-mcp-config --mcp-config <ours> --permission-mode dontAsk
+       --allowedTools Read,Edit,Write,mcp__sprout_tools__run,…open,…publish,…sync --output-format stream-json --verbose
+```
+
+`--restricted` removes tools that run commands, keeps file tools inside the working directory and some of Claude Code's own files, and ignores the repository's own Claude settings. That last point matters: without it, `claude -p` "runs the hooks in a project's `.claude/settings.json`", which would be repository code beside the sign-in. Because some of Claude Code's own files stay reachable, the flag is not trusted alone: the tests below run again for every version. `bypassPermissions` is never used. The repository's `CLAUDE.md` or `AGENTS.md` is passed in as text instead.
+
+### What I tested
+
+Claude Code 2.1.357 on Docker Desktop, with a fake Anthropic API, dummy credentials, no Linux capabilities and a read-only system. Everything was removed afterwards.
+
+| Question | Result |
+| --- | --- |
+| Can file tools read or write the sign-in folder, directly or through a symlink planted in the repository? | Refused |
+| Does a repository's start-up hook run? | Not with `--restricted`. It did in the comparison without it |
+| Can Claude run a command in the tools container, which has a different user and no sign-in? | Yes |
+| Does `claude auth login` work without a terminal? | It prints the address and reads the code from standard input. Only a wrong code was tried |
+| Is a sign-in file in a volume picked up by new containers? | A dummy file was, by two in a row. A real sign-in was not tried |
+| Can an `internal` Docker network reach the internet, or a port published on the host? | Neither, on Docker Desktop. An ordinary network reached both |
+| Could Claude Code's own command sandbox replace the second container? | Not with these settings: it could not start |
+
+## 4. Signing in to Claude
+
+**Account settings → Agents → Connect Claude Code.** For the trial now, and for release only once section 2 is settled.
+
+1. The runner starts a sign-in container with only that person's volume, and runs `claude auth login` (or `--console`, for API billing).
+2. The page shows the program's own output and its link. The person signs in on Anthropic's site.
+3. Anthropic shows a code. The person pastes it into an input labelled as going to Claude Code. Sprout passes it on without saving or logging it.
+4. Claude Code writes its own credential file. The container ends.
+5. Sprout runs `claude auth status` and keeps only: connected or not, the kind of account, and when the sign-in ends.
+
+The page needs a browser session, allows one attempt at a time, and gives up after 10 minutes. It is plain text and an input, so it works on a phone.
+
+**Storage**
+
+- One volume per person, named with a random ID. It is mounted only for that person's sign-in and Claude containers.
+- The file is **not encrypted by Sprout**. On Linux, Claude Code keeps it as `.credentials.json` with mode `0600`. Anyone with root on the server, or access to volume backups, can read it. Say so on the page and in the docs, and leave these volumes out of backups.
+- Before each run, everything in the volume except the sign-in and account files is deleted, so one run cannot leave settings behind for the next.
+- **Disconnect** runs `claude auth logout`, then deletes the volume. Deleting an account does the same.
+- Sign-ins end on a date, and "using Claude Code doesn't extend the login". Sprout warns ahead of it and refuses to start a run that would outlast it.
+- One run at a time per person, because two containers renewing the same sign-in is untested.
+
+## 5. Threats
+
+Treat the issue, its comments, the repository, its dependencies and all command output as hostile. Assume the agent **can** be talked into anything its tools allow. The limits are in what it can reach, not in the prompt.
+
+| Threat | Defence | What remains |
+| --- | --- | --- |
+| **Instructions hidden in an issue or repository** | The starter sees exactly what will be sent, and who wrote it. If the issue changes first, Sprout asks again. No web tools and no access to Sprout. A person merges | Bad or subtly harmful code in the pull request. Review is the real defence |
+| **Repository code steals the Claude sign-in** | It runs in another container, as another user, without that volume | A bug in Claude Code, the container system or the kernel |
+| **The agent pushes elsewhere, or asks Sprout to merge** | It has no write token. The push container has one for seconds, runs nothing from the repository, and pushes only the exact branches the API allowed (section 6). Sprout has no merge operation for runs | A bug in those checks |
+| **The code host's automation runs the agent's code, and that merges, pushes or leaks** | **Not something Sprout can prevent.** Sprout refuses workflow edits by default, but existing workflows run scripts the agent *can* edit. The rules below are the real limit | **Every push can start CI, with whatever secrets and write access it has, before anyone has reviewed it.** The owner accepts this |
+| **New code slips in after review** | Publishing stops once a pull request leaves draft or enters merge automation | A moment between that check and the push. Rules on the code host are the backstop |
+| **Tampered git data attacks the publish step** | Only commits cross over, never the agent's `.git` folder, its settings or hooks. They are checked with no token and no internet, and pushed from a fresh repository | A bug in git |
+| **Code is sent elsewhere** | No direct internet. The gateway allows listed hosts only, refuses private addresses, and gives each container its own list. A read-only package mirror is recommended | **Without a mirror, an allowed registry can receive data**, for example by publishing a package. The gateway sees host names, not contents |
+| **Code moves between repositories** | A run can reach only what both the workspace tracks and the starter can access. Owners can exclude a repository. Private-to-public publishing is refused by default (section 6) | Hidden instructions could make a run open **any** of those repositories, and copy between private ones. The rule is a publication policy, not data-loss prevention |
+| **One user reaches another's run or sign-in** | Every query is limited to the workspace and re-checks membership. Logs also need access to the repositories involved (section 7). Separate networks, volumes and passwords per run | A break-in to the runner reaches every sign-in |
+| **The main app is broken into** | It can only ask the runner for fixed stages | It could start runs on people's accounts, and it already holds code host tokens |
+| **Escape from a container** | Non-root, no capabilities, no privilege gain, read-only system, default seccomp, limits on memory, CPU and processes, no service account token | Containers share the host's kernel. Use gVisor or a separate machine where users don't trust each other |
+
+### Protecting the main branch
+
+Leaving out the push trigger, or keeping pull requests in draft, does not stop CI. GitHub runs `pull_request` workflows when a pull request is [opened or updated](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request), drafts included. Because the agent's branches are in the same repository, those workflows don't get the limits that apply to forks. So "agents can't merge" is only as strong as the rules on the destination branch.
+
+**Strongly recommended for every branch that agents' pull requests target:**
+
+- Require a pull request, passing checks and an approval from someone other than the last person to push. Dismiss stale approvals.
+- Apply the rules to administrators too, and let no app, bot or workflow bypass them. GitHub exempts administrators by default.
+- Don't let GitHub Actions create or approve pull requests, and check for bots that approve or merge by themselves.
+
+**Also check what CI can do:**
+
+- Any workflow that runs on pushes, pull requests, `pull_request_target` or `workflow_run` and has secrets or write access. Include the reusable workflows and actions it calls.
+- Self-hosted runners: the agent's code runs on that machine, inside that network. Use throwaway ones, or none, for agents' branches.
+- Make the default workflow token read-only. Keep valuable secrets, including deploy and package-publishing ones, in environments that need a reviewer and accept only protected branches.
+
+Sprout shows this list in the workspace's agent settings, and warns about each repository whose rules are missing or can't be read (decision 12). It cannot confirm that CI is safe.
+
+**Two limits to know about.** GitHub offers [branch protection](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) on private repositories only with a paid plan; on Free, nothing on GitHub's side stops a privileged workflow from merging. And someone working alone can't approve their own pull request, so requiring an approval would block them. They can require a pull request and checks, but must then rely on their workflows having no write access.
+
+In Sprout's own repository, the image build job is granted `packages: write` on pull requests too. It should lose that before agents are used there.
+
+**Not suitable for strangers.** The defaults are meant for a team whose members trust each other, working on repositories they chose. I would not offer this on a public instance with open sign-up.
+
+## 6. Git access
+
+Sprout's rule today is that the workspace's connection only reads, and every change is made with the account of the person who pressed the button. This design keeps that rule.
+
+### Tokens
+
+| | Fetch (read) | Push (write) | When |
+| --- | --- | --- | --- |
+| **GitHub** | The app's installation token, limited to one repository and reading contents. Lasts an hour | The person's own sign-in, narrowed by GitHub's [scoped token endpoint](https://docs.github.com/en/rest/apps/apps#create-a-scoped-access-token) to one repository and *Contents: write*. Made for each push and cancelled after it | First release |
+| **Forgejo** | The workspace's token | A token the person makes, limited to one repository. Forgejo's own sign-in gives full account access, so it is refused here | Later |
+| **GitLab** | The workspace's token | Needs the `write_repository` scope, which Sprout does not request. It covers every project the person can reach, and cannot be narrowed to one | Later; its actions are off by default today anyway |
+
+- A pasted GitHub token cannot be narrowed, so the first release needs people to sign in through the GitHub App.
+- **The token is not the safeguard.** GitHub cannot limit one to a branch, and [its permission list](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps) puts merging a pull request under *Contents: write*, with nothing further needed. The same permission updates any branch that is not protected. So the limit has to be in who holds the token and what they do with it.
+- **No narrowed token, no push.** If narrowing fails, or GitHub reports more than one repository or other permissions than asked for, the push is refused. Sprout never falls back to the person's full token.
+
+### Which branches belong to a run
+
+The owner asked for one branch that the agent alone may push to. A stack needs several, so this design reads it as **one private set of branches per run**: everything under `<prefix>/<issue key>-<run ID>/` in each repository of the run, such as `sprout/spr-57-k3f9/1-schema`. A run without a stack simply has one. Sprout builds this part, and the agent only names the last part. The issue key in the name makes the existing linking work.
+
+**The name limits where a run may push, but does not prove a branch is its own.** Anyone who can write to the repository can use the same name. A branch belongs to a run only if the run created it when nothing was there, and its tip is still the exact commit Sprout last pushed.
+
+**The prefix is a workspace setting**, `sprout` by default. Workspace owners can change it, and may include `{user}` for the GitHub username of the person who started the run, such as `{user}/agents`. It is one setting, not one per person, so a team's branch names and CI filters stay predictable. Sprout rejects values that are not valid in a branch name. The issue key and run ID are always added, and a run keeps the prefix it started with.
+
+### How a push happens
+
+1. The agent commits with ordinary git in the tools container, then calls **publish** with a repository, its branches from bottom to top, and pull request titles and descriptions.
+2. The commits go to the drop box as a git bundle. That request is untrusted: repository code could have sent it too.
+3. The **API** checks the run is still going, the person is still a member with a working connection, they can still write to the repository, and it has not been excluded. It reads the current branches and pull requests from GitHub, and writes the exact list of allowed branches with the commit each must be at now, or that it must not exist yet.
+4. **Check** (no token, no internet) starts from a clean copy of the repository's history that *fetch* made and the tools container could never write to. It imports the agent's commits with git's integrity checks on, and applies the rules below to **every new commit and each of its parents**, not just the final difference. It hands over a pack of objects and the list of commits, and nothing else: no repository, settings or hooks.
+5. **Push** (token, reaches only the code host) builds a fresh repository with its own fixed settings from the clean copy and that pack, and confirms the commit IDs. It then sends each exact commit to its full branch name, all or nothing: `--atomic`, with `--force-with-lease=<branch>:<expected commit>` for each. An empty expected commit means the branch [must not already exist](https://git-scm.com/docs/git-push).
+6. The **API** opens or updates the pull requests, reads them once more, and tells the agent how it went. If one left draft in the meantime, the starter is told that a late push may have got in. Otherwise the agent can carry on and publish again.
+
+There is no approval and no limit on how often. Requests of one run are handled one at a time. A refusal goes back to the agent as a message, and appears in the log.
+
+**A push is refused if it would:**
+
+- touch anything outside the run's prefix, or any tag, or delete a branch;
+- create a branch that already exists, or change one whose tip is not the commit Sprout recorded, until the agent has synced;
+- rewrite a branch that anyone else has changed;
+- affect a pull request that is frozen (below);
+- put an upper layer's commits into the branch below it, which would fold one pull request into another;
+- start from older history than the run's starting commit, which could bring back an old, unsafe workflow;
+- change files in `.github/workflows` in any of its commits, unless the workspace allows it (below). Each commit's folder must match one of its parents';
+- break the private-to-public rule (below);
+- carry commits under someone else's name as committer, or more than a set size (100 MB by default).
+
+**When a pull request is frozen.** Publishing to a branch stops once a pull request that contains it is no longer a draft, has auto-merge on, is in a merge queue or has a merge under way. Sprout looks at **every** open pull request from that branch, and at those built on top of it, whether or not the run made them. In a stack, auto-merge on an upper layer covers the ones below. To let the agent continue, a person turns automation off and makes it a draft again.
+
+This matters because GitHub [turns auto-merge off](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/automatically-merging-a-pull-request) only when someone *without* write access pushes. The commit check in step 5 cannot cover it: it compares the branch, not the state of the pull request. The branch rules in section 5 are the backstop.
+
+### Private code and public repositories
+
+Once a run has opened a private repository, it can't publish to a public one. This is the default; a workspace owner can turn it off.
+
+- **The mark is saved before access is given**, and is never removed. Follow-up runs on the same branches inherit it. Internal repositories, and any whose visibility can't be read, count as private.
+- **One lock per run** covers both opening a repository and publishing. A public push already under way finishes first; anything waiting is checked again afterwards.
+- **It covers every write Sprout makes to a public repository**, not only pushes: new pull requests, edits to the titles, descriptions and base of existing ones, and links. Visibility is read again before each.
+- **Sprout never adds a private repository's name or link to a public pull request**, marked or not. Links between the two appear only on the run page, to people who can access both.
+- **With the setting turned off**, the mark is still kept and shown on the run, and Sprout still doesn't add those names itself.
+
+**This is a publication policy, not data-loss prevention.** It does not cover package registries, a private repository's own CI, or a person copying text. The agent also knows the issue's text and the names of the repositories it may open before any mark is set. A read-only package mirror closes the registry route, and is the recommended setup.
+
+### Changing workflow files
+
+A workspace setting, **off by default**. An agent that can write workflows can have them read the repository's Actions secrets, send them anywhere (the gateway does not apply on GitHub's runners), or give the workflow token write access and use it to merge or to push to an unprotected branch. The setting says this and shows the list in section 5.
+
+Off does not mean CI is safe: a workflow that runs `npm test` runs whatever the agent put there.
+
+It needs Sprout's GitHub App to ask for the `workflows` permission, which each installation has to accept. Push tokens include it only for workspaces with the setting on.
+
+### Acting without an open browser
+
+Today `actAs` refuses to act without a live browser session, and its comment says background work cannot get one. The owner has agreed to a narrow exception. Pressing Start records a permission for that run: this person, their account, this workspace's repositories as far as they can access them, and this prefix, until the run ends. Only a new `actForRun` can use it, and it offers just these operations:
+
+- push the run's branches, through the steps above;
+- open a draft pull request from a run's branch, into the starting branch or another of the run's branches;
+- edit the title, description and base of the run's own pull requests while they are not frozen. Grouping them as a native stack comes later.
+
+Merge, auto-merge, approve, review and *ready* are not part of it, so there is no code path to call.
+
+### Several repositories
+
+- **Nobody picks them per run.** A run can use every repository the workspace tracks that the starter can access, except ones an owner has excluded. Write access on GitHub lets it change one; read access lets it only read. Projects don't track repositories of their own today.
+- **Repositories are fetched only when needed.** The agent gets the list and asks to **open** one. The API checks the person's access at that moment, sets the private mark if needed, then fetches it from its default branch.
+- Each opened repository has its own folder, starting commit, prefix, token and pull requests. In the first release they must be on the same GitHub connection.
+- The tools image and allowed hosts are set once per workspace, because the tools container starts before any repository is opened.
+- The pull requests link to the issue, and to each other where the private-to-public rule allows. **Merging them is not one step:** GitHub has no merge across repositories, so the descriptions say which goes first.
+
+### Stacks
+
+Stacks come in two phases, so that the first release does not depend on GitHub changing branches by itself.
+
+**First release: linked draft pull requests.** The bottom one targets the starting branch, and each other one targets the branch below it. All are in one repository. They are not registered as a stack.
+
+| Moment | What happens |
+| --- | --- |
+| **Creating** | Sprout pushes the branches together, then opens the pull requests from the bottom up |
+| **Changing a lower layer** | The agent rebases the layers above in its own copy and publishes. All changed branches move together or not at all. If one is frozen, nothing moves |
+| **The bottom one is merged** | The agent calls **sync**, which fetches the new state with a read token, then rebases its own layers and publishes. If the run has ended, a person does it or starts a follow-up run |
+| **A branch has a commit Sprout did not push** | Publishing to it is refused until the agent syncs. It can then add commits on top, but never rewrite that branch. **Who the commit claims to be from makes no difference**, since author and committer names can be faked |
+| **A person closes a pull request** | The agent does not reopen it or open another for that branch |
+
+A workflow limited to pull requests into `main` may not run for the upper layers in this phase, so their checks can be missing until they reach the bottom.
+
+**Later: GitHub's own stacks.** GitHub has [supported them](https://docs.github.com/en/pull-requests/get-started/about-stacked-prs) since October 2026, with an API to create and extend them. Sprout would register the same pull requests as a stack. Three things then change:
+
+- GitHub rebases the remaining layers after a merge. Sprout treats those as commits it did not push, like any other: sync first, then only add. Where more rebasing is needed, a person uses **Rebase stack**.
+- Workflows for pull requests into `main` run for *every* layer, so frequent pushes to a tall stack cost CI minutes.
+- GitHub [keeps approvals](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests#rebasing) after a stack rebase that leaves the diff unchanged, even where stale ones are dismissed.
+
+**Fix first: merging a stack from Sprout.** On GitHub, merging one pull request in a stack also merges every one below it, and auto-merge covers them too. Sprout already uses [the endpoint that does this](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request-asynchronously), but its dialog doesn't say so, and it checks only the one you are looking at. This affects any stack today, whoever made it. Both *Merge* and *Merge when ready* must list the layers included with their commits, read them all again just before sending, and stop if any has changed. GitHub's request names only the top commit, so a small gap remains. This is step 1 of the delivery.
+
+Forgejo and GitLab would get linked pull requests; what they offer for stacks has not been checked.
+
+### Who approves what
+
+| Action | Approval |
+| --- | --- |
+| Start a run | Always a person, in a browser session. Not through API tokens or MCP |
+| Push to the run's branches, open and update its draft pull requests | None. Covered by Start |
+| Let the agent continue on a frozen pull request | A person makes it a draft again |
+| Mark ready, approve, merge | Always a person, as today |
+| Change workflow files | An owner allows it once for the workspace. Off by default |
+
+The pull requests belong to the person who started the run. GitHub does not let people approve their own, so where a review is required, someone else must give it.
+
+## 7. A run from start to finish
+
+`queued → preparing → working → done`, or `failed`, `stopped`, `timed out`. Publishing happens any number of times while working, and once more at the end for anything committed but not yet published.
+
+- **Start:** checks the permission and the sign-in, saves the text to be sent, and moves the issue to In progress. Pressing twice starts one run.
+- **Queue:** the API claims work from Postgres, as the pull request worker already does. Defaults: 2 runs at once per installation, 1 per person, 1 per issue.
+- **Limits:** 60 minutes in total, 10 minutes without output, plus a cap on turns. Work stage: 4 GB of memory and 2 CPUs across both containers. All can be changed by the operator.
+- **Logs:** Claude Code's event stream becomes short entries: what it said, which files it changed, which commands ran, and the end of their output. Long output is cut. Known token formats are hidden, but that is a safety net and not a guarantee. Kept for 30 days. **This is new: Sprout does not store code today, and logs will contain some.**
+- **Who can read them:** the starter and workspace owners, and only while they can read **every** repository the run opened, checked with the code host. Being an owner is not enough. Everyone else sees the state, times and starter, and only those pull requests they could already see. The agent's closing summary counts as log, because it can quote private code.
+- **Stop:** ends the permission to push first, then sends an interrupt, and a kill after 10 seconds. A push already under way may still finish, and Sprout says so. Branches and pull requests made so far stay, for a person to use or close.
+- **Claude's usage limit reached, or signed out:** the run fails with the reason and the reset time if known. It never switches to another way of paying.
+- **API restarts:** the run carries on, and the API catches up from its last position.
+- **Runner restarts:** it finds its containers by label. In Kubernetes, output may be lost if the runner is away for long.
+- **Host or node restarts:** the run fails and can be started again. What was already pushed is safe; an unfinished work stage is not resumed.
+- **Uncertain push or pull request:** Sprout looks for the branch and pull request before doing anything again.
+- **Afterwards:** containers, networks and tokens go at once. Working files are kept for 24 hours after a failure, then deleted.
+
+**Follow-up work** ("address this review") is a new run that takes over the same branches, with the comments the person selects. Only one run can own a set of branches at a time, and frozen pull requests must be made drafts again first. It comes right after the first release.
+
+## 8. Data
+
+All new tables, so migrations stay additive.
+
+| Table | Main contents |
+| --- | --- |
+| `agent_accounts` | Person, provider, random volume ID, status, kind of account, end date. **No credential** |
+| `agent_settings` | Workspace, tools image, allowed hosts, branch prefix, whether private-to-public publishing is allowed, whether workflow files may be changed |
+| `agent_excluded_repositories` | Repository by its host's own ID, so that hiding and showing it again keeps it excluded; who excluded it |
+| `agent_runs` | Workspace, issue, starter, connection, account, state, stage, exact input, branch prefix, private mark, end of the permission to push, limits, reason for ending, request ID, times |
+| `agent_run_repositories` | Each repository the run opened: access and visibility at that moment, starting branch and commit |
+| `agent_run_branches` | Run and repository, name, the branch below it, exact last commit pushed, whether anyone else has changed it, pull request |
+| `agent_run_pushes` | Run, branch, commit before and after, rewritten or not, result or reason for refusal, time |
+| `agent_run_events` | Run, sequence number, kind, short text, time |
+
+Together these keep the audit trail: who started what, where it could push, and every push and refusal. Stacks need little storage: pull requests already record their source and target branches, and gain a nullable stack number from GitHub. Notifications gain a link to a run for *finished*, *failed* and *needs you*, which means relaxing one existing check on that table.
+
+## 9. Screens
+
+**Issue page.** An **Agent** section in the properties column, above Pull requests. It has a **Start work** button, or the current state with elapsed time, its pull requests by repository, and **Stop**. It is absent unless agents are installed, on for the workspace, and the person can access a repository.
+
+**Start dialog.** No repository picker: an optional note; the exact text to be sent with its authors; and what will happen: "Can work in 4 repositories, push to its own branches and open draft pull requests as *name*, without asking again", with the list one tap away. If something is missing, such as a Claude sign-in, it says what and links there.
+
+**Run page** (`/runs/<id>`). State, activity including each push and refusal, and a list per repository of branches and pull requests, with stacks in order.
+
+**Pull request page.** For any stack, whoever made it: a small list of the layers from top to bottom with their state and checks, and this one marked. The diff shows only this layer. For native stacks the merge button says "Merge this and the 2 below", lists them, and stops if any has changed since the page was read. A frozen agent pull request says so, and how to let the agent continue.
+
+**Pull request list.** Layers of a stack are grouped, with their position, such as "2 of 3".
+
+| Width | Behaviour |
+| --- | --- |
+| Desktop | Activity beside a 300px column with state, limits, repositories and stacks, like the issue page |
+| Under 760px (panel width) | One column. State and actions come first, then activity |
+| Phone, under 560px | Stop stays fixed at the bottom with 40px targets. Commands are folded to one line. The dialog fills the screen, with one repository per row. A stack is a vertical list with 40px rows, folded to "2 of 3" until tapped. No sideways scrolling except inside code |
+
+The page asks for new entries every 2 seconds while open. That suits the app today, which has no live updates, and needs no change to the proxy.
+
+**Settings.** *Account → Agents*: connect and disconnect Claude Code. *Workspace → Agents*, for owners: turn agents on, exclude repositories, set the branch prefix, tools image and allowed hosts, and the two risky switches, both off: *publish to public repositories after opening private ones* and *change workflow files*. It also shows the branch protection list and warnings. *Admin → Agents*: runner health, an off switch, current runs.
+
+## 10. Installing it
+
+Three separate consents: the **operator** installs it, an **administrator** turns it on, and a **workspace owner** turns it on for their workspace.
+
+**Compose.** The existing files do not change. A new `compose.agents.yaml` adds the runner, the gateway and their networks:
+
+```sh
+docker compose -f compose.prod.yaml -f compose.agents.yaml up --build -d
+```
+
+Only the runner mounts the Docker socket, but **whoever controls that socket [controls the host](https://docs.docker.com/engine/security/#docker-daemon-attack-surface)**. The recommended setup is therefore a separate machine that runs only the runner, gateway and run containers, on [rootless Docker](https://docs.docker.com/engine/security/rootless/), with the API reaching it over an encrypted private connection. The same file works there on its own. One shared machine is fine for a trial, and the docs will say what it risks. Rootless Docker needs cgroup v2 and systemd for the memory and CPU limits; the runner refuses to start work if limits don't apply.
+
+**Helm.** `agents.enabled: false`. When on, the runner and run pods live in **their own namespace with nothing else in it**. Permission to create pods there [effectively includes](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation) every Secret, volume and service account in it, whatever the Role says about reading them.
+
+| The runner's Role, in that namespace only | |
+| --- | --- |
+| `pods` | create, get, list, watch, delete |
+| `pods/log` | get |
+| `pods/attach` | create, for signing in |
+| `persistentvolumeclaims` | create, get, list, delete |
+| `secrets` | create, delete. No direct read, but creating pods gives the same access |
+
+There is no ClusterRole and no `pods/exec`. A break-in to the runner therefore reaches the Claude sign-ins and any push token in use, but not Sprout's own secrets, which stay in another namespace. The API keeps having no service account token. The namespace uses the standard *restricted* Pod Security level. Images, limits, storage class and `runtimeClassName` are optional values.
+
+**Network limits are tested, not assumed.** Kubernetes accepts NetworkPolicy even when the cluster's network plugin ignores it. The runner therefore starts a test container of each kind that tries to get out directly, and to reach hosts allowed only to another kind. If one succeeds, agents stay off and the admin page says why. An operator can override that with a setting named for what it does: `allowUnrestrictedNetwork`.
+
+**Package mirror.** The recommended source of packages is a read-only mirror the operator runs, set by address. Sprout does not bundle one. Without it, the gateway allows the public registry, and the settings page says that data could leave that way.
+
+**Images.** Sprout publishes the runner, the gateway and a tools image. The Claude image is built by the operator from a Dockerfile we supply, at a pinned version with automatic updates off (decision 1). Compose does this by itself. Helm users build and push it once per version.
+
+**Developing Sprout in Sprout.** Sprout's tests need Postgres, and run containers cannot start containers. So the project gets its own tools image, with Node 24, pnpm and a Postgres that starts as a normal user inside the container. I have not tried this yet.
+
+## 11. Testing without real providers
+
+- **Runner contract tests:** one set, run against an in-memory fake, real Docker in CI, and a throwaway `kind` cluster.
+- **Fake Claude program:** replays recorded event streams, including failure, usage limit, silence and an endless run.
+- **Real Claude Code, fake API:** as in section 3, with an API key that is not real. **The isolation checks there become permanent tests**, including every file `--restricted` still lets it touch, and must pass before the pinned version changes.
+- **Hostile repository:** tries symlinks, git hooks and settings, planted Claude settings, direct network access, the other container's hosts and reading credentials.
+- **Hostile publish requests:** one test for each refusal in section 6, sent straight to the drop box without going through the agent. They include `main`, another run's prefix, a branch someone else made first, a workflow change hidden in a middle commit or a merge, a repository that is read only, excluded or not tracked, tags, odd branch names, damaged bundles, a token that could not be narrowed, and a stopped run.
+- **Frozen pull requests:** ready, auto-merge and queued, on the branch itself, on a layer above, and on a pull request the run did not make. Also one that changes during the push.
+- **Private to public:** every kind of public write after the mark, opening and publishing at the same moment, a restart in between, and an owner without repository access reading logs.
+- **Linked pull requests:** create, change a lower layer, merge the bottom, a commit with a faked author, a failure halfway.
+- **Code hosts:** extend the existing stand-in with scoped tokens, git over HTTP and stacks.
+- **API:** permissions across users and workspaces, double presses, restarts at every step, uncertain answers.
+- **By hand, before release:** a real sign-in kept across containers and renewed, one real run on Compose and one on Kubernetes, and both widths.
+
+## 12. Delivery
+
+Each step is one pull request. There is no supported way to install agents until step 9, and they stay off by default after that.
+
+| # | Pull request | Shows that |
+| --- | --- | --- |
+| 0 | **Trial, not merged:** real sign-in kept and renewed across containers, a real task with the two-container split, Sprout's tests inside the tools image, a scoped GitHub push, linked pull requests through a merge | The uncertain parts work. **Stop and rethink if not** |
+| 1 | Fix merging for existing stacks: show and check every layer. Useful without agents | Nobody merges a lower layer unawares |
+| 2 | Tables (already shaped for several repositories and branches), settings and API for turning agents on and excluding repositories | Off by default |
+| 3 | Runner interface, in-memory fake, contract tests | |
+| 4 | Docker backend, gateway, hostile repository tests | Isolation holds |
+| 5 | Claude sign-in and account page | Subscription sign-in ships with the first release (section 2) |
+| 6 | Fetch and work stages, queue, limits, stop, recovery | A run survives restarts |
+| 7 | Drop box, check and push, `actForRun`, freezing, draft pull request | Every refusal in section 6 holds |
+| 8 | Issue section, start dialog, run page with log access, protection warnings, notifications | |
+| 9 | `compose.agents.yaml`, admin page, docs | **Usable with Compose**: one repository, one branch |
+| 10 | Several repositories in a run, with the private-to-public rule | Every public write is covered |
+| 11 | Linked draft pull requests and *sync* | |
+| 12 | Kubernetes backend and Helm values | **First release** |
+| 13 | Follow-up runs that keep the same branches | |
+| 14 | GitHub's native stacks, after a trial of their API | |
+| 15+ | Forgejo, Codex, GitLab, triage and summaries | |
+
+Codex gets its own review of terms, sign-in and isolation. The runner, git stages and screens should carry over; the Claude container will not.
+
+### Trial results, 23 December 2026 (local parts)
+
+The two-container split worked with a real sign-in on Docker Desktop, and Sprout's typecheck, lint, tests and build passed in a locked-down tools container. One small task per setup, so timings say little. Changes this requires:
+
+1. Take the changed-file list from git, not Claude's edit events: it can edit through shell commands.
+2. Give both users a shared group, setgid folders and umask 002.
+3. Treat the command server as untrusted. Repository code can read its password, so it must unlock nothing else; better, run the server as a separate user.
+4. If the image uses Node 24, allow Claude Code's install script by name.
+5. The tools image needs Node 24, git, CA certificates, Postgres 17, pnpm's native program, Python (preferably) and writable, executable `/tmp` and home folders.
+
+Not tested: sign-in renewal or sign-in through the gateway, stopping and restarting runs, long tasks, hostile repositories, the open, publish and sync tools, Linux or rootless Docker, Kubernetes, and anything on GitHub.
+
+## 13. Decisions for the owner
+
+**3, 4, 10 and 11 are decided.** The others are recommendations and still open; 12 is new.
+
+1. **Who supplies the Claude Code image?** *Recommend:* operators build it from our Dockerfile, and Sprout does not publish one. That avoids distributing it, but operators who host it for others still need to accept Anthropic's Commercial Terms. Publishing an image is easier for Helm users, but makes the project the one distributing it.
+2. **Two containers for each work stage?** *Recommend:* yes. One container is simpler and gives Claude its normal shell, but repository code could then read the Claude sign-in. The cost is that Claude works through a less familiar command tool. The trial should measure that.
+3. **Decided: a run acts without an open browser**, for as long as it lasts, only on its own branches and its own pull requests, in workspace repositories the starter can access.
+4. **Decided: it pushes as often as it wants without asking**, under the workspace's branch prefix. It can open pull requests, in several repositories and as stacks, native ones later. Sprout never merges, approves or marks ready for it. CI running before review is an accepted risk; section 5 says what that means for `main`.
+5. **Whose name is on the pull request?** *Recommend:* the person who started it, marked as made by an agent. Using the app's name would let the starter approve it, but breaks Sprout's rule that the workspace connection only reads.
+6. **Which hosts may the tools container reach?** *Recommend:* a read-only package mirror where the operator has one, otherwise the npm registry, with others added by a workspace owner. Blocking everything is safer, but most projects could not install dependencies.
+7. **Are logs kept for 30 days, readable by the starter and owners who can access every repository involved, acceptable?** *Recommend:* yes, with a setting for the length.
+8. **GitHub only in the first release?** *Recommend:* yes.
+9. **What if a person pushes to an agent's branch?** *Recommend:* the agent may add to it but no longer rewrite it. Letting it rewrite keeps stacks tidy more easily, but could lose the person's work.
+10. **Decided: a run that has opened a private repository can't publish to a public one**, unless a workspace owner turns that rule off.
+11. **Decided: agents may change workflow files only where a workspace owner turns it on.** Off by default, with guidance on protecting `main` and secrets.
+12. **What if a repository's main branch isn't protected?** *Decided by the owner:* warn clearly, but let agents work. Refusing is safer, but would shut out private repositories on GitHub's Free plan, which can't have protection at all.
+
+SPR-57's other questions: credentials are **per person**, never per workspace. Both a subscription and API billing work, through Claude Code's own sign-in, but not a pasted OAuth token. Agents **do not** get Sprout's MCP server at first, because its tokens can do everything the person can, including deleting issues.
+
+## 14. Not verified
+
+- A real sign-in: finishing it from a web page, keeping it across containers, renewing it, and doing so through the gateway.
+- How well Claude works without its own shell tool.
+- Any of this on Kubernetes, on rootless Docker, or on Docker for Linux. Volume ownership between the two users needs care: files Claude created in my test were not writable by the other container's user. On Kubernetes, two pods sharing one volume on one node depends on the storage class.
+- The whole publish path: the clean copy, checking each commit, the fresh push repository, and GitHub accepting an all-or-nothing push with these conditions.
+- Finding every pull request that contains a branch, including one opened from a fork's branch into its parent repository.
+- What Sprout can read about a repository's protection with the permissions it has. "Can't tell" is shown as a warning.
+- Whether draft pull requests are available on private repositories on every GitHub plan. Without drafts, agents can't publish there.
+- GitHub's stack API with this app's tokens, and its automatic rebase. What is said here comes from GitHub's documentation, not from a trial.
+- Whether agents make good stacks. They may split work badly or lose their way in rebases.
+- GitHub's scoped token used for a git push, how long it lasts (its end time may be empty), and whether it can be cancelled without ending the person's main sign-in.
+- Git pushes on GitLab and Forgejo.
+- Large repositories, Git LFS and submodules. The last two are refused in the first release.
+- Claude Code changes quickly. The version is pinned, and the isolation tests must pass before it moves.
