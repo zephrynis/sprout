@@ -5,6 +5,7 @@
  * Text that people wrote (titles, descriptions, comments, file names) is passed on as it came. It
  * is untrusted: the web app shows it as text or as Markdown without HTML.
  */
+import type { ActorClient } from './actor.ts'
 import type { ProviderClient } from './client.ts'
 import type { Method, RepositoryList } from './registry.ts'
 
@@ -140,11 +141,8 @@ export interface ChangedPulls {
   etag: string | null
 }
 
-export interface CodeHost {
-  listRepositories(client: ProviderClient, method: Method): Promise<RepositoryList>
-
-  // --- Reading. Any client will do. ---------------------------------------------------------
-
+/** Reading. Any client will do. */
+export interface ReadingHost {
   /** The repository's present name and default branch. Throws a 404 if it has been replaced by another. */
   repository(client: ProviderClient, repo: RepoRef): Promise<{ name: string; url: string | null; private: boolean; defaultBranch: string | null }>
   /** Pull requests changed since a moment, newest change first, at most `limit`. */
@@ -157,6 +155,116 @@ export interface CodeHost {
   files(client: ProviderClient, repo: RepoRef, number: number): Promise<ChangedFiles>
   /** A whole file, for showing more around a change. Null when there is no such file. */
   fileContents(client: ProviderClient, repo: RepoRef, path: string, sha: string): Promise<string | null>
+  /** Who can be asked for a review, and which labels there are. */
+  choices(client: ProviderClient, repo: RepoRef): Promise<{ reviewers: HostUser[]; labels: string[] }>
+  branches(client: ProviderClient, repo: RepoRef): Promise<{ branches: string[]; truncated: boolean }>
+}
+
+/** Acting. Only as a person, never with a workspace's connection: see `actor.ts`. */
+export interface ActingHost {
+  /**
+   * What this person may do now. A guide for the page: the host decides again when something is done.
+   * `granted` is what the app they signed in through may do here, or null if they use none.
+   */
+  abilities(actor: ActorClient, repo: RepoRef, number: number, granted: Record<string, string> | null): Promise<Abilities>
+  /**
+   * Does one thing. The commit has just been compared with the one the person saw; where the host
+   * can compare it too, it is sent along, which leaves no moment in between.
+   */
+  act(actor: ActorClient, repo: RepoRef, number: number, action: Action, headSha: string): Promise<ActionResult>
+  /** What became of something the host accepted but had not finished. */
+  outcome?(actor: ActorClient, repo: RepoRef, number: number, hostRef: string): Promise<Outcome>
+  /** Opens a pull request between two branches of the repository. Returns its number. */
+  open(actor: ActorClient, repo: RepoRef, input: NewPull): Promise<number>
+}
+
+export interface CodeHost extends ReadingHost, ActingHost {
+  listRepositories(client: ProviderClient, method: Method): Promise<RepositoryList>
+}
+
+export type ActionKind =
+  | 'comment'
+  | 'edit_comment'
+  | 'delete_comment'
+  | 'review'
+  | 'approve'
+  | 'request_changes'
+  | 'reply'
+  | 'resolve'
+  | 'request_reviewers'
+  | 'merge'
+  | 'enable_auto_merge'
+  | 'disable_auto_merge'
+  | 'update_branch'
+  | 'draft'
+  | 'ready'
+  | 'close'
+  | 'reopen'
+  | 'edit'
+  | 'labels'
+  | 'rerun_checks'
+
+/** A comment on lines of the new or the old version. The lines are known to be part of the changes. */
+export interface LineComment {
+  path: string
+  previousPath: string | null
+  side: Side
+  line: number
+  startLine: number | null
+  /** The same line in both versions. One is null when it was added or removed. */
+  oldLine: number | null
+  newLine: number | null
+  body: string
+}
+
+export type Action =
+  | { kind: 'comment'; body: string }
+  | { kind: 'edit_comment'; commentId: string; body: string }
+  | { kind: 'delete_comment'; commentId: string }
+  | { kind: 'review'; verdict: 'comment' | 'approve' | 'request_changes'; body: string; comments: LineComment[] }
+  | { kind: 'reply'; threadId: string; body: string }
+  | { kind: 'resolve'; threadId: string; resolved: boolean }
+  | { kind: 'request_reviewers'; add: HostUser[]; remove: HostUser[] }
+  | { kind: 'merge' | 'enable_auto_merge'; method: MergeMethod; title?: string; message?: string }
+  | { kind: 'edit'; title?: string; description?: string }
+  | { kind: 'labels'; labels: string[] }
+  | { kind: 'disable_auto_merge' | 'update_branch' | 'draft' | 'ready' | 'close' | 'reopen' | 'rerun_checks' }
+
+export interface ActionResult {
+  /** `pending`: accepted, and still going on. `partial`: some of it was done, as `message` says. */
+  result: 'done' | 'pending' | 'partial'
+  message?: string
+  hostRef?: string
+}
+
+export type Outcome = 'pending' | 'merged' | 'queued' | 'failed'
+
+export interface NewPull {
+  title: string
+  description: string
+  source: string
+  target: string
+  draft: boolean
+}
+
+export type MergeMethod = 'merge' | 'squash' | 'rebase' | 'queue'
+
+export interface Abilities {
+  /** The commit it is at, as the host says now. */
+  headSha: string
+  /**
+   * What to offer. Missing: this person can never do it, so it is not shown. A reason: they could,
+   * but not at the moment.
+   */
+  can: Partial<Record<ActionKind, { reason: string | null }>>
+  /** What this host has no way to do from outside, so the page links to it instead. */
+  elsewhere: ActionKind[]
+  /** Only the ones the repository allows, its usual one first. */
+  mergeMethods: { method: MergeMethod; title: string; message: string }[]
+  /** Permissions that are missing, in the host's words. Without them some of the above is left out. */
+  missing: { permissions: string[]; who: 'you' | 'account' | 'administrator' } | null
+  /** Whether a comment can be about several lines. */
+  multiLine: boolean
 }
 
 /** Any change request wins; reviewers who only commented have not decided. */
@@ -194,6 +302,25 @@ export const dateOrNull = (value: string | null | undefined) => {
   const date = value ? new Date(value) : null
   // Forgejo sends the year 0 for "never".
   return date && date.getUTCFullYear() > 1970 ? date : null
+}
+
+/** Finds a line in a file's changes. Null if it is not among them, so it cannot be commented on. */
+export function locate(patch: string | null, side: Side, line: number): { oldLine: number | null; newLine: number | null } | null {
+  let [oldAt, newAt] = [0, 0]
+  for (const text of patch?.split('\n') ?? []) {
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(text)
+    if (hunk) {
+      ;[oldAt, newAt] = [Number(hunk[1]), Number(hunk[2])]
+      continue
+    }
+    const sign = text[0]
+    if (sign === '\\') continue
+    const found = { oldLine: sign === '+' ? null : oldAt, newLine: sign === '-' ? null : newAt }
+    if ((side === 'old' ? found.oldLine : found.newLine) === line) return found
+    if (sign !== '+') oldAt += 1
+    if (sign !== '-') newAt += 1
+  }
+  return null
 }
 
 /** Splits a repository's whole diff, as `git diff` writes it, into files. */

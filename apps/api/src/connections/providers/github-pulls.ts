@@ -3,10 +3,10 @@ import { z } from 'zod'
 import { type ProviderClient, ProviderError } from '../client.ts'
 import {
   type Check,
-  type CodeHost,
   type Comment,
   type HostUser,
   type PullSummary,
+  type ReadingHost,
   type RepoRef,
   type Review,
   type Thread,
@@ -135,11 +135,7 @@ export function parsed<T>(client: ProviderClient, schema: z.ZodType<T>, data: un
 export async function graphql<T>(client: ProviderClient, schema: z.ZodType<T>, query: string, variables: object, isWrite = false): Promise<T> {
   // On github.com beside the REST API, on an Enterprise Server at /api/graphql instead of /api/v3.
   const address = client.apiUrl.endsWith('/api/v3') ? client.apiUrl.replace(/v3$/, 'graphql') : `${client.apiUrl}/graphql`
-  const response = await client.request(address, { method: 'POST', json: { query, variables }, ...(isWrite ? { timeoutMs: 30_000 } : {}) }).catch((error) => {
-    // Every GraphQL request is a POST, but only some could have changed anything.
-    if (!isWrite && error instanceof ProviderError && error.outcomeUnknown) throw new ProviderError('unavailable', error.message)
-    throw error
-  })
+  const response = await client.request(address, { method: 'POST', json: { query, variables }, isRead: !isWrite })
   if (response.status !== 200) throw client.failure(response)
   const { data, errors } = parsed(
     client,
@@ -209,7 +205,7 @@ async function closedBy(client: ProviderClient, repo: RepoRef, number: number) {
 
 const CHECK_STATE: Record<string, Check['state']> = { success: 'passing', neutral: 'skipped', skipped: 'skipped' }
 
-export const githubPulls: Omit<CodeHost, 'listRepositories'> = {
+export const githubPulls: ReadingHost = {
   async repository(client, repo) {
     const { data } = await client.api(repoPath(repo))
     const row = parsed(
@@ -409,6 +405,19 @@ export const githubPulls: Omit<CodeHost, 'listRepositories'> = {
         patch: file.patch || null,
       })),
     }
+  },
+
+  async choices(client, repo) {
+    const [people, labels] = await Promise.all([
+      readPages(client, `${repoPath(repo)}/assignees`, { size: ['per_page', 100], maxPages: 5, page: z.array(z.object({ id: z.number(), login: z.string() })) }),
+      readPages(client, `${repoPath(repo)}/labels`, { size: ['per_page', 100], maxPages: 5, page: z.array(z.object({ name: z.string() })) }),
+    ])
+    return { reviewers: people.items.map(({ id, login }) => ({ id: String(id), name: login })), labels: labels.items.map(({ name }) => name) }
+  },
+
+  async branches(client, repo) {
+    const { items, truncated } = await readPages(client, `${repoPath(repo)}/branches`, { size: ['per_page', 100], page: z.array(z.object({ name: z.string() })) })
+    return { branches: items.map(({ name }) => name), truncated }
   },
 
   async fileContents(client, repo, path, sha) {

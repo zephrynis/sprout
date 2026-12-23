@@ -1,11 +1,11 @@
 /** Finding and showing pull requests: from the database for lists, and live from the host for a page. */
-import { type SQL, and, desc, eq, inArray, or, sql } from 'drizzle-orm'
+import { type SQL, and, desc, eq, gt, inArray, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Auth } from '../auth.ts'
 import type { ChangedFiles } from '../connections/code-host.ts'
 import { ProviderError } from '../connections/client.ts'
 import { db } from '../db/client.ts'
-import { connections, integrations, pullRequestReviewed, pullRequests, repositories } from '../db/schema.ts'
+import { connections, integrations, pullRequestActions, pullRequestReviewed, pullRequests, repositories } from '../db/schema.ts'
 import { ApiError, notFound } from '../http.ts'
 import { categoryOf, patchHash } from './categories.ts'
 import { issuesOf } from './links.ts'
@@ -135,6 +135,15 @@ export async function findByUrl(auth: Auth, address: string) {
 export async function showPull(found: FoundPull) {
   const { pull } = found
   const links = await issuesOf(db, [pull.id])
+  const merging = await db.$count(
+    pullRequestActions,
+    and(
+      eq(pullRequestActions.pullRequestId, pull.id),
+      eq(pullRequestActions.action, 'merge'),
+      eq(pullRequestActions.result, 'pending'),
+      gt(pullRequestActions.createdAt, new Date(Date.now() - 10 * 60_000)),
+    ),
+  )
   return {
     ...summaryBody(found),
     sourceBranch: pull.sourceBranch,
@@ -145,6 +154,8 @@ export async function showPull(found: FoundPull) {
     mergedAt: pull.mergedAt,
     closedAt: pull.closedAt,
     syncedAt: pull.syncedAt,
+    /** Someone here has asked for it to be merged, and the host has not finished yet. */
+    isMerging: merging > 0 && (pull.state === 'open' || pull.state === 'draft'),
     issues: links.map(({ key, title, status }) => ({ key, title, status })),
   }
 }

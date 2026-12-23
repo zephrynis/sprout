@@ -1,6 +1,6 @@
 /** The outside services this installation can connect to. Mounted at `/admin/integrations`, for administrators. */
 import { randomUUID } from 'node:crypto'
-import { and, count, eq } from 'drizzle-orm'
+import { and, count, eq, sql } from 'drizzle-orm'
 import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { z } from 'zod'
@@ -22,6 +22,7 @@ import { asApiError } from '../connections/service.ts'
 import { db } from '../db/client.ts'
 import { type IntegrationConfig, connections, integrations, oidcProviders, repositories } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
+import { actionsEnabled } from '../pulls/acting.ts'
 import { secretKeyId, secretKeys } from '../secrets.ts'
 import { isUniqueViolation } from './auth.ts'
 
@@ -30,6 +31,8 @@ const fields = {
   baseUrl: z.string().trim().min(1).max(500),
   allowPrivateNetwork: z.boolean(),
   enabled: z.boolean(),
+  /** Whether people may change pull requests there from Sprout. */
+  actionsEnabled: z.boolean(),
   /** For providers whose OAuth application is registered by hand. Empty turns signing in off. */
   clientId: z.string().trim().max(500),
   clientSecret: z.string().max(2000),
@@ -64,6 +67,9 @@ function integrationBody(c: Context, integration: Integration, used: { personal:
     baseUrl: integration.baseUrl,
     allowPrivateNetwork: integration.allowPrivateNetwork,
     enabled: integration.enabled,
+    actionsEnabled: actionsEnabled(integration),
+    /** False where acting has never been tried on a real server. */
+    actionsProven: provider.actionsByDefault,
     clientId: integration.config.clientId ?? null,
     /** The GitHub App's page, once it has been created. */
     app: integration.config.appSlug ? { name: integration.config.appSlug, url: integration.config.appUrl ?? null } : null,
@@ -207,6 +213,7 @@ export const integrationRoutes = new Hono<AppEnv>()
           baseUrl: normaliseAddress(address, allowPrivateNetwork),
           allowPrivateNetwork,
           enabled: input.enabled ?? true,
+          actionsEnabled: input.actionsEnabled ?? null,
           config: input.clientId ? { clientId: input.clientId } : {},
           secrets: input.clientSecret ? sealIntegration(id, { clientSecret: input.clientSecret }) : null,
         })
@@ -235,6 +242,35 @@ export const integrationRoutes = new Hono<AppEnv>()
     const integration = await findIntegration(c.req.param('id'))
     await db.delete(integrations).where(eq(integrations.id, integration.id))
     return c.body(null, 204)
+  })
+
+  /** What the GitHub App lacks for pull requests: made by an older version, it may only read and hears of nothing. */
+  .get('/:id/app-status', async (c) => {
+    requireKey()
+    const integration = await findIntegration(c.req.param('id'))
+    const provider = findProvider(integration.provider)
+    if (!provider.app || !integration.config.appId) throw notFound('App')
+    const client = new ProviderClient(provider, integration)
+    const app = appCredentials(integration)
+    const missing = await provider.app.missing(client, app).catch(asApiError)
+    const connected = await db
+      .selectDistinct({ installationId: sql<string>`${connections.config} ->> 'installationId'`, accountName: connections.accountName })
+      .from(connections)
+      .where(and(eq(connections.integrationId, integration.id), eq(connections.method, 'app')))
+    const accounts = await Promise.all(
+      connected.map(async ({ installationId, accountName }) => {
+        const installation = await provider.app!.installation(client, app, installationId).catch(asApiError)
+        return { name: accountName, waiting: installation ? provider.app!.unapproved(installation.permissions) : [] }
+      }),
+    )
+    return c.json({
+      ...missing,
+      /** Without one, changes are only noticed by looking every few minutes. */
+      hasWebhook: openIntegration(integration).webhookSecret !== undefined,
+      /** Accounts it is installed on that have not approved everything yet. */
+      accounts: accounts.filter(({ waiting }) => waiting.length > 0),
+      settingsUrl: integration.config.appUrl ?? null,
+    })
   })
 
   /** Checks the address answers like the provider, and that a GitHub App's key is accepted. */

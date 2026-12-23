@@ -480,15 +480,20 @@ describe('the GitHub App', () => {
     const started = await admin.post(`/admin/integrations/${ids.github}/github-app`, { public: true, organization: 'acme' })
     assert.match(started.body.action, /\/organizations\/acme\/settings\/apps\/new\?state=/)
     const manifest = JSON.parse(started.body.manifest)
-    assert.deepEqual(manifest.default_permissions, { metadata: 'read', contents: 'read', pull_requests: 'read', checks: 'read', statuses: 'read' })
+    assert.deepEqual(manifest.default_permissions, {
+      metadata: 'read', checks: 'read', statuses: 'read', issues: 'read', pull_requests: 'write', contents: 'write', actions: 'write',
+    })
     assert.equal(manifest.public, true)
     assert.match(manifest.callback_urls[0], new RegExp(`/api/connect/${ids.github}/callback$`))
     // GitHub refuses a webhook address it cannot reach, such as this one.
     assert.equal(manifest.hook_attributes, undefined)
+    assert.deepEqual(manifest.default_events, [])
     process.env.PUBLIC_URL = 'https://sprout.example.com'
     const reachable = await admin.post(`/admin/integrations/${ids.github}/github-app`, { public: false })
     delete process.env.PUBLIC_URL
     assert.equal(JSON.parse(reachable.body.manifest).hook_attributes.url, `https://sprout.example.com/api/webhooks/${ids.github}`)
+
+    assert.ok(JSON.parse(reachable.body.manifest).default_events.includes('pull_request_review'))
 
     const posted = await fetch(started.body.action, {
       method: 'POST',

@@ -2,7 +2,7 @@
  * A person's and a workspace's connections to outside services. Everything here needs a browser
  * session: a leaked API token must not be able to add, change or read them.
  */
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { type AppEnv, requireSession } from '../auth.ts'
@@ -22,6 +22,8 @@ import { returnOrigin } from '../connections/oauth.ts'
 import { type Method, findProvider } from '../connections/registry.ts'
 import {
   DifferentAccountError,
+  accessBody,
+  accessConfig,
   asApiError,
   connectionBody,
   connectionSummary,
@@ -46,8 +48,8 @@ const name = z.string().trim().min(1).max(100)
 // Tokens are printable and have no spaces; anything else is a mistake in copying, or an attempt to add headers.
 const token = z.string().trim().min(1).max(4096).regex(/^[\x21-\x7e]+$/, 'That does not look like a token.')
 
-const createBody = z.object({ integrationId: z.string(), owner: ownerBody, token, name: name.optional() })
-const updateBody = z.object({ name, token }).partial()
+const createBody = z.object({ integrationId: z.string(), owner: ownerBody, token, name: name.optional(), access: accessBody.optional() })
+const updateBody = z.object({ name, token, access: accessBody }).partial()
 
 export const connectionRoutes = new Hono<AppEnv>()
   .use(async (c, next) => {
@@ -74,8 +76,11 @@ export const connectionRoutes = new Hono<AppEnv>()
             workspace: usableMethods(provider, integration, 'workspace', hasAddress),
           },
           token: {
-            url: provider.token.url(integration.baseUrl),
+            url: provider.token.url(integration.baseUrl, false),
             permissions: provider.token.permissions,
+            /** For a person's own token that Sprout may also act with. */
+            actUrl: provider.token.url(integration.baseUrl, true),
+            actPermissions: provider.token.actPermissions,
             hint: provider.token.hint,
           },
           signInWarning: provider.oauth?.warning ?? null,
@@ -105,6 +110,7 @@ export const connectionRoutes = new Hono<AppEnv>()
       throw new ApiError(400, 'invalid_request', `${integration.name} cannot be connected with a token.`)
     }
     const credentials = await verifyCredentials(provider, integration, 'token', { accessToken: input.token }).catch(refusedToken)
+    if (input.owner === 'personal') credentials.config = accessConfig(input.access)
     const owner = { type: input.owner, userId: auth.user.id, workspaceId: auth.workspace.id }
     const id = await savingFor(integration, 'token', (tx) => createConnection(tx, integration, owner, credentials, input.name))
     return c.json(await showConnection(id), 201)
@@ -114,11 +120,20 @@ export const connectionRoutes = new Hono<AppEnv>()
   .patch('/:id', jsonBody(updateBody), async (c) => {
     const { connection, integration, provider } = await managedConnection(c.var.auth, c.req.param('id'))
     const input = c.req.valid('json')
+    if (input.access !== undefined) {
+      if (connection.ownerType !== 'personal') throw new ApiError(400, 'invalid_request', 'Only your own account can act.')
+      await db
+        .update(connections)
+        .set({ config: sql`${connections.config} || ${JSON.stringify(accessConfig(input.access))}::jsonb` })
+        .where(eq(connections.id, connection.id))
+    }
     if (input.token !== undefined) {
       if (connection.method !== 'token') throw new ApiError(400, 'invalid_request', 'This connection does not use a token.')
       requireKey()
       countAttempt(c, LIMITS.connectPerUser, c.var.auth.user.id)
       const credentials = await verifyCredentials(provider, integration, 'token', { accessToken: input.token }).catch(refusedToken)
+      // A new token does not change what it is for.
+      credentials.config = accessConfig(input.access ?? connection.config.access)
       try {
         await savingFor(integration, 'token', (tx) => replaceCredentials(tx, connection.id, credentials))
       } catch (error) {
@@ -200,7 +215,7 @@ async function revoke(loaded: LoadedConnection) {
 }
 
 function manageUrl({ connection, integration, provider }: LoadedConnection) {
-  if (connection.method === 'token') return provider.token.url(integration.baseUrl).replace(/(\/new)?(\?.*)?$/, '')
+  if (connection.method === 'token') return provider.token.url(integration.baseUrl, false).replace(/(\/new)?(\?.*)?$/, '')
   if (connection.method === 'app') {
     return provider.app?.manageUrl(integration.baseUrl, connection.config.installationId ?? '') ?? null
   }

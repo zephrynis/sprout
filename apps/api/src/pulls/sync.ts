@@ -8,7 +8,7 @@ import type { Checks, CodeHost, Conversation, PullDetail, PullSummary } from '..
 import { useConnection } from '../connections/credentials.ts'
 import type { Transaction } from '../connections/lock.ts'
 import { db } from '../db/client.ts'
-import { pullRequests, repositories } from '../db/schema.ts'
+import { pullRequestActions, pullRequests, repositories } from '../db/schema.ts'
 import { countLines } from './categories.ts'
 import { noteChanges, noteChecks } from './changes.ts'
 import { mentionedKeys, updateLinks } from './links.ts'
@@ -228,6 +228,13 @@ async function save(tx: Transaction, repository: RepositoryRow, number: number, 
     .where(eq(pullRequests.id, before.id))
     .returning()
   await updateLinks(tx, repository.workspaceId, after.id, mentionedKeys(detail))
+  // Whoever merged it from Sprout may have closed the page before the host was done.
+  if (after.state === 'merged' && before.state !== 'merged') {
+    await tx
+      .update(pullRequestActions)
+      .set({ result: 'done' })
+      .where(and(eq(pullRequestActions.pullRequestId, after.id), eq(pullRequestActions.action, 'merge'), eq(pullRequestActions.result, 'pending')))
+  }
   await noteChanges(tx, repository, before, after, detail, reading.conversation)
   return after
 }

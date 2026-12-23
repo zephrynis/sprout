@@ -5,6 +5,7 @@ import { ProviderError } from '../client.ts'
 import { readPages } from '../pages.ts'
 import type { Provider, Repository } from '../registry.ts'
 import { isSigned } from '../signatures.ts'
+import { gitlabActions } from './gitlab-actions.ts'
 import { gitlabPulls } from './gitlab-pulls.ts'
 
 const user = z.object({ id: z.number(), username: z.string() })
@@ -36,12 +37,15 @@ const listProjects = (client: ProviderClient) =>
 export const gitlab: Provider = {
   id: 'gitlab',
   name: 'GitLab',
+  // They change real projects and have only been tried against a stand-in, so an administrator has to turn them on.
+  actionsByDefault: false,
   defaultUrl: 'https://gitlab.com',
   apiUrl: (baseUrl) => `${baseUrl}/api/v4`,
   methods: { personal: ['oauth', 'token'], workspace: ['token'] },
   token: {
-    url: (baseUrl) => `${baseUrl}/-/user_settings/personal_access_tokens?name=Sprout&scopes=read_api`,
+    url: (baseUrl, act) => `${baseUrl}/-/user_settings/personal_access_tokens?name=Sprout&scopes=${act ? 'api' : 'read_api'}`,
     permissions: ['read_api'],
+    actPermissions: ['api'],
     hint: 'A project or group access token works too, where your plan includes them.',
   },
 
@@ -49,6 +53,7 @@ export const gitlab: Provider = {
     authorizeUrl: (baseUrl) => `${baseUrl}/oauth/authorize`,
     tokenUrl: (baseUrl) => `${baseUrl}/oauth/token`,
     scope: 'read_api',
+    actScope: 'api',
     refusedCodes: ['invalid_grant'],
     async revoke(client, app, token) {
       const response = await client.request(`${client.baseUrl}/oauth/revoke`, {
@@ -125,6 +130,7 @@ export const gitlab: Provider = {
 
   code: {
     ...gitlabPulls,
+    ...gitlabActions,
     async listRepositories(client) {
       const { items, truncated } = await listProjects(client)
       return { repositories: items.map((row) => toRepository(client, row)), truncated }

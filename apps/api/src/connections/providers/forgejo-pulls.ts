@@ -3,10 +3,10 @@ import { z } from 'zod'
 import { type ProviderClient, ProviderError } from '../client.ts'
 import {
   type Check,
-  type CodeHost,
   type Comment,
   type HostUser,
   type PullSummary,
+  type ReadingHost,
   type RepoRef,
   type Review,
   type Thread,
@@ -111,7 +111,7 @@ async function readReviews(client: ProviderClient, repo: RepoRef, number: number
 }
 
 /** The history says who closed it and whether a merge is scheduled, which nothing else does. */
-async function readHistory(client: ProviderClient, repo: RepoRef, number: number) {
+export async function readHistory(client: ProviderClient, repo: RepoRef, number: number) {
   const { items } = await readPages(client, `${repoPath(repo)}/issues/${number}/timeline`, {
     ...paging,
     page: z.array(z.object({ type: z.string(), user }).nullable()).transform((rows) => rows.filter((row) => row !== null)),
@@ -125,7 +125,7 @@ async function readHistory(client: ProviderClient, repo: RepoRef, number: number
 
 const CHECK_STATE: Record<string, Check['state']> = { success: 'passing', pending: 'pending', warning: 'passing', skipped: 'skipped' }
 
-export const forgejoPulls: Omit<CodeHost, 'listRepositories'> = {
+export const forgejoPulls: ReadingHost = {
   async repository(client, repo) {
     const { data } = await client.api(`/repositories/${encodeURIComponent(repo.hostId)}`)
     const row = parsed(
@@ -295,6 +295,22 @@ export const forgejoPulls: Omit<CodeHost, 'listRepositories'> = {
         patch: null,
       })),
     }
+  },
+
+  async choices(client, repo) {
+    const [people, labels] = await Promise.all([
+      client.api(`${repoPath(repo)}/reviewers`),
+      readPages(client, `${repoPath(repo)}/labels`, { ...paging, page: z.array(z.object({ name: z.string() })) }),
+    ])
+    return {
+      reviewers: parsed(client, z.array(z.object({ id: z.number(), login: z.string() })), people.data).map(({ id, login }) => ({ id: String(id), name: login })),
+      labels: labels.items.map(({ name }) => name),
+    }
+  },
+
+  async branches(client, repo) {
+    const { items, truncated } = await readPages(client, `${repoPath(repo)}/branches`, { ...paging, page: z.array(z.object({ name: z.string() })) })
+    return { branches: items.map(({ name }) => name), truncated }
   },
 
   async fileContents(client, repo, path, sha) {

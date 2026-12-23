@@ -44,6 +44,8 @@ export interface OAuthEndpoints {
   authorizeUrl(baseUrl: string): string
   tokenUrl(baseUrl: string): string
   scope?: string
+  /** Asked for instead when the person also wants to act. Missing where a sign-in cannot be limited. */
+  actScope?: string
   /** Error codes that mean the person has to sign in again, rather than that something went wrong. */
   refusedCodes: string[]
   /** Asks the provider to cancel a token. Missing where the provider has no way to. */
@@ -102,6 +104,12 @@ export interface AppSupport {
     app: AppCredentials,
     installation: { installationId: string; repositoryIds: string[]; granted: Record<string, string> },
   ): Promise<{ token: string; expiresAt: Date }>
+  /** What the app has on a repository: what it asks for, and what the account it is installed on has approved. */
+  repositoryPermissions(client: ProviderClient, app: AppCredentials, repositoryName: string): Promise<Record<string, string> | null>
+  /** How the app differs from what Sprout needs today. */
+  missing(client: ProviderClient, app: AppCredentials): Promise<{ permissions: string[]; events: string[] }>
+  /** What an account has yet to approve, given what it has. */
+  unapproved(granted: Record<string, string>): string[]
   /** Confirms the app's details are accepted. */
   checkApp(client: ProviderClient, app: AppCredentials): Promise<void>
 }
@@ -143,7 +151,15 @@ export interface Provider {
   /** Sign-in methods allowed for each kind of owner. Missing means not allowed. */
   methods: Partial<Record<OwnerType, Method[]>>
   /** Where people create an access token, and what it needs. */
-  token: { url(baseUrl: string): string; permissions: string[]; hint: string }
+  token: {
+    /** With `act`, for a token that may also change pull requests. */
+    url(baseUrl: string, act: boolean): string
+    permissions: string[]
+    actPermissions: string[]
+    hint: string
+  }
+  /** Whether people may act on pull requests before an administrator has said so. */
+  actionsByDefault: boolean
   oauth?: OAuthEndpoints
   app?: AppSupport
   webhook?: WebhookSupport

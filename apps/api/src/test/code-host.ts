@@ -195,7 +195,8 @@ export async function startCodeHost(kind: Kind, port = 0) {
         response.writeHead(204)
         return response.end()
       }
-      if (route === '/app' || route.startsWith('/app/')) {
+      const [, installedOn] = /^\/repos\/(.+)\/installation$/.exec(route) ?? []
+      if (route === '/app' || route.startsWith('/app/') || installedOn) {
         try {
           const { payload } = await jwtVerify(authorization?.replace('Bearer ', '') ?? '', createPublicKey(publicKey.export({ type: 'spki', format: 'pem' })))
           if (payload.iss !== String(state.app.id) || payload.exp! - payload.iat! > 600) return refuse(401)
@@ -203,6 +204,11 @@ export async function startCodeHost(kind: Kind, port = 0) {
           return refuse(401)
         }
         if (route === '/app') return json({ id: state.app.id, slug: state.app.slug, permissions: state.appPermissions, events: state.appEvents })
+        if (installedOn) {
+          const repo = state.repos.find(({ name }) => name === decodeURIComponent(installedOn))
+          const found = state.installations.find((row) => repo && row.repositoryIds.includes(repo.id))
+          return found ? json({ id: found.id, account: found.account, permissions: found.permissions ?? READ_ONLY }) : refuse(404)
+        }
         const [, id, , action] = /^\/app\/installations\/(\d+)(\/(access_tokens))?$/.exec(route) ?? []
         const installation = state.installations.find((row) => row.id === Number(id))
         if (!installation) return refuse(404)

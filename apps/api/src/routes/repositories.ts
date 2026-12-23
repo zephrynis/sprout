@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
-import type { AppEnv } from '../auth.ts'
+import { type AppEnv, requireSession } from '../auth.ts'
 import { requireKey, sealRepository } from '../connections/credentials.ts'
 import { returnOrigin } from '../connections/oauth.ts'
 import { findProvider } from '../connections/registry.ts'
@@ -11,6 +11,7 @@ import { managedConnection, requireManager } from '../connections/service.ts'
 import { db } from '../db/client.ts'
 import { repositories } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
+import { readAsActor } from '../pulls/acting.ts'
 import { WHOLE, enqueue } from '../pulls/queue.ts'
 import { chooseRepositories, findRepository, listShown } from '../pulls/repositories.ts'
 import { LIMITS, countAttempt } from '../rate-limit.ts'
@@ -45,6 +46,20 @@ export const repositoryRoutes = new Hono<AppEnv>()
     await db.update(repositories).set({ etag: null }).where(eq(repositories.id, repository.id))
     await enqueue(db, repository.id, [WHOLE])
     return c.body(null, 202)
+  })
+
+  /** The branches a pull request can be opened between, as the person themselves sees them. */
+  .get('/:id/branches', async (c) => {
+    requireSession(c.var.auth)
+    const { repository, integration } = await findRepository(c.var.auth, c.req.param('id'))
+    countAttempt(c, LIMITS.readPullRequestPerUser, c.var.auth.user.id)
+    const code = findProvider(integration.provider).code!
+    const list = await readAsActor(c.var.auth, integration, repository, async (actor) => {
+      // Makes sure that it is still the same repository and not another that took its name.
+      const { defaultBranch } = await code.repository(actor, repository)
+      return { defaultBranch, ...(await code.branches(actor, repository)) }
+    })
+    return c.json(list)
   })
 
   /** What an owner needs to have the host report changes at once. The secret is not part of it. */

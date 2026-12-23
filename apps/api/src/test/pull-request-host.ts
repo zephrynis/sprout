@@ -253,7 +253,7 @@ export function answerPulls(state: PullState, call: Call): boolean {
   const show = (one: StandInPull): any => {
     if (kind === 'gitlab') {
       return {
-        iid: one.number, title: one.title, description: one.body, web_url: web(one), draft: one.draft,
+        iid: one.number, title: one.draft ? `Draft: ${one.title}` : one.title, description: one.body, web_url: web(one), draft: one.draft,
         state: one.merged ? 'merged' : one.state === 'open' ? 'opened' : 'closed',
         author: lab(one.author), source_branch: one.source, target_branch: one.target, sha: one.sha, labels: one.labels,
         created_at: one.created, updated_at: one.updated, merged_at: one.merged ? one.updated : null, closed_at: one.state === 'closed' && !one.merged ? one.updated : null,
@@ -265,11 +265,11 @@ export function answerPulls(state: PullState, call: Call): boolean {
     }
     const branch = (ref: string, sha: string) => ({ ref, sha, repo: { id: one.repoId }, repo_id: one.repoId })
     return {
-      number: one.number, node_id: `PR_${one.number}`, title: one.title, body: one.body, html_url: web(one), state: one.state, draft: one.draft,
+      number: one.number, node_id: `PR_${one.number}`, title: kind === 'forgejo' && one.draft ? `WIP: ${one.title}` : one.title, body: one.body, html_url: web(one), state: one.state, draft: one.draft,
       user: one.author, head: branch(one.source, one.sha), base: branch(one.target, 'base'), labels: one.labels.map((name) => ({ name })),
       created_at: one.created, updated_at: one.updated, merged_at: one.merged ? one.updated : null, closed_at: one.state === 'closed' ? one.updated : null,
       merged: one.merged, mergeable: !one.conflicts, additions: total(one, '+'), deletions: total(one, '-'), changed_files: one.files.length,
-      requested_reviewers: one.requested, requested_teams: [], auto_merge: one.autoMerge ? {} : null, merged_by: one.merged ? one.endedBy : null,
+      requested_reviewers: one.requested, requested_teams: [], merge_base: one.behind ? 'older' : 'base', auto_merge: one.autoMerge ? {} : null, merged_by: one.merged ? one.endedBy : null,
     }
   }
   const showComment = (one: StandInPull, item: StandInComment) => ({
@@ -302,7 +302,8 @@ export function answerPulls(state: PullState, call: Call): boolean {
     json(page(state.labels).map((name, index) => ({ id: index + 1, name })), 200, total_(state.labels))
     return true
   }
-  if (method === 'GET' && ['/collaborators', '/members/all', '/reviewers'].includes(rest)) {
+  if (method === 'GET' && rest === '/installation') return false
+  if (method === 'GET' && ['/assignees', '/collaborators', '/members/all', '/reviewers'].includes(rest)) {
     const people = call.people.filter(({ login }) => repo!.readers.includes(login))
     json(page(people).map((one) => (kind === 'gitlab' ? { ...lab(one), access_level: 30 } : one)), 200, total_(people))
     return true
@@ -387,6 +388,16 @@ export function answerPulls(state: PullState, call: Call): boolean {
   const me = call.person
   const isIssue = rest.startsWith('/issues/')
 
+  const [, mergeId] = /^\/merge-async\/(\w+)$/.exec(part) ?? []
+  if (mergeId) {
+    if (state.pendingMerge?.uuid !== mergeId) return refuse(404), true
+    json({ status: state.holdMerges ? 'pending' : one.merged ? 'merged' : 'failed', details: { message: 'x' } })
+    return true
+  }
+  if (method === 'GET' && /^\/notes\/\d+$/.test(part)) {
+    const item = [...one.comments, ...one.threads.flatMap((thread) => thread.comments)].find((row) => row.id === Number(part.slice(7)))
+    return item ? changeComment(one, item) : (refuse(404), true)
+  }
   if (method === 'GET') {
     if (part === '') {
       const body = show(one)
@@ -496,7 +507,7 @@ export function answerPulls(state: PullState, call: Call): boolean {
     return done({}, method === 'DELETE' ? 200 : 201)
   }
   if (part === '/labels') {
-    one.labels = input.labels
+    one.labels = input.labels.map((label: string | number) => (typeof label === 'number' ? state.labels[label - 1] : label))
     touch(one)
     return done([], 200)
   }
@@ -596,7 +607,8 @@ export function answerPulls(state: PullState, call: Call): boolean {
     }
     if (query.includes('node(id:')) {
       const owner = state.pulls.find((row) => row.threads.some((thread) => thread.id === variables.threadId))
-      return owner ? ok({ node: { pullRequest: { id: `PR_${owner.number}` } } }) : no('NOT_FOUND')
+      const thread = owner?.threads.find(({ id: found }) => found === variables.threadId)
+      return owner ? ok({ node: { pullRequest: { id: `PR_${owner.number}` }, comments: { nodes: thread!.comments.slice(0, 1).map((item) => ({ fullDatabaseId: String(item.id) })) } } }) : no('NOT_FOUND')
     }
     const found = pulls.find((row) => row.number === variables.number)
     if (!found) return no('NOT_FOUND')

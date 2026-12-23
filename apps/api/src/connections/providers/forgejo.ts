@@ -5,6 +5,7 @@ import { ProviderError } from '../client.ts'
 import { readPages } from '../pages.ts'
 import type { Provider, Repository } from '../registry.ts'
 import { isSigned } from '../signatures.ts'
+import { forgejoActions } from './forgejo-actions.ts'
 import { forgejoPulls } from './forgejo-pulls.ts'
 
 const user = z.object({ id: z.number(), login: z.string() })
@@ -31,6 +32,7 @@ const paging = { size: ['limit', 50] as [string, number], totalHeader: 'x-total-
 export const forgejo: Provider = {
   id: 'forgejo',
   name: 'Forgejo',
+  actionsByDefault: true,
   defaultUrl: null,
   apiUrl: (baseUrl) => `${baseUrl}/api/v1`,
   // A scoped token comes first because Forgejo's OAuth has no scopes: it grants everything.
@@ -38,6 +40,7 @@ export const forgejo: Provider = {
   token: {
     url: (baseUrl) => `${baseUrl}/user/settings/applications`,
     permissions: ['read:repository', 'read:issue', 'read:user'],
+    actPermissions: ['write:repository', 'write:issue', 'read:user'],
     hint: 'A token limited to specific repositories cannot include read:user. It still works, but Sprout cannot tell whose it is, and can only list its private repositories.',
   },
 
@@ -101,6 +104,7 @@ export const forgejo: Provider = {
 
   code: {
     ...forgejoPulls,
+    ...forgejoActions,
     async listRepositories(client) {
       try {
         const { items, truncated } = await readPages(client, '/user/repos', { ...paging, page: z.array(repository) })

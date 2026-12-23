@@ -54,7 +54,11 @@ export interface RequestOptions {
   /** Asks for the body as text, for diffs and files. */
   text?: boolean
   timeoutMs?: number
+  /** For a POST that only asks a question, as GraphQL does. */
+  isRead?: boolean
 }
+
+export const isRead = ({ method, isRead: onlyAsks }: RequestOptions) => onlyAsks === true || (method ?? 'GET') === 'GET'
 
 export class ProviderClient {
   readonly provider: Provider
@@ -127,7 +131,7 @@ export class ProviderClient {
       return { status: response.status, headers: response.headers, data, text }
     } catch (error) {
       if (error instanceof OutboundError) {
-        const outcomeUnknown = error.mayHaveArrived && (options.method ?? 'GET') !== 'GET'
+        const outcomeUnknown = error.mayHaveArrived && !isRead(options)
         throw new ProviderError('unavailable', error.message, null, { outcomeUnknown })
       }
       throw error

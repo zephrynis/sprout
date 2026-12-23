@@ -231,6 +231,9 @@ function accessTo(loaded: LoadedConnection, options: { fresh?: boolean; rejected
 const unchanged = (id: string, stored: string | null) =>
   and(eq(connections.id, id), stored === null ? isNull(connections.secrets) : eq(connections.secrets, stored))
 
+/** Makes the client for a use that needs its own kind. `renew` gets a new token when one is turned down. */
+export type MakeClient = (loaded: LoadedConnection, token: string, renew: (() => Promise<string>) | null) => ProviderClient
+
 /**
  * Runs something with a signed-in client, and records whether the connection worked. Throws `ProviderError`.
  *
@@ -240,7 +243,7 @@ const unchanged = (id: string, stored: string | null) =>
 export async function useConnection<T>(
   id: string,
   use: (client: ProviderClient, loaded: LoadedConnection) => Promise<T>,
-  { isCheck = false, answers = false }: { isCheck?: boolean; answers?: boolean } = {},
+  { isCheck = false, answers = false, makeClient }: { isCheck?: boolean; answers?: boolean; makeClient?: MakeClient } = {},
 ): Promise<T> {
   requireKey()
   const loaded = await loadConnection(id)
@@ -251,12 +254,20 @@ export async function useConnection<T>(
     throw new ProviderError('unavailable', `${provider.name} cannot be used this way.`)
   }
 
+  // The provider may have ended a token early. A pasted one cannot be replaced by asking.
+  const renewable = connection.method !== 'token'
   let stored = connection.secrets
   let inUse = false
   const attempt = async (access: Access) => {
     stored = access.stored
     inUse = true
-    return use(new ProviderClient(provider, integration, access.token), loaded)
+    if (!makeClient) return use(new ProviderClient(provider, integration, access.token), loaded)
+    const renew = async () => {
+      const renewed = await accessTo(loaded, { rejectedToken: access.token })
+      stored = renewed.stored
+      return renewed.token
+    }
+    return use(makeClient(loaded, access.token, renewable ? renew : null), loaded)
   }
   try {
     const access = await accessTo(loaded, { fresh: isCheck })
@@ -264,9 +275,9 @@ export async function useConnection<T>(
     try {
       result = await attempt(access)
     } catch (error) {
-      // The provider may have ended the token early. Try once more with a new one, if there can be one.
-      const renewable = connection.method !== 'token'
-      if (!(error instanceof ProviderError) || error.kind !== 'rejected' || !renewable) throw error
+      // Try once more with a new one. A client that renews its own token has already done so, for the one
+      // request that was turned down: doing everything again could carry out a change twice.
+      if (!(error instanceof ProviderError) || error.kind !== 'rejected' || !renewable || makeClient) throw error
       inUse = false
       result = await attempt(await accessTo(loaded, { rejectedToken: access.token }))
     }
@@ -282,6 +293,10 @@ export async function useConnection<T>(
     return result
   } catch (error) {
     const aboutRequest = answers && inUse && error instanceof ProviderError && (error.isAnswer || error.retryAt !== null)
+    if (aboutRequest && error.isAnswer && connection.status !== 'active') {
+      // It could be asked and it answered, so whatever was wrong with the connection is over.
+      await db.update(connections).set({ status: 'active', lastError: null, lastCheckedAt: new Date() }).where(unchanged(id, stored))
+    }
     if (error instanceof ProviderError && !aboutRequest) {
       await db
         .update(connections)

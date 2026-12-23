@@ -12,7 +12,8 @@ import { ProviderError } from '../client.ts'
 import { readPages } from '../pages.ts'
 import { isSigned } from '../signatures.ts'
 import type { AppCredentials, Provider, Repository, RepositoryList } from '../registry.ts'
-import { githubPulls } from './github-pulls.ts'
+import { NEEDED_TO_ACT, describePermission, githubActions, lacking } from './github-actions.ts'
+import { githubPulls, repoPath } from './github-pulls.ts'
 
 const user = z.object({ id: z.number(), login: z.string() })
 const repository = z.object({
@@ -53,6 +54,12 @@ const toInstallation = (row: z.infer<typeof installation>) => ({
   suspended: Boolean(row.suspended_at),
   permissions: row.permissions ?? {},
 })
+
+/**
+ * What the app asks for. Writing is only ever done with a person's own sign-in, which can do no
+ * more than that person can; background work is limited to reading below.
+ */
+const PERMISSIONS = { metadata: 'read', checks: 'read', statuses: 'read', issues: 'read', ...NEEDED_TO_ACT }
 
 /** All that background work may do. An installation's token is narrowed to these, even if the app can do more. */
 const READS = ['metadata', 'contents', 'pull_requests', 'checks', 'statuses', 'issues']
@@ -104,6 +111,7 @@ const isGitHubCom = (baseUrl: string) => new URL(baseUrl).host === 'github.com'
 export const github: Provider = {
   id: 'github',
   name: 'GitHub',
+  actionsByDefault: true,
   defaultUrl: 'https://github.com',
   apiUrl(baseUrl) {
     if (isGitHubCom(baseUrl)) return 'https://api.github.com'
@@ -115,6 +123,7 @@ export const github: Provider = {
   token: {
     url: (baseUrl) => `${baseUrl}/settings/personal-access-tokens/new`,
     permissions: ['Metadata: read-only', 'Contents: read-only', 'Pull requests: read-only', 'Commit statuses: read-only'],
+    actPermissions: ['Metadata: read-only', 'Contents: read and write', 'Pull requests: read and write', 'Commit statuses: read-only', 'Actions: read and write'],
     hint: 'Create a fine-grained token, choose the repositories, and give it these repository permissions. An organisation may have to approve it first.',
   },
 
@@ -161,6 +170,7 @@ export const github: Provider = {
 
   code: {
     ...githubPulls,
+    ...githubActions,
     async listRepositories(client, method) {
       if (method === 'app') return wrappedRepositories(client, '/installation/repositories')
       if (method === 'token') {
@@ -200,15 +210,10 @@ export const github: Provider = {
           redirect_url: redirectUrl,
           callback_urls: [callbackUrl],
           public: isPublic,
-          default_permissions: {
-            metadata: 'read',
-            contents: 'read',
-            pull_requests: 'read',
-            checks: 'read',
-            statuses: 'read',
-          },
-          // Installation and authorization events always arrive; there is nothing to subscribe to yet.
-          default_events: [],
+          default_permissions: PERMISSIONS,
+          // Installation and authorization events always arrive, without asking for them. Without an address
+          // to send any to, GitHub is not asked for the others either.
+          default_events: webhookUrl ? EVENTS : [],
           ...(webhookUrl ? { hook_attributes: { url: webhookUrl, active: true } } : {}),
         }),
       }
@@ -271,6 +276,29 @@ export const github: Provider = {
       const parsed = installationToken.safeParse(response.data)
       if (!parsed.success) throw client.unexpected()
       return { token: parsed.data.token, expiresAt: new Date(parsed.data.expires_at) }
+    },
+
+    async repositoryPermissions(client, app, name) {
+      const response = await client.request(`${client.apiUrl}${repoPath({ name, hostId: '' })}/installation`, await asApp(app))
+      if (response.status === 404) return null
+      if (response.status !== 200) throw appFailure(client, response.status) ?? client.failure(response)
+      const parsed = installation.safeParse(response.data)
+      if (!parsed.success) throw client.unexpected()
+      return parsed.data.permissions ?? {}
+    },
+
+    unapproved: (granted) =>
+      lacking(PERMISSIONS, granted).map((name) => describePermission(name, PERMISSIONS[name as keyof typeof PERMISSIONS])),
+
+    async missing(client, app) {
+      const response = await client.request(`${client.apiUrl}/app`, await asApp(app))
+      if (response.status !== 200) throw appFailure(client, response.status) ?? client.failure(response)
+      const parsed = z.object({ permissions: z.record(z.string(), z.string()), events: z.array(z.string()) }).safeParse(response.data)
+      if (!parsed.success) throw client.unexpected()
+      return {
+        permissions: lacking(PERMISSIONS, parsed.data.permissions).map((name) => describePermission(name, PERMISSIONS[name as keyof typeof PERMISSIONS])),
+        events: EVENTS.filter((event) => !parsed.data.events.includes(event)),
+      }
     },
 
     async checkApp(client, app) {

@@ -3,10 +3,10 @@ import { z } from 'zod'
 import type { ProviderClient } from '../client.ts'
 import {
   type Check,
-  type CodeHost,
   type Comment,
   type HostUser,
   type PullSummary,
+  type ReadingHost,
   type RepoRef,
   type Review,
   type Thread,
@@ -126,7 +126,7 @@ async function readReviews(client: ProviderClient, repo: RepoRef, row: z.infer<t
   return reviews
 }
 
-export const gitlabPulls: Omit<CodeHost, 'listRepositories'> = {
+export const gitlabPulls: ReadingHost = {
   async repository(client, repo) {
     const { data } = await client.api(projectPath(repo))
     const row = parsed(
@@ -283,6 +283,19 @@ export const gitlabPulls: Omit<CodeHost, 'listRepositories'> = {
         }
       }),
     }
+  },
+
+  async choices(client, repo) {
+    const [people, labels] = await Promise.all([
+      readPages(client, `${projectPath(repo)}/members/all`, { size: ['per_page', 100], maxPages: 5, page: z.array(z.object({ id: z.number(), username: z.string() })) }),
+      readPages(client, `${projectPath(repo)}/labels`, { size: ['per_page', 100], maxPages: 5, page: z.array(z.object({ name: z.string() })) }),
+    ])
+    return { reviewers: people.items.map(({ id, username }) => ({ id: String(id), name: username })), labels: labels.items.map(({ name }) => name) }
+  },
+
+  async branches(client, repo) {
+    const { items, truncated } = await readPages(client, `${projectPath(repo)}/repository/branches`, { size: ['per_page', 100], page: z.array(z.object({ name: z.string() })) })
+    return { branches: items.map(({ name }) => name), truncated }
   },
 
   async fileContents(client, repo, path, sha) {
