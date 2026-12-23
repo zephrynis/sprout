@@ -156,6 +156,9 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [~] Pull requests: synced by polling and webhooks, linked to issues, and acted on with each person's own account
   - Reading was checked against github.com. Acting, webhooks, GitLab and Forgejo are tested against stand-in servers, not yet for real; GitLab actions are off by default for that reason.
   - Each API instance reads at most four connections at once and one thing at a time for each; several instances do not share that limit.
+- [~] Agents that work on issues ([docs/agents-design.md](docs/agents-design.md))
+  - Database tables, and endpoints for owners to turn agents on and exclude repositories. Off by default.
+  - Still missing: everything that runs an agent, and all screens.
 - [ ] Issue relations: blocked by / blocking, related issues (the API returns these empty)
 - [x] Deleting issues
 - [ ] Renaming and deleting labels and projects; removing teams

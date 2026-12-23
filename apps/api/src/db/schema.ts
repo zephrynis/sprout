@@ -783,3 +783,230 @@ export const syncJobs = pgTable(
   },
   (table) => [primaryKey({ columns: [table.repositoryId, table.number] }), index().on(table.runAt)],
 )
+
+// ---------------------------------------------------------------------------
+// Agents. See docs/agents-design.md. Only the settings and exclusions are used so far.
+
+/** What a workspace's owners chose for agents. Without a row: off, and every default below. */
+export const agentSettings = pgTable('agent_settings', {
+  workspaceId: uuid()
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  enabled: boolean().notNull().default(false),
+  /** The image repositories' own code runs in. Null: the installation's default. */
+  toolsImage: text(),
+  /** Hosts that code may reach besides the installation's own list. */
+  allowedHosts: jsonb().$type<string[]>().notNull().default([]),
+  /** What the names of agents' branches start with. May contain `{user}`. */
+  branchPrefix: text().notNull().default('sprout'),
+  /** Whether a run that has opened a private repository may still publish to a public one. */
+  allowPrivateToPublic: boolean().notNull().default(false),
+  allowWorkflowChanges: boolean().notNull().default(false),
+})
+
+/**
+ * Repositories agents may not use. Names each by its host's own id rather than its row in
+ * `repositories`, so that hiding one and showing it again does not quietly let agents in.
+ */
+export const agentExcludedRepositories = pgTable(
+  'agent_excluded_repositories',
+  {
+    id: id(),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    integrationId: uuid()
+      .notNull()
+      .references(() => integrations.id, { onDelete: 'cascade' }),
+    hostId: text().notNull(),
+    /** As it was called when it was excluded. */
+    name: text().notNull(),
+    excludedById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (table) => [unique().on(table.workspaceId, table.integrationId, table.hostId)],
+)
+
+/** Someone's sign-in to an agent program. The credential is in a volume only that program reads, never here. */
+export const agentAccounts = pgTable(
+  'agent_accounts',
+  {
+    id: id(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** Which program: `claude`. */
+    provider: text().notNull(),
+    /** Names the volume. Random, so that it says nothing about whose it is. */
+    volumeId: uuid().notNull().unique().defaultRandom(),
+    /** `disconnected`, `connected` or `expired`. */
+    status: text().notNull().default('disconnected'),
+    /** The kind of account, as the program reports it. */
+    kind: text(),
+    /** When the sign-in ends, if known. */
+    expiresAt: timestamp({ withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (table) => [unique().on(table.userId, table.provider)],
+)
+
+export const agentRunState = pgEnum('agent_run_state', [
+  'queued',
+  'preparing',
+  'working',
+  'done',
+  'failed',
+  'stopped',
+  'timed_out',
+])
+
+/** What a run may use, fixed when it starts. */
+export interface AgentRunLimits {
+  totalMinutes?: number
+  silentMinutes?: number
+  turns?: number
+  memoryMb?: number
+  cpus?: number
+}
+
+/** One piece of work by an agent on an issue. Outlives the issue and the starter's account, as a record of what was done. */
+export const agentRuns = pgTable(
+  'agent_runs',
+  {
+    id: id(),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    issueId: uuid().references(() => issues.id, { onDelete: 'set null' }),
+    issueKey: text().notNull(),
+    starterId: uuid().references(() => users.id, { onDelete: 'set null' }),
+    /** The starter's own account at the code host, which pushes are made with. */
+    connectionId: uuid().references(() => connections.id, { onDelete: 'set null' }),
+    accountId: uuid().references(() => agentAccounts.id, { onDelete: 'set null' }),
+    state: agentRunState().notNull().default('queued'),
+    /** The runner's stage: `fetch` or `work`. Null while there is none. */
+    stage: text(),
+    /** Exactly what is sent to the agent, as the starter saw it. */
+    input: text().notNull(),
+    /** Everything before the last part of its branches' names, such as `sprout/spr-57-k3f9`. */
+    branchPrefix: text().notNull(),
+    /** When it was first allowed to open a private repository. Never cleared. */
+    openedPrivateAt: timestamp({ withTimezone: true }),
+    /** When the permission to push ends. Null before there is one. */
+    pushUntil: timestamp({ withTimezone: true }),
+    limits: jsonb().$type<AgentRunLimits>().notNull().default({}),
+    /** Why it ended, in words for the starter. */
+    endReason: text(),
+    /** Chosen by the browser for each press of Start, so that sending it twice starts one run. */
+    requestId: uuid().notNull(),
+    createdAt: createdAt(),
+    startedAt: timestamp({ withTimezone: true }),
+    endedAt: timestamp({ withTimezone: true }),
+  },
+  (table) => [
+    unique().on(table.starterId, table.requestId),
+    // Only one run at a time owns a set of branches. A later one may take them over.
+    uniqueIndex('agent_runs_active_prefix_unique')
+      .on(table.workspaceId, table.branchPrefix)
+      .where(sql`${table.state} in ('queued', 'preparing', 'working')`),
+    index().on(table.workspaceId, table.createdAt),
+    index().on(table.issueId),
+    index().on(table.state, table.createdAt),
+  ],
+)
+
+/** A repository a run opened, as it was at that moment. Written before the run is given access. */
+export const agentRunRepositories = pgTable(
+  'agent_run_repositories',
+  {
+    id: id(),
+    runId: uuid()
+      .notNull()
+      .references(() => agentRuns.id, { onDelete: 'cascade' }),
+    /** Null once the workspace no longer shows it; the next three still say which it was. */
+    repositoryId: uuid().references(() => repositories.id, { onDelete: 'set null' }),
+    integrationId: uuid().references(() => integrations.id, { onDelete: 'set null' }),
+    hostId: text().notNull(),
+    name: text().notNull(),
+    /** What the starter could do there: `read` or `write`. */
+    access: text().notNull(),
+    /** `public`, `private`, `internal` or `unknown`. All but the first count as private. */
+    visibility: text().notNull(),
+    baseBranch: text().notNull(),
+    /** The commit it started from. Null until it has been fetched. */
+    baseSha: text(),
+    createdAt: createdAt(),
+  },
+  (table) => [unique().on(table.runId, table.integrationId, table.hostId), index().on(table.repositoryId)],
+)
+
+/** A branch a run created. A run can have several in each repository, one on top of another. */
+export const agentRunBranches = pgTable(
+  'agent_run_branches',
+  {
+    id: id(),
+    /** Also says which run. */
+    runRepositoryId: uuid()
+      .notNull()
+      .references(() => agentRunRepositories.id, { onDelete: 'cascade' }),
+    /** The full name, prefix included. */
+    name: text().notNull(),
+    /** The branch below it, in the same repository. Null: it is based on the starting branch. */
+    parentId: uuid().references((): AnyPgColumn => agentRunBranches.id, { onDelete: 'cascade' }),
+    /** The exact commit Sprout last pushed. The branch is the run's only while this is its tip. */
+    pushedSha: text(),
+    /** Someone else has changed it, so it may be added to but never rewritten. */
+    changedByOthers: boolean().notNull().default(false),
+    pullRequestId: uuid().references(() => pullRequests.id, { onDelete: 'set null' }),
+    /** Known as soon as the host has opened it, before Sprout has read it. */
+    pullRequestNumber: integer(),
+    createdAt: createdAt(),
+  },
+  (table) => [unique().on(table.runRepositoryId, table.name), index().on(table.pullRequestId)],
+)
+
+/**
+ * Every push and refusal, one row for each branch asked for. Names the repository and branch
+ * itself, because what was refused may be neither opened nor created by the run.
+ */
+export const agentRunPushes = pgTable(
+  'agent_run_pushes',
+  {
+    id: id(),
+    runId: uuid()
+      .notNull()
+      .references(() => agentRuns.id, { onDelete: 'cascade' }),
+    branchId: uuid().references(() => agentRunBranches.id, { onDelete: 'set null' }),
+    repositoryName: text().notNull(),
+    branchName: text().notNull(),
+    /** The runner's id for the request. Branches asked for together share it, and move together or not at all. */
+    publishRequestId: text().notNull(),
+    /** Null when the branch did not exist. */
+    beforeSha: text(),
+    afterSha: text(),
+    rewritten: boolean().notNull().default(false),
+    /** `started`, `done`, `refused`, `failed` or `unknown`. */
+    result: text().notNull(),
+    /** Why it was refused or failed. */
+    reason: text(),
+    createdAt: createdAt(),
+  },
+  (table) => [index().on(table.runId, table.createdAt), index().on(table.branchId)],
+)
+
+/** A run's log, in short entries. May quote private code, so reading it needs access to every repository the run opened. */
+export const agentRunEvents = pgTable(
+  'agent_run_events',
+  {
+    runId: uuid()
+      .notNull()
+      .references(() => agentRuns.id, { onDelete: 'cascade' }),
+    /** Counts up from 1 within the run. */
+    sequence: integer().notNull(),
+    kind: text().notNull(),
+    text: text().notNull(),
+    createdAt: createdAt(),
+  },
+  // By time, to delete old entries.
+  (table) => [primaryKey({ columns: [table.runId, table.sequence] }), index().on(table.createdAt)],
+)
