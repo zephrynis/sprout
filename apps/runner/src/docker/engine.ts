@@ -30,11 +30,42 @@ export interface Volume {
   Labels: Labels | null
 }
 
+export interface Network {
+  Name: string
+  Driver: string
+  Internal: boolean
+  EnableIPv6: boolean
+  Options: Record<string, string> | null
+  Labels: Labels | null
+}
+
+/** A piece of a log: a line, or a part of one. */
+export interface LogEntry {
+  /** As Docker wrote it. */
+  at: string
+  stream: 'stdout' | 'stderr'
+  /** Without the line break. */
+  bytes: Buffer
+  endsLine: boolean
+  /** With what Docker adds to each entry, which for short lines is most of it. */
+  size: number
+}
+
 export interface LogLine {
   at: string
   stream: 'stdout' | 'stderr'
-  text: string
+  /** Null if the line was longer than `maxLineBytes`. */
+  text: string | null
 }
+
+/**
+ * The longest line that is ever held in memory. The gateway takes requests of 5 MB, and those can
+ * grow to over four times that when it prints them.
+ */
+export const maxLineBytes = 32_000_000
+
+/** Docker cuts at 16 KB, so a longer frame means that this is not a log. */
+const maxFrameBytes = 1_000_000
 
 export type Labels = Record<string, string>
 
@@ -60,7 +91,8 @@ export class Engine {
       const call = request({
         socketPath: this.#socketPath,
         method,
-        path: `/v${apiVersion}${path}`,
+        // An engine that is too old refuses every path with a version, and could not say how old it is.
+        path: path === '/version' ? path : `/v${apiVersion}${path}`,
         agent: false,
         signal,
         headers: { Host: 'docker', ...(text && { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(text) }) },
@@ -81,6 +113,10 @@ export class Engine {
       // Not JSON, so the text itself has to do.
     }
     throw new EngineError(status, `Docker: ${message}`)
+  }
+
+  version() {
+    return this.#call<{ Version: string }>('GET', '/version')
   }
 
   info() {
@@ -136,6 +172,10 @@ export class Engine {
     await this.#call('DELETE', `/networks/${name}`)
   }
 
+  network(name: string) {
+    return this.#call<Network>('GET', `/networks/${name}`)
+  }
+
   networks(labels: Labels) {
     return this.#call<{ Name: string; Labels: Labels }[]>('GET', `/networks?${byLabels(labels)}`)
   }
@@ -177,12 +217,17 @@ export class Engine {
   }
 
   /** Everything the container printed, line by line. When following, it ends with the container or the signal. */
-  async *logs(id: string, { follow = false, signal }: { follow?: boolean; signal?: AbortSignal } = {}): AsyncGenerator<LogLine> {
+  logs(id: string, options: { follow?: boolean; signal?: AbortSignal } = {}) {
+    return readLines(this.entries(id, options))
+  }
+
+  /** The same in the pieces that Docker keeps, each as soon as it is there. */
+  async *entries(id: string, { follow = false, signal }: { follow?: boolean; signal?: AbortSignal } = {}): AsyncGenerator<LogEntry> {
     let response: IncomingMessage | undefined
     try {
       response = await this.#open('GET', `/containers/${id}/logs?stdout=1&stderr=1&timestamps=1&follow=${follow}`, undefined, signal)
       if (response.statusCode !== 200) throw new EngineError(response.statusCode ?? 0, `Docker: ${await readAll(response)}`)
-      yield* readLines(response)
+      yield* readEntries(response)
     } catch (error) {
       if (!signal?.aborted) throw error
     } finally {
@@ -195,34 +240,65 @@ export class Engine {
  * Docker sends frames: a header of 8 bytes with the stream and the length, then one entry that
  * starts with its time. It cuts lines over 16 KB into several entries, each with a time of its own.
  */
-export async function* readLines(source: AsyncIterable<Buffer>): AsyncGenerator<LogLine> {
-  const open: Record<LogLine['stream'], { at: string; parts: Buffer[] }> = {
-    stdout: { at: '', parts: [] },
-    stderr: { at: '', parts: [] },
-  }
+export async function* readEntries(source: AsyncIterable<Buffer>): AsyncGenerator<LogEntry> {
   let rest = Buffer.alloc(0)
   for await (const chunk of source) {
     rest = Buffer.concat([rest, chunk])
     while (rest.length >= 8) {
-      const end = 8 + rest.readUInt32BE(4)
-      if (rest.length < end) break
+      const length = rest.readUInt32BE(4)
+      if (length > maxFrameBytes) throw new Error('Docker sent a log that cannot be read.')
+      const size = 8 + length
+      if (rest.length < size) break
       const stream = rest[0] === 2 ? 'stderr' : 'stdout'
-      const entry = rest.subarray(8, end)
-      rest = rest.subarray(end)
+      const entry = rest.subarray(8, size)
+      rest = rest.subarray(size)
 
       const space = entry.indexOf(' ')
-      const text = entry.subarray(space + 1)
-      const line = open[stream]
-      if (line.parts.length === 0) line.at = new Date(entry.toString('latin1', 0, space)).toISOString()
-      const complete = text.at(-1) === 0x0a
-      line.parts.push(complete ? text.subarray(0, -1) : text)
-      if (!complete) continue
-      yield { at: line.at, stream, text: Buffer.concat(line.parts).toString() }
-      line.parts = []
+      const endsLine = entry.at(-1) === 0x0a
+      const bytes = entry.subarray(space + 1, endsLine ? -1 : undefined)
+      yield { at: entry.toString('latin1', 0, space), stream, bytes, endsLine, size }
     }
   }
-  for (const stream of ['stdout', 'stderr'] as const) {
-    const { at, parts } = open[stream]
-    if (parts.length > 0) yield { at, stream, text: Buffer.concat(parts).toString() }
+}
+
+/** Joins the entries again. Of a line that is too long it keeps nothing, however long it goes on. */
+export async function* readLines(entries: AsyncIterable<LogEntry>, maxBytes = maxLineBytes): AsyncGenerator<LogLine> {
+  const open = new Map<LogLine['stream'], { at: string; parts: Buffer[]; size: number }>()
+  const join = (stream: LogLine['stream'], { at, parts, size }: { at: string; parts: Buffer[]; size: number }): LogLine => ({
+    at: new Date(at).toISOString(),
+    stream,
+    text: size > maxBytes ? null : Buffer.concat(parts).toString(),
+  })
+  for await (const { at, stream, bytes, endsLine } of entries) {
+    const line = open.get(stream) ?? { at, parts: [], size: 0 }
+    open.set(stream, line)
+    line.size += bytes.length
+    if (line.size > maxBytes) line.parts = []
+    else line.parts.push(bytes)
+    if (!endsLine) continue
+    open.delete(stream)
+    yield join(stream, line)
   }
+  for (const [stream, line] of open) yield join(stream, line)
+}
+
+/**
+ * Whether there is more output than allowed, in all or in one line. Says so at the entry that is
+ * too much, without waiting for the end of a line, and keeps nothing of what it reads.
+ */
+export async function printsTooMuch(
+  entries: AsyncIterable<LogEntry>,
+  max: { bytes: number; lineBytes: number },
+  onOutput: () => void = () => {},
+) {
+  let size = 0
+  const lines = { stdout: 0, stderr: 0 }
+  for await (const entry of entries) {
+    onOutput()
+    size += entry.size
+    lines[entry.stream] += entry.bytes.length
+    if (size > max.bytes || lines[entry.stream] > max.lineBytes) return true
+    if (entry.endsLine) lines[entry.stream] = 0
+  }
+  return false
 }

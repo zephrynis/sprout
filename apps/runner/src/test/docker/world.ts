@@ -22,36 +22,41 @@ export const skip = await docker('version', '--format', '{{.Server.Version}}').t
   },
 )
 
-export const gatewayImage = 'sprout-agents-gateway:test'
+const realGatewayImage = 'sprout-agents-gateway:test'
+export const gatewayImage = 'sprout-agents-gateway-with-names:test'
 export const standInImage = 'sprout-agents-stand-in:test'
 export const signInCode = 'dummy-code'
 export const commit = (digit: string) => digit.repeat(40)
 export const say = (steps: AgentStep[]) => JSON.stringify(steps)
 
 const folder = (path: string) => fileURLToPath(new URL(path, import.meta.url))
-const standIn = (name: string): Program => ({ image: standInImage, command: ['node', '/app/stand-in.mts', name] })
+export const standIn = (name: string): Program => ({ image: standInImage, command: ['node', '/app/stand-in.mts', name] })
 
 export type World = Awaited<ReturnType<typeof createWorld>>
 
 export async function createWorld() {
   const name = `sprout-test-${randomUUID().slice(0, 8)}`
-  await docker('build', '-q', '-t', gatewayImage, '--target', 'gateway', folder('../../..'))
-  await docker('build', '-q', '-t', standInImage, folder('.'))
+  await docker('build', '-q', '-t', realGatewayImage, '--target', 'gateway', folder('../../..'))
+  await docker('build', '-q', '-t', gatewayImage, '--target', 'gateway', folder('.'))
+  await docker('build', '-q', '-t', standInImage, '--target', 'stand-in', folder('.'))
   const address = process.env.DOCKER_HOST ?? (await docker('context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'))
   const socketPath = address.replace(/^(unix|npipe):\/\//, '')
   const engine = new Engine(socketPath)
 
-  // The runner finds this network and leaves it as it is. Its own would keep the code host apart from the gateway.
+  // Made here as the runner makes it, because the code host needs its address. The gateways can
+  // reach nothing else on it, so the code host listens on the host's side. See names.mjs.
   const outer = `${name}-outer`
-  await docker('network', 'create', outer)
+  const isolated = ['--ipv6=false', '-o', 'com.docker.network.bridge.enable_icc=false']
+  await docker('network', 'create', ...isolated, '--label', `sprout.agents=${name}`, outer)
+  const codeHostAddress = await docker('network', 'inspect', outer, '--format', '{{(index .IPAM.Config 0).Gateway}}')
   const codeHost = `${name}-code-host`
-  const names = ['code.test', 'agent.test', 'tools.test', 'private.test']
-  await docker(
-    ...['run', '-d', '--name', codeHost, '--network', outer, '-p', '127.0.0.1::8080'],
-    ...names.flatMap((alias) => ['--network-alias', alias]),
-    ...[standInImage, 'node', '/app/stand-in.mts', 'codeHost'],
-  )
-  const control = `http://${(await docker('port', codeHost, '8080')).split('\n')[0]}`
+  const command = ['node', '/app/stand-in.mts']
+  await docker('run', '-d', '--name', codeHost, '--network', 'host', standInImage, ...command, 'codeHost', codeHostAddress)
+  /** Reads the branches of a repository there, after changing them if some are given. */
+  const control = async (path: string, branches?: Record<string, string>) => {
+    const url = `http://${codeHostAddress}:8080${path}`
+    return JSON.parse(await docker('exec', codeHost, ...command, 'control', url, JSON.stringify(branches ?? {}))) as Record<string, string>
+  }
 
   const config: DockerConfig = {
     name,
@@ -65,7 +70,13 @@ export async function createWorld() {
       agent: standIn('agent'),
       tools: standIn('tools'),
     },
-    readAgent: (line) => [JSON.parse(line)],
+    readAgent: (line) => {
+      try {
+        return [JSON.parse(line)]
+      } catch {
+        return []
+      }
+    },
     // Everything here has a private address, but only `private.test` is not expected to.
     hosts: { agent: ['agent.test:443'], tools: ['tools.test:443', 'private.test:443', 'localhost:8080'] },
     privateHosts: ['agent.test:443', 'tools.test:443', 'code.test:443'],
@@ -74,23 +85,23 @@ export async function createWorld() {
   }
 
   /** Takes away all that runners made, whatever state they left it in. */
-  async function clear() {
-    const labels = { 'sprout.agents': name }
+  async function clear(installation = name) {
+    const labels = { 'sprout.agents': installation }
     for (const { Id } of await engine.containers(labels)) await engine.removeContainer(Id).catch(() => {})
-    for (const { Name } of await engine.networks(labels)) await engine.removeNetwork(Name)
+    for (const { Name } of await engine.networks(labels)) if (Name !== outer) await engine.removeNetwork(Name)
     for (const { Name } of await engine.volumes(labels)) await engine.removeVolume(Name)
   }
 
   return {
     config,
     engine,
-    codeHost,
+    codeHostAddress,
     clear,
     /** A new repository on the code host with one branch. */
     async createRepository() {
       const path = `/acme/${randomUUID()}.git`
       const set = async (branches: Record<string, string>) => {
-        await fetch(control + path, { method: 'PUT', body: JSON.stringify(branches) })
+        await control(path, branches)
       }
       for (let tries = 0; ; tries++) {
         try {
@@ -107,7 +118,7 @@ export async function createWorld() {
         branches: [{ name: 'main', commit: commit('a') }],
         token: 'fetch-token-value',
       }
-      return { input, set, branches: async () => (await (await fetch(control + path)).json()) as Record<string, string> }
+      return { input, set, branches: () => control(path) }
     },
     /** The containers of a run, by kind. */
     async containers(run: RunId, kind: string) {

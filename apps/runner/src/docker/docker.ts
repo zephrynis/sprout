@@ -56,7 +56,7 @@ import {
   type StageStatus,
   cutText,
 } from '../runner.ts'
-import { type Container, Engine, EngineError, type Labels } from './engine.ts'
+import { type Container, Engine, EngineError, type Labels, maxLineBytes, printsTooMuch } from './engine.ts'
 
 export interface Program {
   image: string
@@ -88,7 +88,7 @@ export interface DockerConfig {
     /** Serves commands to the agent at http://tools:8811 and works on /work. */
     tools: Program
   }
-  /** What one line of the agent's output means. */
+  /** What one line of the agent's output means. The last one can be cut off, if the agent was ended. */
   readAgent(line: string): AgentOutput[]
   /** As `name:port`. Fetching and pushing can only reach the host in their input. */
   hosts: { agent: string[]; tools: string[] }
@@ -96,7 +96,10 @@ export interface DockerConfig {
   privateHosts: string[]
   limits: Limits
   pushMs: number
-  /** Ends an agent that prints more than this, because it is all kept on the host's disk. */
+  /**
+   * Ends an agent that prints more than this, because it is all kept on the host's disk. Counts what
+   * Docker adds to each line, too. A single line of more than `maxLineBytes` also ends it.
+   */
   maxOutputBytes: number
   /** Memory in bytes. */
   resources: { agent: Resources; tools: Resources }
@@ -138,6 +141,8 @@ const users: Record<Kind, string> = {
 /** Those a cell exists for. When it ends, the rest of the cell goes. */
 const mainKinds: Kind[] = ['signIn', 'fetch', 'push', 'agent']
 
+/** The first whose networks can be cut off from the host as well. */
+const minEngine = 28
 const pidsLimit = 512
 const readyMs = 60 * 60_000
 const smallJob: Resources = { memory: 512 * megabyte, cpus: 1 }
@@ -233,6 +238,8 @@ export class DockerRunner implements Runner {
   /** Takes over what an earlier runner left. Only one may be open for an installation. */
   static async open(config: DockerConfig) {
     const runner = new DockerRunner(config)
+    const problem = await runner.#engineProblem()
+    if (problem) throw new RunnerError('not_ready', problem)
     await runner.#recover()
     return runner
   }
@@ -281,9 +288,11 @@ export class DockerRunner implements Runner {
 
   async signIn(id: SignInId): Promise<SignInStatus> {
     const container = await this.#signInContainer(id)
-    const lines: string[] = []
-    for await (const line of this.#engine.logs(container.Id)) lines.push(line.text)
-    const output = lines.join('\n').slice(-20_000)
+    let lines = ''
+    for await (const { text } of this.#engine.logs(container.Id)) {
+      if (text !== null) lines = `${lines}${text}\n`.slice(-20_001)
+    }
+    const output = lines.slice(0, -1)
     const state = await this.#signInState(container)
     if (state !== 'done') return { state, output }
 
@@ -414,7 +423,7 @@ export class DockerRunner implements Runner {
       if (agent) {
         let cursor = 0
         for await (const line of this.#engine.logs(agent.Id, { follow: true, signal: this.#closed.signal })) {
-          if (line.stream !== 'stdout') continue
+          if (line.stream !== 'stdout' || line.text === null) continue
           for (const output of this.#config.readAgent(line.text)) {
             if ('event' in output && ++cursor > after) yield { cursor, at: line.at, ...cut(output.event) }
           }
@@ -627,7 +636,7 @@ export class DockerRunner implements Runner {
     } else {
       let end: StageEnd | null = null
       for await (const line of this.#engine.logs(Id)) {
-        if (line.stream !== 'stdout') continue
+        if (line.stream !== 'stdout' || line.text === null) continue
         for (const output of this.#config.readAgent(line.text)) if ('end' in output) end = output.end
       }
       if (end) return end
@@ -641,10 +650,10 @@ export class DockerRunner implements Runner {
     return { outcome: 'failed', reason: 'error', message: `The container ended with code ${State.ExitCode}.` }
   }
 
-  async #endStage(id: string, labels: Labels, end: StageEnd) {
+  async #endStage(id: string, labels: Labels, end: StageEnd, atOnce = labels[label.kind] !== 'agent') {
     await this.#note(`end-${id}`, { [label.run]: labels[label.run] }, end)
     // The agent gets a moment to finish. Fetching has nothing worth keeping.
-    if (labels[label.kind] === 'agent') await ifThere(this.#engine.stopContainer(id, 'SIGINT', 10))
+    if (!atOnce) await ifThere(this.#engine.stopContainer(id, 'SIGINT', 10))
     else await ifThere(this.#engine.stopContainer(id, 'SIGKILL', 0))
     await this.#closeCell(labels[label.cell])
   }
@@ -741,19 +750,19 @@ export class DockerRunner implements Runner {
 
   #watchWork(id: string, labels: Labels, startedAt: number) {
     const { limits, maxOutputBytes } = this.#config
-    const end = (how: StageEnd) => this.#endStage(id, { ...labels, [label.kind]: 'agent' }, how)
+    const end = (how: StageEnd, atOnce = false) => this.#endStage(id, { ...labels, [label.kind]: 'agent' }, how, atOnce)
     this.#watch(id, labels[label.cell], async (signal) => {
       const others = await this.#containers({ [label.cell]: labels[label.cell] })
       const gateway = others.find(({ Labels }) => Labels[label.kind] === 'gateway')
       const tools = others.find(({ Labels }) => Labels[label.kind] === 'tools')
       let last = Date.now()
-      let size = 0
       const agentEnds = (async () => {
-        for await (const line of this.#engine.logs(id, { follow: true, signal })) {
+        const output = this.#engine.entries(id, { follow: true, signal })
+        const tooMuch = await printsTooMuch(output, { bytes: maxOutputBytes, lineBytes: maxLineBytes }, () => {
           last = Date.now()
-          size += line.text.length
-          if (size > maxOutputBytes) return end({ outcome: 'failed', reason: 'error', message: 'The agent printed too much.' })
-        }
+        })
+        // At once, or it could go on printing while it is asked to finish.
+        if (tooMuch) return end({ outcome: 'failed', reason: 'error', message: 'The agent printed too much.' }, true)
         await this.#engine.wait(id, signal)
       })()
       const othersEnd = (async () => {
@@ -898,7 +907,7 @@ export class DockerRunner implements Runner {
         stdin: 'open',
       })
       for await (const line of this.#engine.logs(cell.gateway, { follow: true, signal: AbortSignal.timeout(30_000) })) {
-        if (line.stream === 'stdout' && 'ready' in (JSON.parse(line.text) as GatewayLine)) return cell
+        if (line.stream === 'stdout' && line.text !== null && 'ready' in (JSON.parse(line.text) as GatewayLine)) return cell
       }
       throw new Error('The gateway did not start.')
     })
@@ -942,7 +951,10 @@ export class DockerRunner implements Runner {
     }
   }
 
-  /** The gateways' way out. They cannot reach each other on it. */
+  /**
+   * The gateways' way out. They cannot reach each other on it. One that is there already is only
+   * used if this runner made it and it still has the settings that matter.
+   */
   async #outerNetwork() {
     const name = `${this.#config.name}-outer`
     try {
@@ -953,6 +965,21 @@ export class DockerRunner implements Runner {
       })
     } catch (error) {
       if (!hasStatus(error, 409)) throw error
+    }
+    // Also right after making it, because the daemon can be set to add options of its own.
+    const { Driver, Internal, EnableIPv6, Options, Labels } = await this.#engine.network(name)
+    const option = (key: string) => Options?.[`com.docker.network.bridge.${key}`]
+    const problems: string[] = []
+    if (Labels?.[label.installation] !== this.#config.name) problems.push('was not made by this runner')
+    if (Driver !== 'bridge') problems.push('is not a bridge')
+    if (Internal) problems.push('has no way out')
+    if (EnableIPv6) problems.push('uses IPv6')
+    if (option('enable_icc') !== 'false') problems.push('lets containers reach each other')
+    if ((option('gateway_mode_ipv4') ?? 'nat') !== 'nat' || option('trusted_host_interfaces')) {
+      problems.push('lets others reach its containers')
+    }
+    if (problems.length > 0) {
+      throw new RunnerError('not_ready', `The network ${name} cannot be used, because it ${problems.join(', ')}. Remove it, and the runner makes its own.`)
     }
     return name
   }
@@ -1060,7 +1087,7 @@ export class DockerRunner implements Runner {
   /** The last line a program printed, if it has the right shape. */
   async #result<T>(id: string, schema: z.ZodType<T>): Promise<T | null> {
     let last = ''
-    for await (const line of this.#engine.logs(id)) if (line.stream === 'stdout') last = line.text
+    for await (const line of this.#engine.logs(id)) if (line.stream === 'stdout') last = line.text ?? ''
     try {
       return schema.parse(JSON.parse(last))
     } catch {
@@ -1076,7 +1103,16 @@ export class DockerRunner implements Runner {
     if (!ready) throw new RunnerError('not_ready', problems.join(' '))
   }
 
+  async #engineProblem() {
+    const { Version } = await this.#engine.version()
+    // Written so that a version that is not a number is refused as well.
+    return Number.parseInt(Version, 10) >= minEngine ? null : `Docker Engine ${minEngine} or newer is needed. This is ${Version}.`
+  }
+
   async #problems() {
+    // Again, because Docker can be exchanged while the runner is up.
+    const engineProblem = await this.#engineProblem()
+    if (engineProblem) return [engineProblem]
     const info = await this.#engine.info()
     if (info.OSType !== 'linux') return ['Docker has to run Linux containers.']
     const problems: string[] = []
@@ -1091,6 +1127,12 @@ export class DockerRunner implements Runner {
         if (!hasStatus(error, 404)) throw error
         problems.push(`The image ${image} is missing.`)
       }
+    }
+    try {
+      await this.#outerNetwork()
+    } catch (error) {
+      if (!(error instanceof RunnerError)) throw error
+      problems.push(error.message)
     }
     return problems.length > 0 ? problems : this.#probe()
   }
@@ -1242,7 +1284,8 @@ export class DockerRunner implements Runner {
 }
 
 /** The request on a line that the gateway printed, with `ask` null if it makes no sense. */
-function readRequest(text: string) {
+function readRequest(text: string | null) {
+  if (text === null) return null
   let line: GatewayLine
   try {
     line = JSON.parse(text) as GatewayLine

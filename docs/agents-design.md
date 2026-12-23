@@ -419,6 +419,7 @@ There is no ClusterRole and no `pods/exec`. A break-in to the runner therefore r
 - **Fake Claude program:** replays recorded event streams, including failure, usage limit, silence and an endless run.
 - **Real Claude Code, fake API:** as in section 3, with an API key that is not real. **The isolation checks there become permanent tests**, including every file `--restricted` still lets it touch, and must pass before the pinned version changes.
 - **Hostile repository:** tries symlinks, git hooks and settings, planted Claude settings, direct network access, the other container's hosts and reading credentials.
+- **Hostile repository, real git:** fetching from it (step 6), and checking and pushing its commits (step 7), with the real programs. The tests of step 4 use stand-ins that run no git, so they only show that those containers never get the working files.
 - **Hostile publish requests:** one test for each refusal in section 6, sent straight to the drop box without going through the agent. They include `main`, another run's prefix, a branch someone else made first, a workflow change hidden in a middle commit or a merge, a repository that is read only, excluded or not tracked, tags, odd branch names, damaged bundles, a token that could not be narrowed, and a stopped run.
 - **Frozen pull requests:** ready, auto-merge and queued, on the branch itself, on a layer above, and on a pull request the run did not make. Also one that changes during the push.
 - **Private to public:** every kind of public write after the mark, opening and publishing at the same moment, a restart in between, and an owner without repository access reading logs.
@@ -437,10 +438,10 @@ Each step is one pull request. There is no supported way to install agents until
 | 1 | Fix merging for existing stacks: show and check every layer. Useful without agents | Nobody merges a lower layer unawares |
 | 2 | Tables (already shaped for several repositories and branches), settings and API for turning agents on and excluding repositories | Off by default |
 | 3 | Runner interface, in-memory fake, contract tests | |
-| 4 | Docker backend, gateway, hostile repository tests | Isolation holds |
+| 4 | Docker backend, gateway, hostile repository tests | Isolation holds between the containers, with stand-ins for git and Claude Code |
 | 5 | Claude sign-in and account page | Subscription sign-in ships with the first release (section 2) |
-| 6 | Fetch and work stages, queue, limits, stop, recovery | A run survives restarts |
-| 7 | Drop box, check and push, `actForRun`, freezing, draft pull request | Every refusal in section 6 holds |
+| 6 | Fetch and work stages, queue, limits, stop, recovery | A run survives restarts. **Real git** fetches a hostile repository without running anything from it |
+| 7 | Drop box, check and push, `actForRun`, freezing, draft pull request | Every refusal in section 6 holds. **Real git** checks and pushes hostile commits without running anything from them |
 | 8 | Issue section, start dialog, run page with log access, protection warnings, notifications | |
 | 9 | `compose.agents.yaml`, admin page, docs | **Usable with Compose**: one repository, one branch |
 | 10 | Several repositories in a run, with the private-to-public rule | Every public write is covered |
@@ -469,9 +470,11 @@ Not tested: sign-in renewal or sign-in through the gateway, stopping and restart
 - **A gateway for each private network, not one for all.** Fetching, working, each push and each sign-in get a network and a gateway of their own. One that is broken into then knows only its own passwords, and a restart of one ends one run. The runner reads the agent's requests from the gateway's output and writes answers to its standard input, so nothing on the network can answer them.
 - **The runner keeps no files.** What it must remember (a stop, an answer, why a stage was ended) is in the labels of small empty volumes, because the labels of a container cannot change later. A push container stays until the run is removed, which is what prevents a second push.
 - **Fetching never mounts the working files.** It holds a token, and those files are hostile. It writes the clean copy, and the tools container can only read that.
-- **A name that does not exist is still a leak.** The question has left by then. The network check therefore accepts only that no server answered at all.
+- **The runner's own check cannot prove that no name lookup leaves.** It reports a container that gets any answer, even that a name does not exist. But an error or silence can also come from a server that did receive the question. What shows that nothing arrives is a test: a name server that records what it is asked sees questions from an ordinary network and from the host, and none from a run's network. That holds for the Docker versions the tests run on, and is not repeated on each installation.
+- **The outer network is checked before each use.** The runner takes one that is already there only if it carries the runner's label and still keeps gateways apart. It also refuses Docker Engine before 28.
+- **Output is measured as it arrives**, in bytes and without waiting for the end of a line. An agent that prints too much is ended at once.
 
-Left to later steps: the real programs (5 to 7), the check before a push and the commits in the drop box (7), and a limit on disk space, which Docker cannot set for ordinary volumes.
+Left to later steps: the real programs (5 to 7), real git against a hostile repository (6 and 7), the check before a push and the commits in the drop box (7), and a limit on disk space, which Docker cannot set for ordinary volumes.
 
 ## 13. Decisions for the owner
 

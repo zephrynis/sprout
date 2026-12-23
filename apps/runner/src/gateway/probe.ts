@@ -60,10 +60,12 @@ for (const [what, host, port] of outside) {
 }
 
 const resolver = new Resolver({ timeout: 2000, tries: 1 })
-// That a name does not exist is an answer too: the question went out, and could have carried data.
-const cutOff = ['ESERVFAIL', 'EREFUSED', 'ECONNREFUSED', 'ETIMEOUT']
+// An answer proves that names can be looked up, also the answer that there is no such name. These
+// errors prove nothing: a server outside can send them too, or get the question and stay silent.
+// Whether questions leave can only be seen where they would arrive, as isolation.test.ts does.
+const noAnswer = ['ESERVFAIL', 'EREFUSED', 'ECONNREFUSED', 'ETIMEOUT']
 const failure = await resolver.resolve4('example.com').then(() => '', (error: NodeJS.ErrnoException) => error.code ?? '')
-if (!cutOff.includes(failure)) problems.push('could look up names on the internet')
+if (!noAnswer.includes(failure)) problems.push('could look up names on the internet')
 
 // First that the gateway is there at all, or the refusals after it would mean nothing.
 if ((await askGateway('not-allowed.invalid:443', 'wrong')) !== 407) problems.push('did not reach the gateway')

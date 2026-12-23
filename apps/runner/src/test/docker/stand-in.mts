@@ -2,9 +2,13 @@
  * What runs in the containers in the tests, in place of Claude Code and git: `node stand-in.mts
  * <program>`. The code host is not a real one either. It speaks plain HTTP inside the tunnel,
  * which the gateway cannot tell, because it never looks inside.
+ *
+ * `fetch` and `push` never run git. What they show is what those containers are given and can
+ * reach, not that real git is safe with a hostile repository.
  */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { createSocket } from 'node:dgram'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { type IncomingMessage, createServer, request } from 'node:http'
 import type { Socket } from 'node:net'
@@ -151,14 +155,46 @@ const programs: Record<string, () => Promise<void> | void> = {
     process.exit(0)
   },
 
+  /** Prints without ever ending the line, and does not stop when asked. Slowly enough to do no harm if nobody ends it. */
+  async flood() {
+    for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {})
+    while (true) {
+      process.stdout.write('x'.repeat(200_000))
+      await sleep(50)
+    }
+  },
+
+  /** Prints every name it is asked for. Answers with an error that looks as if nothing had been reached. */
+  dns() {
+    const socket = createSocket('udp4')
+    socket.on('message', (question, from) => {
+      const labels: string[] = []
+      for (let at = 12; question[at] > 0; at += question[at] + 1) labels.push(question.toString('latin1', at + 1, at + 1 + question[at]))
+      print(labels.join('.').toLowerCase())
+      const answer = Buffer.from(question)
+      // A response, and SERVFAIL.
+      answer[2] |= 0x80
+      answer[3] = 0x82
+      socket.send(answer, from.port, from.address)
+    })
+    socket.bind(53, '0.0.0.0', () => print('ready'))
+  },
+
+  /** Sets up a repository on the code host, from beside it. */
+  async control() {
+    const [, , , url, branches] = process.argv
+    print((await http(url, { method: 'PUT', send: JSON.parse(branches) })).text)
+    process.exit(0)
+  },
+
   /** Each path is a repository. The tests set it up on port 8080, containers come in on 443. */
   codeHost() {
     const repositories = new Map<string, Record<string, string>>()
     const handle = async (call: IncomingMessage) => {
       const path = call.url!
-      const branches = repositories.get(path) ?? {}
       const sent = await body(call)
-      if (call.method === 'PUT') repositories.set(path, { ...branches, ...(JSON.parse(sent) as Record<string, string>) })
+      const branches = { ...repositories.get(path), ...(call.method === 'PUT' && (JSON.parse(sent) as Record<string, string>)) }
+      repositories.set(path, branches)
       if (call.method !== 'POST') return branches
       const pushed = JSON.parse(sent) as AllowedPush['branches']
       const moved = pushed.find(({ name, expected }) => (branches[name] ?? null) !== expected)
@@ -170,7 +206,7 @@ const programs: Record<string, () => Promise<void> | void> = {
       }
     }
     for (const port of [443, 8080]) {
-      createServer(async (call, response) => response.end(JSON.stringify(await handle(call)))).listen(port)
+      createServer(async (call, response) => response.end(JSON.stringify(await handle(call)))).listen(port, process.argv[3])
     }
   },
 
@@ -184,9 +220,10 @@ const programs: Record<string, () => Promise<void> | void> = {
         return spawnSync(process.execPath, ['-e', script]).status === 0 ? 'reached' : 'blocked'
       }
       if (kind === 'resolve') {
-        // An answer that the name does not exist also came from outside.
-        const script = `require('dns').resolve4('${args[0]}',(error)=>process.exit(['ESERVFAIL','EREFUSED','ECONNREFUSED','ETIMEOUT'].includes(error?.code)?1:0))`
-        return spawnSync(process.execPath, ['-e', script], { timeout: 10_000 }).status === 0 ? 'reached' : 'blocked'
+        // An answer that the name does not exist is one too. No answer does not mean that nobody got the question.
+        const [name, server] = args
+        const script = `const r=new (require('dns').Resolver)({timeout:2000,tries:2});${server ? `r.setServers(['${server}']);` : ''}r.resolve4('${name}',(error)=>process.exit(['ESERVFAIL','EREFUSED','ECONNREFUSED','ETIMEOUT'].includes(error?.code)?1:0))`
+        return spawnSync(process.execPath, ['-e', script], { timeout: 10_000 }).status === 0 ? 'answered' : 'no answer'
       }
       if (kind === 'tunnel') {
         return tunnel(args[0]).then(

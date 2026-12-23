@@ -4,7 +4,7 @@ import { after, afterEach, before, describe, test } from 'node:test'
 import type { DockerRunner } from '../docker/docker.ts'
 import { defaultLimits, maxEventText } from '../runner.ts'
 import { testRunner } from './contract.ts'
-import { type World, commit, connect, createWorld, docker, ended, say, signInCode, skip, until, work } from './docker/world.ts'
+import { type World, commit, connect, createWorld, docker, ended, say, signInCode, skip, standIn, until, work } from './docker/world.ts'
 
 describe('Docker', { skip }, () => {
   let world: World
@@ -86,6 +86,59 @@ describe('Docker', { skip }, () => {
       for await (const event of runner.events(run, 0)) {
         assert.ok(event.kind === 'message')
         assert.equal(event.text, `…${text.slice(1 - maxEventText)}`)
+      }
+    })
+
+    test('ends an agent that prints without ever ending the line', async () => {
+      const { programs } = world.config
+      runner = await world.open({ maxOutputBytes: 2_000_000, programs: { ...programs, agent: standIn('flood') } })
+      const run = await work(runner, [])
+      const end = await ended(runner, run)
+      assert.ok(end.outcome === 'failed' && end.message.includes('too much'), JSON.stringify(end))
+      const [agent] = await world.containers(run, 'agent')
+      // It ignores being asked to stop, so more than this would mean that it was given time to go on.
+      const { length } = await docker('logs', agent)
+      assert.ok(length > 1_900_000 && length < 20_000_000, `${length} bytes`)
+    })
+
+    test('uses no outer network that it did not make or that does not keep gateways apart', async () => {
+      const name = `${world.config.name}-x`
+      const outer = `${name}-outer`
+      const mine = ['--label', `sprout.agents=${name}`]
+      const apart = ['-o', 'com.docker.network.bridge.enable_icc=false']
+      const open = '-o com.docker.network.bridge.gateway_mode_ipv4=nat-unprotected'.split(' ')
+      runner = await world.open({ name })
+      try {
+        assert.deepEqual(await runner.check(), { ready: true, problems: [] })
+        const own = await world.engine.network(outer)
+        assert.equal(own.Options?.['com.docker.network.bridge.enable_icc'], 'false')
+
+        const wrong: [string, string[]][] = [
+          ['was not made by this runner', apart],
+          ['was not made by this runner', ['--label', 'sprout.agents=another', ...apart]],
+          ['lets containers reach each other', mine],
+          ['lets others reach its containers', [...mine, ...apart, ...open]],
+          ['has no way out', [...mine, ...apart, '--internal']],
+        ]
+        for (const [problem, options] of wrong) {
+          await docker('network', 'rm', outer)
+          await docker('network', 'create', ...options, outer)
+          // Also while the last check, which found nothing, still counts.
+          await assert.rejects(runner.startSignIn(randomUUID()), { code: 'not_ready' })
+          const { ready, problems } = await runner.check()
+          assert.equal(ready, false)
+          assert.equal(problems.length, 1)
+          assert.ok(problems[0].includes(problem), problems[0])
+          await assert.rejects(runner.startSignIn(randomUUID()), { code: 'not_ready' })
+          assert.equal(await docker('ps', '-aq', '--filter', `label=sprout.agents=${name}`), '')
+          // Make the next one start from a check that passed.
+          await docker('network', 'rm', outer)
+          assert.deepEqual(await runner.check(), { ready: true, problems: [] })
+        }
+      } finally {
+        await runner.close()
+        await world.clear(name)
+        await docker('network', 'rm', outer).catch(() => {})
       }
     })
 
