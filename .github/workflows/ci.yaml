@@ -64,6 +64,13 @@ jobs:
       - name: Test the API
         run: pnpm --filter @sprout/api test
 
+      - name: Test the web app
+        run: pnpm --filter @sprout/web test
+        
+      - name: Test the runner
+        run: pnpm --filter @sprout/runner test
+
+
   upgrade:
     name: Upgrade a database from the previous version
     runs-on: ubuntu-latest
