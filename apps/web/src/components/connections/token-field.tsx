@@ -1,5 +1,5 @@
 import { Input } from '@/components/ui/input/input'
-import type { AvailableIntegration, ConnectionOwner } from '@/lib/api/client'
+import type { AvailableIntegration, ConnectionAccess, ConnectionOwner } from '@/lib/api/client'
 import styles from './connections.module.css'
 
 /** Where to create an access token and what it needs, with the field to paste it in. */
@@ -10,6 +10,7 @@ export function TokenField({
   onChange,
   error,
   optional = false,
+  access,
 }: {
   integration: AvailableIntegration
   owner: ConnectionOwner
@@ -18,18 +19,21 @@ export function TokenField({
   error?: string
   /** For replacing one: empty keeps the token already stored. */
   optional?: boolean
+  /** What someone's own token is for. A workspace's only ever reads. */
+  access?: ConnectionAccess
 }) {
+  const acts = owner === 'personal' && access === 'act'
   return (
     <>
       <div className={styles.note}>
         <p>
-          <a className={styles.link} href={integration.token.url} target="_blank" rel="noreferrer">
+          <a className={styles.link} href={acts ? integration.token.actUrl : integration.token.url} target="_blank" rel="noreferrer">
             Create a token at {new URL(integration.baseUrl).host}
           </a>{' '}
           with:
         </p>
         <ul className={styles.permissions}>
-          {integration.token.permissions.map((permission) => (
+          {(acts ? integration.token.actPermissions : integration.token.permissions).map((permission) => (
             <li key={permission}>{permission}</li>
           ))}
         </ul>

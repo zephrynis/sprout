@@ -17,8 +17,8 @@ export function SignInNote({ integration, method }: { integration: AvailableInte
     </p>
   ) : (
     <p className={styles.note}>
-      You will sign in at {new URL(integration.baseUrl).host} and be asked to let Sprout read your repositories. Sprout never sees
-      your password.
+      You will sign in at {new URL(integration.baseUrl).host} and be asked to let Sprout use your account. Sprout never sees your
+      password.
     </p>
   )
 }

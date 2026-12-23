@@ -5,8 +5,9 @@ import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
 import formStyles from '@/components/ui/form-dialog.module.css'
 import { Input } from '@/components/ui/input/input'
 import SegmentedControl from '@/components/ui/segmented-control/segmented-control'
-import type { AvailableIntegration, ConnectionMethod, ConnectionOwner } from '@/lib/api/client'
+import type { AvailableIntegration, ConnectionAccess, ConnectionMethod, ConnectionOwner } from '@/lib/api/client'
 import { useAuthorizeConnection, useConnectWithToken } from '@/lib/api/queries'
+import { AccessChoice } from './access-choice'
 import { focusFirstField } from './focus-first-field'
 import { SignInNote } from './sign-in-note'
 import { TokenField } from './token-field'
@@ -25,6 +26,7 @@ export function ConnectDialog({
 }) {
   const methods = integration.methods[owner]
   const [method, setMethod] = useState(methods[0])
+  const [access, setAccess] = useState<ConnectionAccess>('act')
   const [token, setToken] = useState('')
   const [name, setName] = useState('')
   const [submitted, setSubmitted] = useState(false)
@@ -36,13 +38,13 @@ export function ConnectDialog({
   function submit(event: FormEvent) {
     event.preventDefault()
     if (method !== 'token') {
-      authorize.mutate({ integrationId: integration.id, owner })
+      authorize.mutate({ integrationId: integration.id, owner, ...(owner === 'personal' ? { access } : {}) })
       return
     }
     setSubmitted(true)
     if (!token.trim()) return
     connect.mutate(
-      { integrationId: integration.id, owner, token: token.trim(), ...(name.trim() ? { name: name.trim() } : {}) },
+      { integrationId: integration.id, owner, token: token.trim(), ...(owner === 'personal' ? { access } : {}), ...(name.trim() ? { name: name.trim() } : {}) },
       { onSuccess: onClose },
     )
   }
@@ -69,9 +71,21 @@ export function ConnectDialog({
               onValueChange={(value) => setMethod(value as ConnectionMethod)}
             />
           )}
+          {owner === 'personal' && (
+            <AccessChoice
+              value={access}
+              onChange={setAccess}
+              note={
+                integration.provider === 'github' && method === 'oauth' && access === 'identify'
+                  ? 'GitHub still gives the sign-in the permissions of the app; Sprout just does not use them.'
+                  : undefined
+              }
+            />
+          )}
           {method === 'token' ? (
             <>
               <TokenField
+                access={access}
                 integration={integration}
                 owner={owner}
                 value={token}
