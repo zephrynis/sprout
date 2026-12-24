@@ -102,6 +102,9 @@ export const committerEmail = (account: { id: string; name: string }, baseUrl: s
 export const unclearMessage =
   'It is not known whether an earlier push arrived, or whether what is on the code host now is from this run. A person has to look at the branches before anything else can be published.'
 
+/** For the agent, when its commits arrived and nothing could be done about their pull requests. */
+export const pushedOnly = (why: string) => ({ ok: true, message: `Pushed, but the pull requests could not be opened or updated. ${why}` })
+
 /** What can be said without asking the code host. */
 export function checkRequest(facts: RunFacts, request: PublishRequest) {
   if (!facts.isActive) throw new PublishRefusal('This run has ended, so nothing more can be published.')
@@ -473,9 +476,12 @@ export async function publish(
   let layers: Map<string, string | null>
   if (earlier?.result === 'refused') return { answer: { ok: false, message: earlier.reason }, pulls: [], warnings: [] }
   if (earlier?.result === 'unknown') return { answer: { ok: false, message: unclearMessage }, pulls: [], warnings: [unclearMessage] }
-  if (earlier) return afterPush(steps, request, earlier.branches)
+  // Before anything is written there, also when an earlier push is only being finished: the host can have
+  // been taken off the list since. What was pushed stays pushed, and that is what the agent is told.
+  const mayWrite = isProven(actor.baseUrl, steps.proven)
+  if (earlier) return mayWrite ? afterPush(steps, request, earlier.branches) : { answer: pushedOnly(notProven), pulls: [], warnings: [] }
   try {
-    if (!isProven(actor.baseUrl, steps.proven)) throw new PublishRefusal(notProven)
+    if (!mayWrite) throw new PublishRefusal(notProven)
     const before = await steps.facts()
     // Without this a request that makes no sense would cost a token.
     checkRequest(before, request)
