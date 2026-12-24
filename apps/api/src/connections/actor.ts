@@ -52,7 +52,10 @@ export class ActorClient extends ProviderClient {
   }
 }
 
-/** Acts for whoever started a run. Reads anything, but changes only what `PublishingHost.isWrite` lists, and only while the run goes on. */
+/**
+ * Acts for whoever started a run. Sends only what `PublishingHost.kindOf` knows, and changes something only
+ * while the run goes on. What the caller says about its own request, as `isRead` does, counts for nothing.
+ */
 class RunActor extends ActorClient {
   readonly #runId: string
   readonly #repo: RepoRef
@@ -64,11 +67,11 @@ class RunActor extends ActorClient {
   }
 
   override async request(address: string, options: RequestOptions = {}): Promise<ProviderResponse> {
-    if (!isRead(options)) {
-      if (!this.provider.code?.publishing?.isWrite(this, this.#repo, address, options)) throw new Error('A run of an agent may not do this.')
-      await openRun(this.#runId)
-    }
-    return super.request(address, options)
+    const kind = this.provider.code?.publishing?.kindOf(this, this.#repo, address, options) ?? null
+    if (kind === null) throw new Error('A run of an agent may not do this.')
+    if (kind === 'write') await openRun(this.#runId)
+    // Said anew, because it also decides whether a lost answer can mean that something was changed.
+    return super.request(address, { ...options, isRead: kind === 'read' })
   }
 }
 
@@ -83,6 +86,11 @@ async function openRun(id: string) {
 /**
  * Runs something as the person who started a run, in the repository the run works in, without their
  * browser. Pressing Start gave the permission. It is for this one account, and ends with the run.
+ *
+ * The limits hold for what is sent through `actor`, whoever builds the request. They do not hold for
+ * `loaded`: that is the starter's whole connection, from which their own token can be read. It is there for
+ * `withPushToken`, which makes a narrow token from it, and for finding the provider. So `use` is trusted
+ * code of Sprout's, and must not pass `loaded` on to anything else, or anything the agent wrote into it.
  */
 export async function actForRun<T>(runId: string, use: (actor: ActorClient, loaded: LoadedConnection, repo: RepoRef) => Promise<T>): Promise<T> {
   const run = await openRun(runId)

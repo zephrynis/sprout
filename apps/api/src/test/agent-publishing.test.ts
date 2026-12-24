@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import { after, before, beforeEach, describe, test } from 'node:test'
-import { asc, eq } from 'drizzle-orm'
+import { asc, eq, sql } from 'drizzle-orm'
 import { type AgentStep, FakeRunner, FakeWorld } from '../../../runner/src/fake.ts'
 import type { AllowedPush, Answer, PublishResult, RequestId, RunId, Stage, StageInput, WorkInput } from '../../../runner/src/runner.ts'
 import { createRunnerServer } from '../../../runner/src/server.ts'
@@ -227,6 +227,19 @@ async function quietly<T>(work: () => Promise<T>) {
     console.error = error
   }
 }
+/** Has the database change the run in the very moment that a push is saved as started, until `work` is over. */
+async function onceStarted<T>(changes: string, work: () => Promise<T>) {
+  await db.execute(sql.raw(`
+    create or replace function test_once_started() returns trigger language plpgsql as $$
+    begin update agent_runs set ${changes} where id = new.run_id; return new; end $$;
+    create trigger test_once_started after insert on agent_run_pushes for each row when (new.result = 'started') execute function test_once_started();
+  `))
+  try {
+    return await work()
+  } finally {
+    await db.execute(sql.raw('drop trigger test_once_started on agent_run_pushes; drop function test_once_started();'))
+  }
+}
 
 describe('publishing from a run', () => {
   test('pushes, opens linked drafts, tells the agent, and updates them the next time', async () => {
@@ -411,6 +424,62 @@ describe('when something goes away in the middle', () => {
     assert.deepEqual([made, pushes.length, github.state.pulls.length, answers.length], [1, 1, 1, 1])
     assert.deepEqual(await pushRows(), ['done schema'])
   })
+
+  test('an instance that lost the run after saving that it starts a push does not send it', async () => {
+    const run = await startRun([[{ commit: sha('b') }]])
+    await onceStarted('claim_id = gen_random_uuid()', () => until('the start', async () => (await pushRows()).length > 0))
+    assert.deepEqual([await pushRows(), pushes.length, made], [['started schema'], 0, 0])
+    // The next one finds that it was never begun, and decides anew.
+    await ends(run.id)
+    assert.deepEqual([await pushRows(), pushes.length, made], [['failed schema', 'done schema'], 1, 1])
+    assert.equal(github.state.pulls.length, 1)
+  })
+
+  test('a push that reaches the runner only after another instance took over is not made twice', async () => {
+    const run = await startRun([[{ commit: sha('b') }]])
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const sent = new Promise<void>((resolve) => {
+      hooks.arriving = () => {
+        hooks = {}
+        resolve()
+        return held
+      }
+    })
+    const slow = until('the end', async () => (await row(run.id)).state === 'done')
+    await sent
+    await until('the answer', () => answers.length === 1)
+    assert.deepEqual([await pushRows(), made], [['failed schema', 'done schema'], 1])
+    release()
+    await slow
+    assert.deepEqual([await pushRows(), made, github.state.pulls.length, answers.length], [['failed schema', 'done schema'], 1, 1, 1])
+    assert.deepEqual((await row(run.id)).warnings, [])
+  })
+
+  test('what is left of an earlier push writes nothing to a host that is no longer on the list', async () => {
+    for (const left of ['open', 'edit']) {
+      github.reset()
+      await db.delete(agentRuns)
+      ;[answers, pushes] = [[], []]
+      const run = await startRun([[{ commit: sha('b') }]])
+      // The first time, no draft can be opened, or it is opened and then someone changes its title.
+      if (left === 'open') hooks.leaving = () => void (github.state.fails = (_method, path) => path === '/api/graphql')
+      hooks.answering = () => {
+        hooks = {}
+        throw new Error('This answer is lost.')
+      }
+      await quietly(() => until('the push', async () => (await pushRows()).includes('done schema')))
+      github.state.fails = null
+      assert.equal(github.state.pulls.length, left === 'open' ? 0 : 1, left)
+      if (left === 'edit') github.state.pulls[0].title = 'Another'
+      const asked = github.state.requests.length
+      await ends(run.id, 'done', [])
+      assert.equal(github.state.requests.length, asked, left)
+      assert.deepEqual(answers.map(({ ok }) => ok), [true], left)
+      assert.match(answers[0].message, /^Pushed, but the pull requests could not be opened or updated\. .+not available yet/, left)
+      assert.deepEqual(await pushRows(), ['done schema'], left)
+    }
+  })
 })
 
 describe('stopping', () => {
@@ -445,17 +514,36 @@ describe('stopping', () => {
 
   test('nothing is pushed once the stop was saved', async () => {
     const run = await startRun([[{ commit: sha('b') }]])
-    // At the last question to GitHub before the push.
-    github.state.before = (_method, path) => {
+    // At a question to GitHub before the push, which is only answered once the stop is saved.
+    github.state.before = async (_method, path) => {
       if (path !== '/api/graphql') return
       github.state.before = null
-      void owner.post(`/agents/runs/${run.id}/stop`)
+      assert.equal((await owner.post(`/agents/runs/${run.id}/stop`)).status, 200)
     }
-    // The stop takes a moment to be saved, so this holds the push back until it is.
-    hooks.arriving = () => until('the stop', async () => (await row(run.id)).stopRequestedAt !== null)
     await ends(run.id, 'stopped')
-    assert.equal(made, 0)
+    assert.deepEqual([made, pushes.length], [0, 0])
     assert.deepEqual(await branchesOf(), [])
+  })
+
+  test('a stop that is saved right after the push was announced still keeps it from being sent', async () => {
+    const run = await startRun([[{ commit: sha('b') }]], [{ do: 'hang' }])
+    // The runner is not told, so that only the API can be what refuses.
+    await onceStarted('stop_requested_at = now(), push_until = now()', () => ends(run.id, 'stopped'))
+    assert.deepEqual([made, pushes.length], [0, 0])
+    assert.deepEqual([await pushRows(), await branchesOf()], [['refused schema'], []])
+  })
+
+  test('a push that is on its way when the runner hears of the stop is refused there', async () => {
+    const run = await startRun([[{ commit: sha('b') }]])
+    hooks.arriving = async () => {
+      hooks = {}
+      assert.equal((await owner.post(`/agents/runs/${run.id}/stop`)).status, 200)
+      // The API does not wait for the runner when it stops a run.
+      while (!world.stopped.has(run.id)) await new Promise((resolve) => setTimeout(resolve, 1))
+    }
+    await ends(run.id, 'stopped')
+    assert.deepEqual([made, pushes.length], [0, 1])
+    assert.deepEqual([await pushRows(), await branchesOf()], [['refused schema'], []])
   })
 })
 
@@ -560,6 +648,34 @@ describe('a push of which nobody knows how it ended', () => {
     assert.equal((await ada.get(`/agents/runs/${run.id}`)).body.hasUnclearPush, true)
     assert.equal((await show(ada, run.id)).body.branches[0].now, sha('b'))
   })
+
+  test('can be settled before the agent has its answer, which then goes by what the person said', async () => {
+    for (const isOurs of [true, false]) {
+      github.reset()
+      await db.delete(agentRuns)
+      ;[answers, pushes] = [[], []]
+      instead = ({ branches }) => {
+        instead = null
+        for (const { name, commit } of branches) github.state.branches.set(name, commit)
+        throw new Error('The connection was lost.')
+      }
+      hooks.answering = () => {
+        hooks = {}
+        throw new Error('This answer is lost.')
+      }
+      const run = await startRun([[{ commit: sha('b') }]])
+      await quietly(() => until('the unclear push', async () => (await pushRows()).includes('unknown schema')))
+      assert.equal(answers.length, 0)
+      const { body } = await show(ada, run.id)
+      const [{ name, now }] = body.branches
+      assert.equal((await settle(ada, run.id, { id: body.id, isOurs, branches: [{ name, commit: now }] })).status, 200)
+      await ends(run.id)
+      assert.deepEqual([made, pushes.length, answers.length, answers[0].ok], [0, 1, 1, isOurs])
+      assert.equal(github.state.pulls.length, isOurs ? 1 : 0)
+      assert.deepEqual(await pushRows(), isOurs ? ['done schema'] : ['failed schema', 'refused schema'])
+      if (!isOurs) assert.match(answers[0].message, /already exists, and this run did not create it/)
+    }
+  })
 })
 
 describe('acting for a run', () => {
@@ -589,6 +705,53 @@ describe('acting for a run', () => {
       const number = await githubPublishing.openDraft(actor, repo, { title: 'x', description: 'x', source: 'x', target: 'main' })
       await githubPublishing.edit(actor, repo, number, { title: 'y' })
       assert.deepEqual([github.state.pulls[0].title, github.state.pulls[0].draft], ['y', true])
+    })
+  })
+
+  test('decides by itself what only reads, whatever the caller says', async () => {
+    const run = await startRun([])
+    await actForRun(run.id, async (actor, _loaded, repo) => {
+      const api = `${github.baseUrl}/api/v3`
+      const site = `${api}/repos/acme/website`
+      const graphql = `${github.baseUrl}/api/graphql`
+      // The two questions that are allowed, as they are really sent.
+      github.state.branches.set('x', sha('b'))
+      await githubPublishing.repository(actor, repo)
+      assert.equal(await githubPublishing.branchCommit(actor, repo, 'x'), sha('b'))
+      await githubPublishing.pullsFrom(actor, repo, 'x')
+      await githubPublishing.pullsInto(actor, repo, 'x')
+      const { query, variables } = github.state.requests.at(-1)!.body
+      assert.equal(actor.hasWritten, false)
+
+      const sent = github.state.requests.length
+      const refused: [string, Parameters<typeof actor.request>[1]][] = [
+        [graphql, { method: 'POST', isRead: true, json: { query: 'mutation { mergePullRequest(input: {}) { clientMutationId } }' } }],
+        [graphql, { method: 'POST', isRead: true, json: { query: `${query} mutation x { x }`, variables } }],
+        [graphql, { method: 'POST', isRead: true, json: { query, variables, operationName: 'x' } }],
+        [graphql, { method: 'POST', isRead: true, json: { query, variables: { ...variables, name: 'api' } } }],
+        [`${pulls()}/1/merge`, { method: 'PUT', isRead: true, json: {} }],
+        [`${pulls()}/1`, { method: 'PATCH', isRead: true, json: { state: 'closed' } }],
+        [`${site}/git/refs/heads/x`, { method: 'DELETE', isRead: true }],
+        [pulls(), { method: 'POST', json: { ...json, draft: true }, headers: { 'X-HTTP-Method-Override': 'PUT' } }],
+        // Reading is limited to the repository and its branches, too.
+        [`${api}/user`, {}],
+        [`${api}/repos/acme/api`, {}],
+        [`${site}/git/ref/heads/../../../api`, {}],
+        [`${site}/git/ref/heads/%2e%2e/%2e%2e/%2e%2e/contents`, {}],
+        [`${site}/git/ref/heads/x?y`, {}],
+        [site, { headers: { 'X-HTTP-Method-Override': 'DELETE' } }],
+      ]
+      for (const [address, options] of refused) {
+        await assert.rejects(actor.request(address, options), /may not do this/, `${options!.method ?? 'GET'} ${address} ${JSON.stringify(options)}`)
+      }
+      assert.equal(github.state.requests.length, sent)
+
+      // One that is allowed still counts as a change, with all that follows from it.
+      github.state.loseOpening = true
+      await assert.rejects(actor.request(pulls(), { method: 'POST', isRead: true, json: { ...json, draft: true } }), { outcomeUnknown: true })
+      assert.equal(actor.hasWritten, true)
+      await db.update(agentRuns).set({ stopRequestedAt: new Date() }).where(eq(agentRuns.id, run.id))
+      await assert.rejects(actor.request(`${pulls()}/1`, { method: 'PATCH', isRead: true, json: { title: 'z' } }), { code: 'run_ended' })
     })
   })
 

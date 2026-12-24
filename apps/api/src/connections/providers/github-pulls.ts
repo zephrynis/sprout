@@ -128,14 +128,15 @@ export function parsed<T>(client: ProviderClient, schema: z.ZodType<T>, data: un
   return result.data
 }
 
+/** On github.com beside the REST API, on an Enterprise Server at /api/graphql instead of /api/v3. */
+export const graphqlAddress = ({ apiUrl }: ProviderClient) => (apiUrl.endsWith('/api/v3') ? apiUrl.replace(/v3$/, 'graphql') : `${apiUrl}/graphql`)
+
 /**
  * Asks GitHub's GraphQL API, which answers most problems with a 200. A refusal becomes the error
  * the REST API would have given, so callers need to know only one kind.
  */
 export async function graphql<T>(client: ProviderClient, schema: z.ZodType<T>, query: string, variables: object, isWrite = false): Promise<T> {
-  // On github.com beside the REST API, on an Enterprise Server at /api/graphql instead of /api/v3.
-  const address = client.apiUrl.endsWith('/api/v3') ? client.apiUrl.replace(/v3$/, 'graphql') : `${client.apiUrl}/graphql`
-  const response = await client.request(address, { method: 'POST', json: { query, variables }, isRead: !isWrite })
+  const response = await client.request(graphqlAddress(client), { method: 'POST', json: { query, variables }, isRead: !isWrite })
   if (response.status !== 200) throw client.failure(response)
   const { data, errors } = parsed(
     client,

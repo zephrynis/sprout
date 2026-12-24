@@ -34,6 +34,7 @@ import {
   type RunFacts,
   committerEmail,
   publish,
+  pushedOnly,
   settlePush,
   unclearMessage,
 } from './publishing.ts'
@@ -262,7 +263,7 @@ async function publishAs(run: Claimed, request: Extract<AgentRequest, { kind: 'p
     if ((await pushesOf(db, run.id, 'started')).length > 0) throw error
     const saved = await earlierResult(run, request.id)
     // The commits are there, and only the pull requests are missing.
-    if (saved?.result === 'pushed') return { answer: { ok: true, message: `Pushed, but the pull requests could not be opened or updated. ${error.message}` }, warnings: [] }
+    if (saved?.result === 'pushed') return { answer: pushedOnly(error.message), warnings: [] }
     if (!saved) await saveRefusal(run, request, error.message, [])
     return { answer: { ok: false, message: error.message }, warnings: [] }
   }
@@ -302,7 +303,7 @@ function recordsOf(run: Claimed, request: AgentRequest & PublishRequest): Omit<P
     facts: () => factsOf(run),
     started: (allowed, layers) =>
       whileMine(run, async (tx, now) => {
-        // Locked, so a stop comes either before this and is seen, or after the push has begun.
+        // Locked, so a stop comes either before this and is seen, or after it. Then `push` looks once more.
         if (!isActive(now) || now.stopRequestedAt) throw new PublishRefusal('This run has ended, so nothing more can be published.')
         if ((await pushesOf(tx, run.id, ...UNCLEAR)).length > 0) throw new PublishRefusal(unclearMessage)
         await tx.insert(agentRunPushes).values(
@@ -313,6 +314,12 @@ function recordsOf(run: Claimed, request: AgentRequest & PublishRequest): Omit<P
         )
       }),
     async push(allowed) {
+      // Someone can have stopped the run since `started`, or another instance taken it over, which then
+      // decides anew. After this only the runner can refuse: it does once it has heard of a stop, and it
+      // pushes a request once, whoever sends it.
+      const [now] = await db.select().from(agentRuns).where(mine(run))
+      if (!now) throw new ClaimLost()
+      if (!isActive(now) || now.stopRequestedAt) return { result: 'refused', reason: 'This run was stopped.' }
       try {
         return await runner.publish(run.id, request.id, allowed)
       } catch (error) {

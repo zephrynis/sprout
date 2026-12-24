@@ -14,7 +14,7 @@ This is step 7 in [the design](agents-design.md#12-delivery): how what an agent 
 | Git settings | `apps/runner/src/git/git.ts` | The only settings git gets in both |
 | Decision and pull requests | `apps/api/src/agents/publishing.ts` | What may be pushed, freezing, opening and updating drafts. `publish` runs all steps in order |
 | Run | `apps/api/src/agents/run-publishing.ts` | Takes the agent's requests, keeps the records, finds out what became of a push after a restart, and lets a person settle an unclear one |
-| Acting | `actForRun` in `apps/api/src/connections/actor.ts` | The starter's account without their browser, while the run goes on. It sends nothing but new drafts and edits of a title, description or target |
+| Acting | `actForRun` in `apps/api/src/connections/actor.ts` | The starter's account without their browser, while the run goes on. Its actor changes nothing but by opening drafts and editing a title, description or target, and reads only what publishing asks about the repository. It decides that from the request itself. The code it runs is trusted all the same: it also gets the starter's connection, to make the token for the push |
 | Token | `apps/api/src/agents/push-token.ts` | Makes a token for one repository, checks what GitHub made, and asks GitHub to cancel it afterwards |
 | Switch | `apps/api/src/agents/provider-trial.ts` | The code hosts where publishing has been tried. Empty |
 | GitHub | `apps/api/src/connections/providers/github-publishing.ts` | The few requests this needs. Merging, approving and marking ready are not among them |
@@ -23,7 +23,7 @@ This is step 7 in [the design](agents-design.md#12-delivery): how what an agent 
 
 1. The agent commits to a local branch and calls *publish*. When Claude Code ends, the command server does the same for whatever is committed and not published yet, before the run is over.
 2. The worker of the API, which looks at each run every few seconds, asks the runner for the oldest request. It handles one at a time.
-3. It decides, makes the token, and saves a row for each branch in `agent_run_pushes` as `started`. That happens under a lock on the run, so a stop is either seen here or comes after the push has begun.
+3. It decides, makes the token, and saves a row for each branch in `agent_run_pushes` as `started`. That happens under a lock on the run, so a stop is either seen here or comes after it. Right before it sends the push to the runner it looks once more whether the run was stopped or taken over by another instance. A stop that is saved after that look is up to the runner, which refuses from the moment it hears of it. If the push gets there first it goes on, and the starter is told.
 4. The runner checks and pushes. Each request is pushed at most once, whoever asks and however often.
 5. The API saves the result and the branches, opens or updates the drafts, and answers the agent last.
 
