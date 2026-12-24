@@ -211,6 +211,9 @@ async function redeemCode(
 
 /** Finds or creates the account for an identity and returns its id and the workspace to open. */
 async function resolveAccount(provider: Provider, identity: Identity, inviteToken: string | null) {
+  // Read before the transaction: inside, it would need a second connection while holding one,
+  // and enough sign-ins at once would leave none for any of them.
+  const { allowSignUp } = await getSettings()
   return db.transaction(async (tx) => {
     const invite = inviteToken ? await findInvite(tx, inviteToken) : null
 
@@ -222,7 +225,13 @@ async function resolveAccount(provider: Provider, identity: Identity, inviteToke
 
     if (!userId) {
       if (!identity.email) throw new OidcError('email_missing')
-      const [existing] = await tx.select({ id: users.id }).from(users).where(eq(users.email, identity.email))
+      // Locked here because adding the identity below takes a weaker lock on the same row, and two
+      // sign-ins that both held that one would each wait for the other to let go.
+      const [existing] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.email, identity.email))
+        .for('update')
       if (existing) {
         // Only take the provider's word for who owns an address if it has checked. Otherwise
         // anyone could register someone else's email there and walk into their account.
@@ -230,7 +239,7 @@ async function resolveAccount(provider: Provider, identity: Identity, inviteToke
         userId = existing.id
       } else {
         if (!provider.createAccounts) throw new OidcError('no_account')
-        if (!invite && !(await getSettings()).allowSignUp) throw new OidcError('invite_required')
+        if (!invite && !allowSignUp) throw new OidcError('invite_required')
         const name = identity.name ?? identity.email.split('@')[0]
         const [created] = await tx
           .insert(users)
@@ -247,12 +256,14 @@ async function resolveAccount(provider: Provider, identity: Identity, inviteToke
       await tx.insert(workspaceMembers).values({ workspaceId: invite.workspace.id, userId }).onConflictDoNothing()
       return { userId, workspaceId: invite.workspace.id }
     }
+    // One at a time for each account, as for passwords, so signing in twice at once does not
+    // create two workspaces.
+    const [user] = await tx.select({ name: users.name }).from(users).where(eq(users.id, userId)).for('update')
     const membership = await firstMembership(tx, userId)
     if (membership) return { userId, workspaceId: membership.workspace.id }
 
     // Removed from their only workspace: they get a new one on the same terms as a new account.
-    if (!(await getSettings()).allowSignUp) throw new OidcError('no_workspace')
-    const [user] = await tx.select({ name: users.name }).from(users).where(eq(users.id, userId))
+    if (!allowSignUp) throw new OidcError('no_workspace')
     const workspace = await createWorkspace(tx, userId, defaultWorkspaceName(user.name))
     return { userId, workspaceId: workspace.id }
   })

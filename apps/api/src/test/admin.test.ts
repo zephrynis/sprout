@@ -9,7 +9,7 @@ import { type Client, PASSWORD, closeDatabase, createClient, signUpInvited, sign
 
 // Loaded after the helpers, which choose the test database.
 const { encryptStoredClientSecrets } = await import('../client-secrets.ts')
-const { db } = await import('../db/client.ts')
+const { db, pool } = await import('../db/client.ts')
 const { oidcProviders } = await import('../db/schema.ts')
 
 /**
@@ -292,6 +292,23 @@ describe('single sign-on providers', () => {
     assert.equal(session.user.id, user.id)
     assert.equal(session.workspace.name, "Rae's workspace")
     assert.equal(session.role, 'owner')
+  })
+
+  test('signing in many times at once without a workspace creates only one', { timeout: 30_000 }, async () => {
+    const claims = { sub: 'u-at-once', email: uniqueEmail(), email_verified: true, name: 'Ona Once' }
+    const invite = (await admin.post('/invites')).body.token
+    const first = createClient()
+    await sso(first, 'company-sso', claims, `?invite=${invite}`)
+    const { user } = (await first.get('/auth/session')).body
+    assert.equal((await admin.delete(`/members/${user.id}`)).status, 204)
+
+    // More sign-ins than the database pool has connections.
+    const browsers = Array.from({ length: pool.options.max + 2 }, () => createClient())
+    const landed = await Promise.all(browsers.map((browser) => sso(browser, 'company-sso', claims)))
+    assert.deepEqual(new Set(landed), new Set(['/inbox']))
+    const opened = await Promise.all(browsers.map(async (browser) => (await browser.get('/auth/session')).body.workspace.id))
+    assert.equal(new Set(opened).size, 1)
+    assert.equal((await browsers[0].get('/workspaces')).body.length, 1)
   })
 
   test('a provider can be limited to people who already have accounts', async () => {
