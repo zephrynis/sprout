@@ -1,5 +1,5 @@
 /**
- * Someone else signs in, or opens another workspace, in another tab: what this one read about agents goes away.
+ * Someone else signs in, or opens another workspace, in another tab: what this one shows goes away.
  * With the real query library, and a pretend API with one session for all tabs, as a browser has.
  */
 import assert from 'node:assert/strict'
@@ -20,7 +20,7 @@ const vite = await createServer({
 })
 after(() => vite.close())
 const { agentRunQuery, runLogQuery, showRunChange } = await vite.ssrLoadModule('/src/lib/api/agents.ts')
-const { sessionQuery } = await vite.ssrLoadModule('/src/lib/api/queries.ts')
+const { profileQuery, projectsQuery, sessionQuery } = await vite.ssrLoadModule('/src/lib/api/queries.ts')
 const { viewerIn } = await vite.ssrLoadModule('/src/lib/session.ts')
 const { watchViewer } = await vite.ssrLoadModule('/src/lib/viewer-change.ts')
 
@@ -52,6 +52,8 @@ beforeEach(() => {
     const fail = (status: number, code: string) => Response.json({ error: { code, message: 'No.' } }, { status })
     if (path === '/auth/session') return sessionIsDown ? fail(502, 'down') : session ? Response.json(session) : fail(401, 'unauthorized')
     if (!session) return fail(401, 'unauthorized')
+    if (path === '/projects') return Response.json([{ id: 'one', name: `project of ${idOf(session)}` }])
+    if (path === '/account/profile') return Response.json({ name: `profile of ${idOf(session)}` })
     if (viewer !== idOf(session)) return fail(409, 'viewer_changed')
     // An answer is made for whoever is signed in when it is asked for.
     const from = Number(/after=(\d+)/.exec(path)?.[1] ?? 0)
@@ -81,8 +83,8 @@ function channel(tabs: any[]) {
 async function openTab(tabs: any[] | null) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.mount()
-  let signedOut = 0
-  closing.push(watchViewer(client, tabs && channel(tabs), () => signedOut++))
+  let reloads = 0
+  closing.push(watchViewer(client, tabs && channel(tabs), () => reloads++))
   const who = new QueryObserver(client, sessionQuery)
   const run = new QueryObserver<any>(client, agentRunQuery('one', ''))
   const log = new QueryObserver<any>(client, runLogQuery('one', ''))
@@ -96,7 +98,7 @@ async function openTab(tabs: any[] | null) {
     client,
     run,
     log,
-    signedOut: () => signedOut,
+    reloads: () => reloads,
     /** Everything about agents that is on the page or kept for it. */
     texts: () => JSON.stringify([run.getCurrentResult().data, log.getCurrentResult().data, client.getQueryCache().findAll({ queryKey: ['agents'] }).map(({ state }) => state.data)]),
   }
@@ -181,7 +183,72 @@ test('signing out in another tab takes it away and leaves the page', async () =>
   tabs[0].onmessage({ data: '' })
   await settle()
   assert.ok(!tab.texts().includes('secret'), tab.texts())
-  assert.equal(tab.signedOut(), 1)
+  assert.equal(tab.reloads(), 1)
+})
+
+/** A tab with a page that has nothing to do with agents. */
+async function openProjects(tabs: any[] | null) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.mount()
+  /** What was still on the page or kept for it when it was loaded anew. */
+  const reloads: string[] = []
+  const kept = () => JSON.stringify(client.getQueryCache().getAll().filter(({ queryKey }) => queryKey[0] !== 'session').map(({ state }) => state.data ?? null))
+  closing.push(watchViewer(client, tabs && channel(tabs), () => reloads.push(kept())))
+  const observers = [sessionQuery, projectsQuery, profileQuery].map((query) => new QueryObserver<any>(client, query))
+  closing.push(...observers.map((observer) => observer.subscribe(() => {})), () => (client.unmount(), client.clear()))
+  await settle()
+  return { client, reloads, kept, shown: () => JSON.stringify(observers.slice(1).map((observer) => observer.getCurrentResult().data ?? null)) }
+}
+
+for (const [what, next] of [['someone else signs in', ben], ['another workspace is opened', adaElsewhere], ['someone signs out', null]] as const) {
+  test(`${what} in another tab: a page without agents is emptied and loaded anew`, async () => {
+    const tabs: any[] = []
+    const tab = await openProjects(tabs)
+    assert.match(tab.shown(), /project of ada\.team.*profile of ada\.team/)
+    session = next
+    tabs[0].onmessage({ data: idOf(next) })
+    await settle()
+    assert.deepEqual(tab.reloads, ['[null,null]'])
+    assert.ok(!tab.shown().includes('ada.team'), tab.shown())
+  })
+
+  test(`${what}, and a page without agents finds out when it is looked at again`, async () => {
+    const tab = await openProjects(null)
+    session = next
+    await tab.client.refetchQueries({ queryKey: sessionQuery.queryKey })
+    await settle()
+    assert.deepEqual(tab.reloads, ['[null,null]'])
+  })
+}
+
+test('what this tab does itself does not load it anew, unless it turns out to be someone else', async () => {
+  const tab = await openProjects(null)
+  session = adaElsewhere
+  tab.client.setQueryData(sessionQuery.queryKey, adaElsewhere)
+  await settle()
+  assert.deepEqual(tab.reloads, [])
+
+  session = ben
+  tab.client.setQueryData(sessionQuery.queryKey, ben)
+  await settle()
+  assert.deepEqual(tab.reloads, ['[null,null]'])
+
+  // Signing out, and in again.
+  session = null
+  tab.client.setQueryData(sessionQuery.queryKey, null)
+  session = ada
+  tab.client.setQueryData(sessionQuery.queryKey, ada)
+  await settle()
+  assert.equal(tab.reloads.length, 1)
+})
+
+test('a page stays as it is if the same person is still signed in', async () => {
+  const tabs: any[] = []
+  const tab = await openProjects(tabs)
+  tabs[0].onmessage({ data: idOf(ben) })
+  await settle()
+  assert.deepEqual(tab.reloads, [])
+  assert.match(tab.shown(), /project of ada\.team/)
 })
 
 test('tabs that show the same person leave each other alone', async () => {

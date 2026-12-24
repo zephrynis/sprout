@@ -535,7 +535,7 @@ The details are in [agents-publishing.md](agents-publishing.md).
 - **The starter hears of a run that ended**, unless they or an owner stopped it. It *needs you* if the sign-in has ended or a push is unclear. There is no news yet while a run is still going on.
 - **With several repositories that agents may use, nobody can start one** until *open* exists (step 11). The dialog says so and sends owners to the settings.
 
-Left to later steps: settings for the branch prefix, the tools image and the allowed hosts, which have columns but no page; the operator's own limit on time, which the runner does not tell, so the page names the usual 60 minutes; and saying on a pull request's page that it is frozen.
+Left to later steps: settings for the branch prefix, the tools image and the allowed hosts, which have columns but no page; the operator's own limit on time, which the runner does not tell, so the page names the usual 60 minutes; saying on a pull request's page that it is frozen; and knowing whose account a deleted run was to use. `agent_runs_at_runner` does not say, so changing any sign-in first has the runner stop every deleted run it has not yet confirmed as removed, also those of other people. That is safe, but one that cannot be stopped holds up everyone's changes. Keeping the account in that table would avoid it, and needs a migration.
 
 ### What step 10 settled
 

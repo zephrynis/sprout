@@ -391,11 +391,12 @@ async function end(run: Claimed, how: StageEnd) {
     case 'usage_limit':
       return finish(run, 'failed', how.resetsAt ? `${how.message} It resets at ${how.resetsAt}.` : how.message)
     case 'signed_out':
-      if (run.accountId) {
+      // Only the sign-in it worked with. This can be heard long after, when there is a new one that works.
+      if (run.accountId && run.accountRevision !== null) {
         await db
           .update(agentAccounts)
           .set({ status: 'expired', revision: sql`${agentAccounts.revision} + 1` })
-          .where(and(eq(agentAccounts.id, run.accountId), eq(agentAccounts.status, 'connected')))
+          .where(and(eq(agentAccounts.id, run.accountId), eq(agentAccounts.revision, run.accountRevision), eq(agentAccounts.status, 'connected')))
       }
       return finish(run, 'failed', `${how.message} Connect it again.`, { needs: 'sign_in' })
     case 'lost':
