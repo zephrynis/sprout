@@ -22,11 +22,11 @@ import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { z } from 'zod'
 import { createSession, findInvite, hashToken, readAuth } from '../auth.ts'
 import { readClientSecret } from '../client-secrets.ts'
-import { db } from '../db/client.ts'
+import { type Database, db } from '../db/client.ts'
 import { oidcLogins, oidcProviders, userIdentities, users, workspaceMembers } from '../db/schema.ts'
 import { LIMITS, addressOf, countAttempt } from '../rate-limit.ts'
 import { getSettings } from '../settings.ts'
-import { createWorkspace, firstMembership, isUniqueViolation, noAdminYet } from './auth.ts'
+import { createWorkspace, defaultWorkspaceName, firstMembership, isUniqueViolation, noAdminYet } from './auth.ts'
 import { publicOrigin } from './oauth.ts'
 
 const LOGIN_COOKIE = 'sprout_oidc'
@@ -209,8 +209,24 @@ async function redeemCode(
 // ---------------------------------------------------------------------------
 // Matching the identity to an account
 
+/** Links an identity to an account unless it is already linked. Returns the account it belongs to. */
+async function addIdentity(database: Database, provider: Provider, identity: Identity, userId: string) {
+  await database
+    .insert(userIdentities)
+    .values({ userId, providerId: provider.id, subject: identity.subject })
+    .onConflictDoNothing()
+  const [linked] = await database
+    .select({ userId: userIdentities.userId })
+    .from(userIdentities)
+    .where(and(eq(userIdentities.providerId, provider.id), eq(userIdentities.subject, identity.subject)))
+  return linked?.userId
+}
+
 /** Finds or creates the account for an identity and returns its id and the workspace to open. */
 async function resolveAccount(provider: Provider, identity: Identity, inviteToken: string | null) {
+  // Read before the transaction: inside, it would need a second connection while holding one,
+  // and enough sign-ins at once would leave none for any of them.
+  const { allowSignUp } = await getSettings()
   return db.transaction(async (tx) => {
     const invite = inviteToken ? await findInvite(tx, inviteToken) : null
 
@@ -222,7 +238,14 @@ async function resolveAccount(provider: Provider, identity: Identity, inviteToke
 
     if (!userId) {
       if (!identity.email) throw new OidcError('email_missing')
-      const [existing] = await tx.select({ id: users.id }).from(users).where(eq(users.email, identity.email))
+      // Locked before adding the identity below, so two sign-ins cannot each add something the
+      // other waits for. Not the stronger 'update': adding a row that refers to this account, as
+      // linking does, would wait for that while holding the identity this needs.
+      const [existing] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.email, identity.email))
+        .for('no key update')
       if (existing) {
         // Only take the provider's word for who owns an address if it has checked. Otherwise
         // anyone could register someone else's email there and walk into their account.
@@ -230,16 +253,18 @@ async function resolveAccount(provider: Provider, identity: Identity, inviteToke
         userId = existing.id
       } else {
         if (!provider.createAccounts) throw new OidcError('no_account')
-        if (!invite && !(await getSettings()).allowSignUp) throw new OidcError('invite_required')
+        if (!invite && !allowSignUp) throw new OidcError('invite_required')
         const name = identity.name ?? identity.email.split('@')[0]
         const [created] = await tx
           .insert(users)
           .values({ name: name.slice(0, 100), email: identity.email, isAdmin: await noAdminYet(tx) })
           .returning({ id: users.id })
         userId = created.id
-        if (!invite) await createWorkspace(tx, userId, `${name.split(' ')[0].slice(0, 80)}'s workspace`)
+        if (!invite) await createWorkspace(tx, userId, defaultWorkspaceName(name))
       }
-      await tx.insert(userIdentities).values({ userId, providerId: provider.id, subject: identity.subject })
+      // Someone may have linked the identity since it was looked up. That is fine if it was to this account.
+      const owner = await addIdentity(tx, provider, identity, userId)
+      if (owner !== userId) throw new OidcError('sign_in_failed', 'The identity was just linked to another account.')
     }
 
     // Following an invite link through single sign-on joins that workspace, new account or not.
@@ -247,23 +272,22 @@ async function resolveAccount(provider: Provider, identity: Identity, inviteToke
       await tx.insert(workspaceMembers).values({ workspaceId: invite.workspace.id, userId }).onConflictDoNothing()
       return { userId, workspaceId: invite.workspace.id }
     }
+    // One at a time for each account, as for passwords, so signing in twice at once does not
+    // create two workspaces.
+    const [user] = await tx.select({ name: users.name }).from(users).where(eq(users.id, userId)).for('no key update')
     const membership = await firstMembership(tx, userId)
-    if (!membership) throw new OidcError('no_workspace')
-    return { userId, workspaceId: membership.workspace.id }
+    if (membership) return { userId, workspaceId: membership.workspace.id }
+
+    // Removed from their only workspace: they get a new one on the same terms as a new account.
+    if (!allowSignUp) throw new OidcError('no_workspace')
+    const workspace = await createWorkspace(tx, userId, defaultWorkspaceName(user.name))
+    return { userId, workspaceId: workspace.id }
   })
 }
 
 /** Links an identity to the account of someone already signed in, who has just proved it is theirs. */
 async function linkIdentity(provider: Provider, identity: Identity, userId: string) {
-  await db
-    .insert(userIdentities)
-    .values({ userId, providerId: provider.id, subject: identity.subject })
-    .onConflictDoNothing()
-  const [linked] = await db
-    .select({ userId: userIdentities.userId })
-    .from(userIdentities)
-    .where(and(eq(userIdentities.providerId, provider.id), eq(userIdentities.subject, identity.subject)))
-  if (linked?.userId !== userId) throw new OidcError('identity_taken')
+  if ((await addIdentity(db, provider, identity, userId)) !== userId) throw new OidcError('identity_taken')
 }
 
 // ---------------------------------------------------------------------------

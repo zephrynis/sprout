@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, createFileRoute, redirect, useRouter } from '@tanstack/react-router'
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { AuthButton } from '@/components/auth/auth-button'
 import { AuthLayout } from '@/components/auth/auth-layout'
+import styles from '@/components/auth/auth-layout.module.css'
 import { SsoButtons } from '@/components/auth/sso-buttons'
 import { Field } from '@/components/ui/field'
 import { ApiError, api } from '@/lib/api/client'
-import { authConfigQuery, sessionQuery } from '@/lib/api/queries'
+import { authConfigQuery, inviteQuery, sessionQuery } from '@/lib/api/queries'
 import { validateEmail } from '@/lib/validate-email'
 
 interface SignInSearch {
@@ -34,6 +35,9 @@ function safeRedirect(target: string | undefined) {
   return target && target.startsWith('/') && !target.startsWith('//') ? target : '/inbox'
 }
 
+/** The token, when signing in is a stop on the way to an invite link. */
+const inviteIn = (target: string | undefined) => /^\/invite\/([\w-]+)$/.exec(target ?? '')?.[1]
+
 export const Route = createFileRoute('/sign-in')({
   validateSearch: (search: Record<string, unknown>): SignInSearch =>
     ({
@@ -46,6 +50,10 @@ export const Route = createFileRoute('/sign-in')({
   component: SignInPage,
 })
 
+/**
+ * Usually one step. Someone who was removed from their only workspace gets a second, to
+ * create or join one: they are only signed in once they have a workspace to open.
+ */
 function SignInPage() {
   const search = Route.useSearch()
   const router = useRouter()
@@ -54,6 +62,13 @@ function SignInPage() {
   const [password, setPassword] = useState('')
   /** Field errors are only shown once the form has been submitted. */
   const [submitted, setSubmitted] = useState(false)
+  const [step, setStep] = useState<'account' | 'workspace'>('account')
+  const [workspaceName, setWorkspaceName] = useState('')
+  const logo = useRef<HTMLDivElement>(null)
+  /** Where the logo sat on the first step, so the second step keeps it there. */
+  const [logoTop, setLogoTop] = useState<number>()
+  const inviteToken = inviteIn(search.redirect)
+  const invite = useQuery({ ...inviteQuery(inviteToken ?? ''), enabled: inviteToken !== undefined })
   const config = useQuery(authConfigQuery).data
   const providers = config?.providers ?? []
   /** With passwords turned off, administrators can still ask for the form. */
@@ -64,13 +79,21 @@ function SignInPage() {
   const errors = {
     email: validateEmail(email),
     password: password ? undefined : 'Enter your password.',
+    workspaceName: workspaceName.trim() ? undefined : 'Enter a name for your workspace.',
   }
 
   const signIn = useMutation({
     mutationFn: api.signIn,
     onSuccess: (session) => {
       queryClient.setQueryData(sessionQuery.queryKey, session)
-      router.history.push(safeRedirect(search.redirect))
+      // The page they came from belongs to a workspace they are no longer in.
+      router.history.push(step === 'workspace' ? '/inbox' : safeRedirect(search.redirect))
+    },
+    onError: (error) => {
+      if (!(error instanceof ApiError) || error.code !== 'no_workspace') return
+      setSubmitted(false)
+      if (logo.current) setLogoTop(logo.current.getBoundingClientRect().top + window.scrollY)
+      setStep('workspace')
     },
   })
 
@@ -81,8 +104,103 @@ function SignInPage() {
     signIn.mutate({ email: email.trim(), password })
   }
 
+  function submitWorkspace(event: FormEvent) {
+    event.preventDefault()
+    setSubmitted(true)
+    if (errors.workspaceName) return
+    signIn.mutate({ email: email.trim(), password, workspaceName: workspaceName.trim() })
+  }
+
+  const signInError = signIn.isError && !(signIn.error instanceof ApiError && signIn.error.code === 'no_workspace') && (
+    <p role="alert" className="text-sm text-destructive">
+      {signIn.error instanceof ApiError && signIn.error.status < 500
+        ? signIn.error.message
+        : 'Could not sign you in. Check your connection and try again.'}
+    </p>
+  )
+
+  if (step === 'workspace') {
+    const back = (
+      <AuthButton
+        type="button"
+        disabled={signIn.isPending}
+        onClick={() => {
+          signIn.reset()
+          setSubmitted(false)
+          setLogoTop(undefined)
+          setStep('account')
+        }}
+      >
+        Back
+      </AuthButton>
+    )
+
+    if (inviteToken !== undefined && !invite.isError) {
+      const target = invite.data?.workspace.name ?? 'the workspace'
+      return (
+        <AuthLayout title={`Join ${target}`} description={`You are signing in as ${email.trim()}.`} logoTop={logoTop}>
+          <div className={`${styles.step} flex flex-col gap-4`}>
+            {signInError}
+            <div className="flex gap-2">
+              {back}
+              <AuthButton
+                primary
+                autoFocus
+                disabled={signIn.isPending}
+                className="flex-1"
+                onClick={() => signIn.mutate({ email: email.trim(), password, inviteToken })}
+              >
+                {signIn.isPending ? 'Joining…' : `Join ${target}`}
+              </AuthButton>
+            </div>
+          </div>
+        </AuthLayout>
+      )
+    }
+
+    if (config?.allowSignUp === false) {
+      return (
+        <AuthLayout
+          title="You are not in a workspace"
+          description="Ask someone for an invite link to their workspace, then open it to sign in."
+          logoTop={logoTop}
+        >
+          <div className={`${styles.step} flex flex-col`}>{back}</div>
+        </AuthLayout>
+      )
+    }
+
+    return (
+      <AuthLayout
+        title="Create a workspace"
+        description="Your account is not in a workspace. Create one to continue, or open an invite link to join someone else’s."
+        logoTop={logoTop}
+      >
+        <form onSubmit={submitWorkspace} noValidate className={`${styles.step} flex flex-col gap-4`}>
+          <Field
+            label="Workspace name"
+            autoComplete="organization"
+            autoFocus
+            placeholder="e.g. Acme"
+            value={workspaceName}
+            onChange={(event) => setWorkspaceName(event.target.value)}
+            error={submitted ? errors.workspaceName : undefined}
+          />
+          {signInError}
+          <div className="flex gap-2">
+            {back}
+            <AuthButton type="submit" primary disabled={signIn.isPending} className="flex-1">
+              {signIn.isPending ? 'Creating workspace…' : 'Create workspace'}
+            </AuthButton>
+          </div>
+        </form>
+      </AuthLayout>
+    )
+  }
+
   return (
     <AuthLayout
+      logoRef={logo}
       title="Sign in to Sprout"
       description={
         showPassword ? 'Enter your email and password to continue.' : 'Continue with your organisation’s sign-in.'
@@ -104,7 +222,7 @@ function SignInPage() {
             {SSO_ERRORS[search.error] ?? 'Sign-in did not complete. Try again.'}
           </p>
         )}
-        <SsoButtons providers={providers} redirect={search.redirect} divider={showPassword} />
+        <SsoButtons providers={providers} redirect={search.redirect} invite={inviteToken} divider={showPassword} />
         {showPassword ? (
           // noValidate: the form shows its own messages instead of the browser's pop-ups.
           <form onSubmit={submit} noValidate className="flex flex-col gap-4">
@@ -125,13 +243,7 @@ function SignInPage() {
               onChange={(event) => setPassword(event.target.value)}
               error={submitted ? errors.password : undefined}
             />
-            {signIn.isError && (
-              <p role="alert" className="text-sm text-destructive">
-                {signIn.error instanceof ApiError && (signIn.error.status === 401 || signIn.error.status === 403)
-                  ? signIn.error.message
-                  : 'Could not sign you in. Check your connection and try again.'}
-              </p>
-            )}
+            {signInError}
             <AuthButton type="submit" primary={providers.length === 0} disabled={signIn.isPending}>
               {signIn.isPending ? 'Signing in…' : 'Sign in'}
             </AuthButton>

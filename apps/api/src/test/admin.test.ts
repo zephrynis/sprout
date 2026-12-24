@@ -5,11 +5,11 @@ import type { AddressInfo } from 'node:net'
 import { after, afterEach, before, describe, test } from 'node:test'
 import { eq } from 'drizzle-orm'
 import { SignJWT, exportJWK, generateKeyPair } from 'jose'
-import { type Client, PASSWORD, closeDatabase, createClient, signUpInvited, signUpOwner, uniqueEmail } from './helpers.ts'
+import { type Client, PASSWORD, type Response, closeDatabase, createClient, signUpInvited, signUpOwner, uniqueEmail } from './helpers.ts'
 
 // Loaded after the helpers, which choose the test database.
 const { encryptStoredClientSecrets } = await import('../client-secrets.ts')
-const { db } = await import('../db/client.ts')
+const { db, pool } = await import('../db/client.ts')
 const { oidcProviders } = await import('../db/schema.ts')
 
 /**
@@ -95,8 +95,11 @@ const addProvider = (name = 'Company SSO', extra: object = {}) =>
   })
 
 let codes = 0
-/** Signs in through the stand-in provider as whoever `claims` describes. Returns the final redirect. */
-async function sso(browser: Client, slug: string, claims: Record<string, unknown>, query = '') {
+/**
+ * Goes to the stand-in provider and back as whoever `claims` describes, stopping just before
+ * Sprout hears the answer. Returns the address that delivers it.
+ */
+async function ssoCallback(browser: Client, slug: string, claims: Record<string, unknown>, query = '') {
   const started = await browser.get(`/auth/oidc/${slug}/start${query}`)
   assert.equal(started.status, 302)
   const authorize = new URL(started.location!)
@@ -105,9 +108,45 @@ async function sso(browser: Client, slug: string, claims: Record<string, unknown
 
   const code = `code-${++codes}`
   provider.expect(code, { ...claims, nonce: authorize.searchParams.get('nonce') })
-  const finished = await browser.get(`/auth/oidc/${slug}/callback?code=${code}&state=${authorize.searchParams.get('state')}`)
+  return `/auth/oidc/${slug}/callback?code=${code}&state=${authorize.searchParams.get('state')}`
+}
+
+/** Signs in through the stand-in provider as whoever `claims` describes. Returns the final redirect. */
+async function sso(browser: Client, slug: string, claims: Record<string, unknown>, query = '') {
+  const finished = await browser.get(await ssoCallback(browser, slug, claims, query))
   assert.equal(finished.status, 302)
   return finished.location!
+}
+
+/**
+ * Sends requests that all need the same account's row while something else holds it, each once
+ * the one before is waiting, then lets go. The first one sent is the first to get the row.
+ * `meanwhile` runs once they are all waiting.
+ */
+async function queuedForUser(userId: string, requests: (() => Promise<Response>)[], meanwhile?: () => Promise<void>) {
+  const holder = await pool.connect()
+  const running: Promise<Response>[] = []
+  try {
+    await holder.query('begin')
+    await holder.query('select 1 from users where id = $1 for update', [userId])
+    for (const send of requests) {
+      running.push(send())
+      const deadline = Date.now() + 10_000
+      for (;;) {
+        const { rows } = await pool.query(
+          "select count(*)::int as waiting from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+        )
+        if (rows[0].waiting >= running.length) break
+        assert.ok(Date.now() < deadline, `Request ${running.length} never waited for the account.`)
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+    }
+    await meanwhile?.()
+  } finally {
+    await holder.query('rollback')
+    holder.release()
+  }
+  return Promise.all(running)
 }
 
 describe('administrators', () => {
@@ -154,7 +193,16 @@ describe('sign-up and password settings', () => {
     })
     assert.equal(refused.status, 403)
     assert.equal(refused.body.error.code, 'sign_up_disabled')
-    await signUpInvited(admin)
+    const { email, session } = await signUpInvited(admin)
+
+    // The same goes for an existing account that was removed from its only workspace.
+    await admin.delete(`/members/${session.user.id}`)
+    const signIn = (extra: object) => createClient().post('/auth/sign-in', { email, password: PASSWORD, ...extra })
+    const closed = await signIn({ workspaceName: 'Mine' })
+    assert.equal(closed.status, 403)
+    assert.equal(closed.body.error.code, 'sign_up_disabled')
+    const invite = (await admin.post('/invites')).body.token
+    assert.equal((await signIn({ inviteToken: invite })).body.workspace.name, 'Acme')
 
     await admin.patch('/admin/settings', { allowSignUp: true })
   })
@@ -257,6 +305,51 @@ describe('single sign-on providers', () => {
     await admin.patch('/admin/settings', { allowSignUp: true })
   })
 
+  test('someone removed from their only workspace gets a new one, unless sign-ups are closed', async () => {
+    const claims = { sub: 'u-removed', email: uniqueEmail(), email_verified: true, name: 'Rae Moved' }
+    const invite = (await admin.post('/invites')).body.token
+    const first = createClient()
+    await sso(first, 'company-sso', claims, `?invite=${invite}`)
+    const { user, workspace } = (await first.get('/auth/session')).body
+    const remove = () => admin.delete(`/members/${user.id}`)
+    assert.equal((await remove()).status, 204)
+
+    await admin.patch('/admin/settings', { allowSignUp: false })
+    const refused = createClient()
+    assert.equal(await sso(refused, 'company-sso', claims), '/sign-in?error=no_workspace')
+    assert.equal((await refused.get('/auth/session')).status, 401)
+    // An invite still works.
+    const invited = createClient()
+    assert.equal(await sso(invited, 'company-sso', claims, `?invite=${invite}`), '/inbox')
+    assert.equal((await invited.get('/auth/session')).body.workspace.id, workspace.id)
+    assert.equal((await remove()).status, 204)
+    await admin.patch('/admin/settings', { allowSignUp: true })
+
+    const browser = createClient()
+    assert.equal(await sso(browser, 'company-sso', claims), '/inbox')
+    const session = (await browser.get('/auth/session')).body
+    assert.equal(session.user.id, user.id)
+    assert.equal(session.workspace.name, "Rae's workspace")
+    assert.equal(session.role, 'owner')
+  })
+
+  test('signing in many times at once without a workspace creates only one', { timeout: 30_000 }, async () => {
+    const claims = { sub: 'u-at-once', email: uniqueEmail(), email_verified: true, name: 'Ona Once' }
+    const invite = (await admin.post('/invites')).body.token
+    const first = createClient()
+    await sso(first, 'company-sso', claims, `?invite=${invite}`)
+    const { user } = (await first.get('/auth/session')).body
+    assert.equal((await admin.delete(`/members/${user.id}`)).status, 204)
+
+    // More sign-ins than the database pool has connections.
+    const browsers = Array.from({ length: pool.options.max + 2 }, () => createClient())
+    const landed = await Promise.all(browsers.map((browser) => sso(browser, 'company-sso', claims)))
+    assert.deepEqual(new Set(landed), new Set(['/inbox']))
+    const opened = await Promise.all(browsers.map(async (browser) => (await browser.get('/auth/session')).body.workspace.id))
+    assert.equal(new Set(opened).size, 1)
+    assert.equal((await browsers[0].get('/workspaces')).body.length, 1)
+  })
+
   test('a provider can be limited to people who already have accounts', async () => {
     const [company] = (await admin.get('/admin/providers')).body
     await admin.patch(`/admin/providers/${company.id}`, { createAccounts: false })
@@ -299,16 +392,19 @@ describe('single sign-on providers', () => {
 describe('linked sign-ins', () => {
   const linkable = async (browser: Client) => (await browser.get('/account/identities')).body
 
-  /** Links the provider to whoever `browser` is signed in as, returning from it in `returning`. */
-  async function link(browser: Client, slug: string, sub: string, returning = browser) {
+  /** Goes to the provider to link it to whoever `browser` is signed in as. Returns the address that finishes it. */
+  async function linkCallback(browser: Client, slug: string, sub: string) {
     const started = await browser.post('/account/identities/link', { provider: slug })
     assert.equal(started.status, 200)
     const authorize = new URL(started.body.redirectTo)
     const code = `code-${++codes}`
     provider.expect(code, { sub, nonce: authorize.searchParams.get('nonce') })
-    const path = `/auth/oidc/${slug}/callback?code=${code}&state=${authorize.searchParams.get('state')}`
-    return (await returning.get(path)).location
+    return `/auth/oidc/${slug}/callback?code=${code}&state=${authorize.searchParams.get('state')}`
   }
+
+  /** Links the provider to whoever `browser` is signed in as, returning from it in `returning`. */
+  const link = async (browser: Client, slug: string, sub: string, returning = browser) =>
+    (await returning.get(await linkCallback(browser, slug, sub))).location
 
   test('a provider can be linked, used to sign in, and unlinked', async () => {
     const slug = (await addProvider('Linkable')).body.slug
@@ -352,6 +448,54 @@ describe('linked sign-ins', () => {
     const back = await client.get(`/auth/oidc/linkable/callback?code=code-switch&state=${authorize.searchParams.get('state')}`)
     assert.equal(back.location, '/account/connected-accounts?error=sign_in_expired')
     assert.equal((await linkable(client)).identities.length, 0)
+  })
+
+  test('signing in by email while linking the same identity: both finish', { timeout: 30_000 }, async () => {
+    const { client, email, session } = await signUpOwner('Bo Both')
+    const browser = createClient()
+    const signIn = await ssoCallback(browser, 'linkable', { sub: 'both', email, email_verified: true })
+    const linking = await linkCallback(client, 'linkable', 'both')
+
+    // The sign-in gets the account first, by when the link has added the identity they both want.
+    const [signedIn, linked] = await queuedForUser(session.user.id, [() => browser.get(signIn), () => client.get(linking)])
+    assert.equal(signedIn.location, '/inbox')
+    assert.equal(linked.location, '/account/connected-accounts?linked=linkable')
+    assert.equal((await browser.get('/auth/session')).body.user.id, session.user.id)
+    assert.equal((await linkable(client)).identities.length, 1)
+  })
+
+  test('signing in by email fails if someone else links the identity meanwhile', { timeout: 30_000 }, async () => {
+    const { client, email, session } = await signUpOwner('Eve Email')
+    const { client: other } = await signUpOwner('Lou Linked')
+    const browser = createClient()
+    const signIn = await ssoCallback(browser, 'linkable', { sub: 'contested', email, email_verified: true })
+
+    const [signedIn] = await queuedForUser(session.user.id, [() => browser.get(signIn)], async () => {
+      assert.equal(await link(other, 'linkable', 'contested'), '/account/connected-accounts?linked=linkable')
+    })
+    assert.equal(signedIn.location, '/sign-in?error=sign_in_failed')
+    assert.equal((await browser.get('/auth/session')).status, 401)
+    assert.equal((await linkable(client)).identities.length, 0)
+    assert.equal((await linkable(other)).identities.length, 1)
+  })
+
+  test('following an invite by password and single sign-on at once: both join', { timeout: 30_000 }, async () => {
+    const { client, email, session } = await signUpInvited(admin, 'Ivy Invited')
+    assert.equal(await link(client, 'linkable', 'ivy'), '/account/connected-accounts?linked=linkable')
+    assert.equal((await admin.delete(`/members/${session.user.id}`)).status, 204)
+    const inviteToken = (await admin.post('/invites')).body.token
+    const browser = createClient()
+    const callback = await ssoCallback(browser, 'linkable', { sub: 'ivy' }, `?invite=${inviteToken}`)
+
+    const [byPassword, bySso] = await queuedForUser(session.user.id, [
+      () => createClient().post('/auth/sign-in', { email, password: PASSWORD, inviteToken }),
+      () => browser.get(callback),
+    ])
+    assert.equal(byPassword.status, 200, JSON.stringify(byPassword.body))
+    assert.equal(byPassword.body.workspace.id, session.workspace.id)
+    assert.equal(byPassword.body.role, 'member')
+    assert.equal(bySso.location, '/inbox')
+    assert.equal((await browser.get('/workspaces')).body.length, 1)
   })
 
   test('the last way to sign in cannot be removed', async () => {
