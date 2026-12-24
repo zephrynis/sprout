@@ -64,7 +64,7 @@ SPROUT_TEST_KUBECONFIG=/tmp/sprout-test.kubeconfig node --test --test-concurrenc
 kind delete cluster --name sprout-test --kubeconfig /tmp/sprout-test.kubeconfig
 ```
 
-`chart.test.ts` only needs `helm`, and runs in CI too.
+`chart.test.ts` only needs `helm`, and runs in CI too. `kubernetes-pods.test.ts` needs nothing: it looks at which pods the runner asks for, and what it makes of those it finds, with a cluster that only exists in memory.
 
 Current versions of kind enforce NetworkPolicy. The tests check that: whatever they find blocked, they also reach from a pod without limits.
 

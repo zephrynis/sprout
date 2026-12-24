@@ -334,7 +334,7 @@ export class KubernetesRunner implements Runner {
     parse(idSchema, account)
     return this.#lock(account, async () => {
       const mine = { [label.account]: account }
-      if ((await this.#running({ ...mine, [label.kind]: 'agent' })).length > 0) {
+      if ((await this.#active({ ...mine, [label.kind]: 'agent' })).length > 0) {
         throw new RunnerError('conflict', 'A run is using this account.')
       }
       const volume = this.#accountVolume(account)
@@ -566,8 +566,8 @@ export class KubernetesRunner implements Runner {
       await this.#note(`stop-${run}`, {}, true)
       for (const pod of await this.#pods({ ...mine, [label.kind]: 'check' })) if (!isOver(pod)) await this.#endPod(nameOf(pod))
       return [
-        ...(await this.#running({ ...mine, [label.kind]: 'agent' })),
-        ...(await this.#running({ ...mine, [label.kind]: 'fetch' })),
+        ...(await this.#active({ ...mine, [label.kind]: 'agent' })),
+        ...(await this.#active({ ...mine, [label.kind]: 'fetch' })),
       ]
     })
     await Promise.all(running.map((pod) => this.#endStage(nameOf(pod), labelsOf(pod), { outcome: 'stopped' })))
@@ -643,7 +643,7 @@ export class KubernetesRunner implements Runner {
 
   #prepareWork(run: RunId, input: WorkInput) {
     const { account, prompt } = input
-    mustFit({ prompt })
+    mustFit({ prompt, turns: this.#config.limits.turns })
     return (isNew: boolean) =>
       this.#lock(account, async () => {
         await this.#mustBeFree(account)
@@ -707,14 +707,14 @@ export class KubernetesRunner implements Runner {
           maxMs,
         },
         {
-          value: { prompt },
+          value: { prompt, turns: limits.turns },
           // If the pod is gone later, this still says that the run has worked.
           before: (name) => this.#begin(run, 'work', name),
           undo: (name) => this.#cluster.delete('configmaps', this.#noteName(`began-${name}`)),
         },
       )
     })
-    this.#watchWork(pod, cell.labels)
+    this.#watchWork(pod, { ...cell.labels, [label.account]: account })
   }
 
   /**
@@ -1015,7 +1015,9 @@ export class KubernetesRunner implements Runner {
         )
       }
       await this.#stageEnd(name, await this.#cluster.find('pods', name), 'work')
-      if (agent) await this.#clearAfter(labelsOf(agent)[label.account])
+      // First, so that repository code is gone whatever becomes of the rest.
+      await this.#closeCell(labels[label.cell])
+      await this.#clearAfter(labels[label.account])
     })
   }
 
@@ -1117,14 +1119,14 @@ export class KubernetesRunner implements Runner {
     return this.#lock(account, async () => {
       if (!(await this.#hasAccount(account))) return
       // If something else has begun, that is not to be disturbed, and the next run clears up first.
-      const busy = (await this.#running({ [label.account]: account })).some((pod) => ['agent', 'signIn'].includes(labelsOf(pod)[label.kind]))
+      const busy = (await this.#active({ [label.account]: account })).some((pod) => ['agent', 'signIn'].includes(labelsOf(pod)[label.kind]))
       if (!busy) await this.#clearAccount(account)
     })
   }
 
   /** Two containers renewing the same sign-in is untested, so an account does one thing at a time. */
   async #mustBeFree(account: AccountId) {
-    const active = (await this.#pods({ [label.account]: account })).filter((pod) => !isOver(pod)).map((pod) => labelsOf(pod)[label.kind])
+    const active = (await this.#active({ [label.account]: account })).map((pod) => labelsOf(pod)[label.kind])
     if (active.includes('agent')) throw new RunnerError('conflict', 'A run is using this account.')
     if (active.includes('signIn')) throw new RunnerError('conflict', 'Someone is signing in to this account.')
   }
@@ -1697,6 +1699,11 @@ export class KubernetesRunner implements Runner {
 
   #pods(labels: Labels) {
     return this.#cluster.list('pods', this.#own(labels))
+  }
+
+  /** Also those that wait to start, because the cluster can still start them at any time. */
+  async #active(labels: Labels) {
+    return (await this.#pods(labels)).filter((pod) => !isOver(pod))
   }
 
   async #running(labels: Labels) {

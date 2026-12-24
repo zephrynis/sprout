@@ -96,7 +96,8 @@ describe('isolation in Kubernetes', { skip }, () => {
       agent: [`${claims.claude}:/claude:rw`, `${claims.work}:/work:rw`],
       tools: [`${claims.clean}:/clean:ro`, `${claims.work}:/work:rw`],
       fetch: [`${claims.clean}:/clean:rw`],
-      gateway: [],
+      // Commits that wait to be checked. Neither the agent nor repository code has this volume.
+      gateway: [`${name}-drop-${run}:/drop:rw`],
     }
     for (const [kind, mounts] of Object.entries(expected)) {
       const { containers, volumes } = await specOf(await only(run, kind))
