@@ -20,10 +20,10 @@ import { type FetchInput, type RunId, type Runner, defaultLimits } from '../../r
 const execute = promisify(execFile)
 const folder = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 
-const kubeconfig = process.env.SPROUT_TEST_KUBECONFIG
+export const kubeconfig = process.env.SPROUT_TEST_KUBECONFIG
 export const skip = kubeconfig ? (false as const) : 'SPROUT_TEST_KUBECONFIG does not name a kind cluster'
 
-const program = async (name: string, args: string[], input?: string) => {
+export const program = async (name: string, args: string[], input?: string) => {
   const running = execute(name, args, { maxBuffer: 50_000_000 })
   running.child.stdin?.end(input)
   return (await running).stdout.trim()
@@ -31,7 +31,7 @@ const program = async (name: string, args: string[], input?: string) => {
 const docker = (...args: string[]) => program('docker', args)
 
 /** The cluster's name, once it is certain that this is one of kind's on this machine. */
-async function clusterName() {
+export async function clusterName() {
   const config = ['--kubeconfig', kubeconfig!, 'config']
   const context = await program('kubectl', [...config, 'current-context'])
   const server = await program('kubectl', [...config, 'view', '--minify', '-o', 'jsonpath={.clusters[0].cluster.server}'])
@@ -98,10 +98,12 @@ export async function createWorld() {
   const egress = [{ to: [{ namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': release } }, podSelector: { matchLabels: { app: 'code-host' } } }] }]
   const manifests = await program('helm', [
     ...['template', 'sprout', folder('../../../../../charts/sprout'), '--namespace', release],
-    ...['--set', 'agents.enabled=true', '--set', 'agents.claudeImage=unused', '--set-json', `agents.network.extraGatewayEgress=${JSON.stringify(egress)}`],
-    ...['namespace', 'rbac', 'network'].flatMap((name) => ['--show-only', `templates/agents/${name}.yaml`]),
+    ...['--set', 'agents.enabled=true', '--set', 'agents.claudeImage=unused'],
+    ...['--set', `agents.gateway.image.repository=${images.gateway.split(':')[0]}`, '--set-string', `agents.gateway.image.tag=${id}`, '--set-json', `agents.network.extraGatewayEgress=${JSON.stringify(egress)}`],
+    ...['namespace', 'rbac', 'network', 'control'].flatMap((name) => ['--show-only', `templates/agents/${name}.yaml`]),
   ])
   await kubectl(['apply', '-f', '-'], manifests)
+  await kubectl(['-n', namespace, 'rollout', 'status', 'deployment/sprout-runner-control', '--timeout=120s'])
   const token = await kubectl(['-n', namespace, 'create', 'token', 'sprout-runner', '--duration=6h'])
   const own = JSON.parse(await kubectl(['config', 'view', '--minify', '--raw', '-o', 'json'])) as {
     clusters: { cluster: { server: string; 'certificate-authority-data': string } }[]
@@ -122,7 +124,9 @@ export async function createWorld() {
     name: 'sprout-agents',
     cluster: { url: server, ca: Buffer.from(ca, 'base64').toString(), token: async () => token, namespace },
     clusterAddresses: [clusterApi, `${nameServer}:53`],
+    control: { 'app.kubernetes.io/instance': 'sprout', 'app.kubernetes.io/component': 'network-control' },
     allowUnrestrictedNetwork: false,
+    allowSharedProcessLimit: false,
     storage: { work: '100Mi', clean: '100Mi', account: '10Mi' },
     pods: {},
     gatewayImage: images.gateway,
@@ -164,6 +168,16 @@ export async function createWorld() {
     kubectl,
     /** `kubectl` in the namespace of the agents. */
     inside,
+    /**
+     * Lets pods of this kind out, as if the cluster had not applied its limits to them yet. For
+     * Kubernetes that is the same: policies only add up. Returns what ends it.
+     */
+    async letOut(kind: string) {
+      const spec = { podSelector: { matchLabels: { 'sprout.kind': kind } }, policyTypes: ['Egress'], egress: [{}] }
+      const metadata = { name: `late-${kind}` }
+      await inside(['create', '-f', '-'], JSON.stringify({ apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy', metadata, spec }))
+      return () => inside(['delete', 'networkpolicy', metadata.name, '--ignore-not-found'])
+    },
     /** All that runners made there and is still there, as `kind/name`. */
     async left(labels: Record<string, string> = {}) {
       const selector = Object.entries({ 'sprout.agents': config.name, ...labels }).map(([name, value]) => `${name}=${value}`)

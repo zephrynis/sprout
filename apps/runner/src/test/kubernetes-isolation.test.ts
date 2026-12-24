@@ -4,10 +4,11 @@
  * from a pod without limits. Otherwise a cluster that is merely broken would pass.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import type { KubernetesRunner } from '../kubernetes/kubernetes.ts'
 import type { RunId } from '../runner.ts'
-import { type World, connect, createWorld, ended, signInCode, skip, until, work } from './kubernetes/world.ts'
+import { type World, connect, createWorld, ended, say, signInCode, skip, until, work } from './kubernetes/world.ts'
 
 interface PodSpec {
   automountServiceAccountToken: boolean
@@ -37,6 +38,8 @@ describe('isolation in Kubernetes', { skip }, () => {
   let other: RunId
   let tools: string
   let agent: string
+  /** What each pod tests its limits with. */
+  let control: string
 
   const only = async (id: RunId, kind: string) => {
     const found = await world.pods(id, kind)
@@ -73,6 +76,7 @@ describe('isolation in Kubernetes', { skip }, () => {
     await until('the fetch', async () => (await runner.status(run)).fetch.state === 'ended')
     tools = await only(run, 'tools')
     agent = await only(run, 'agent')
+    control = await world.inside(['get', 'pods', '-l', 'app.kubernetes.io/component=network-control', '-o', 'jsonpath={.items[0].status.podIP}'])
   })
   after(async () => {
     await runner?.close()
@@ -152,7 +156,6 @@ describe('isolation in Kubernetes', { skip }, () => {
       assert.match(status, /^268435456$/m)
       assert.match(status, /^(50000|100000) 100000$/m)
     }
-    assert.match(await shell(await only(run, 'tools'), 'grep "Max processes" /proc/1/limits /proc/[0-9]*/limits'), /1024\s+1024/)
   })
 
   test('the namespace itself refuses a pod with more', async () => {
@@ -213,8 +216,11 @@ describe('isolation in Kubernetes', { skip }, () => {
         ['connect', node, '10250'],
         ['connect', world.nameServer, '53'],
         ['connect', world.codeHostAddress, '443'],
+        ['connect', control, '8091'],
       ]
       assert.deepEqual(await attackFromOutside(tries), tries.map(() => 'reached'))
+      // Of the control, the other port is the only difference.
+      for (const pod of [tools, agent]) assert.deepEqual(await attack(pod, [['connect', control, '8090']]), ['reached'])
       for (const pod of [tools, agent]) await expectAll(pod, 'blocked', [...tries, ['connect', '169.254.169.254', '80']])
     })
 
@@ -235,6 +241,46 @@ describe('isolation in Kubernetes', { skip }, () => {
       const printed = await world.inside(['logs', await only(early, 'agent'), '-c', 'main'])
       assert.deepEqual(JSON.parse(printed), tries.map(() => 'blocked'))
       await runner.remove(early)
+
+      // The same where the limits take long to come. Until then the pod can get out, and does not start.
+      const shut = await world.letOut('agent')
+      const late = randomUUID()
+      const starting = runner.startStage(late, 'work', { account: await connect(runner), prompt: say([]) })
+      starting.catch(() => {})
+      const waiting = await until('the pod', async () => (await world.pods(late, 'agent'))[0])
+      const state = (what: string) => world.inside(['get', 'pod', waiting, '-o', `jsonpath={.status.${what}}`])
+      await until('it to wait', () => state('initContainerStatuses[0].state.running.startedAt'))
+      const script = `require('net').connect({host:'${apiHost}',port:${apiPort},timeout:3000}).on('connect',()=>{console.log('reached');process.exit()}).on('error',()=>process.exit()).on('timeout',()=>process.exit())`
+      for (let i = 0; i < 8; i++) {
+        assert.equal(await world.inside(['exec', waiting, '-c', 'wait', '--', 'node', '-e', script]), 'reached')
+        assert.equal(await state('containerStatuses[0].state.waiting.reason'), 'PodInitializing')
+        await new Promise((resolve) => setTimeout(resolve, 1000))
+      }
+      await shut()
+      await starting
+      await ended(runner, late)
+      assert.deepEqual(JSON.parse(await world.inside(['logs', waiting, '-c', 'main'])), tries.map(() => 'blocked'))
+      await runner.remove(late)
+      await runner.close()
+      runner = await world.open()
+    })
+
+    test('does not start because what it must not reach happens to be down', async () => {
+      await runner.close()
+      // Nothing answers there, so that it cannot be reached says nothing.
+      runner = await world.open({ clusterAddresses: ['192.0.2.1:443'] })
+      const shut = await world.letOut('agent')
+      const account = await connect(runner)
+      await assert.rejects(runner.startStage(randomUUID(), 'work', { account, prompt: say([]) }), /network limits of a pod did not take effect/)
+      await shut()
+      // Nor does anything start without the control.
+      const scale = (replicas: number) => world.inside(['scale', 'deployment/sprout-runner-control', `--replicas=${replicas}`, '--timeout=60s'])
+      await scale(0)
+      await until('the control to be gone', async () => (await world.inside(['get', 'pods', '-l', 'app.kubernetes.io/component=network-control', '-o', 'name'])) === '')
+      await assert.rejects(runner.startStage(randomUUID(), 'work', { account, prompt: say([]) }), /tested with is not running/)
+      await scale(1)
+      await world.inside(['rollout', 'status', 'deployment/sprout-runner-control', '--timeout=60s'])
+      control = await world.inside(['get', 'pods', '-l', 'app.kubernetes.io/component=network-control', '-o', 'jsonpath={.items[0].status.podIP}'])
       await runner.close()
       runner = await world.open()
     })
@@ -317,27 +363,72 @@ describe('isolation in Kubernetes', { skip }, () => {
     assert.ok(!all.includes(repository.input.token))
   })
 
-  test('processes are limited, and memory: whoever uses it up ends its own run and no other', async () => {
-    // As a child of the pod's program, as repository code is. What `kubectl exec` starts is not held to the limit.
+  test('runs that use up their processes at the same time leave enough for others', async () => {
+    // As a child of the pod's program, as repository code is. It says how far it got, and keeps them.
     const { programs } = world.config
-    const command = ['sh', '-c', '(i=0; while [ $i -lt 1200 ]; do sleep 20 & i=$((i+1)); done; echo all started) 2>&1; exec sleep 1000']
+    const fill = 'mkfifo /tmp/wait; exec 3<>/tmp/wait; (i=0; while [ $i -lt 4096 ]; do read -r x <&3 & i=$((i+1)); echo $i; done; echo all started) 2>&1; read -r x <&3'
     await runner.close()
-    runner = await world.open({ programs: { ...programs, tools: { ...programs.tools, command } } })
-    const forking = await work(runner, [{ do: 'hang' }])
-    const forks = await only(forking, 'tools')
-    const processes = await until('the processes', () => world.inside(['logs', forks, '-c', 'main']))
-    assert.match(processes, /can't fork|Resource temporarily unavailable/)
-    assert.doesNotMatch(processes, /all started/)
-    await runner.stop(forking)
-    await ended(runner, forking)
-    await runner.remove(forking)
+    runner = await world.open({ programs: { ...programs, tools: { ...programs.tools, command: ['sh', '-c', fill] } } })
+    const accounts = [await connect(runner), await connect(runner)]
+    const forking = await Promise.all(accounts.map((one) => work(runner, [{ do: 'hang' }], one)))
+    const pods = await Promise.all(forking.map((one) => only(one, 'tools')))
+    const counts = await Promise.all(
+      pods.map((pod) =>
+        until('the processes', async () => {
+          const printed = await world.inside(['logs', pod, '-c', 'main'])
+          assert.doesNotMatch(printed, /all started/)
+          return /can't fork|Resource temporarily unavailable/.test(printed) && Math.max(...printed.match(/^\d+$/gm)!.map(Number))
+        }),
+      ),
+    )
+    // The cluster of the tests allows 1024 for each pod. A limit that they share would not let both get this far.
+    for (const count of counts) assert.ok(count > 900 && count <= 1024, counts.join())
+    // Both still hold all of them, and a third of the same user gets its own.
+    for (const pod of pods) await assert.rejects(world.inside(['exec', pod, '-c', 'main', '--', 'sh', '-c', 'sleep 0 & wait']))
+    assert.equal(await shell(tools, 'i=0; while [ $i -lt 200 ]; do sleep 1 & i=$((i+1)); done; wait; echo fine'), 'fine')
+    for (const one of forking) {
+      assert.equal((await runner.status(one)).work.state, 'running')
+      await runner.remove(one)
+    }
     await runner.close()
     runner = await world.open()
+  })
 
+  test('without a limit for each pod, the user is held to one that runs share', async () => {
+    const limits = (pod: string) => shell(pod, 'grep -h "Max processes" /proc/[0-9]*/limits')
+    assert.doesNotMatch(await limits(tools), /1024\s+1024/)
+    await runner.close()
+    runner = await world.open({ allowSharedProcessLimit: true })
+    const shared = await work(runner, [{ do: 'hang' }])
+    assert.match(await limits(await only(shared, 'tools')), /1024\s+1024/)
+    await runner.remove(shared)
+    await runner.close()
+    runner = await world.open()
+  })
+
+  test('whoever uses up its memory ends its own run and no other', async () => {
     const greedy = await only(other, 'tools')
-    await world.inside(['exec', greedy, '-c', 'main', '--', 'node', '-e', 'const all=[];while(true)all.push(Buffer.alloc(2e7,1))']).catch(() => {})
+    const restarts = () => world.inside(['get', 'pod', tools, '-o', 'jsonpath={.metadata.uid} {.status.containerStatuses[0].state.running.startedAt}'])
+    const before = await restarts()
+    const killed = world.inside(['wait', `pod/${greedy}`, '--for=jsonpath={.status.containerStatuses[0].state.terminated.reason}=OOMKilled', '--timeout=60s'])
+    const fill = "const all=[];for(let i=1;;i++){all.push(Buffer.alloc(2e7,1));require('fs').writeSync(1,i*20+'\\n')}"
+    const { stdout = '' } = await world.inside(['exec', greedy, '-c', 'main', '--', 'node', '-e', fill]).then(
+      () => assert.fail('It got all the memory it wanted.'),
+      (error: { stdout?: string }) => error,
+    )
+    // It got most of its 256 MB, and was ended for that and nothing else.
+    const got = Math.max(...stdout.trim().split('\n').map(Number))
+    assert.ok(got >= 100 && got <= 260, stdout)
+    await killed
+    assert.deepEqual(await ended(runner, other), {
+      outcome: 'failed',
+      reason: 'error',
+      message: 'The container that runs commands ran out of memory.',
+    })
+    // The neighbour is the same container as before, and can still use its own memory.
     assert.equal((await runner.status(run)).work.state, 'running')
-    assert.equal(await shell(tools, 'echo fine'), 'fine')
+    assert.equal(await restarts(), before)
+    assert.equal(await shell(tools, `node -e "console.log(Buffer.alloc(1e8,1).length)"`), '100000000')
   })
 
   test('when the work ends, repository code and its network are gone', async () => {

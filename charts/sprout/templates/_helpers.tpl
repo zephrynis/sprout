@@ -150,6 +150,8 @@ through OAuth. Taken from `publicUrl`, or else from the ingress host.
   "gatewayImage" (include "sprout.image" (dict "root" . "image" $agents.gateway.image))
   "claudeImage" $agents.claudeImage
   "allowUnrestrictedNetwork" $agents.network.allowUnrestrictedNetwork
+  "allowSharedProcessLimit" $agents.pods.allowSharedProcessLimit
+  "control" (include "sprout.selectorLabels" (dict "root" . "component" "network-control") | fromYaml)
   "storage" (dict "className" $agents.storage.className "work" $agents.storage.work "clean" $agents.storage.clean "account" $agents.storage.account)
   "limits" $agents.limits
   "resources" $agents.resources

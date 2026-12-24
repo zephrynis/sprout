@@ -5,6 +5,7 @@ import type { AgentStep } from '../fake.ts'
 import type { KubernetesRunner } from '../kubernetes/kubernetes.ts'
 import { type AllowedPush, defaultLimits, maxEventText } from '../runner.ts'
 import { testRunner } from './contract.ts'
+import { crash } from './kubernetes/crash.ts'
 import { type World, commit, connect, createWorld, ended, say, signInCode, skip, until, work } from './kubernetes/world.ts'
 
 describe('Kubernetes', { skip }, () => {
@@ -216,6 +217,137 @@ describe('Kubernetes', { skip }, () => {
       await runner.close()
       runner = await world.open({ limits: { ...defaultLimits, totalMs: 1000 } })
       assert.deepEqual(await ended(runner, run), { outcome: 'timed_out', limit: 'total' })
+    })
+
+    test('the cluster itself ends a run that is over its time while there is no runner', async () => {
+      runner = await world.open()
+      const run = await work(runner, [{ do: 'hang' }])
+      const [agent] = await world.pods(run, 'agent')
+      await runner.close()
+      // The runner gave it a deadline, as the test above shows. This only brings that forward.
+      await world.inside(['patch', 'pod', agent, '-p', '{"spec":{"activeDeadlineSeconds":5}}'])
+      await world.inside(['wait', `pod/${agent}`, '--for=jsonpath={.status.reason}=DeadlineExceeded', '--timeout=60s'])
+      assert.equal(await world.inside(['get', 'pod', agent, '-o', 'jsonpath={.status.phase}']), 'Failed')
+      runner = await world.open()
+      assert.deepEqual(await ended(runner, run), { outcome: 'timed_out', limit: 'total' })
+    })
+
+    describe('a runner that is killed', () => {
+      const secrets = () => world.inside(['get', 'secrets', '-l', `sprout.agents=${world.config.name}`, '-o', 'name'])
+      const noSecrets = () => until('the Secrets to be gone', async () => (await secrets()) === '')
+
+      test('leaves no Secret for longer than until the next one, whatever it was for', async () => {
+        runner = await world.open()
+        const repository = await world.createRepository()
+        const account = await connect(runner)
+        const run = randomUUID()
+
+        let killed = crash('before', 'delete', 'secrets', /-fetch-/)
+        void runner.startStage(run, 'fetch', repository.input)
+        await killed
+        assert.match(await secrets(), /-fetch-/)
+        runner = await world.open()
+        await noSecrets()
+        await until('the fetch', async () => (await runner.status(run)).fetch.state === 'ended')
+
+        killed = crash('before', 'delete', 'secrets', /-agent-/)
+        void runner.startStage(run, 'work', { account, prompt: say([ask]) })
+        await killed
+        assert.match(await secrets(), /-agent-/)
+        runner = await world.open()
+        await noSecrets()
+        const { id } = await nextRequest(run)
+
+        killed = crash('before', 'delete', 'secrets', /-push-/)
+        void runner.publish(run, id, allow(repository.input.url))
+        await killed
+        assert.match(await secrets(), /-push-/)
+        runner = await world.open()
+        await noSecrets()
+        // It had started, so it goes on, and is not done again.
+        assert.equal((await runner.publish(run, id, allow(repository.input.url))).result, 'pushed')
+        await runner.stop(run)
+      })
+
+      test('between the two volumes of a run leaves one that can still fetch and work', async () => {
+        runner = await world.open()
+        const repository = await world.createRepository()
+        const account = await connect(runner)
+        const run = randomUUID()
+        const killed = crash('before', 'create', 'persistentvolumeclaims', /-clean-/)
+        void runner.startStage(run, 'fetch', repository.input)
+        await killed
+        assert.deepEqual((await world.left({ 'sprout.run': run })), [`persistentvolumeclaim/${world.config.name}-work-${run}`])
+        runner = await world.open()
+        assert.deepEqual(await runner.list(), [run])
+        assert.deepEqual(await runner.status(run), { fetch: { state: 'not_started' }, work: { state: 'not_started' } })
+        await runner.startStage(run, 'fetch', repository.input)
+        await until('the fetch', async () => {
+          const { fetch } = await runner.status(run)
+          return fetch.state === 'ended' && fetch.end.outcome === 'done'
+        })
+        await runner.startStage(run, 'work', { account, prompt: say([]) })
+        assert.deepEqual(await ended(runner, run), { outcome: 'done' })
+      })
+
+      test('before the agent got its prompt leaves a run that has not worked', async () => {
+        runner = await world.open()
+        const account = await connect(runner)
+        const run = randomUUID()
+        const start = () => runner.startStage(run, 'work', { account, prompt: say([]) })
+        // Without the Secret, and with one while the pod still waits for its limits.
+        for (const [when, letOut] of [['before', false], ['after', true]] as const) {
+          const shut = letOut ? await world.letOut('agent') : null
+          const killed = crash(when, 'create', 'secrets', /-agent-/)
+          void start()
+          await killed
+          assert.equal((await secrets()) !== '', letOut)
+          runner = await world.open()
+          assert.deepEqual((await runner.status(run)).work, { state: 'not_started' })
+          await noSecrets()
+          assert.deepEqual(await world.pods(run, 'agent'), [])
+          await shut?.()
+        }
+        await start()
+        assert.deepEqual(await ended(runner, run), { outcome: 'done' })
+      })
+
+      test('before a push got its token leaves a request that can still be published', async () => {
+        runner = await world.open()
+        const repository = await world.createRepository()
+        const run = await work(runner, [ask])
+        const { id } = await nextRequest(run)
+        const killed = crash('before', 'create', 'secrets', /-push-/)
+        void runner.publish(run, id, allow(repository.input.url))
+        await killed
+        runner = await world.open()
+        assert.equal((await runner.publish(run, id, allow(repository.input.url))).result, 'pushed')
+        assert.equal((await repository.branches())[branch.name], commit('b'))
+      })
+    })
+
+    test('a push or work whose limits come too late never starts, and can be tried again', async () => {
+      runner = await world.open()
+      const repository = await world.createRepository()
+      const run = await work(runner, [ask])
+      const { id } = await nextRequest(run)
+      let shut = await world.letOut('push')
+      await assert.rejects(runner.publish(run, id, allow(repository.input.url)), { code: 'not_ready' })
+      assert.equal((await repository.branches())[branch.name], undefined)
+      await shut()
+      assert.equal((await runner.publish(run, id, allow(repository.input.url))).result, 'pushed')
+      await runner.stop(run)
+
+      const account = await connect(runner)
+      const next = randomUUID()
+      await runner.startStage(next, 'fetch', repository.input)
+      shut = await world.letOut('agent')
+      const start = () => runner.startStage(next, 'work', { account, prompt: say([]) })
+      await assert.rejects(start(), { code: 'not_ready' })
+      assert.deepEqual((await runner.status(next)).work, { state: 'not_started' })
+      await shut()
+      await start()
+      assert.deepEqual(await ended(runner, next), { outcome: 'done' })
     })
 
     test('nothing starts if an image is missing, and nothing is left of the attempt', async () => {

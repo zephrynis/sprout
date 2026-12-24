@@ -67,6 +67,9 @@ spec:
               value: "3100"
             - name: NODE_ENV
               value: production
+            # Starts the name of everything it makes, and is how it finds that again.
+            - name: SPROUT_RUNNER_NAME
+              value: {{ $name }}
             - name: SPROUT_RUNNER_SECRET
               valueFrom:
                 secretKeyRef:

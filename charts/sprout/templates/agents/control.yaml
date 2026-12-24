@@ -1,0 +1,89 @@
+{{- if .Values.agents.enabled }}
+{{- $namespace := include "sprout.agentsNamespace" . }}
+{{- $name := printf "%s-control" (include "sprout.runnerName" .) }}
+{{- $labels := include "sprout.selectorLabels" (dict "root" . "component" "network-control") }}
+# What each new pod tests its own network limits with before its program starts. It listens on two
+# ports and lets anyone in. Every pod here may go to the first, and only gateways to the second. So a
+# pod that reaches just the first is certainly held back by its limits. While this is down nothing new
+# starts. See apps/runner/src/gateway/wait.ts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "sprout.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $labels | nindent 6 }}
+  policyTypes: [Ingress]
+  # From anywhere, also outside the namespace. With a list of who may come in, a pod could be turned
+  # away here before its own limits work.
+  ingress:
+    - {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-open
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "sprout.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- $labels | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: 8090 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "sprout.labels" . | nindent 4 }}
+    app.kubernetes.io/component: network-control
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- $labels | nindent 8 }}
+    spec:
+      {{- include "sprout.podDefaults" . | nindent 6 }}
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 5000
+        runAsGroup: 5000
+      containers:
+        - name: control
+          image: {{ include "sprout.image" (dict "root" . "image" .Values.agents.gateway.image) }}
+          imagePullPolicy: {{ .Values.agents.pods.imagePullPolicy }}
+          command: [node, /app/control.ts]
+          securityContext:
+            {{- include "sprout.containerSecurityContext" . | nindent 12 }}
+          ports:
+            - { name: open, containerPort: 8090 }
+            - { name: shut, containerPort: 8091 }
+          resources:
+            requests: { cpu: 10m, memory: 48Mi }
+            limits: { memory: 128Mi }
+      {{- with .Values.agents.runner.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.agents.runner.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

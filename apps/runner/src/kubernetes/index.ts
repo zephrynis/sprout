@@ -24,6 +24,8 @@ const settings = z
     gatewayImage: z.string().min(1),
     claudeImage: z.string().min(1),
     allowUnrestrictedNetwork: z.boolean(),
+    allowSharedProcessLimit: z.boolean(),
+    control: z.record(z.string(), z.string()),
     storage: z.strictObject({ className: z.string(), work: z.string(), clean: z.string(), account: z.string() }),
     limits: z.strictObject({ totalMinutes: minutes, silenceMinutes: minutes }),
     resources: z.strictObject({ agent: resources, tools: resources }),
@@ -58,7 +60,9 @@ const runner = await KubernetesRunner.open({
   },
   // The name server as this pod knows it, which is the cluster's.
   clusterAddresses: [`${host}:${port}`, ...getServers().map((server) => (/:\d+$/.test(server) && !server.includes('::') ? server : `${server}:53`))],
+  control: settings.control,
   allowUnrestrictedNetwork: settings.allowUnrestrictedNetwork,
+  allowSharedProcessLimit: settings.allowSharedProcessLimit,
   gatewayImage: settings.gatewayImage,
   programs: { ...claudePrograms(settings.claudeImage), fetch: notBuiltYet, push: notBuiltYet, agent: notBuiltYet, tools: notBuiltYet },
   readAgent: () => [],

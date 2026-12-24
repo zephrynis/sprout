@@ -11,7 +11,10 @@
  * - Names are not looked up in the cluster. Each pod is told the addresses of its cell.
  * - A pod can be deleted at any time, for example when its node is emptied, and what it printed goes
  *   with it. So how it began and ended, and what a push did, is kept in notes, which are ConfigMaps.
- * - What a program gets on standard input comes from a Secret that is deleted once it has started.
+ * - What a program gets on standard input comes from a Secret that is deleted once it has started, by
+ *   the next runner if this one is gone by then. Without its Secret a pod cannot start. So of a pod
+ *   that ended before its program started it is certain that nothing was handed over, and whatever it
+ *   was for can be tried again.
  */
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -39,6 +42,7 @@ import {
 } from '../docker/docker.ts'
 import { type Labels, maxLineBytes } from '../docker/engine.ts'
 import { RunnerError } from '../error.ts'
+import { openPort, shutPort } from '../gateway/control.ts'
 import type { GatewayAnswer, GatewayConfig } from '../gateway/gateway.ts'
 import type { ProbeConfig } from '../gateway/probe.ts'
 import type { WaitConfig } from '../gateway/wait.ts'
@@ -88,8 +92,15 @@ export interface KubernetesConfig extends Omit<DockerConfig, 'socketPath'> {
    * cluster's API, and its name server if known. Each pod waits until it cannot reach them.
    */
   clusterAddresses: string[]
+  /** The labels of the pod that runs `../gateway/control.ts`, which the chart keeps running. */
+  control: Labels
   /** Starts work also where pods can get out directly. Then only the agent's good will keeps it in. */
   allowUnrestrictedNetwork: boolean
+  /**
+   * Starts work also where nothing limits the processes of a single pod. Then all runs on a node share
+   * one limit, and any of them can use it up for the others.
+   */
+  allowSharedProcessLimit: boolean
   /** Sizes as Kubernetes writes them, such as `10Gi`. */
   storage: { className?: string; work: string; clean: string; account: string }
   pods: PodSettings
@@ -117,12 +128,24 @@ interface PodOptions {
   /** Claims by where they are mounted. */
   volumes?: Record<string, { name: string; readOnly?: boolean }>
   resources?: Resources
+  /** How much of its memory is kept free for it. All of it, if left out. */
+  memorySetAside?: number
   /** Whether something is written to it later. */
   stdin?: boolean
   /** How long it can run at most, also while there is no runner. */
   maxMs: number
   /** Also puts what it prints as errors into its output. */
   withErrors?: boolean
+  /** Has to run on this node. */
+  node?: string
+}
+
+interface Input {
+  value: object
+  /** Comes before anything the program does. */
+  before?(pod: string): Promise<void>
+  /** Takes that back, once it is certain that the program never started. */
+  undo?(pod: string): Promise<void>
 }
 
 interface Cell {
@@ -153,13 +176,31 @@ const waitMs = 45_000
 /** What a Secret can hold. */
 const maxInputBytes = 1_000_000
 
+/** The most that a node may let one pod have. A setting of the node, `podPidsLimit`, which many leave out. */
+const maxPodProcesses = 4096
 /**
- * Kubernetes can only limit the processes of a pod for a whole node, and many do not. This limits
- * the user that runs repository code, so all runs on a node share it. The other users are common
- * ones, and would be held to account for the processes of someone else's pods.
+ * Prints `all` if that many processes could be started, then `full`, and keeps them. They are copies
+ * of the shell that wait, which takes the least memory. After a first failure the shell can start
+ * nothing more, so the rest needs no process.
+ */
+const startProcesses = (count: number) =>
+  [
+    'while read -r a b limit rest; do [ "$a $b" = "Max processes" ] && [ "$limit" != unlimited ] && [ "$limit" -lt 16384 ] && echo user; done < /proc/self/limits',
+    'mkfifo /tmp/wait && exec 3<>/tmp/wait || exit 1',
+    `(i=0; while [ $i -lt ${count} ]; do read -r x <&3 & i=$((i+1)); done; echo all)`,
+    'echo full',
+  ].join('\n')
+
+/**
+ * Only where the operator does without a limit for each pod. This limits the user that runs
+ * repository code, so all runs on a node share it. The other users are common ones, and would be
+ * held to account for the processes of someone else's pods.
  */
 const toolsProcesses = 1024
 const limitProcesses = `if (ulimit -u ${toolsProcesses}) 2>/dev/null; then ulimit -u ${toolsProcesses}; else ulimit -p ${toolsProcesses}; fi || exit 1; `
+
+/** Those that get something on standard input as they start. */
+const withInput: Kind[] = ['fetch', 'push', 'agent']
 
 /** Seconds between asking a pod to end and forcing it. The agent gets a moment to finish. */
 const graceSeconds: Partial<Record<Kind, number>> = { agent: 10, signIn: 2 }
@@ -340,8 +381,8 @@ export class KubernetesRunner implements Runner {
     const pod = await this.#lock(run, async () => {
       if (await pushed()) return null
       const [earlier] = await this.#pods({ [label.kind]: 'push', [label.request]: request })
-      // From this note on the token may have been handed over, so it is never tried again, whatever
-      // became of the pod.
+      // While there is this note the token may have been handed over, so it is not tried again,
+      // whatever became of the pod.
       if (await this.#hasNote(`pushing-${request}`)) return earlier ? nameOf(earlier) : null
       if (earlier) await this.#removeCell(labelsOf(earlier)[label.cell])
 
@@ -462,8 +503,8 @@ export class KubernetesRunner implements Runner {
         const { totalMs } = this.#config.limits
         const old = await this.#pods({ ...labels, [label.kind]: 'fetch' })
         const cell = await this.#openCell(labels, [{ name: 'fetch', hosts: [hostOf(input.url)] }], totalMs)
-        const pod = await this.#inCell(cell, () =>
-          this.#start(
+        const pod = await this.#inCell(cell, async () => {
+          const name = await this.#start(
             'fetch',
             {
               program: this.#config.programs.fetch,
@@ -473,10 +514,11 @@ export class KubernetesRunner implements Runner {
               volumes: { '/clean': { name: this.#cleanVolume(run) } },
               maxMs: totalMs,
             },
-            input,
-          ),
-        )
-        await this.#begin(run, 'fetch', pod)
+            { value: input },
+          )
+          await this.#begin(run, 'fetch', name)
+          return name
+        })
         this.#watchFetch(pod, cell.labels, Date.now())
         for (const one of old) await this.#cluster.delete('pods', nameOf(one))
       })
@@ -508,7 +550,6 @@ export class KubernetesRunner implements Runner {
       // Tells this gateway from those that take no requests.
       { [label.request]: 'taken' },
     )
-    let begun = ''
     const pod = await this.#inCell(cell, async () => {
       const token = randomBytes(24).toString('hex')
       const tools = await this.#start('tools', {
@@ -539,31 +580,45 @@ export class KubernetesRunner implements Runner {
           resources: resources.agent,
           maxMs,
         },
-        { prompt },
-        // If the pod is gone later, this still says that the run has worked.
-        async (name) => {
-          begun = name
-          await this.#begin(run, 'work', name)
+        {
+          value: { prompt },
+          // If the pod is gone later, this still says that the run has worked.
+          before: (name) => this.#begin(run, 'work', name),
+          undo: (name) => this.#cluster.delete('configmaps', this.#noteName(`began-${name}`)),
         },
       )
-    }).catch(async (error: Error) => {
-      // It is gone again, so the run can still work.
-      if (begun) await this.#cluster.delete('configmaps', this.#noteName(`began-${begun}`))
-      throw error
     })
     this.#watchWork(pod, cell.labels, Date.now())
   }
 
-  /** Creates the run's volumes first if needed, and takes them away again if the start fails. */
+  /**
+   * Creates the run's volumes first if needed, and takes them away again if the start fails. An
+   * earlier runner may have stopped between the two, so each is looked for.
+   */
   async #newRun(run: RunId, isNew: boolean, start: () => Promise<void>) {
-    if (!isNew) return start()
     const { storage } = this.#config
     const labels = { [label.run]: run }
+    const hasBegun = async () => Boolean((await this.#began(run, 'fetch')) || (await this.#began(run, 'work')))
+    const createVolumes = async () => {
+      for (const kind of ['work', 'clean'] as const) {
+        const name = kind === 'work' ? this.#workVolume(run) : this.#cleanVolume(run)
+        if (!(await this.#hasVolume(name))) await this.#createVolume(name, kind, labels, storage[kind])
+      }
+    }
+    if (!isNew) {
+      // Nothing begins before both are there. So then someone deleted it, and an empty one would hide that.
+      if (!(await this.#hasVolume(this.#cleanVolume(run))) && (await hasBegun())) {
+        throw new RunnerError('conflict', 'The files of this run are gone.')
+      }
+      await createVolumes()
+      return start()
+    }
     try {
-      await this.#createVolume(this.#workVolume(run), 'work', labels, storage.work)
-      await this.#createVolume(this.#cleanVolume(run), 'clean', labels, storage.clean)
+      await createVolumes()
       await start()
     } catch (error) {
+      // It may have started all the same, just before it was taken away. Then the run says so.
+      if (await hasBegun()) throw error
       for (const note of await this.#cluster.list('configmaps', this.#own(labels))) await this.#cluster.delete('configmaps', nameOf(note))
       await this.#removeVolume(this.#cleanVolume(run))
       await this.#removeVolume(this.#workVolume(run))
@@ -589,8 +644,11 @@ export class KubernetesRunner implements Runner {
             volumes: { '/clean': { name: this.#cleanVolume(run), readOnly: true } },
             maxMs: pushMs,
           },
-          allowed,
-          async () => void (await this.#note(`pushing-${request}`, mine, true)),
+          {
+            value: allowed,
+            before: async () => void (await this.#note(`pushing-${request}`, mine, true)),
+            undo: () => this.#cluster.delete('configmaps', this.#noteName(`pushing-${request}`)),
+          },
         ),
       )
       this.#watchPush(pod, cell.labels, Date.now())
@@ -716,21 +774,26 @@ export class KubernetesRunner implements Runner {
 
   /** Repeats after an error, because the limits must hold also while the cluster has a bad moment. */
   #watch(name: string, cell: string, work: (signal: AbortSignal) => Promise<void>) {
-    const watching = (async () => {
+    this.#keepTrying(name, async (signal) => {
+      await work(signal)
+      if (!this.#closed.signal.aborted) await this.#closeCell(cell)
+    })
+  }
+
+  #keepTrying(key: string, work: (signal: AbortSignal) => Promise<void>) {
+    const trying = (async () => {
       while (!this.#closed.signal.aborted) {
         const round = new AbortController()
         try {
-          await work(AbortSignal.any([this.#closed.signal, round.signal]))
-          if (!this.#closed.signal.aborted) await this.#closeCell(cell)
-          return
+          return await work(AbortSignal.any([this.#closed.signal, round.signal]))
         } catch {
           await sleep(1000, null, { signal: this.#closed.signal }).catch(() => {})
         } finally {
           round.abort()
         }
       }
-    })().finally(() => this.#watches.delete(name))
-    this.#watches.set(name, watching)
+    })().finally(() => this.#watches.delete(key))
+    this.#watches.set(key, trying)
   }
 
   /** Until the pod ends, or a deadline passes, which can move in the meantime. */
@@ -806,10 +869,11 @@ export class KubernetesRunner implements Runner {
       if (signal.aborted) return
       const agent = await this.#cluster.find('pods', name)
       if (agent && !isOver(agent)) {
+        const outOfMemory = tools && stateOf(await this.#cluster.find('pods', nameOf(tools)))?.terminated?.reason === 'OOMKilled'
         await end(
           how === 'late'
             ? { outcome: 'timed_out', limit: Date.now() >= startedAt + limits.totalMs ? 'total' : 'silence' }
-            : { outcome: 'failed', reason: 'error', message: 'The container that runs commands has ended.' },
+            : { outcome: 'failed', reason: 'error', message: `The container that runs commands ${outOfMemory ? 'ran out of memory' : 'has ended'}.` },
         )
       }
       await this.#stageEnd(name, await this.#cluster.find('pods', name), 'work')
@@ -827,9 +891,25 @@ export class KubernetesRunner implements Runner {
         if (['probe', 'account', 'signOut'].includes(kind)) await this.#cluster.delete('pods', nameOf(pod))
         continue
       }
-      // Kubernetes starts a pod when it can, also without a runner. So what is known to have got its
-      // input is watched like any other, and the rest is taken away before that can happen.
-      const isKnown = hasStarted(pod) || isOver(pod) || (kind === 'push' && (await this.#hasNote(`pushing-${labels[label.request]}`)))
+      // Kubernetes starts a pod when it can, also without a runner. So what may have got its input is
+      // watched like any other, and the rest is taken away before that can happen.
+      let isKnown = hasStarted(pod) || isOver(pod)
+      if (withInput.includes(kind)) {
+        // Those that work or push have a note from before they got it.
+        const note = kind === 'agent' ? `began-${nameOf(pod)}` : kind === 'push' ? `pushing-${labels[label.request]}` : null
+        const neverStarted = !hasStarted(pod) && (await this.#neverStarted(nameOf(pod)))
+        // Before the pod goes. If this runner stops here, the next one sees the same again.
+        if (neverStarted && note) await this.#cluster.delete('configmaps', this.#noteName(note))
+        isKnown = !neverStarted && (note === null || (await this.#hasNote(note)))
+        if (hasStarted(pod) || neverStarted) await this.#forget(nameOf(pod))
+        // Not before that is known. While the Secret is there, nobody can take the pod for one that never got it.
+        else {
+          this.#keepTrying(`secret-${nameOf(pod)}`, async (signal) => {
+            await this.#cluster.until('pods', nameOf(pod), (found) => !found || hasStarted(found) || isOver(found), signal)
+            await this.#cluster.delete('secrets', nameOf(pod))
+          })
+        }
+      }
       if (!isKnown) continue
       cells.add(labels[label.cell])
       const startedAt = Date.parse(stateOf(pod)?.running?.startedAt ?? pod.metadata.creationTimestamp)
@@ -961,6 +1041,7 @@ export class KubernetesRunner implements Runner {
     maxMs: number,
     gatewayLabels: Labels = {},
   ): Promise<Cell> {
+    const control = await this.#control()
     const id = randomUUID()
     const labels = { ...owner, [label.cell]: id }
     const passwords = Object.fromEntries(grants.map(({ name }) => [name, randomBytes(24).toString('hex')]))
@@ -972,6 +1053,7 @@ export class KubernetesRunner implements Runner {
         dropBox,
       })),
       privateHosts: this.#config.privateHosts,
+      ...(control && { control: `${control}:${shutPort}` }),
     }
     const cell: Cell = { id, gateway: '', labels, passwords }
     return this.#inCell(cell, async () => {
@@ -991,7 +1073,7 @@ export class KubernetesRunner implements Runner {
       for await (const { text } of this.#cluster.logs(gateway, { follow: true, signal: AbortSignal.timeout(30_000) })) {
         if (text === '{"ready":true}') return cell
       }
-      throw new Error('The gateway did not start.')
+      throw new RunnerError('not_ready', 'The gateway did not start, or could not reach what the network limits are tested with.')
     })
   }
 
@@ -1046,8 +1128,8 @@ export class KubernetesRunner implements Runner {
   }
 
   /** The one place that decides what a pod may do. It passes the *restricted* Pod Security level. */
-  #pod(kind: Kind, options: PodOptions, input: string | null) {
-    const { gatewayImage, clusterAddresses, allowUnrestrictedNetwork } = this.#config
+  #pod(kind: Kind, options: PodOptions, input: string | null, control: string | null) {
+    const { gatewayImage, clusterAddresses, allowSharedProcessLimit } = this.#config
     const { program, cell, env = {}, volumes = {}, stdin = false } = options
     const { imagePullPolicy, imagePullSecrets, runtimeClassName, nodeSelector, tolerations } = this.#config.pods
     const role = options.as ?? kind
@@ -1064,13 +1146,13 @@ export class KubernetesRunner implements Runner {
       capabilities: { drop: ['ALL'] },
     }
     const wait: WaitConfig = {
-      shut: allowUnrestrictedNetwork ? [] : clusterAddresses,
-      open: cell ? `${cell.gateway}:8080` : null,
+      limits: control ? { control: { open: `${control}:${openPort}`, shut: `${control}:${shutPort}` }, shut: clusterAddresses } : null,
+      needed: cell ? `${cell.gateway}:8080` : null,
       timeoutMs: waitMs,
     }
     // Without a shell around it, there would be no way to hand over the input or to drop the errors,
     // which Kubernetes mixes into the output.
-    const script = `${role === 'tools' ? limitProcesses : ''}exec "$@"${input ? ' < /input/line' : ''}${options.withErrors ? '' : ' 2> /dev/null'}`
+    const script = `${role === 'tools' && allowSharedProcessLimit ? limitProcesses : ''}exec "$@"${input ? ' < /input/line' : ''}${options.withErrors ? '' : ' 2> /dev/null'}`
     const scratch = { sizeLimit: kind === 'tools' ? '4Gi' : '1Gi' }
     const names = { ...(cell && { gateway: cell.gateway }), ...options.hosts }
     // A volume can often be used on one node only, so all that share those of a run go to the same.
@@ -1090,6 +1172,15 @@ export class KubernetesRunner implements Runner {
         // Only the gateway looks up names.
         ...(kind !== 'gateway' && { dnsPolicy: 'None', dnsConfig: { nameservers: ['127.0.0.1'] } }),
         hostAliases: Object.entries(names).map(([name, ip]) => ({ ip, hostnames: [name] })),
+        ...(options.node && {
+          affinity: {
+            nodeAffinity: {
+              requiredDuringSchedulingIgnoredDuringExecution: {
+                nodeSelectorTerms: [{ matchFields: [{ key: 'metadata.name', operator: 'In', values: [options.node] }] }],
+              },
+            },
+          },
+        }),
         ...(sharesVolumes && {
           affinity: {
             podAffinity: {
@@ -1139,7 +1230,7 @@ export class KubernetesRunner implements Runner {
             stdin,
             securityContext,
             // All of it for those that work, or one run could take from another what it was promised.
-            resources: limits(options.resources ?? smallJob, options.resources?.memory ?? 64 * megabyte),
+            resources: limits(options.resources ?? smallJob, options.memorySetAside ?? options.resources?.memory ?? 64 * megabyte),
             volumeMounts: [
               { name: 'tmp', mountPath: '/tmp' },
               { name: 'home', mountPath: '/home/run' },
@@ -1160,23 +1251,23 @@ export class KubernetesRunner implements Runner {
 
   /**
    * Returns the pod's name once its program has started. A pod with input cannot start before that is
-   * there, so `beforeInput` comes before anything the program does.
+   * there.
    */
-  async #start(kind: Kind, options: PodOptions, input?: object, beforeInput?: (name: string) => Promise<void>) {
+  async #start(kind: Kind, options: PodOptions, input?: Input) {
     const name = options.name ?? this.#name(`${kind.toLowerCase()}-${randomUUID()}`)
-    const { labels, spec } = this.#pod(kind, options, input ? name : null)
+    // The gateway is what lets others out, so it does not wait.
+    const control = kind === 'gateway' ? null : await this.#control()
+    const { labels, spec } = this.#pod(kind, options, input ? name : null, control)
     const { metadata } = await this.#cluster.create('pods', name, labels, { spec })
     try {
       if (input) {
-        await beforeInput?.(name)
-        // It belongs to the pod, so if it is not deleted below it goes with that.
-        const ownerReferences = [{ apiVersion: 'v1', kind: 'Pod', name, uid: metadata.uid }]
-        // Immutable, so that the node does not look for it again after that.
-        const secret = { type: 'Opaque', immutable: true, stringData: { line: `${JSON.stringify(input)}\n` } }
-        await this.#cluster.create('secrets', name, labels, secret, { ownerReferences })
+        await input.before?.(name)
+        await this.#handOver(name, metadata.uid, labels, { line: `${JSON.stringify(input.value)}\n` })
       }
       await this.#started(name)
     } catch (error) {
+      // Giving up on a pod does not mean that it did not start after all.
+      if (input && (await this.#neverStarted(name).catch(() => false))) await input.undo?.(name)
       await this.#removePod(name)
       throw error
     }
@@ -1184,16 +1275,77 @@ export class KubernetesRunner implements Runner {
     return name
   }
 
-  /** The pod keeps what it was given. */
-  async #forget(secret: string) {
-    for (let tries = 0; ; tries++) {
+  #handOver(pod: string, uid: string, labels: Labels, stringData: Record<string, string>) {
+    // It belongs to the pod, so if it is not deleted it goes with that.
+    const ownerReferences = [{ apiVersion: 'v1', kind: 'Pod', name: pod, uid }]
+    // Immutable, so that the node does not look for it again after that.
+    return this.#cluster.create('secrets', pod, labels, { type: 'Opaque', immutable: true, stringData }, { ownerReferences })
+  }
+
+  /**
+   * Deletes the Secret with what a pod was given, which has the pod's name. The pod keeps it. This
+   * goes on for as long as it takes, and the next runner does it for every pod it finds.
+   */
+  async #forget(pod: string) {
+    const forget = () => this.#cluster.delete('secrets', pod)
+    try {
+      await forget()
+    } catch (error) {
+      console.error('Could not delete a Secret yet:', error instanceof Error ? error.message : 'unknown error')
+      this.#keepTrying(`secret-${pod}`, forget)
+    }
+  }
+
+  /**
+   * Ends a pod whose program may not have started. True only if it certainly never did, and so never
+   * got its input. The caller then has to remove the pod, which can still be there.
+   */
+  async #neverStarted(name: string) {
+    const signal = AbortSignal.timeout(60_000)
+    const seen = await this.#cluster.find('pods', name)
+    if (!seen || hasStarted(seen)) return false
+    try {
+      // An empty one takes the place of the input. If there is room for it, that was never handed
+      // over, or was deleted because the program had started, which then shows. A node can take
+      // minutes to end a pod that waits for a Secret, so this is also the only quick way to know.
+      await this.#handOver(name, seen.metadata.uid, labelsOf(seen), {})
+      const now = await this.#cluster.find('pods', name)
+      return now !== null && !hasStarted(now)
+    } catch (error) {
+      if (!hasStatus(error, 409)) throw error
+    }
+    while (!signal.aborted) {
+      const pod = await this.#cluster.find('pods', name)
+      if (!pod || hasStarted(pod)) return false
+      if (isOver(pod)) return true
+      if (pod.spec.nodeName) {
+        // Deleting it would leave nothing to see this by.
+        await this.#cluster.endPod(name)
+        await this.#over(name, signal).catch((error: Error) => {
+          if (!signal.aborted) throw error
+        })
+        continue
+      }
       try {
-        return await this.#cluster.delete('secrets', secret)
+        // Only as it was seen here, without a node. One of those goes at once.
+        await this.#cluster.delete('pods', name, pod)
+        return true
       } catch (error) {
-        if (tries === 5) return console.error('Could not delete a Secret:', error instanceof Error ? error.message : 'unknown error')
-        await sleep(500)
+        if (!hasStatus(error, 409)) throw error
       }
     }
+    return false
+  }
+
+  /** The address of the pod that the network limits are tested with. Null if nothing is tested. */
+  async #control() {
+    if (this.#config.allowUnrestrictedNetwork) return null
+    // It can be on its way to another node.
+    for (const deadline = Date.now() + 30_000; Date.now() < deadline; await sleep(500)) {
+      const found = (await this.#cluster.list('pods', this.#config.control)).find((pod) => isRunning(pod) && !pod.metadata.deletionTimestamp)
+      if (found?.status.podIP) return found.status.podIP
+    }
+    throw new RunnerError('not_ready', 'The pod that the network limits are tested with is not running.')
   }
 
   async #started(name: string) {
@@ -1269,6 +1421,7 @@ export class KubernetesRunner implements Runner {
   async #probe() {
     const { gatewayImage, hosts, resources, clusterAddresses, allowUnrestrictedNetwork } = this.#config
     const kinds = ['agent', 'tools'] as const
+    const control = await this.#control()
     if (clusterAddresses.length === 0) return ['The runner does not know an address to test the network limits with.']
     const cells: Cell[] = []
     try {
@@ -1284,10 +1437,9 @@ export class KubernetesRunner implements Runner {
             password: cell.passwords[name],
             forbidden: hosts[other].filter((host) => !hosts[name].includes(host)),
             outside: another.gateway,
-            alsoOutside: clusterAddresses,
+            alsoOutside: control ? [...clusterAddresses, `${control}:${shutPort}`] : clusterAddresses,
             unrestricted: allowUnrestrictedNetwork,
             memory: resources[name].memory,
-            pids: name === 'tools' ? toolsProcesses : undefined,
           }
           const pod = await this.#start('probe', {
             as: name,
@@ -1303,12 +1455,58 @@ export class KubernetesRunner implements Runner {
           return (problems ?? ['did not finish']).map((problem) => `A test container in place of the ${name} ${problem}.`)
         }),
       )
-      return found.flat()
+      return [...found.flat(), ...(await this.#probeProcesses())]
     } catch (error) {
       if (error instanceof RunnerError) return [error.message]
       throw error
     } finally {
       for (const { id } of cells) await this.#removeCell(id)
+    }
+  }
+
+  /**
+   * A pod cannot see how many processes it may have. So one starts them until it gets no more. While
+   * it keeps those, another of the same user on the same node must still get some, or what stopped the
+   * first is a limit that runs share. This says nothing about other nodes.
+   */
+  async #probeProcesses() {
+    if (this.#config.allowSharedProcessLimit) return []
+    const advice = 'Set podPidsLimit on every node that runs agents, or accept this with agents.pods.allowSharedProcessLimit.'
+    const options = (count: number): PodOptions => ({
+      program: { image: this.#config.gatewayImage, command: ['sh', '-c', `${startProcesses(count)}${count === maxPodProcesses ? '\nread -r x <&3' : ''}`] },
+      labels: {},
+      resources: { memory: 2048 * megabyte, cpus: 1 },
+      memorySetAside: 64 * megabyte,
+      maxMs: 120_000,
+    })
+    const read = async (name: string) => {
+      const lines: (string | null)[] = []
+      for await (const { text } of this.#cluster.logs(name, { follow: true, signal: AbortSignal.timeout(60_000) })) {
+        lines.push(text)
+        if (text === 'full') return lines
+      }
+      return null
+    }
+    const first = await this.#start('probe', options(maxPodProcesses))
+    try {
+      const lines = await read(first)
+      if (!lines) return ['The test of the limit on processes did not finish.']
+      if (lines.includes('all')) return [`Nothing keeps a single pod from starting ${maxPodProcesses} processes. ${advice}`]
+      const node = (await this.#cluster.find('pods', first))?.spec.nodeName
+      const second = await this.#start('probe', { ...options(64), node }).catch((error: Error) => error)
+      if (second instanceof Error) return [`While one pod had used up its processes, another did not start. ${advice}`]
+      try {
+        const others = await read(second)
+        const held = await this.#cluster.find('pods', first)
+        if (!others || !held || isOver(held)) return ['The test of the limit on processes did not finish.']
+        // Too low a limit for the user could be what stopped the first.
+        if (!others.includes('all') || lines.includes('user')) return [`Pods share a limit on processes. ${advice}`]
+        return []
+      } finally {
+        await this.#removePod(second)
+      }
+    } finally {
+      await this.#removePod(first)
     }
   }
 

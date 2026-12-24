@@ -10,6 +10,10 @@ metadata:
   namespace: {{ $namespace }}
   labels:
     {{- include "sprout.labels" . | nindent 4 }}
+  annotations:
+    # Pods of agents outlive the runner, so what shuts them in has to outlive this chart. Everything
+    # below only opens something, and can go at any time.
+    helm.sh/resource-policy: keep
 spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
@@ -42,6 +46,13 @@ spec:
               - 169.254.0.0/16
               - 172.16.0.0/12
               - 192.168.0.0/16
+    # The port that all others must not reach. A gateway shows that it is there: see control.yaml.
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "sprout.selectorLabels" (dict "root" . "component" "network-control") | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: 8091 }
     {{- with .Values.agents.network.extraGatewayEgress }}
     {{- toYaml . | nindent 4 }}
     {{- end }}

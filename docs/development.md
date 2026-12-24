@@ -47,14 +47,24 @@ Some runner tests start real containers, with stand-ins for Claude Code and the 
 
 ### Tests with Kubernetes
 
-`kubernetes.test.ts` and `kubernetes-isolation.test.ts` need a throwaway cluster made with [kind](https://kind.sigs.k8s.io), and `kubectl` and `helm`. They are skipped unless `SPROUT_TEST_KUBECONFIG` names its kubeconfig file. They read no other one, and refuse a cluster that is not kind's on this machine. The namespaces and images they make are removed at the end, but not after a crash.
+`kubernetes.test.ts`, `kubernetes-isolation.test.ts` and `kubernetes-chart.test.ts` need a throwaway cluster made with [kind](https://kind.sigs.k8s.io), and `kubectl` and `helm`. They are skipped unless `SPROUT_TEST_KUBECONFIG` names its kubeconfig file. They read no other one, and refuse a cluster that is not kind's on this machine. The namespaces and images they make are removed at the end, but not after a crash. The cluster has to limit the processes of each pod to 1024, which kind does not do by itself.
 
 ```sh
-kind create cluster --name sprout-test --kubeconfig /tmp/sprout-test.kubeconfig
+cat > /tmp/sprout-test.yaml <<'END'
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+kubeadmConfigPatches:
+  - |
+    kind: KubeletConfiguration
+    podPidsLimit: 1024
+END
+kind create cluster --name sprout-test --kubeconfig /tmp/sprout-test.kubeconfig --config /tmp/sprout-test.yaml
 cd apps/runner
 SPROUT_TEST_KUBECONFIG=/tmp/sprout-test.kubeconfig node --test --test-concurrency=1 "src/test/kubernetes*.test.ts"
 kind delete cluster --name sprout-test --kubeconfig /tmp/sprout-test.kubeconfig
 ```
+
+`chart.test.ts` only needs `helm`, and runs in CI too.
 
 Current versions of kind enforce NetworkPolicy. The tests check that: whatever they find blocked, they also reach from a pod without limits.
 

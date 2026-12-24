@@ -52,6 +52,8 @@ export interface ContainerState {
 }
 
 export interface Pod extends Resource {
+  /** Without a node it has not been given to one yet, so nothing of it runs. */
+  spec: { nodeName?: string }
   status: {
     phase?: 'Pending' | 'Running' | 'Succeeded' | 'Failed' | 'Unknown'
     reason?: string
@@ -188,10 +190,14 @@ export class Cluster {
     return (await this.#call<{ items: Kinds[K][] }>('GET', `${this.#path(kind)}?labelSelector=${withLabels(labels)}`)).items
   }
 
-  /** Does nothing if it is gone already. What it was in use for may still be ending: see `gone`. */
-  async delete(kind: keyof Kinds, name: string) {
+  /**
+   * Does nothing if it is gone already. What it was in use for may still be ending: see `gone`.
+   * With `asSeen` it fails with 409 if the thing has changed since.
+   */
+  async delete(kind: keyof Kinds, name: string, asSeen?: Resource) {
+    const { uid, resourceVersion } = asSeen?.metadata ?? {}
     try {
-      await this.#call('DELETE', this.#path(kind, name))
+      await this.#call('DELETE', this.#path(kind, name), asSeen && { body: { preconditions: { uid, resourceVersion } } })
     } catch (error) {
       if (!hasStatus(error, 404)) throw error
     }
@@ -264,9 +270,14 @@ export class Cluster {
     }
   }
 
-  async #isEnded(name: string) {
-    const pod = await this.find('pods', name)
-    return !pod || isOver(pod)
+  #source(name: string, signal?: AbortSignal): LogSource {
+    return {
+      isEnded: async () => {
+        const pod = await this.find('pods', name)
+        return !pod || isOver(pod)
+      },
+      output: (follow, since) => this.#output(name, { follow, since, signal }),
+    }
   }
 
   /**
@@ -275,52 +286,13 @@ export class Cluster {
    * It keeps a limited amount for each container, 10 MB unless a node is set up otherwise. What
    * came before that can no longer be read, except by someone who was following.
    */
-  async *logs(name: string, { follow = false, signal }: LogOptions = {}): AsyncGenerator<LogLine> {
-    let last = ''
-    let since: number | undefined
-    while (!signal?.aborted) {
-      // Before reading, or something could be printed in between and be missed.
-      const ended = !follow || (await this.#isEnded(name))
-      for await (const { at, text, key } of readLines(this.#output(name, { follow: !ended, since, signal }), readTime)) {
-        if (key <= last) continue
-        last = key
-        since = at
-        yield { at, text }
-      }
-      if (ended) return
-      await sleep(200, null, { signal }).catch(() => {})
-    }
+  logs(name: string, { follow = false, signal }: LogOptions = {}): AsyncGenerator<LogLine> {
+    return readLogs(this.#source(name, signal), { follow, signal })
   }
 
-  /**
-   * Whether a pod prints more than allowed, in all or in one line. Says so without waiting for the
-   * end of a line, and keeps nothing. False once the pod has ended.
-   */
-  async printsTooMuch(name: string, max: { bytes: number; lineBytes: number }, signal: AbortSignal, onOutput: () => void = () => {}) {
-    let size = 0
-    let line = 0
-    let since: number | undefined
-    while (!signal.aborted) {
-      const ended = await this.#isEnded(name)
-      const from = Date.now()
-      for await (const chunk of this.#output(name, { follow: !ended, since, signal })) {
-        onOutput()
-        size += chunk.length
-        for (let at = 0; at < chunk.length; ) {
-          const end = chunk.indexOf(0x0a, at)
-          line += (end < 0 ? chunk.length : end) - at
-          if (size > max.bytes || line > max.lineBytes) return true
-          if (end < 0) break
-          line = 0
-          at = end + 1
-        }
-      }
-      if (ended) return false
-      // Only what is new, or a connection that breaks now and then would look like output.
-      since = from
-      await sleep(200, null, { signal }).catch(() => {})
-    }
-    return false
+  /** See the function of the same name. */
+  printsTooMuch(name: string, max: { bytes: number; lineBytes: number }, signal: AbortSignal, onOutput?: () => void) {
+    return printsTooMuch(this.#source(name, signal), max, signal, onOutput)
   }
 
   /** Writes to the pod's standard input. Returns once the cluster has taken it. */
@@ -346,20 +318,68 @@ export class Cluster {
     // The first byte says which stream it is for, and 0 is standard input.
     socket.write(frame(2, Buffer.concat([Buffer.of(0), Buffer.from(text)])))
     // Taken in order, so what was written has arrived once this is answered.
-    socket.write(frame(8, Buffer.from([0x03, 0xe8])))
-    let answer = first.toString('latin1')
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Kubernetes did not take what was written.')), callMs)
-      const done = () => {
-        clearTimeout(timer)
-        resolve()
-      }
-      socket.on('data', (chunk: Buffer) => (answer += chunk.toString('latin1')))
-      socket.on('error', done).on('end', done).on('close', done)
-    })
-    socket.destroy()
-    if (answer.includes('"status":"Failure"')) throw new Error('Kubernetes could not write to the container.')
+    socket.write(frame(8, closedWell))
+    await untilClosed(socket, first)
   }
+}
+
+/** The code for an ordinary end, 1000. */
+const closedWell = Buffer.from([0x03, 0xe8])
+
+/**
+ * Resolves only if the other side says that the connection ended as it should. A connection that
+ * just breaks says nothing about whether anything arrived, so that is an error like any other.
+ */
+export async function untilClosed(socket: Duplex, first: Buffer, timeoutMs = callMs) {
+  let rest = first
+  /** What the cluster says on the stream for errors, number 3. */
+  let failure: string | null = null
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Kubernetes did not take what was written.')), timeoutMs)
+      const read = () => {
+        for (let message = readFrame(rest); message; message = readFrame(rest)) {
+          rest = message.rest
+          const { kind, data } = message
+          if (kind === 8) {
+            clearTimeout(timer)
+            const code = data.length >= 2 ? data.readUInt16BE(0) : null
+            if (failure !== null) reject(new Error(`Kubernetes could not write to the container: ${failure}`))
+            else if (code !== 1000) reject(new Error(`Kubernetes ended the connection with code ${code}.`))
+            else resolve()
+            return
+          }
+          const text = data.toString('utf8', 1)
+          if (data[0] === 3 && text && !text.includes('"status":"Success"')) failure = messageOf(text)
+        }
+      }
+      const broke = (error?: Error) => {
+        clearTimeout(timer)
+        reject(new Error(`The connection to Kubernetes broke before it took what was written${error ? `: ${error.message}` : '.'}`))
+      }
+      socket.on('data', (chunk: Buffer) => {
+        rest = Buffer.concat([rest, chunk])
+        read()
+      })
+      // Whichever comes first counts, so an end after the last message changes nothing.
+      socket.on('error', broke).on('end', () => broke()).on('close', () => broke())
+      read()
+    })
+  } finally {
+    socket.on('error', () => {})
+    socket.destroy()
+  }
+}
+
+/** The first whole WebSocket message in there, which servers send without a mask, and what follows it. */
+function readFrame(from: Buffer) {
+  if (from.length < 2) return null
+  const short = from[1] & 0x7f
+  const head = short === 126 ? 4 : short === 127 ? 10 : 2
+  if (from.length < head) return null
+  const size = short === 126 ? from.readUInt16BE(2) : short === 127 ? Number(from.readBigUInt64BE(2)) : short
+  if (from.length < head + size) return null
+  return { kind: from[0] & 0x0f, data: from.subarray(head, head + size), rest: from.subarray(head + size) }
 }
 
 /** One WebSocket message. Those of a client have to be masked. */
@@ -380,6 +400,127 @@ function frame(kind: number, data: Buffer) {
   return Buffer.concat([head, mask, data.map((byte, i) => byte ^ mask[i % 4])])
 }
 
+/** Where the output of one pod is read from, as often as needed. */
+export interface LogSource {
+  isEnded(): Promise<boolean>
+  /** From this time on, in whole seconds, so some of what was read before comes again. */
+  output(follow: boolean, since: number | undefined): AsyncIterable<Buffer>
+}
+
+/**
+ * Tells what is new from what comes again on another connection. Several lines can have the very
+ * same time, so it also counts those.
+ */
+class Place {
+  #key = ''
+  #count = 0
+  /** How many lines with that time are still to come again. Null once something new was seen. */
+  #again: number | null = 0
+  since: number | undefined
+
+  /** To be called for each new connection. */
+  begin() {
+    this.#again = this.#count
+  }
+
+  /** Whether the line that starts with this time is new. Asked once for each, in order. */
+  isNew(key: string) {
+    if (this.#again === null || key > this.#key) return true
+    return key === this.#key && this.#again-- <= 0
+  }
+
+  /** A new line that was read to its end. */
+  took({ key, at }: { key: string; at: number }) {
+    this.#count = key === this.#key ? this.#count + 1 : 1
+    this.#key = key
+    this.#again = null
+    this.since = at
+  }
+}
+
+export async function* readLogs(source: LogSource, { follow = false, signal }: LogOptions = {}): AsyncGenerator<LogLine> {
+  const place = new Place()
+  while (!signal?.aborted) {
+    // Before reading, or something could be printed in between and be missed.
+    const ended = !follow || (await source.isEnded())
+    place.begin()
+    // What has no end yet is read again, unless there is no more to come.
+    for await (const { at, text, key } of readLines(source.output(!ended, place.since), readTime, { keepRest: ended })) {
+      if (!place.isNew(key)) continue
+      place.took({ key, at })
+      yield { at, text }
+    }
+    if (ended) return
+    await sleep(200, null, { signal }).catch(() => {})
+  }
+}
+
+/** Longer than any time that Kubernetes puts before a line. */
+const maxTimeBytes = 64
+
+/**
+ * Whether a pod prints more than allowed, in all or in one line, not counting the times that the
+ * cluster adds. Says so without waiting for the end of a line, and keeps nothing. False once the
+ * pod has ended. `onOutput` is called only for what was not there before.
+ */
+export async function printsTooMuch(
+  source: LogSource,
+  max: { bytes: number; lineBytes: number },
+  signal: AbortSignal,
+  onOutput: () => void = () => {},
+) {
+  const place = new Place()
+  /** Of all lines that ended. */
+  let size = 0
+  /** How much of a line without an end was there on an earlier connection. */
+  let before = 0
+  while (!signal.aborted) {
+    const ended = await source.isEnded()
+    place.begin()
+    let head = Buffer.alloc(0)
+    /** Of the current line, once its time was read. Null if the line does not count. */
+    let time: { key: string; at: number } | null | undefined
+    let line = 0
+    for await (const chunk of source.output(!ended, place.since)) {
+      for (let at = 0; at < chunk.length; ) {
+        const newline = chunk.indexOf(0x0a, at)
+        const end = newline < 0 ? chunk.length : newline
+        let data = end - at
+        if (time === undefined) {
+          const early = head.length
+          head = Buffer.concat([head, chunk.subarray(at, Math.min(end, at + maxTimeBytes))])
+          const space = head.indexOf(0x20)
+          if (space >= 0) {
+            const found = readTime(head.toString('latin1', 0, space + 1))
+            time = found && place.isNew(found.key) ? found : null
+            data -= space + 1 - early
+          } else if (newline >= 0 || head.length >= maxTimeBytes) time = null
+        }
+        if (time) {
+          line += data
+          if (line > before || newline >= 0) onOutput()
+          if (size + line > max.bytes || line > max.lineBytes) return true
+        }
+        if (newline < 0) break
+        if (time) {
+          place.took(time)
+          size += line + 1
+          before = 0
+        }
+        if (size > max.bytes) return true
+        head = Buffer.alloc(0)
+        time = undefined
+        line = 0
+        at = newline + 1
+      }
+    }
+    if (ended) return false
+    before = Math.max(before, line)
+    await sleep(200, null, { signal }).catch(() => {})
+  }
+  return false
+}
+
 /** Splits off the time of a line. Null for what the cluster itself puts there, such as an error. */
 export function readTime(line: string) {
   const [, seconds, fraction = '', zone] = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d) /.exec(line) ?? []
@@ -398,7 +539,7 @@ export function readTime(line: string) {
 export async function* readLines<T extends { line: string }>(
   source: AsyncIterable<Buffer>,
   read: (line: string) => T | null,
-  maxBytes = maxLineBytes,
+  { maxBytes = maxLineBytes, keepRest = true }: { maxBytes?: number; /** Whether the last line counts without an end. */ keepRest?: boolean } = {},
 ): AsyncGenerator<Omit<T, 'line'> & { text: string | null }> {
   let parts: Buffer[] = []
   let size = 0
@@ -426,7 +567,7 @@ export async function* readLines<T extends { line: string }>(
     }
     if (at < chunk.length) add(chunk.subarray(at))
   }
-  if (size > 0) {
+  if (size > 0 && keepRest) {
     const line = take()
     if (line) yield line
   }

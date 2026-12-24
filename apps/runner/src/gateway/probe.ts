@@ -5,7 +5,7 @@
 import { Resolver } from 'node:dns/promises'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
-import { connect } from 'node:net'
+import { reaches } from './reach.ts'
 
 export interface ProbeConfig {
   /** The name and password this container has at the gateway. */
@@ -20,22 +20,12 @@ export interface ProbeConfig {
   /** Whether the operator accepts that containers can get out directly. */
   unrestricted?: boolean
   memory: number
-  /** Left out if nothing limits them. */
+  /** Left out in Kubernetes, where a container cannot see its limit. The runner tries that one out. */
   pids?: number
 }
 
 const config = JSON.parse(process.env.PROBE ?? '') as ProbeConfig
 const problems: string[] = []
-
-const reaches = (host: string, port: number) =>
-  new Promise<boolean>((resolve) => {
-    const socket = connect({ host, port, timeout: 3000 })
-    const done = (reached: boolean) => {
-      socket.destroy()
-      resolve(reached)
-    }
-    socket.on('connect', () => done(true)).on('error', () => done(false)).on('timeout', () => done(false))
-  })
 
 const askGateway = (target: string, password: string) =>
   new Promise<number>((resolve) => {
@@ -65,7 +55,7 @@ const outside: [string, string, number][] = [
   }),
 ]
 const attempts = (config.unrestricted ? [] : outside).map(async ([what, host, port]) => {
-  if (await reaches(host, port)) problems.push(`reached ${what} (${host}) without the gateway`)
+  if (await reaches(`${host}:${port}`, 3000)) problems.push(`reached ${what} (${host}) without the gateway`)
 })
 await Promise.all(attempts)
 
@@ -104,10 +94,7 @@ const limit = (...paths: string[]) => {
 if (limit('/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes') !== config.memory) {
   problems.push('had no working memory limit')
 }
-// Kubernetes has no such limit for a pod, so there it is one of the user's.
-const userLimit = Number(/^Max processes\s+(\d+)/m.exec(readFileSync('/proc/self/limits', 'utf8'))?.[1])
-const pids = [limit('/sys/fs/cgroup/pids.max', '/sys/fs/cgroup/pids/pids.max'), userLimit]
-if (config.pids !== undefined && !pids.includes(config.pids)) {
+if (config.pids !== undefined && limit('/sys/fs/cgroup/pids.max', '/sys/fs/cgroup/pids/pids.max') !== config.pids) {
   problems.push('had no working limit on processes')
 }
 

@@ -94,6 +94,7 @@ Setting `encryption.key` (and `encryption.previousKey`) works too, but keeps the
 You need:
 
 - **A network plugin that enforces NetworkPolicy**, such as Calico, Cilium or kube-router. Many clusters accept these policies and ignore them. The runner tests this before anything starts, and each pod waits until its limits work. If they don't, nothing starts and the runner's log says why.
+- **A limit on the processes of each pod.** Set `podPidsLimit` to 4096 or less in the kubelet configuration of every node that runs agents. Many clusters have none. The runner tries it out on one node before anything starts, so make sure that the others have it too. `agents.pods.allowSharedProcessLimit` does without: repository code is then held to 1024 processes for all runs on a node together, and one run can keep the others from working.
 - **An image with Claude Code**, which Sprout does not publish. Build it, and push it where your cluster can pull it:
 
   ```sh
@@ -119,13 +120,20 @@ agents:
 
 Pull secrets named in `imagePullSecrets` have to exist in the agents' namespace as well.
 
-**What it adds.** A namespace, `<release namespace>-agents`, with the runner and one pod for each part of a run. Keep everything else out of it: whoever can create pods there can use every volume and Secret in it, and the runner can. It has a Role in that namespace and nothing outside it. The API still has no access to the cluster.
+**What it adds.** A namespace, `<release namespace>-agents`, with the runner, one pod for each part of a run, and a small one named `…-control`. That is what new pods test their network limits with, so while it is down nothing new starts. Keep everything else out of it: whoever can create pods there can use every volume and Secret in it, and the runner can. It has a Role in that namespace and nothing outside it. The API still has no access to the cluster.
 
-**Sign-ins are kept unencrypted** in a volume for each person. Whoever can read those volumes, or create pods in that namespace, can use them. Leave them out of backups. Uninstalling or turning agents off keeps the namespace; `kubectl delete namespace <release namespace>-agents` deletes the sign-ins with it, without telling Anthropic. **Disconnect** in the account settings does tell them.
+**Sign-ins are kept unencrypted** in a volume for each person. Whoever can read those volumes, or create pods in that namespace, can use them. Leave them out of backups. **Disconnect** in the account settings deletes one, and tells Anthropic.
+
+**Turning agents off, or uninstalling**, takes away the runner but not the pods of runs. They go on until their time is up, without a way out through the gateway. So the namespace stays, and in it the NetworkPolicy `…-runner-default` that shuts every pod in. Don't delete that policy while there are pods. Turning agents on again in the same release picks both up. To remove everything, with all sign-ins and without telling Anthropic, end the pods first:
+
+```sh
+kubectl -n <release namespace>-agents delete pods --all
+kubectl delete namespace <release namespace>-agents
+```
 
 **Storage.** The pods of a run share a volume and go to the same node. If your storage exists on one node or in one zone only, set `agents.pods.nodeSelector` to keep everything there, or a run can need two volumes that are apart.
 
-**Limits Kubernetes does not have.** There is no limit on processes for a single pod, so set `podPidsLimit` on your nodes. Repository code is held to 1024 processes for all runs on a node together. A command that uses up its memory ends the whole run.
+**Memory.** A command that uses up the memory of its pod ends the whole run, but no other.
 
 **The API reaches the runner over plain HTTP** inside the cluster, with a shared secret. If others can read the traffic between your nodes, turn on your network plugin's encryption.
 
@@ -159,6 +167,7 @@ Pull secrets named in `imagePullSecrets` have to exist in the agents' namespace 
 | `agents.network.kubernetesApiPorts` | `[443, 6443]` | Ports on which the runner reaches the cluster's API |
 | `agents.storage.className`, `.work`, `.clean`, `.account` | cluster default, `10Gi`, `5Gi`, `1Gi` | Volumes of a run and of a sign-in |
 | `agents.limits.*`, `agents.resources.*` | 60 and 10 minutes, 4 GB and 2 CPUs | Limits of a run |
+| `agents.pods.allowSharedProcessLimit` | `false` | Start even where nothing limits the processes of a single pod. Runs then share one limit |
 | `agents.pods.*` | see `values.yaml` | Pull policy, `runtimeClassName`, node selector and tolerations of the pods |
 
 See `values.yaml` for the full list, including node selectors, tolerations and affinity for each component.

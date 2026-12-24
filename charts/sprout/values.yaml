@@ -189,6 +189,10 @@ agents:
   # The pods of agents, not the runner's.
   pods:
     imagePullPolicy: IfNotPresent
+    # Agents only start if the node is seen to limit the processes of each pod, with podPidsLimit at
+    # 4096 or less. With this they start anyway. Repository code is then held to 1024 processes for all
+    # runs on a node together, so one run can keep the others from working.
+    allowSharedProcessLimit: false
     # Such as gvisor, for stronger isolation.
     runtimeClassName: ""
     # Volumes that exist on one node or in one zone need this, so that all pods end up there.
