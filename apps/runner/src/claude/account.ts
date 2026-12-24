@@ -18,7 +18,12 @@ let status: AuthStatus = {}
 try {
   status = JSON.parse(stdout) as AuthStatus
 } catch {
-  // Then nobody is signed in, as far as anyone can tell.
+  // Refused below.
+}
+// Not the same as nobody being signed in: a sign-in may be there.
+if (typeof status?.loggedIn !== 'boolean') {
+  console.error('Claude Code did not say whether anyone is signed in.')
+  process.exit(1)
 }
 
 function kindOf({ authMethod, subscriptionType, apiKeySource }: AuthStatus) {
@@ -31,7 +36,7 @@ function kindOf({ authMethod, subscriptionType, apiKeySource }: AuthStatus) {
 const ends = Date.parse(status.loginExpiresAt ?? '')
 console.log(
   JSON.stringify({
-    signedIn: status.loggedIn === true,
+    signedIn: status.loggedIn,
     kind: kindOf(status).slice(0, 100),
     expiresAt: Number.isNaN(ends) ? null : new Date(ends).toISOString(),
   }),

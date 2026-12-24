@@ -6,19 +6,20 @@ import { z } from 'zod'
 import { ApiError } from '../http.ts'
 
 /** Starting something can include the runner's test of the network, which starts containers of its own. */
-const TIMEOUT_MS = 150_000
+export const TIMEOUT_MS = 150_000
 
 export type SignInMethod = 'subscription' | 'console'
 
 const output = z.string()
+const accountSchema = z.object({ kind: z.string(), expiresAt: z.iso.datetime().nullable() })
 const signInSchema = z.discriminatedUnion('state', [
   z.object({ state: z.literal('waiting'), output }),
   z.object({
     state: z.literal('done'),
     output,
-    account: z.object({ kind: z.string(), expiresAt: z.iso.datetime().nullable() }),
+    account: accountSchema,
   }),
-  z.object({ state: z.enum(['failed', 'cancelled', 'timed_out']), output }),
+  z.object({ state: z.enum(['failed', 'cancelled', 'timed_out', 'unknown']), output }),
 ])
 
 /** Why the runner refused, in its own words. See `apps/runner/src/error.ts`. */
@@ -80,5 +81,6 @@ export const runner = {
   signIn: (id: string) => call('signIn', [id], signInSchema),
   enterCode: (id: string, code: string) => call('enterCode', [id, code], nothing),
   cancelSignIn: (id: string) => call('cancelSignIn', [id], nothing),
+  account: (account: string) => call('account', [account], accountSchema.nullable()),
   removeAccount: (account: string) => call('removeAccount', [account], z.object({ output })),
 }

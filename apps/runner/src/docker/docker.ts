@@ -79,7 +79,7 @@ export interface DockerConfig {
   programs: {
     /** Signs in, with the account's volume at /claude. Reads the code from standard input. */
     signIn: Record<SignInMethod, Program>
-    /** Says whether /claude holds a sign-in. Has no network. */
+    /** Says whether /claude holds a sign-in. Has no network. Must fail if it cannot tell. */
     account: Program
     /** Ends the sign-in at /claude. What it prints is shown to the person. */
     signOut: Program
@@ -300,11 +300,13 @@ export class DockerRunner implements Runner {
     const container = await this.#signInContainer(id)
     const output = await this.#printed(container.Id)
     const state = await this.#signInState(container)
-    if (state !== 'done') return { state, output }
+    if (state === 'waiting') return { state, output }
 
-    if (!this.#signedIn.has(id)) this.#signedIn.set(id, await this.#accountDetails(container.Config.Labels[label.account]))
-    const account = this.#signedIn.get(id)
-    return account ? { state, output, account: { ...account } } : { state: 'failed', output }
+    // How the program ended does not say whether it had saved a sign-in by then.
+    const account = await this.#signedInBy(id, container.Config.Labels[label.account])
+    if (account === 'unknown') return { state: 'unknown', output }
+    if (account) return { state: 'done', output, account: { ...account } }
+    return { state: state === 'done' ? 'failed' : state, output }
   }
 
   async enterCode(id: SignInId, code: string) {
@@ -317,6 +319,14 @@ export class DockerRunner implements Runner {
   async cancelSignIn(id: SignInId) {
     const container = await this.#signInContainer(id)
     if ((await this.#signInState(container)) === 'waiting') await this.#endSignIn(container.Id, container.Config.Labels, 'cancelled')
+  }
+
+  async account(account: AccountId) {
+    parse(idSchema, account)
+    return this.#lock(account, async () => {
+      await this.#mustBeFree(account)
+      return (await this.#hasVolume(this.#accountVolume(account))) ? this.#accountDetails(account) : null
+    })
   }
 
   async removeAccount(account: AccountId) {
@@ -830,6 +840,25 @@ export class DockerRunner implements Runner {
 
   // Accounts
 
+  /** Asks the program once the attempt is really over, and remembers only an answer. */
+  async #signedInBy(id: SignInId, account: AccountId): Promise<AccountDetails | null | 'unknown'> {
+    // Under the lock, because an attempt that is being ended can still save a sign-in until its container is gone.
+    return this.#lock(account, async () => {
+      const known = this.#signedIn.get(id)
+      if (known !== undefined) return known
+      if ((await this.#signInContainer(id)).State.Running) return 'unknown'
+      try {
+        const details = await this.#accountDetails(account)
+        this.#signedIn.set(id, details)
+        return details
+      } catch (error) {
+        console.error('Could not check whether a sign-in succeeded:', error instanceof Error ? error.message : 'unknown error')
+        return 'unknown'
+      }
+    })
+  }
+
+  /** Null only if the program says that nobody is signed in. Throws if it cannot be asked. */
   async #accountDetails(account: AccountId): Promise<AccountDetails | null> {
     const id = await this.#once('account', {
       program: this.#config.programs.account,
@@ -839,7 +868,8 @@ export class DockerRunner implements Runner {
     })
     const result = await this.#result(id, accountResult)
     await ifThere(this.#engine.removeContainer(id))
-    return result?.signedIn ? { kind: result.kind, expiresAt: result.expiresAt } : null
+    if (!result) throw new Error('The account container did not say whether anyone is signed in.')
+    return result.signedIn ? { kind: result.kind, expiresAt: result.expiresAt } : null
   }
 
   /** Two containers renewing the same sign-in is untested, so an account does one thing at a time. */

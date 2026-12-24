@@ -106,6 +106,8 @@ export class FakeWorld {
   readonly repositories = new Map<string, Map<string, string>>()
   /** What `check()` reports. */
   problems: string[] = []
+  /** Whether asking who is signed in fails. */
+  accountsUnreadable = false
 
   constructor(options: FakeOptions = {}) {
     this.options = options
@@ -147,6 +149,7 @@ export class FakeRunner implements Runner {
     parse(signInMethodSchema, method)
     this.#mustBeReady()
     this.#mustBeFree(account)
+    this.#removeSignIns(account)
     const id = randomUUID()
     const signIn: FakeSignIn = {
       account,
@@ -159,7 +162,13 @@ export class FakeRunner implements Runner {
   }
 
   async signIn(id: SignInId) {
-    return structuredClone(this.#signIn(id).status)
+    const { account, status } = this.#signIn(id)
+    const { state, output } = status
+    if (state === 'waiting') return { state, output }
+    if (this.#world.accountsUnreadable) return { state: 'unknown' as const, output }
+    const details = this.#world.accounts.get(account)
+    if (details) return { state: 'done' as const, output, account: { ...details } }
+    return { state: state === 'done' ? ('failed' as const) : state, output }
   }
 
   async enterCode(id: SignInId, code: string) {
@@ -180,12 +189,17 @@ export class FakeRunner implements Runner {
     endSignIn(this.#signIn(id), 'cancelled')
   }
 
+  async account(account: AccountId) {
+    parse(idSchema, account)
+    this.#mustBeFree(account)
+    if (this.#world.accountsUnreadable) throw new Error('The account could not be read.')
+    return structuredClone(this.#world.accounts.get(account) ?? null)
+  }
+
   async removeAccount(account: AccountId) {
     parse(idSchema, account)
     this.#mustNotBeWorking(account)
-    for (const signIn of this.#world.signIns.values()) {
-      if (signIn.account === account) endSignIn(signIn, 'cancelled')
-    }
+    this.#removeSignIns(account)
     return { output: this.#world.accounts.delete(account) ? 'Signed out.\n' : '' }
   }
 
@@ -297,6 +311,14 @@ export class FakeRunner implements Runner {
     const signIn = this.#world.signIns.get(parse(idSchema, id))
     if (!signIn) throw new RunnerError('not_found', 'No such sign-in.')
     return signIn
+  }
+
+  #removeSignIns(account: AccountId) {
+    for (const [id, signIn] of this.#world.signIns) {
+      if (signIn.account !== account) continue
+      endSignIn(signIn, 'cancelled')
+      this.#world.signIns.delete(id)
+    }
   }
 
   #mustBeReady() {

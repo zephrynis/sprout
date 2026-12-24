@@ -464,9 +464,12 @@ export interface NotificationSettings {
   pullRequestActivity: boolean
 }
 
-/** An attempt to sign in to Claude Code. One that succeeds is gone, and the account is connected. */
+/**
+ * An attempt to sign in to Claude Code. One that succeeds is gone, and the account is connected.
+ * With `unknown` it has ended, but it could not be checked whether a sign-in was saved.
+ */
 export interface ClaudeSignIn {
-  state: 'waiting' | 'failed' | 'cancelled' | 'timed_out'
+  state: 'waiting' | 'failed' | 'cancelled' | 'timed_out' | 'unknown'
   /** What the program printed. Plain text. */
   output: string
 }

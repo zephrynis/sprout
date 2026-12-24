@@ -146,10 +146,10 @@ Signing in to Claude Code with your own account, where a runner is set up. Only 
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /account/agents` | Whether agents are `installed`, and `claude`: its `status`, `kind` of account, `expiresAt`, and a `signIn` under way with the program's `output` |
+| `GET /account/agents` | Whether agents are `installed`, and `claude`: its `status`, `kind` of account, `expiresAt`, and the latest `signIn` attempt with its `state` and the program's `output`, unless it succeeded. The state `unknown` means that it has ended, but a sign-in may have been saved |
 | `POST /account/agents/claude/sign-in` | Start signing in (`method`: `subscription` or `console`, which is API billing) |
 | `POST /account/agents/claude/sign-in/code` | Hand over the `code` that Anthropic shows. It goes to Claude Code and is not stored |
-| `DELETE /account/agents/claude/sign-in` | Cancel, or clear away an attempt that failed |
+| `DELETE /account/agents/claude/sign-in` | Cancel, or clear away an attempt that has ended. One whose state is `unknown` stays |
 | `DELETE /account/agents/claude` | Sign out and delete the sign-in. Answers with what the program said (`output`) |
 
 ### Agents

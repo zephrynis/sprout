@@ -847,6 +847,8 @@ export const agentAccounts = pgTable(
     expiresAt: timestamp({ withTimezone: true }),
     /** The runner's id for the latest attempt to sign in, until it has succeeded or been cleared away. */
     signInId: uuid(),
+    /** Set while a sign-in is being started or removed, so that only one request does that at a time. */
+    busyUntil: timestamp({ withTimezone: true }),
     createdAt: createdAt(),
   },
   (table) => [unique().on(table.userId, table.provider)],

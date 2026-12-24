@@ -3,10 +3,10 @@
  * container, and keeps the credential in a volume that Sprout never reads. This passes on what the
  * program prints and the code the person pastes, and stores neither.
  */
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNull, lt, or } from 'drizzle-orm'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
-import { RunnerRefusal, runner, runnerInstalled } from '../agents/runner.ts'
+import { RunnerRefusal, TIMEOUT_MS, runner, runnerInstalled } from '../agents/runner.ts'
 import { type AppEnv, requireSession } from '../auth.ts'
 import { db } from '../db/client.ts'
 import { agentAccounts } from '../db/schema.ts'
@@ -37,6 +37,32 @@ async function find(userId: string) {
 }
 type Account = NonNullable<Awaited<ReturnType<typeof find>>>
 
+/** Longer than a call to the runner can take. It only runs out if the API was stopped in between. */
+const CLAIM_MS = TIMEOUT_MS + 30_000
+
+/**
+ * Starts or removes a sign-in while no other request does. The runner takes one call after the
+ * other, but what is saved here follows later, and could otherwise overwrite what a newer request
+ * has saved. A row lock would hold one of the few database connections for as long as the runner takes.
+ */
+async function alone<T>(id: string, work: (save: (changes: Partial<Account>) => Promise<unknown>) => Promise<T>): Promise<T> {
+  const busyUntil = new Date(Date.now() + CLAIM_MS)
+  const claimed = await db
+    .update(agentAccounts)
+    .set({ busyUntil })
+    .where(and(eq(agentAccounts.id, id), or(isNull(agentAccounts.busyUntil), lt(agentAccounts.busyUntil, new Date()))))
+    .returning({ id: agentAccounts.id })
+  if (claimed.length === 0) {
+    throw new ApiError(409, 'conflict', 'This account is being connected or disconnected right now. Try again in a moment.')
+  }
+  const mine = and(eq(agentAccounts.id, id), eq(agentAccounts.busyUntil, busyUntil))
+  try {
+    return await work((changes) => db.update(agentAccounts).set(changes).where(mine))
+  } finally {
+    await db.update(agentAccounts).set({ busyUntil: null }).where(mine)
+  }
+}
+
 /** Forgets an attempt, unless another one has taken its place in the meantime. */
 const endAttempt = (signInId: string, changes: Partial<Account> = {}) =>
   db
@@ -45,26 +71,36 @@ const endAttempt = (signInId: string, changes: Partial<Account> = {}) =>
     .where(eq(agentAccounts.signInId, signInId))
 
 /**
- * How the attempt is going, or null if there is none. One that succeeded is saved here, so it
- * counts also if the page was closed right after the code was entered.
+ * How the attempt is going, or null if there is nothing more to say about it. What came of it is
+ * saved here, so it counts also if the page was closed right after the code was entered.
  */
-async function readAttempt(signInId: string) {
+async function readAttempt(signInId: string, volumeId: string) {
+  let details: { kind: string; expiresAt: string | null } | null
   try {
     const attempt = await runner.signIn(signInId)
     if (attempt.state !== 'done') return { state: attempt.state, output: attempt.output }
-    const { kind, expiresAt } = attempt.account
-    await endAttempt(signInId, { status: 'connected', kind, expiresAt: expiresAt ? new Date(expiresAt) : null })
+    details = attempt.account
   } catch (error) {
     if (!(error instanceof RunnerRefusal && error.code === 'not_found')) throw error
-    await endAttempt(signInId)
+    // The attempt is gone, but it may have left a sign-in behind.
+    try {
+      details = await runner.account(volumeId)
+    } catch {
+      return { state: 'unknown' as const, output: '' }
+    }
   }
+  await endAttempt(signInId, {
+    status: details ? 'connected' : 'disconnected',
+    kind: details?.kind ?? null,
+    expiresAt: details?.expiresAt ? new Date(details.expiresAt) : null,
+  })
   return null
 }
 
 async function overview(userId: string) {
   if (!runnerInstalled()) return { installed: false, claude: null }
   let account = await find(userId)
-  const signIn = account?.signInId ? await readAttempt(account.signInId) : null
+  const signIn = account?.signInId ? await readAttempt(account.signInId, account.volumeId) : null
   if (account?.signInId && !signIn) account = await find(userId)
   return {
     installed: true,
@@ -111,11 +147,13 @@ export const agentAccountRoutes = new Hono<AppEnv>()
     countAttempt(c, LIMITS.agentSignInPerUser, userId)
     await db.insert(agentAccounts).values({ userId, provider }).onConflictDoNothing()
     const { id, volumeId } = (await find(userId))!
-    const signInId = await relay(
-      runner.startSignIn(volumeId, c.req.valid('json').method),
-      'Claude Code is busy with this account: a run is using it, or a sign-in is under way. One that nobody finishes ends after 10 minutes.',
-    )
-    await db.update(agentAccounts).set({ signInId }).where(eq(agentAccounts.id, id))
+    await alone(id, async (save) => {
+      const signInId = await relay(
+        runner.startSignIn(volumeId, c.req.valid('json').method),
+        'Claude Code is busy with this account: a run is using it, or a sign-in is under way. One that nobody finishes ends after 10 minutes.',
+      )
+      await save({ signInId })
+    })
     return c.json(await overview(userId), 201)
   })
 
@@ -126,16 +164,23 @@ export const agentAccountRoutes = new Hono<AppEnv>()
     return c.body(null, 204)
   })
 
-  /** Cancels the attempt, or clears away one that has ended. */
+  /**
+   * Cancels the attempt, which then still shows how it ended, or clears away one that has ended.
+   * One that may have left a sign-in behind stays until that is known or the account is removed.
+   */
   .delete('/claude/sign-in', async (c) => {
     const { user } = c.var.auth
-    const signInId = (await find(user.id))?.signInId
-    if (signInId) {
-      await runner.cancelSignIn(signInId).catch((error: unknown) => {
-        if (!(error instanceof RunnerRefusal)) throw error
-      })
-      // It may have succeeded just before.
-      if (await readAttempt(signInId)) await endAttempt(signInId)
+    const account = await find(user.id)
+    if (account?.signInId) {
+      const { signInId, volumeId } = account
+      const attempt = await readAttempt(signInId, volumeId)
+      if (attempt?.state === 'waiting') {
+        await runner.cancelSignIn(signInId).catch((error: unknown) => {
+          if (!(error instanceof RunnerRefusal)) throw error
+        })
+      } else if (attempt && attempt.state !== 'unknown') {
+        await endAttempt(signInId)
+      }
     }
     return c.json(await overview(user.id))
   })
@@ -144,10 +189,9 @@ export const agentAccountRoutes = new Hono<AppEnv>()
   .delete('/claude', async (c) => {
     const account = await find(c.var.auth.user.id)
     if (!account) return c.json({ output: '' })
-    const { output } = await relay(runner.removeAccount(account.volumeId), 'A run is using this account. Stop it first.')
-    await db
-      .update(agentAccounts)
-      .set({ status: 'disconnected', kind: null, expiresAt: null, signInId: null })
-      .where(eq(agentAccounts.id, account.id))
-    return c.json({ output })
+    return alone(account.id, async (save) => {
+      const { output } = await relay(runner.removeAccount(account.volumeId), 'A run is using this account. Stop it first.')
+      await save({ status: 'disconnected', kind: null, expiresAt: null, signInId: null })
+      return c.json({ output })
+    })
   })

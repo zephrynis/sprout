@@ -26,8 +26,10 @@ export interface Runner {
   signIn(id: SignInId): Promise<SignInStatus>
   /** Passes the code straight to the program. It is not kept, logged or shown. */
   enterCode(id: SignInId, code: string): Promise<void>
-  /** Does nothing if the attempt has ended. */
+  /** Does nothing if the attempt has ended. It may have succeeded just before, which `signIn` then says. */
   cancelSignIn(id: SignInId): Promise<void>
+  /** Who the program says is signed in, or null. For when the attempt itself is no longer known. */
+  account(account: AccountId): Promise<AccountDetails | null>
   /**
    * Signs out and deletes the volume, also if signing out fails. Refused while a run uses it. Does
    * nothing if there is none. Returns what the program printed, which says whether Anthropic
@@ -72,8 +74,12 @@ export type SignInStatus = {
   output: string
 } & (
   | { state: 'waiting' }
+  /** The program says that someone is signed in, however the attempt ended. */
   | { state: 'done'; account: AccountDetails }
+  /** The program was asked afterwards, and nobody is signed in. */
   | { state: 'failed' | 'cancelled' | 'timed_out' }
+  /** The attempt has ended, but the program could not be asked. A sign-in may be there. Ask again. */
+  | { state: 'unknown' }
 )
 
 /** All that Sprout may know about a sign-in. */

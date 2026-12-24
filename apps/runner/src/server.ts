@@ -10,7 +10,7 @@ import { RunnerError, type RunnerErrorCode } from './error.ts'
 import type { Runner } from './runner.ts'
 
 /** What the API needs so far. Each call checks its own arguments. */
-const calls = ['check', 'startSignIn', 'signIn', 'enterCode', 'cancelSignIn', 'removeAccount'] as const satisfies (keyof Runner)[]
+const calls = ['check', 'startSignIn', 'signIn', 'enterCode', 'cancelSignIn', 'account', 'removeAccount'] as const satisfies (keyof Runner)[]
 
 const statuses: Record<RunnerErrorCode, number> = { invalid: 400, not_found: 404, conflict: 409, stopped: 409, not_ready: 503 }
 

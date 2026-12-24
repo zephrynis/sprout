@@ -91,6 +91,31 @@ const programs: Record<string, () => Promise<void> | void> = {
     process.exit(0)
   },
 
+  /** Saves a sign-in and then does not end well: it fails, or hangs until something ends it. */
+  async signInSaved() {
+    print('Open https://claude.example/sign-in and paste the code here:')
+    const code = await firstLine()
+    writeFileSync(signInFile, '{}', { mode: 0o600 })
+    print('Saved.')
+    if (code === 'fail') process.exit(1)
+    await sleep(3_600_000)
+  },
+
+  /** Saves a sign-in only while it is being ended. */
+  async signInLate() {
+    process.on('SIGINT', async () => {
+      await sleep(700)
+      writeFileSync(signInFile, '{}', { mode: 0o600 })
+      process.exit(0)
+    })
+    print('Open https://claude.example/sign-in and paste the code here:')
+    await sleep(3_600_000)
+  },
+
+  accountBroken() {
+    process.exit(1)
+  },
+
   async signOut() {
     // As the real one: it needs the network to say that it has ended.
     await tunnel('agent.test:443')

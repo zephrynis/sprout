@@ -121,6 +121,58 @@ describe('Docker', { skip }, () => {
       await runner.cancelSignIn(await runner.startSignIn(account, 'subscription'))
     })
 
+    const signInWith = (name: string) => {
+      const program = standIn(name)
+      return { ...world.config.programs, signIn: { subscription: program, console: program } }
+    }
+    const over = (id: string) =>
+      until('the end', async () => {
+        const now = await runner.signIn(id)
+        return now.state !== 'waiting' && now
+      })
+
+    test('finds a sign-in that was saved before the attempt failed, was cancelled or ran out of time', async () => {
+      const programs = signInWith('signInSaved')
+      for (const how of ['fail', 'cancel', 'time out']) {
+        runner = await world.open({ programs, limits: { ...defaultLimits, signInMs: how === 'time out' ? 8000 : 600_000 } })
+        const account = randomUUID()
+        const id = await runner.startSignIn(account, 'subscription')
+        await runner.enterCode(id, how)
+        await until('the sign-in to be saved', async () => (await runner.signIn(id)).output.includes('Saved.'))
+        if (how === 'cancel') await runner.cancelSignIn(id)
+        const status = await over(id)
+        assert.equal(status.state, 'done', how)
+        assert.deepEqual(await runner.account(account), { kind: 'dummy', expiresAt: null })
+        assert.match((await runner.removeAccount(account)).output, /Signed out/)
+        assert.equal(await runner.account(account), null)
+        assert.equal(await docker('volume', 'ls', '-q', '--filter', `name=${account}`), '')
+        await runner.close()
+      }
+    })
+
+    test('does not report the end of an attempt before the program can no longer save a sign-in', async () => {
+      runner = await world.open({ programs: signInWith('signInLate') })
+      const id = await runner.startSignIn(randomUUID(), 'subscription')
+      await until('the address', async () => (await runner.signIn(id)).output.includes('https://'))
+      const cancelling = runner.cancelSignIn(id)
+      assert.equal((await over(id)).state, 'done')
+      await cancelling
+    })
+
+    test('says so if it cannot tell whether a sign-in succeeded, and asks again', async () => {
+      const { programs } = world.config
+      runner = await world.open({ programs: { ...programs, account: standIn('accountBroken') } })
+      const account = randomUUID()
+      const id = await runner.startSignIn(account, 'subscription')
+      await runner.enterCode(id, signInCode)
+      assert.equal((await over(id)).state, 'unknown')
+      assert.equal((await runner.signIn(id)).state, 'unknown')
+      await assert.rejects(runner.account(account))
+      await runner.close()
+      runner = await world.open()
+      assert.equal((await runner.signIn(id)).state, 'done')
+    })
+
     test('deletes a sign-in even if the program cannot sign out', async () => {
       runner = await world.open()
       const account = await connect(runner)

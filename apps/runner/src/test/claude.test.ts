@@ -104,6 +104,8 @@ describe('Claude Code', { skip }, () => {
     assert.deepEqual(await status(), { signedIn: true, kind: 'Claude Max', expiresAt: '2030-07-11T11:33:20.000Z' })
     await shell([`${volume}:/claude`], `rm /claude/.credentials.json; echo '{"primaryApiKey":"sk-ant-api03-dummy"}' > /claude/.claude.json`)
     assert.deepEqual(await status(), { signedIn: true, kind: 'API billing', expiresAt: null })
+    // If Claude Code cannot be asked, that must not look like nobody being signed in.
+    await assert.rejects(shell([`${volume}:/claude`], `PATH=/nowhere $(command -v node) ${command[1]}`), /did not say/)
   })
 
   test('signs out, says that Anthropic did not confirm it, and leaves nothing behind', async () => {

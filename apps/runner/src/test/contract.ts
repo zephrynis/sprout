@@ -208,6 +208,7 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
           })
           assert.equal(status.state, state)
           assert.ok(!status.output.includes('wrong-code-value'))
+          assert.equal(await runner.account(account), null)
           await refuses(runner.startStage(randomUUID(), 'work', { account, prompt: 'x' }), 'not_found')
         }
       })
@@ -225,9 +226,11 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
         const account = randomUUID()
         const id = await runner.startSignIn(account, 'subscription')
         await refuses(runner.startSignIn(account, 'subscription'), 'conflict')
+        await refuses(runner.account(account), 'conflict')
         await runner.cancelSignIn(id)
         await runner.cancelSignIn(id)
         await connect(account)
+        assert.deepEqual(Object.keys((await runner.account(account))!).sort(), ['expiresAt', 'kind'])
 
         const run = await work([{ do: 'hang' }], account)
         await refuses(work([], account), 'conflict')
@@ -244,6 +247,7 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
         const account = await connect()
         assert.match((await runner.removeAccount(account)).output, /signed out/i)
         assert.deepEqual(await runner.removeAccount(account), { output: '' })
+        assert.equal(await runner.account(account), null)
         await refuses(work([], account), 'not_found')
       })
     })

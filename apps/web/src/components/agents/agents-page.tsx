@@ -1,6 +1,6 @@
 import { BotIcon, ComputerTerminal01Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
 import styles from '@/components/connections/connections.module.css'
 import { Notice } from '@/components/connections/notice'
 import { messageOf } from '@/components/settings/form-footer'
@@ -45,7 +45,7 @@ export function AgentsPage() {
       />
     )
   }
-  return <ClaudeCode account={claude} />
+  return <ClaudeCode account={claude} isChecking={accounts.isFetching} onCheck={() => void accounts.refetch()} />
 }
 
 const STATUS = {
@@ -54,20 +54,25 @@ const STATUS = {
   disconnected: { label: 'Not connected', tone: 'neutral' },
 } as const
 
-function ClaudeCode({ account }: { account: ClaudeAccount }) {
+/** An attempt has ended, and whether it connected anything could not be checked. */
+const UNKNOWN = { label: 'Not checked', tone: 'neutral' } as const
+
+function ClaudeCode({ account, isChecking, onCheck }: { account: ClaudeAccount; isChecking: boolean; onCheck: () => void }) {
   const start = useStartClaudeSignIn()
+  const cancel = useCancelClaudeSignIn()
   const disconnect = useDisconnectClaude()
   /** Disconnect was pressed once and is waiting for confirmation. */
   const [confirming, setConfirming] = useState(false)
   const { signIn } = account
   const isConnected = account.status === 'connected'
-  const { label, tone } = STATUS[account.status]
+  const { label, tone } = !isConnected && signIn?.state === 'unknown' ? UNKNOWN : STATUS[account.status]
   const facts = isConnected
     ? [account.kind, account.expiresAt && `sign-in ends ${fullDate(account.expiresAt)}`].filter(Boolean).join(' · ')
     : 'Use your Claude plan, or pay for API use'
 
   const connect = (method: 'subscription' | 'console') => {
     disconnect.reset()
+    cancel.reset()
     start.mutate(method)
   }
 
@@ -85,6 +90,11 @@ function ClaudeCode({ account }: { account: ClaudeAccount }) {
               It said: <span className="wrap-anywhere">{disconnect.data.output}</span>
             </>
           )}
+        </Notice>
+      )}
+      {cancel.isSuccess && isConnected && (
+        <Notice tone="success" onClose={() => cancel.reset()}>
+          Claude Code had already signed you in when you cancelled. Disconnect to delete that sign-in.
         </Notice>
       )}
       <ul className="rounded-lg border">
@@ -108,7 +118,10 @@ function ClaudeCode({ account }: { account: ClaudeAccount }) {
                   variant="danger"
                   compact
                   disabled={disconnect.isPending}
-                  onClick={() => disconnect.mutate(undefined, { onSettled: () => setConfirming(false) })}
+                  onClick={() => {
+                    cancel.reset()
+                    disconnect.mutate(undefined, { onSettled: () => setConfirming(false) })
+                  }}
                 >
                   {disconnect.isPending ? 'Disconnecting…' : 'Confirm disconnect'}
                 </SettingsButton>
@@ -142,7 +155,22 @@ function ClaudeCode({ account }: { account: ClaudeAccount }) {
             : messageOf(disconnect.error, 'Claude Code could not be disconnected. Try again.')}
         </p>
       )}
-      {signIn && !start.isPending && <SignIn signIn={signIn} />}
+      {signIn && !start.isPending && signIn.state === 'waiting' && <SignIn signIn={signIn} cancel={cancel} />}
+      {signIn && !start.isPending && signIn.state !== 'waiting' && (
+        <EndedSignIn
+          state={signIn.state}
+          output={signIn.output}
+          isBusy={isChecking || cancel.isPending || disconnect.isPending}
+          onCheck={onCheck}
+          onDismiss={() => cancel.mutate()}
+          onDelete={() => disconnect.mutate()}
+        />
+      )}
+      {cancel.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          {messageOf(cancel.error, 'That did not work. Try again.')}
+        </p>
+      )}
       <p className="text-sm text-muted-foreground">
         Claude Code keeps your sign-in in a file on this server, only for you. Sprout never opens that file, but it is not encrypted:
         whoever runs the server, or can read its backups, could.
@@ -155,12 +183,79 @@ const ENDED: Record<Exclude<ClaudeSignIn['state'], 'waiting'>, string> = {
   failed: 'Claude Code could not sign you in. Try again.',
   timed_out: 'Nobody finished this sign-in within 10 minutes. Try again.',
   cancelled: 'This sign-in was cancelled.',
+  unknown:
+    'This sign-in has ended, but Sprout could not find out whether Claude Code saved it. Check again, or delete what is there.',
+}
+
+/** What the program printed. Stays at the end, where the news is, as it prints more. */
+function Output({ text }: { text: string }) {
+  const box = useRef<HTMLPreElement>(null)
+  useEffect(() => {
+    box.current?.scrollTo({ top: box.current.scrollHeight })
+  }, [text])
+  if (!text) return null
+  return (
+    <pre
+      ref={box}
+      aria-label="What Claude Code printed"
+      className="max-h-96 overflow-y-auto rounded-md border bg-background p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground wrap-anywhere"
+    >
+      {text}
+    </pre>
+  )
+}
+
+/** An attempt that connected nothing, as far as is known. Deleting is always offered, in case something was left. */
+function EndedSignIn({
+  state,
+  output,
+  isBusy,
+  onCheck,
+  onDismiss,
+  onDelete,
+}: {
+  state: keyof typeof ENDED
+  output: string
+  isBusy: boolean
+  onCheck: () => void
+  onDismiss: () => void
+  onDelete: () => void
+}) {
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border p-4">
+      <p role="alert" className="text-sm">
+        {ENDED[state]}
+      </p>
+      <Output text={output} />
+      <div className="flex flex-wrap items-center gap-2">
+        {state === 'unknown' ? (
+          <SettingsButton disabled={isBusy} onClick={onCheck}>
+            Check again
+          </SettingsButton>
+        ) : (
+          <SettingsButton disabled={isBusy} onClick={onDismiss}>
+            Dismiss
+          </SettingsButton>
+        )}
+        <SettingsButton variant="ghost" disabled={isBusy} onClick={onDelete}>
+          Delete sign-in data
+        </SettingsButton>
+      </div>
+    </div>
+  )
+}
+
+/** What the program added since the code was sent, which is why it did not take it. */
+function answerTo(sentAt: string | null, output: string) {
+  if (sentAt === null || sentAt === output) return undefined
+  // Only the end of a long output is kept, so its start can be gone.
+  const added = output.startsWith(sentAt) ? output.slice(sentAt.length) : (output.trim().split('\n').at(-1) ?? '')
+  return added.trim() || undefined
 }
 
 /** What the program prints, its link, and where the code goes. */
-function SignIn({ signIn }: { signIn: ClaudeSignIn }) {
+function SignIn({ signIn, cancel }: { signIn: ClaudeSignIn; cancel: ReturnType<typeof useCancelClaudeSignIn> }) {
   const enter = useEnterClaudeCode()
-  const cancel = useCancelClaudeSignIn()
   const [code, setCode] = useState('')
   /** What the program had printed when the code was sent. Until that changes, it is still checking. */
   const [sentAt, setSentAt] = useState<string | null>(null)
@@ -174,30 +269,6 @@ function SignIn({ signIn }: { signIn: ClaudeSignIn }) {
     setCode('')
   }
 
-  const output = signIn.output && (
-    <pre
-      aria-label="What Claude Code printed"
-      className="max-h-96 overflow-y-auto rounded-md border bg-background p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground wrap-anywhere"
-    >
-      {signIn.output}
-    </pre>
-  )
-
-  if (signIn.state !== 'waiting') {
-    return (
-      <div className="flex flex-col gap-3 rounded-lg border p-4">
-        <p role="alert" className="text-sm">
-          {ENDED[signIn.state]}
-        </p>
-        {output}
-        <div>
-          <SettingsButton disabled={cancel.isPending} onClick={() => cancel.mutate()}>
-            Dismiss
-          </SettingsButton>
-        </div>
-      </div>
-    )
-  }
   return (
     <form onSubmit={submit} className="flex flex-col gap-4 rounded-lg border p-4">
       <div className="flex flex-col items-start gap-3">
@@ -210,7 +281,7 @@ function SignIn({ signIn }: { signIn: ClaudeSignIn }) {
           </ButtonAnchor>
         )}
       </div>
-      {output}
+      <Output text={signIn.output} />
       <Field
         label="Code for Claude Code"
         value={code}
@@ -221,7 +292,7 @@ function SignIn({ signIn }: { signIn: ClaudeSignIn }) {
         maxLength={5000}
         disabled={!address}
         hint="Goes straight to Claude Code. Sprout does not save it."
-        error={enter.isError ? messageOf(enter.error, 'The code could not be passed on. Try again.') : undefined}
+        error={enter.isError ? messageOf(enter.error, 'The code could not be passed on. Try again.') : answerTo(sentAt, signIn.output)}
       />
       <div className="flex flex-wrap items-center gap-2">
         <SettingsButton data-primary type="submit" disabled={!code.trim() || isChecking}>
@@ -234,11 +305,6 @@ function SignIn({ signIn }: { signIn: ClaudeSignIn }) {
           {isChecking && 'Claude Code is checking the code…'}
         </p>
       </div>
-      {cancel.isError && (
-        <p role="alert" className="text-sm text-destructive">
-          {messageOf(cancel.error, 'The sign-in could not be cancelled. Try again.')}
-        </p>
-      )}
     </form>
   )
 }

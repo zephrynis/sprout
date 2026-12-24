@@ -76,6 +76,7 @@ interface Runner {
   signIn(id: SignInId): Promise<SignInStatus>                     // output so far, and how it ended
   enterCode(id: SignInId, code: string): Promise<void>
   cancelSignIn(id: SignInId): Promise<void>
+  account(account: AccountId): Promise<AccountDetails | null>     // who the program says is signed in
   removeAccount(account: AccountId): Promise<{ output: string }>  // what the program said about signing out
   startStage(run: RunId, stage: 'fetch' | 'work', input: StageInput): Promise<void>
   requests(run: RunId): Promise<AgentRequest[]>                   // open, sync or publish; never trusted
@@ -141,7 +142,7 @@ Claude Code 2.1.357 on Docker Desktop, with a fake Anthropic API, dummy credenti
 2. The page shows the program's own output and its link. The person signs in on Anthropic's site.
 3. Anthropic shows a code. The person pastes it into an input labelled as going to Claude Code. Sprout passes it on without saving or logging it. If it is not complete, the program says so and takes another.
 4. Claude Code writes its own credential file. The container ends.
-5. The runner runs `claude auth status` and passes on only: connected or not, the kind of account, and when the sign-in ends. The program also names the email address and organisation, which are dropped there.
+5. The runner runs `claude auth status` and passes on only: connected or not, the kind of account, and when the sign-in ends. The program also names the email address and organisation, which are dropped there. It does this however the attempt ended, because a sign-in can be saved just before a cancel or a timeout. If the program cannot be asked, the page says so instead of reporting a failure. After every attempt that did not succeed, the page offers to delete what is there.
 
 The page needs a browser session, allows one attempt at a time, and gives up after 10 minutes, or once the program has printed 1 MB. It is plain text and an input, so it works on a phone. The attempt carries on if the page is closed.
 
