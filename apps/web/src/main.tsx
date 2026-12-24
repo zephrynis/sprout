@@ -2,12 +2,14 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createRouter } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { ViewerGate } from '@/components/shell/viewer-gate'
 import { queryClient } from '@/lib/query-client'
-import { watchViewer } from '@/lib/viewer-change'
+import { createDoubt, watchViewer } from '@/lib/viewer-change'
 import { routeTree } from './routeTree.gen'
 import './index.css'
 
-watchViewer(queryClient, 'BroadcastChannel' in window ? new BroadcastChannel('sprout.viewer') : null, () => window.location.reload())
+const doubt = createDoubt()
+watchViewer(queryClient, 'BroadcastChannel' in window ? new BroadcastChannel('sprout.viewer') : null, doubt, () => window.location.reload())
 
 const router = createRouter({
   routeTree,
@@ -33,7 +35,9 @@ for (const { routeId } of router.matchRoutes(router.latestLocation)) {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <ViewerGate doubt={doubt}>
+        <RouterProvider router={router} />
+      </ViewerGate>
     </QueryClientProvider>
   </StrictMode>,
 )

@@ -3,7 +3,8 @@
  * someone signs out in another tab, nothing on this page may stay: it would be shown, and changed, under the
  * wrong name. So everything that was read is deleted, and the page is loaded anew.
  *
- * What was read about agents can quote private code, so that goes as soon as there is any doubt.
+ * As soon as there is any doubt, the whole page is taken away until it is known who is signed in: see
+ * `viewer-gate.tsx`. What was read about agents can quote private code, so that is also deleted.
  */
 import type { Query, QueryClient } from '@tanstack/react-query'
 import { ApiError } from '@/lib/api/client'
@@ -12,6 +13,26 @@ import { viewerIn } from '@/lib/session'
 
 /** Tells the other tabs who is signed in. A `BroadcastChannel`, or null where there is none. */
 type Tabs = Pick<BroadcastChannel, 'postMessage'> & { onmessage: ((event: MessageEvent) => void) | null }
+
+/** Whether someone else may be signed in than the page shows. */
+export type Doubt = ReturnType<typeof createDoubt>
+
+export function createDoubt() {
+  let isUnsure = false
+  const listeners = new Set<() => void>()
+  return {
+    get: () => isUnsure,
+    set: (next: boolean) => {
+      if (next === isUnsure) return
+      isUnsure = next
+      for (const listener of listeners) listener()
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+  }
+}
 
 const AGENTS = { queryKey: ['agents'] }
 
@@ -22,11 +43,13 @@ const userOf = (viewer: string) => viewer.split('.')[0]
  * Returns what ends it. `reload` loads the page anew, which also closes dialogs and drops what was typed for
  * the one before. If nobody is signed in any more, the app's routes then lead to sign-in.
  */
-export function watchViewer(client: QueryClient, tabs: Tabs | null, reload: () => void) {
+export function watchViewer(client: QueryClient, tabs: Tabs | null, doubt: Doubt, reload: () => void) {
   const cache = client.getQueryCache()
   let viewer = viewerIn(client)
   /** Set from when someone else may be signed in until that is known. */
   let isUnsure = false
+  /** The page is being loaded anew. Until it is, more answers can come in. */
+  let isLeaving = false
 
   /**
    * Also drops the answers that are still on their way, and shows that on the page at once. The page may
@@ -37,6 +60,8 @@ export function watchViewer(client: QueryClient, tabs: Tabs | null, reload: () =
   }
   const askWhoItIs = () => {
     isUnsure = true
+    // Before anyone was known, there is nothing to take away, and someone may be typing to sign in.
+    if (viewer !== '') doubt.set(true)
     forget()
     void client.invalidateQueries({ queryKey: sessionQuery.queryKey, refetchType: 'all' })
   }
@@ -58,12 +83,15 @@ export function watchViewer(client: QueryClient, tabs: Tabs | null, reload: () =
         for (const query of cache.getAll()) {
           if (query.queryKey[0] !== sessionQuery.queryKey[0] && query.queryKey[0] !== AGENTS.queryKey[0]) query.reset()
         }
+        isLeaving = true
         reload()
       }
     } else if (wasUnsure) {
-      // It was someone else only for a moment. Pages that show them go on.
-      void client.refetchQueries({ queryKey: [...AGENTS.queryKey, viewer], type: 'active' })
+      // It was someone else only for a moment. Pages go on, but read anew what may have been answered then.
+      void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== sessionQuery.queryKey[0] })
     }
+    // If the page was taken away for someone else, it does not come back before it is loaded anew.
+    if (!isLeaving) doubt.set(false)
   }
 
   const stop = cache.subscribe((event) => {
