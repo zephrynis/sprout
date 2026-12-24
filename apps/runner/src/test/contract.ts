@@ -342,6 +342,42 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
       })
     })
 
+    test('fetching, waiting and working share one limit, also after restarts', async () => {
+      const totalMs = 2000 * slowness
+      await use({ totalMs })
+      const account = await connect()
+      const run = randomUUID()
+      await runner.startStage(run, 'fetch', setup.repository)
+      const began = Date.now()
+      assert.deepEqual(await ended(run, 'fetch'), { outcome: 'done' })
+      runner = await setup.restart()
+      await sleep(Math.max(0, began + totalMs * 0.6 - Date.now()))
+      await runner.startStage(run, 'work', { account, prompt: setup.prompt([{ do: 'hang' }]) })
+      runner = await setup.restart()
+      assert.deepEqual(await ended(run), { outcome: 'timed_out', limit: 'total' })
+      // With a limit of its own the work would have gone on for much longer than this.
+      const { work } = await runner.status(run)
+      assert.ok(work.state === 'ended')
+      const took = Date.parse(work.endedAt) - began
+      assert.ok(took < totalMs * 1.4, `${took} of ${totalMs} ms`)
+    })
+
+    test('nothing starts once that time is over, also after a restart', async () => {
+      await use({ totalMs: 1000 * slowness })
+      const account = await connect()
+      const run = randomUUID()
+      await runner.startStage(run, 'fetch', setup.repository)
+      const began = Date.now()
+      await ended(run, 'fetch')
+      await sleep(Math.max(0, began + 1000 * slowness - Date.now()))
+      runner = await setup.restart()
+      await refuses(runner.startStage(run, 'work', { account, prompt: setup.prompt([]) }), 'timed_out')
+      await refuses(runner.startStage(run, 'fetch', setup.repository), 'timed_out')
+      assert.equal((await runner.status(run)).work.state, 'not_started')
+      // Another run has its own time.
+      assert.deepEqual(await ended(await work([], account)), { outcome: 'done' })
+    })
+
     describe('events', () => {
       test('come in order, continue from a cursor, and are followed while the run works', async () => {
         const repository = setup.repository.repository
@@ -518,9 +554,29 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
         await ended(await work([], account))
       })
 
-      test('stopping a run it does not know does nothing', async () => {
-        await runner.stop(randomUUID())
+      test('a start that arrives after the run was removed is refused, also after a restart', async () => {
+        const account = await connect()
+        const fetched = randomUUID()
+        await runner.startStage(fetched, 'fetch', setup.repository)
+        await ended(fetched, 'fetch')
+        // Never seen here, as if its first start had been held up on the way.
+        const unseen = randomUUID()
+        const stopped = randomUUID()
+        await runner.remove(fetched)
+        await runner.remove(unseen)
+        await runner.stop(stopped)
+        for (const restarts of [false, true]) {
+          if (restarts) runner = await setup.restart()
+          for (const run of [fetched, unseen, stopped]) {
+            await refuses(runner.startStage(run, 'fetch', setup.repository), 'stopped')
+            await refuses(runner.startStage(run, 'work', { account, prompt: setup.prompt([]) }), 'stopped')
+            await runner.remove(run)
+            await refuses(runner.status(run), 'not_found')
+          }
+        }
         assert.deepEqual(await runner.list(), [])
+        // The account is not held by any of that.
+        assert.deepEqual(await ended(await work([], account)), { outcome: 'done' })
       })
     })
 

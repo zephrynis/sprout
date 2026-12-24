@@ -9,9 +9,8 @@
  * note: an empty volume whose labels hold the value. Docker never changes the labels of a volume
  * that exists, so the first note under a name counts.
  *
- * The programs inside the containers are named in the configuration. For signing in and out that
- * is Claude Code itself. Until steps 6 and 7 of the design the others are only the stand-ins of
- * the tests, and `publish` has no separate check before the push.
+ * The programs inside the containers are named in the configuration: see `../programs.ts`. Until step 7
+ * of the design there is none to push with, and `publish` has no separate check before the push.
  */
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -57,6 +56,7 @@ import {
   type StageEnd,
   type StageStatus,
   cutText,
+  maxEventFiles,
 } from '../runner.ts'
 import { type Container, Engine, EngineError, type Labels, maxLineBytes, printsTooMuch } from './engine.ts'
 
@@ -68,7 +68,7 @@ export interface Program {
 
 /**
  * Set by the operator. The programs get their input as one line of JSON on standard input, and
- * except for `signIn`, `signOut`, `tools` and `agent` they give their result as the last line they print.
+ * except for `signIn`, `signOut`, `clear`, `tools` and `agent` they give their result as the last line they print.
  */
 export interface DockerConfig {
   /** Starts every name, so that several installations can share one Docker. */
@@ -83,17 +83,24 @@ export interface DockerConfig {
     account: Program
     /** Ends the sign-in at /claude. What it prints is shown to the person. */
     signOut: Program
+    /** Deletes everything at /claude but the sign-in. Has no network. */
+    clear: Program
     /** Gets a `FetchInput` and writes to /clean, which the tools can only read. */
     fetch: Program
+    /** Lists the files at /work that differ from /clean. Can only read both, and has no network. */
+    changes: Program
     /** Gets an `AllowedPush`. */
     push: Program
-    /** Gets `{ prompt }`. Works on /work and has the sign-in at /claude. */
+    /** Gets `{ prompt, turns }`. Works on /work and has the sign-in at /claude. */
     agent: Program
-    /** Serves commands to the agent at http://tools:8811 and works on /work. */
+    /** Serves commands to the agent at http://tools:8811 and works on /work. Not trusted by anyone else. */
     tools: Program
   }
-  /** What one line of the agent's output means. The last one can be cut off, if the agent was ended. */
-  readAgent(line: string): AgentOutput[]
+  /**
+   * Makes a reader for the agent's output, which then gets it line by line from the start. The last
+   * line can be cut off, if the agent was ended.
+   */
+  agentReader(): (line: string) => AgentOutput[]
   /** As `name:port`. Fetching and pushing can only reach the host in their input. */
   hosts: { agent: string[]; tools: string[] }
   /** Hosts from any list that may have a private address, such as a package mirror. */
@@ -105,6 +112,8 @@ export interface DockerConfig {
    * Docker adds to each line, too. A single line of more than `maxLineBytes` also ends it.
    */
   maxOutputBytes: number
+  /** The largest file that fetching may write, and so the largest repository: all of it comes in one. */
+  maxRepositoryBytes: number
   /** Memory in bytes. */
   resources: { agent: Resources; tools: Resources }
 }
@@ -114,20 +123,21 @@ export interface Resources {
   cpus: number
 }
 
-export type AgentOutput = { event: RunnerEventBody } | { end: Extract<StageEnd, { outcome: 'failed' }> }
+export type AgentOutput = { event: RunnerEventBody } | { end: Extract<StageEnd, { outcome: 'failed' | 'timed_out' }> }
 
 const megabyte = 1024 * 1024
 
-export const defaultDockerLimits: Pick<DockerConfig, 'pushMs' | 'maxOutputBytes' | 'resources'> = {
+export const defaultDockerLimits: Pick<DockerConfig, 'pushMs' | 'maxOutputBytes' | 'maxRepositoryBytes' | 'resources'> = {
   pushMs: 5 * 60_000,
   maxOutputBytes: 200_000_000,
+  maxRepositoryBytes: 2_000_000_000,
   resources: {
     agent: { memory: 1024 * megabyte, cpus: 0.5 },
     tools: { memory: 3072 * megabyte, cpus: 1.5 },
   },
 }
 
-type Kind = 'gateway' | 'prepare' | 'probe' | 'signIn' | 'signOut' | 'account' | 'fetch' | 'push' | 'agent' | 'tools'
+type Kind = 'gateway' | 'prepare' | 'probe' | 'signIn' | 'signOut' | 'account' | 'clear' | 'fetch' | 'changes' | 'push' | 'agent' | 'tools'
 
 /** The agent and the tools share a group, so that each can change the files of the other. */
 const users: Record<Kind, string> = {
@@ -137,9 +147,11 @@ const users: Record<Kind, string> = {
   signIn: '1000:3000',
   signOut: '1000:3000',
   account: '1000:3000',
+  clear: '1000:3000',
   agent: '1000:3000',
   tools: '2000:3000',
   fetch: '4000:3000',
+  changes: '4000:3000',
   push: '6000:6000',
 }
 
@@ -155,6 +167,9 @@ const maxSignInBytes = 1_000_000
 /** The most characters of it that are passed on. */
 const maxSignInText = 20_000
 const signOutMs = 60_000
+/** Git prints little when it fetches, but passes on what the code host says, which can go on for ever. */
+const maxFetchOutput = 1_000_000
+const changesMs = 60_000
 const smallJob: Resources = { memory: 512 * megabyte, cpus: 1 }
 
 const label = {
@@ -177,6 +192,7 @@ const fetchResult = z.discriminatedUnion('ok', [
   z.object({ ok: z.literal(true) }),
   z.object({ ok: z.literal(false), message: z.string() }),
 ])
+const changesResult = z.array(z.object({ repository: z.string(), files: z.array(z.string()), total: z.int() }))
 const pushResult = z.discriminatedUnion('result', [
   z.object({
     result: z.literal('pushed'),
@@ -201,6 +217,9 @@ interface CreateOptions {
   /** `once` closes standard input after the first writer. */
   stdin?: 'once' | 'open'
   capabilities?: string[]
+  maxFileBytes?: number
+  /** When the run has to be over. From then on it is not started, and gets no input. */
+  deadline?: number
 }
 
 interface Cell {
@@ -222,6 +241,12 @@ async function ifThere(work: Promise<unknown>) {
   } catch (error) {
     if (!hasStatus(error, 404, 409)) throw error
   }
+}
+
+const stopKey = (run: RunId) => `stop-${run}`
+
+function mustBeInTime(deadline: number) {
+  if (Date.now() >= deadline) throw new RunnerError('timed_out', 'This run has taken as long as it may.')
 }
 
 const hostOf = (url: string) => {
@@ -364,12 +389,15 @@ export class DockerRunner implements Runner {
       stage === 'fetch' ? this.#prepareFetch(run, parse(fetchInputSchema, input)) : this.#prepareWork(run, parse(workInputSchema, input))
     await this.#mustBeReady()
     await this.#lock(run, async () => {
+      // Also for one that is not there: it may have been removed while this call was on its way.
+      await this.#mustNotBeStopped(run)
       const isNew = !(await this.#hasVolume(this.#workVolume(run)))
       if (!isNew) {
-        await this.#mustNotBeStopped(run)
         const { state } = await this.#stageStatus(run, stage)
         if (state === 'running') throw new RunnerError('conflict', `This run's ${stage} stage is already running.`)
         if (stage === 'work' && state === 'ended') throw new RunnerError('conflict', 'This run has already worked.')
+        // Again right before each container starts, because getting there takes time.
+        mustBeInTime(await this.#deadline(run))
       }
       await start(isNew)
     })
@@ -428,7 +456,7 @@ export class DockerRunner implements Runner {
     return { fetch, work }
   }
 
-  async *events(run: RunId, after: Cursor): AsyncGenerator<RunnerEvent> {
+  async *events(run: RunId, after: Cursor, { follow = true }: { follow?: boolean } = {}): AsyncGenerator<RunnerEvent> {
     parse(cursorSchema, after)
     await this.#mustExist(run)
     const isRunning = async () => {
@@ -440,27 +468,33 @@ export class DockerRunner implements Runner {
       const agent = await this.#latest(run, 'agent')
       if (agent) {
         let cursor = 0
-        for await (const line of this.#engine.logs(agent.Id, { follow: true, signal: this.#closed.signal })) {
+        const read = this.#config.agentReader()
+        for await (const line of this.#engine.logs(agent.Id, { follow, signal: this.#closed.signal })) {
           if (line.stream !== 'stdout' || line.text === null) continue
-          for (const output of this.#config.readAgent(line.text)) {
+          for (const output of read(line.text)) {
             if ('event' in output && ++cursor > after) yield { cursor, at: line.at, ...cut(output.event) }
           }
         }
-        while (await isRunning()) await sleep(200)
+        // It was seen to have ended before its output was read, or that was followed to its end.
+        if ((follow || !agent.State.Running) && !this.#closed.signal.aborted) {
+          const { at, events } = await this.#changes(run, agent.Config.Labels[label.cell])
+          for (const event of events) if (++cursor > after) yield { cursor, at, ...cut(event) }
+        }
+        while (follow && (await isRunning())) await sleep(200)
         return
       }
-      if (!(await isRunning())) return
+      if (!follow || !(await isRunning())) return
       await sleep(200)
     }
   }
 
   async stop(run: RunId) {
     parse(idSchema, run)
-    if (!(await this.#hasVolume(this.#workVolume(run)))) return
-    // Under the lock, so that whatever was just starting is seen here and nothing starts after it.
+    // Under the lock, so that whatever was just starting is seen here and nothing starts after it. The
+    // note is also left for a run that is not there, because its first start may still be on its way.
     const running = await this.#lock(run, async () => {
       const mine = { [label.run]: run }
-      await this.#note(`stop-${run}`, mine, true)
+      await this.#note(stopKey(run), mine, true)
       return [
         ...(await this.#running({ ...mine, [label.kind]: 'agent' })),
         ...(await this.#running({ ...mine, [label.kind]: 'fetch' })),
@@ -475,7 +509,8 @@ export class DockerRunner implements Runner {
       const mine = { [label.run]: run }
       const containers = await this.#containers(mine)
       const networks = await this.#engine.networks(this.#own(mine))
-      for (const cell of new Set([...containers, ...networks].map(({ Labels }) => Labels[label.cell]))) await this.#removeCell(cell)
+      for (const cell of new Set([...containers, ...networks].flatMap(({ Labels }) => Labels[label.cell] ?? []))) await this.#removeCell(cell)
+      for (const { Id } of await this.#containers(mine)) await ifThere(this.#engine.removeContainer(Id))
       for (const account of new Set(containers.flatMap(({ Labels }) => Labels[label.account] ?? []))) {
         const note = this.#noteName(`removed-${account}`)
         if (!(await this.#hasVolume(note))) continue
@@ -484,8 +519,11 @@ export class DockerRunner implements Runner {
       }
       // The working files go last: as long as they are there, the run is listed and can be removed again.
       const last = this.#workVolume(run)
+      // That it was stopped is never forgotten. A start that was held up somewhere, for however long,
+      // would otherwise be taken for a new run with all its time ahead.
+      const stopped = this.#noteName(stopKey(run))
       for (const { Name } of await this.#engine.volumes(this.#own(mine))) {
-        if (Name !== last) await ifThere(this.#engine.removeVolume(Name))
+        if (Name !== last && Name !== stopped) await ifThere(this.#engine.removeVolume(Name))
       }
       await ifThere(this.#engine.removeVolume(last))
     })
@@ -502,6 +540,7 @@ export class DockerRunner implements Runner {
     return (isNew: boolean) =>
       this.#newRun(run, isNew, async () => {
         const labels = { [label.run]: run }
+        const deadline = await this.#deadline(run)
         const old = await this.#containers({ ...labels, [label.kind]: 'fetch' })
         const cell = await this.#openCell(labels, [{ name: 'fetch', hosts: [hostOf(input.url)] }])
         const container = await this.#inCell(cell, () =>
@@ -511,14 +550,16 @@ export class DockerRunner implements Runner {
               program: this.#config.programs.fetch,
               labels: cell.labels,
               networks: { [cell.network]: {} },
-              env: this.#proxy(cell, 'fetch'),
+              env: { ...this.#proxy(cell, 'fetch'), MAX_BYTES: String(this.#config.maxRepositoryBytes) },
               volumes: { '/clean': { name: this.#cleanVolume(run) } },
+              maxFileBytes: this.#config.maxRepositoryBytes,
               stdin: 'once',
+              deadline,
             },
             input,
           ),
         )
-        this.#watchFetch(container, cell.labels, Date.now())
+        this.#watchFetch(container, cell.labels)
         for (const { Id } of old) await ifThere(this.#engine.removeContainer(Id))
       })
   }
@@ -529,17 +570,23 @@ export class DockerRunner implements Runner {
       this.#lock(account, async () => {
         await this.#mustBeFree(account)
         const volume = this.#accountVolume(account)
-        if (!(await this.#hasVolume(volume)) || !(await this.#accountDetails(account))) {
-          throw new RunnerError('not_found', 'This account is not signed in.')
+        const details = (await this.#hasVolume(volume)) && (await this.#accountDetails(account))
+        if (!details) throw new RunnerError('not_found', 'This account is not signed in.')
+        if (details.expiresAt && Date.parse(details.expiresAt) < (isNew ? Date.now() + this.#config.limits.totalMs : await this.#deadline(run))) {
+          throw new RunnerError('expires_soon', 'This sign-in ends before the run could be over.')
         }
+        // Also before, in case an earlier run could not be cleared up after.
+        await this.#clearAccount(account)
         await this.#newRun(run, isNew, () => this.#work(run, account, prompt))
       })
   }
 
   async #work(run: RunId, account: AccountId, prompt: string) {
-    const { hosts, programs, resources } = this.#config
+    const { hosts, programs, resources, limits } = this.#config
+    const commandLimit = { COMMAND_SECONDS: String(Math.max(1, Math.floor((limits.silenceMs * 0.9) / 1000))) }
     // The request label tells this gateway from those that take no requests.
     const labels = { [label.run]: run }
+    const deadline = await this.#deadline(run)
     const cell = await this.#openCell(
       labels,
       [
@@ -556,12 +603,14 @@ export class DockerRunner implements Runner {
         networks: { [cell.network]: { Aliases: ['tools'] } },
         env: {
           ...this.#proxy(cell, 'tools'),
+          ...commandLimit,
           DROP_BOX: `http://tools:${cell.passwords.tools}@gateway:8080`,
           // Repository code can read this, so it only gets what is needed to check the token.
           TOOLS_TOKEN_SHA256: createHash('sha256').update(token).digest('hex'),
         },
         volumes: { '/work': { name: this.#workVolume(run) }, '/clean': { name: this.#cleanVolume(run), readOnly: true } },
         resources: resources.tools,
+        deadline,
       })
       // If the container is gone later, this still says that the run has worked.
       const began = `began-${run}`
@@ -573,19 +622,20 @@ export class DockerRunner implements Runner {
             program: programs.agent,
             labels: { ...cell.labels, [label.account]: account },
             networks: { [cell.network]: {} },
-            env: { ...this.#proxy(cell, 'agent'), TOOLS_TOKEN: token },
+            env: { ...this.#proxy(cell, 'agent'), ...commandLimit, TOOLS_TOKEN: token },
             volumes: { '/work': { name: this.#workVolume(run) }, '/claude': { name: this.#accountVolume(account) } },
             resources: resources.agent,
             stdin: 'once',
+            deadline,
           },
-          { prompt },
+          { prompt, turns: limits.turns },
         )
       } catch (error) {
         await ifThere(this.#engine.removeVolume(this.#noteName(began)))
         throw error
       }
     })
-    this.#watchWork(container, cell.labels, Date.now())
+    this.#watchWork(container, { ...cell.labels, [label.account]: account })
   }
 
   /** Creates the run's volumes first if needed, and takes them away again if the start fails. */
@@ -594,7 +644,8 @@ export class DockerRunner implements Runner {
     const work = this.#workVolume(run)
     const clean = this.#cleanVolume(run)
     try {
-      await this.#engine.createVolume(work, this.#labels('work', { [label.run]: run }))
+      // With when the run began, because all its stages share one limit. See `#deadline`.
+      await this.#engine.createVolume(work, this.#labels('work', { [label.run]: run, [label.value]: new Date().toISOString() }))
       await this.#engine.createVolume(clean, this.#labels('clean', { [label.run]: run }))
       await this.#prepare({ [work]: { user: users.tools, mode: '2775' }, [clean]: { user: users.fetch, mode: '755' } })
       await start()
@@ -626,6 +677,14 @@ export class DockerRunner implements Runner {
     return container
   }
 
+  /** When the whole run has to be over. Kept with the working files, so it outlasts containers and this runner. */
+  async #deadline(run: RunId) {
+    const { Labels } = await this.#engine.volume(this.#workVolume(run))
+    const began = Date.parse(Labels?.[label.value] ?? '')
+    // Without a time there would be no limit at all.
+    return Number.isNaN(began) ? 0 : began + this.#config.limits.totalMs
+  }
+
   async #stageStatus(run: RunId, stage: Stage): Promise<StageStatus> {
     const container = await this.#latest(run, stage === 'work' ? 'agent' : 'fetch')
     if (!container) {
@@ -653,9 +712,10 @@ export class DockerRunner implements Runner {
       if (result?.ok === false) return { outcome: 'failed', reason: 'error', message: cutText(result.message) }
     } else {
       let end: StageEnd | null = null
+      const read = this.#config.agentReader()
       for await (const line of this.#engine.logs(Id)) {
         if (line.stream !== 'stdout' || line.text === null) continue
-        for (const output of this.#config.readAgent(line.text)) if ('end' in output) end = output.end
+        for (const output of read(line.text)) if ('end' in output) end = output.end
       }
       if (end) return end
       if (State.ExitCode === 0) return { outcome: 'done' }
@@ -674,6 +734,40 @@ export class DockerRunner implements Runner {
     if (!atOnce) await ifThere(this.#engine.stopContainer(id, 'SIGINT', 10))
     else await ifThere(this.#engine.stopContainer(id, 'SIGKILL', 0))
     await this.#closeCell(labels[label.cell])
+  }
+
+  /**
+   * What the work changed, as the last events of the run. Listed once, by a container that stays until
+   * the run is removed, so that a later reading gives the same.
+   */
+  #changes(run: RunId, cell: string): Promise<{ at: string; events: RunnerEventBody[] }> {
+    return this.#lock(run, async () => {
+      if (!(await this.#hasVolume(this.#workVolume(run)))) return { at: new Date().toISOString(), events: [] }
+      const labels = { [label.run]: run }
+      const all = await this.#containers({ ...labels, [label.kind]: 'changes' })
+      const found = all.find(({ State }) => State !== 'created')
+      // One that never started would be in the way of the next.
+      if (!found) for (const { Id } of all) await ifThere(this.#engine.removeContainer(Id))
+      // Repository code must be gone first, or it could go on changing files.
+      if (!found) await this.#closeCell(cell)
+      const id =
+        found?.Id ??
+        (await this.#start('changes', {
+          name: `changes-${run}`,
+          program: this.#config.programs.changes,
+          labels,
+          volumes: {
+            '/work': { name: this.#workVolume(run), readOnly: true },
+            '/clean': { name: this.#cleanVolume(run), readOnly: true },
+          },
+        }))
+      await this.#engine.wait(id, AbortSignal.timeout(changesMs)).catch(() => ifThere(this.#engine.stopContainer(id, 'SIGKILL', 0)))
+      const result = await this.#result(id, changesResult)
+      const events: RunnerEventBody[] = result
+        ? result.filter(({ total }) => total > 0).map((one) => ({ kind: 'files', ...one }))
+        : [{ kind: 'message', text: 'The changed files could not be listed.' }]
+      return { at: iso((await this.#engine.container(id)).State.FinishedAt), events }
+    })
   }
 
   // Requests of the agent
@@ -757,10 +851,18 @@ export class DockerRunner implements Runner {
     })
   }
 
-  #watchFetch(id: string, labels: Labels, startedAt: number) {
+  #watchFetch(id: string, labels: Labels) {
+    const end = (how: StageEnd) => this.#endStage(id, { ...labels, [label.kind]: 'fetch' }, how)
     this.#watch(id, labels[label.cell], async (signal) => {
-      const how = await this.#wait(this.#engine.wait(id, signal), () => startedAt + this.#config.limits.totalMs, signal)
-      if (how === 'late') await this.#endStage(id, { ...labels, [label.kind]: 'fetch' }, { outcome: 'timed_out', limit: 'total' })
+      const total = await this.#deadline(labels[label.run])
+      const ends = (async () => {
+        const output = this.#engine.entries(id, { follow: true, signal })
+        const tooMuch = await printsTooMuch(output, { bytes: maxFetchOutput, lineBytes: maxFetchOutput })
+        if (tooMuch) return end({ outcome: 'failed', reason: 'error', message: 'The code host sent too many messages.' })
+        await this.#engine.wait(id, signal)
+      })()
+      const how = await this.#wait(ends, () => total, signal)
+      if (how === 'late' && (await this.#isRunning(id))) await end({ outcome: 'timed_out', limit: 'total' })
     })
   }
 
@@ -772,10 +874,11 @@ export class DockerRunner implements Runner {
     })
   }
 
-  #watchWork(id: string, labels: Labels, startedAt: number) {
+  #watchWork(id: string, labels: Labels) {
     const { limits, maxOutputBytes } = this.#config
     const end = (how: StageEnd, atOnce = false) => this.#endStage(id, { ...labels, [label.kind]: 'agent' }, how, atOnce)
-    this.#watch(id, labels[label.cell], async (signal) => {
+    const limit = async (signal: AbortSignal) => {
+      const total = await this.#deadline(labels[label.run])
       const others = await this.#containers({ [label.cell]: labels[label.cell] })
       const gateway = others.find(({ Labels }) => Labels[label.kind] === 'gateway')
       const tools = others.find(({ Labels }) => Labels[label.kind] === 'tools')
@@ -803,13 +906,21 @@ export class DockerRunner implements Runner {
           ])
         }
       })()
-      const deadline = () => Math.min(startedAt + limits.totalMs, last + limits.silenceMs)
+      const deadline = () => Math.min(total, last + limits.silenceMs)
       const how = await this.#wait(Promise.race([agentEnds, othersEnd]), deadline, signal)
+      if (!(await this.#isRunning(id)) || signal.aborted) return
       if (how === 'late') {
-        await end({ outcome: 'timed_out', limit: Date.now() >= startedAt + limits.totalMs ? 'total' : 'silence' })
-      } else if (!signal.aborted && (await this.#isRunning(id))) {
+        await end({ outcome: 'timed_out', limit: Date.now() >= total ? 'total' : 'silence' })
+      } else {
         await end({ outcome: 'failed', reason: 'error', message: 'The container that runs commands has ended.' })
       }
+    }
+    this.#watch(id, labels[label.cell], async (signal) => {
+      // It may have ended while there was no runner, or before an error made this start again.
+      if (await this.#isRunning(id)) await limit(signal)
+      if (signal.aborted) return
+      await this.#closeCell(labels[label.cell])
+      await this.#clearAfter(labels[label.account])
     })
   }
 
@@ -820,7 +931,7 @@ export class DockerRunner implements Runner {
       const kind = Labels[label.kind] as Kind
       if (!mainKinds.includes(kind)) {
         // Nobody waits for these any more.
-        if (['prepare', 'probe', 'account', 'signOut'].includes(kind)) await ifThere(this.#engine.removeContainer(Id))
+        if (['prepare', 'probe', 'account', 'signOut', 'clear'].includes(kind)) await ifThere(this.#engine.removeContainer(Id))
         continue
       }
       if (State === 'created') continue
@@ -828,10 +939,9 @@ export class DockerRunner implements Runner {
       const startedAt = Date.parse((await this.#engine.container(Id)).State.StartedAt)
       // A container that has ended is seen as such at once, and the rest of its cell is taken away.
       if (kind === 'signIn') this.#watchSignIn(Id, Labels, startedAt)
-      if (kind === 'fetch') this.#watchFetch(Id, Labels, startedAt)
+      if (kind === 'fetch') this.#watchFetch(Id, Labels)
       if (kind === 'push') this.#watchPush(Id, Labels, startedAt)
-      if (kind === 'agent' && State === 'running') this.#watchWork(Id, Labels, startedAt)
-      else if (kind === 'agent') await this.#closeCell(Labels[label.cell])
+      if (kind === 'agent') this.#watchWork(Id, Labels)
     }
     // What was being set up when the runner stopped. Nothing in there has started its work.
     const known = [...containers, ...(await this.#engine.networks(this.#own({})))].flatMap(({ Labels }) => Labels[label.cell] ?? [])
@@ -870,6 +980,24 @@ export class DockerRunner implements Runner {
     await ifThere(this.#engine.removeContainer(id))
     if (!result) throw new Error('The account container did not say whether anyone is signed in.')
     return result.signedIn ? { kind: result.kind, expiresAt: result.expiresAt } : null
+  }
+
+  /** Claude Code keeps records and settings beside the sign-in. One run must not leave them for the next. */
+  async #clearAccount(account: AccountId) {
+    await this.#once('clear', {
+      program: this.#config.programs.clear,
+      labels: { [label.account]: account },
+      volumes: { '/claude': { name: this.#accountVolume(account) } },
+    })
+  }
+
+  #clearAfter(account: AccountId) {
+    return this.#lock(account, async () => {
+      if (!(await this.#hasVolume(this.#accountVolume(account)))) return
+      // If something else has begun, that is not to be disturbed, and the next run clears up first.
+      const busy = (await this.#running({ [label.account]: account })).some(({ Labels }) => ['agent', 'signIn'].includes(Labels[label.kind]))
+      if (!busy) await this.#clearAccount(account)
+    })
   }
 
   /** Two containers renewing the same sign-in is untested, so an account does one thing at a time. */
@@ -1107,6 +1235,7 @@ export class DockerRunner implements Runner {
         MemorySwap: memory,
         NanoCpus: cpus * 1e9,
         PidsLimit: pidsLimit,
+        Ulimits: options.maxFileBytes ? [{ Name: 'fsize', Soft: options.maxFileBytes, Hard: options.maxFileBytes }] : [],
         IpcMode: 'private',
         Init: true,
         RestartPolicy: { Name: 'no' },
@@ -1118,18 +1247,25 @@ export class DockerRunner implements Runner {
   }
 
   async #start(kind: Kind, options: CreateOptions, input?: object) {
+    const { deadline = Infinity } = options
     const id = await this.#create(kind, options)
     if (!input) {
+      mustBeInTime(deadline)
       await this.#engine.startContainer(id)
       return id
     }
     // Attached before the start, so a secret in the input is only ever in this stream.
     const stream = await this.#engine.attach(id)
     try {
+      mustBeInTime(deadline)
       await this.#engine.startContainer(id)
+      // Starting can take long, too. Without its input it has done nothing yet.
+      mustBeInTime(deadline)
       stream.end(`${JSON.stringify(input)}\n`)
       return id
     } catch (error) {
+      // First, or it would see its input end and could go on without any.
+      await this.#engine.removeContainer(id).catch(() => {})
       stream.destroy()
       throw error
     }
@@ -1141,7 +1277,7 @@ export class DockerRunner implements Runner {
   }
 
   /** Runs a small job without a network to its end. */
-  async #once(kind: 'prepare' | 'account', { keep = false, ...options }: CreateOptions & { keep?: boolean }) {
+  async #once(kind: 'prepare' | 'account' | 'clear', { keep = false, ...options }: CreateOptions & { keep?: boolean }) {
     const id = await this.#start(kind, options)
     let done = false
     try {
@@ -1342,7 +1478,7 @@ export class DockerRunner implements Runner {
   }
 
   #isStopped(run: RunId) {
-    return this.#hasVolume(this.#noteName(`stop-${run}`))
+    return this.#hasVolume(this.#noteName(stopKey(run)))
   }
 
   async #mustNotBeStopped(run: RunId) {
@@ -1384,5 +1520,5 @@ function readRequest(text: string | null) {
 function cut(event: RunnerEventBody): RunnerEventBody {
   if (event.kind === 'message') return { ...event, text: cutText(event.text) }
   if (event.kind === 'command') return { ...event, command: cutText(event.command), output: cutText(event.output) }
-  return event
+  return { ...event, files: event.files.slice(0, maxEventFiles) }
 }

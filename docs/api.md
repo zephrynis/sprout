@@ -157,7 +157,7 @@ Everything that changes the account needs the `revision` from the `GET` that the
 
 ### Agents
 
-Settings for [agents](agents-design.md), which are off by default. Agents cannot run yet: turning them on only saves the choice. For workspace owners, from a browser session.
+[Agents](agents-design.md) are off by default. They can work on an issue, but what they do cannot be published yet. Only for browser sessions. The settings are for workspace owners.
 
 | Method and path | Purpose |
 | --- | --- |
@@ -165,6 +165,10 @@ Settings for [agents](agents-design.md), which are off by default. Agents cannot
 | `PATCH /agents/settings` | Turn them on or off (`enabled`) |
 | `POST /agents/excluded-repositories` | Keep agents out of a repository the workspace shows (`repositoryId`). It stays excluded if it is hidden and shown again |
 | `DELETE /agents/excluded-repositories/:id` | Let them use it again. `:id` is that of the exclusion, not the repository |
+| `POST /agents/runs/preview` | The exact text (`input`) that an agent would be sent about an issue (`issueKey`, `repositoryId`, optional `note`). Starts nothing |
+| `POST /agents/runs` | Start work: the same fields, the `input` that was shown, and a new `requestId` for each press of the button. 409 `input_changed` if the issue has changed since |
+| `GET /agents/runs/:id` | Its `state` (`queued`, `preparing`, `working`, `done`, `failed`, `stopped` or `timed_out`), whether it `isStopping`, who started it and when. `endReason` is only for the starter and owners |
+| `POST /agents/runs/:id/stop` | Stop it. For the starter and owners |
 
 ### Notifications
 

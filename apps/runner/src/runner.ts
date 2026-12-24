@@ -40,6 +40,7 @@ export interface Runner {
   /**
    * Returns once the stage has started. A run has one work stage, ever. It can fetch any number
    * of times, one after the other, also while work goes on: that is how `open` and `sync` are met.
+   * Refused once the run was stopped or removed, or its time is over, also if that happens on the way.
    */
   startStage<S extends Stage>(run: RunId, stage: S, input: StageInput[S]): Promise<void>
 
@@ -55,15 +56,19 @@ export interface Runner {
   answer(run: RunId, request: RequestId, answer: Answer): Promise<void>
 
   status(run: RunId): Promise<RunStatus>
-  /** Everything after the cursor, then new events as they come. Ends when no stage is running. */
-  events(run: RunId, after: Cursor): AsyncIterable<RunnerEvent>
+  /**
+   * Everything after the cursor, then new events as they come. Ends when no stage is running. Without
+   * `follow` it ends with what is there now. Once `status` says that the work has ended, that is all.
+   */
+  events(run: RunId, after: Cursor, options?: { follow?: boolean }): AsyncIterable<RunnerEvent>
 
   /**
    * From this call on nothing more starts or is published, and then the containers are ended.
-   * A push already under way may still finish. Does nothing if the run is unknown.
+   * A push already under way may still finish. An unknown run can never start after this, because
+   * its first start may only be late.
    */
   stop(run: RunId): Promise<void>
-  /** Stops the run and deletes all that is left of it. Does nothing if the run is unknown. */
+  /** Stops the run and deletes all that is left of it, except that it was stopped: it can never start again. */
   remove(run: RunId): Promise<void>
   /** Every run that has not been removed, for tidying up after a restart. */
   list(): Promise<RunId[]>
@@ -107,9 +112,10 @@ export type StageStatus =
   | { state: 'running'; startedAt: string }
   | { state: 'ended'; startedAt: string; endedAt: string; end: StageEnd }
 
+/** The messages are the runner's own words. They quote neither the code nor what a program printed. */
 export type StageEnd =
   | { outcome: 'done' | 'stopped' }
-  | { outcome: 'timed_out'; limit: 'total' | 'silence' }
+  | { outcome: 'timed_out'; limit: 'total' | 'silence' | 'turns' }
   /** `lost`: the container is gone, for example because the host restarted. */
   | { outcome: 'failed'; reason: 'error' | 'signed_out' | 'lost'; message: string }
   | { outcome: 'failed'; reason: 'usage_limit'; message: string; resetsAt: string | null }
@@ -122,26 +128,34 @@ export type RunnerEventBody =
   /** Reported by the command server, which runs beside repository code and could lie. */
   | { kind: 'command'; command: string; exitCode: number; output: string }
   /**
-   * Every file that differs from the starting commit so far. This comes from git, not from
-   * Claude's edit events, because commands change files too.
+   * Every file that differs from the starting commit, once the work has ended. This comes from git,
+   * not from Claude's edit events, because commands change files too. `total` counts those left out.
    */
-  | { kind: 'files'; repository: string; files: string[] }
+  | { kind: 'files'; repository: string; files: string[]; total: number }
 
 /** Set by the operator in the runner's configuration, never by a call. */
 export interface Limits {
+  /** For the whole run, from the start of its first stage, whatever happens in between. */
   totalMs: number
+  /** One command may take nine tenths of this. That needs its own end, because Claude Code is not silent while it waits. */
   silenceMs: number
   signInMs: number
+  /** How often the agent may ask the model. The in-memory runner does not count them. */
+  turns: number
 }
 
 export const defaultLimits: Limits = {
   totalMs: 60 * 60_000,
   silenceMs: 10 * 60_000,
   signInMs: 10 * 60_000,
+  turns: 200,
 }
 
 /** The most characters kept of one text in an event. */
 export const maxEventText = 4000
+
+/** The most files named in an event. */
+export const maxEventFiles = 1000
 
 /** The end of a long text, because that is where a command says what went wrong. */
 export const cutText = (text: string) => (text.length > maxEventText ? `…${text.slice(1 - maxEventText)}` : text)
