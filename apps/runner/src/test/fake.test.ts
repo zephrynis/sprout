@@ -106,7 +106,7 @@ describe('what only the in-memory runner can be made to do', () => {
     const runner = new FakeRunner(world)
     world.problems = ['A test container reached the internet.']
     assert.deepEqual(await runner.check(), { ready: false, problems: world.problems })
-    await assert.rejects(runner.startSignIn(randomUUID()), { code: 'not_ready' })
+    await assert.rejects(runner.startSignIn(randomUUID(), 'subscription'), { code: 'not_ready' })
     await assert.rejects(runner.startStage(randomUUID(), 'fetch', repository), { code: 'not_ready' })
     assert.deepEqual(await runner.list(), [])
   })

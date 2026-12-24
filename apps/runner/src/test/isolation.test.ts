@@ -3,9 +3,9 @@
  * and it may do there whatever it likes: these tests check what it can reach.
  *
  * Commands are run with `docker exec`, which gives them the user, limits and network of the
- * container. The programs beside them are stand-ins, so this says nothing about Claude Code
- * itself, such as whether its file tools follow a symlink into the sign-in folder next to it, and
- * nothing about real git fetching from, checking or pushing a hostile repository.
+ * container. The programs beside them are stand-ins, so this says nothing about real git fetching
+ * from, checking or pushing a hostile repository. Whether the file tools of Claude Code follow a
+ * symlink into the sign-in folder next to them is tested in claude.test.ts.
  */
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'

@@ -127,7 +127,7 @@ test('nothing starts on a Docker Engine before 28, or one that does not say what
       name: id,
       socketPath,
       gatewayImage: 'none',
-      programs: { signIn: program, account: program, fetch: program, push: program, agent: program, tools: program },
+      programs: { signIn: { subscription: program, console: program }, account: program, signOut: program, fetch: program, push: program, agent: program, tools: program },
       readAgent: () => [],
       hosts: { agent: [], tools: [] },
       privateHosts: [],
@@ -138,7 +138,7 @@ test('nothing starts on a Docker Engine before 28, or one that does not say what
     for (version of ['27.5.1', '9.0.0', 'dev']) {
       const problem = `Docker Engine 28 or newer is needed. This is ${version}.`
       assert.deepEqual(await runner.check(), { ready: false, problems: [problem] })
-      await assert.rejects(runner.startSignIn(randomUUID()), { code: 'not_ready', message: problem })
+      await assert.rejects(runner.startSignIn(randomUUID(), 'subscription'), { code: 'not_ready', message: problem })
       await assert.rejects(DockerRunner.open(config), { code: 'not_ready', message: problem })
     }
     assert.deepEqual(changes, [])
