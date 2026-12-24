@@ -1,0 +1,109 @@
+# Installing agents on Kubernetes
+
+How to add agents to a Sprout that is installed with the [Helm chart](../charts/sprout/README.md). They are **off by default**. With them, people can sign in to Claude Code and have it work on issues. [Publishing what it did is still switched off](agents-publishing.md#the-provider-trial), so its changes stay in the run. What agents protect against, and how, is in the [design](agents-design.md).
+
+## What you need
+
+**In the cluster**
+
+| | |
+| --- | --- |
+| NetworkPolicy that is enforced | By Calico, Cilium or kube-router, for example. Many clusters accept these policies and ignore them |
+| A limit on the processes of each pod | `podPidsLimit` of 4096 or less in the kubelet configuration of every node that runs agents. Many clusters have none |
+| Storage | A default StorageClass that makes `ReadWriteOnce` volumes, or name one in `agents.storage.className`. A run asks for 25 GiB in four volumes, and each person's sign-in for 1 GiB |
+| Room on one node | About 4.5 GB of memory for each run, all on the same node. Two runs go at once, unless you set `SPROUT_AGENTS_AT_ONCE` in `api.extraEnv` |
+| `linux/amd64` nodes | The published images are for nothing else. In a mixed cluster set `agents.pods.nodeSelector` and `agents.runner.nodeSelector` to `kubernetes.io/arch: amd64` |
+| A way out | Straight to the internet on port 443, for Anthropic and your code host. A cluster that only gets out through a proxy will not do |
+
+The runner tests the first two before anything starts. If one is missing, nothing starts and its log says why. It tries the limit on processes on one node only, so make sure that the others have it too.
+
+**In Sprout**
+
+- An [encryption key](../charts/sprout/README.md#encryption-key) and an HTTPS address, because agents only work on repositories connected through an installed [GitHub App](integrations.md).
+
+**For yourself**
+
+- The right to create namespaces, and Roles in them. The chart makes no ClusterRole.
+- A registry that your cluster can pull from, for one image. Sprout does not publish an image with Claude Code. If you run Sprout for other people, read [what Anthropic's terms say about that](agents-design.md#2-what-anthropics-terms-allow) first.
+
+## Installing
+
+This takes the release to be called `sprout`, in the namespace `sprout`. Agents then get the namespace `sprout-agents`.
+
+**1. Get one version of Sprout.** The chart, the published images and the image you build must be from the same one.
+
+```sh
+git clone https://github.com/zephrynis/sprout.git && cd sprout
+TAG=sha-$(git rev-parse --short=7 HEAD)
+```
+
+Images are only published for commits that change more than docs and the chart. If `docker manifest inspect ghcr.io/zephrynis/sprout-runner:$TAG` finds nothing, check out an earlier commit.
+
+**2. Build the image with Claude Code**, and push it to your registry:
+
+```sh
+CLAUDE_IMAGE=registry.example.com/sprout-claude:$TAG
+docker build --platform linux/amd64 --target claude -t $CLAUDE_IMAGE apps/runner
+docker push $CLAUDE_IMAGE
+```
+
+**3. Only if a registry needs a password:** make the namespace for agents yourself, because pods can only use pull secrets of their own namespace.
+
+```sh
+kubectl create namespace sprout   # unless Sprout is installed already
+kubectl create namespace sprout-agents
+kubectl label namespace sprout-agents pod-security.kubernetes.io/enforce=restricted
+for namespace in sprout sprout-agents; do
+  kubectl -n $namespace create secret docker-registry regcred \
+    --docker-server=registry.example.com --docker-username=<name> --docker-password=<password>
+done
+```
+
+**4. Add this to your values**, with your image and tag:
+
+```yaml
+imageTag: sha-1234567
+# imagePullSecrets: [{ name: regcred }]   # only with step 3
+agents:
+  enabled: true
+  claudeImage: registry.example.com/sprout-claude:sha-1234567
+  # namespace: { create: false }          # only with step 3
+  network:
+    # What commands may reach. Most projects cannot install packages without this, but whatever can
+    # be reached can also receive data. A read-only mirror of your own is safer.
+    toolsHosts: ["registry.npmjs.org:443"]
+```
+
+**5. Install or upgrade:**
+
+```sh
+helm upgrade --install sprout charts/sprout --namespace sprout --create-namespace -f values.yaml
+```
+
+**6. Check it.** The first command waits until every node has the images. The second takes a minute or two to say `Agents can start here.`, or what is wrong.
+
+```sh
+kubectl -n sprout-agents rollout status daemonset/sprout-runner-images
+kubectl -n sprout-agents logs deployment/sprout-runner
+```
+
+**7. Turn agents on.** The owner of a workspace does that under **Settings → Agents**. Each person then signs in to Claude Code under **Account settings → Agents**, and **Start work** appears on issues.
+
+## If it does not work
+
+| What you see | What to do |
+| --- | --- |
+| `Nothing keeps a single pod from starting 4096 processes` | Set `podPidsLimit` on the nodes. Or accept it with `agents.pods.allowSharedProcessLimit: true`: one run can then keep others on its node from working |
+| `The network limits of a pod did not take effect`, or a test container that can reach something | Install a network plugin that enforces NetworkPolicy. `agents.network.allowUnrestrictedNetwork: true` starts agents anyway, but code from a repository can then reach your network |
+| `ImagePullBackOff` in the agents' namespace | `kubectl -n sprout-agents describe pod <name>` says which image. Check its address, and the pull secret in **that** namespace |
+| `A pod did not start in time` | No node has room, or no volume could be made. `kubectl -n sprout-agents get events` says which |
+| *Agents are not working on this installation right now* in Sprout | The runner's log says why |
+| No **Agents** page in the account settings | The API runs without agents. Check that the upgrade had `agents.enabled: true` |
+
+The runner tests the cluster again by itself, so there is no need to restart it after a change.
+
+## Later
+
+- **Upgrading:** repeat steps 1, 2 and 4 to 6. **Build the Claude image again each time**, also if the version of Claude Code is the same: it contains a part of Sprout that has to fit the runner. Give it a new tag, or nodes keep the old one.
+- **Without Helm's memory**, such as with Argo CD or `helm template`, the secret between the API and the runner would change each time. Make it yourself, at least 32 characters and the same in both namespaces, and name it in `agents.existingSecret`. Its key is `runner-secret`.
+- **Turning agents off, storage, and removing everything** are in the [chart's README](../charts/sprout/README.md#agents).
