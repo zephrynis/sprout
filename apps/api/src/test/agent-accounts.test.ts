@@ -47,16 +47,18 @@ after(async () => {
 const page = async (client = person) => (await client.get('/account/agents')).body
 const stored = async () => (await db.select().from(agentAccounts).where(eq(agentAccounts.userId, userId)))[0]
 /** What the page asks for while it shows this revision, by default the latest one. */
-const latest = async () => (await stored())?.revision ?? 0
-const start = async (method = 'subscription', revision?: number) =>
+const latest = async () => `${userId}.${(await stored())?.revision ?? 0}`
+const start = async (method = 'subscription', revision?: string) =>
   person.post('/account/agents/claude/sign-in', { method, revision: revision ?? (await latest()) })
-const enter = async (code: string, revision?: number, client = person) =>
+const enter = async (code: string, revision?: string, client = person) =>
   client.post('/account/agents/claude/sign-in/code', { code, revision: revision ?? (await latest()) })
-const dismiss = async (revision?: number) => person.delete(`/account/agents/claude/sign-in?revision=${revision ?? (await latest())}`)
-const remove = async (revision?: number) => person.delete(`/account/agents/claude?revision=${revision ?? (await latest())}`)
+const cancel = async (revision?: string) =>
+  person.post('/account/agents/claude/sign-in/cancel', { revision: revision ?? (await latest()) })
+const dismiss = async (revision?: string) => person.delete(`/account/agents/claude/sign-in?revision=${revision ?? (await latest())}`)
+const remove = async (revision?: string) => person.delete(`/account/agents/claude?revision=${revision ?? (await latest())}`)
 /** What the page shows, without the revision. */
-const shownBy = ({ claude: { revision, ...shown } }: { claude: { revision: number } }) => {
-  assert.ok(Number.isInteger(revision))
+const shownBy = ({ claude: { revision, ...shown } }: { claude: { revision: string } }) => {
+  assert.match(revision, /^[\da-f-]{36}\.\d+$/)
   return shown
 }
 const disconnected = { status: 'disconnected', kind: null, expiresAt: null, signIn: null }
@@ -71,7 +73,7 @@ test('is absent until a runner is set up', async () => {
 })
 
 test('signs in with the code, and keeps neither the code nor what was printed', async () => {
-  assert.deepEqual(await page(), { installed: true, claude: { revision: 0, ...disconnected } })
+  assert.deepEqual(await page(), { installed: true, claude: { revision: `${userId}.0`, ...disconnected } })
   const started = await start()
   assert.equal(started.status, 201)
   assert.equal(started.body.claude.signIn.state, 'waiting')
@@ -116,7 +118,7 @@ test('one attempt at a time, which can be cancelled', async () => {
   await start()
   assert.equal((await start()).status, 409)
   assert.equal((await start('bedrock')).status, 400)
-  const cancelled = await dismiss()
+  const cancelled = await cancel()
   assert.deepEqual([cancelled.body.claude.status, cancelled.body.claude.signIn.state], ['disconnected', 'cancelled'])
   // Shown until it is cleared away.
   assert.equal((await page()).claude.signIn.state, 'cancelled')
@@ -127,14 +129,14 @@ test('one attempt at a time, which can be cancelled', async () => {
 test('a sign-in that finished while nobody looked still counts, also when it is cancelled late', async () => {
   await start()
   await enter(fakeSignInCode)
-  assert.equal((await dismiss()).body.claude.status, 'connected')
+  assert.equal((await cancel()).body.claude.status, 'connected')
 })
 
 test('a sign-in that was saved before the attempt was cancelled is shown, and can be removed', async () => {
   await start()
   const { volumeId } = await stored()
   world.accounts.set(volumeId, { kind: 'fake', expiresAt: null })
-  assert.deepEqual(shownBy((await dismiss()).body), connected)
+  assert.deepEqual(shownBy((await cancel()).body), connected)
   await remove()
   assert.ok(!world.accounts.has(volumeId))
 })
@@ -173,7 +175,7 @@ async function openStalePage(state: 'failed' | 'unknown') {
   assert.equal(signIn.state, state)
   // Nothing is left of it when the other page connects.
   if (state === 'unknown') await remove(revision)
-  return revision as number
+  return revision as string
 }
 
 test('a page that is out of date does not delete a newer sign-in', async () => {
@@ -203,9 +205,10 @@ test('a page that is out of date does not cancel or clear away a newer attempt',
   const { signIn, revision } = (await start()).body.claude
   const { id } = signIn
   assert.equal((await dismiss(stale)).status, 409)
+  assert.equal((await cancel(stale)).status, 409)
   assert.deepEqual([(await page()).claude.signIn.id, (await page()).claude.signIn.state], [id, 'waiting'])
   // Nor does a page that showed no attempt at all.
-  assert.equal((await remove(0)).status, 409)
+  assert.equal((await remove(`${userId}.0`)).status, 409)
   assert.equal((await page()).claude.signIn.state, 'waiting')
 
   await enter('wrong')
@@ -214,12 +217,34 @@ test('a page that is out of date does not cancel or clear away a newer attempt',
   assert.deepEqual(shownBy((await dismiss(revision)).body), disconnected)
 })
 
+test('cancelling never clears away an attempt that has ended, and clearing away never cancels one', async () => {
+  for (const end of ['cancelled', 'failed'] as const) {
+    // Two tabs show the same attempt, which then ends without the second one knowing.
+    const { revision } = (await start()).body.claude
+    const early = await dismiss(revision)
+    assert.equal(early.status, 409)
+    assert.match(early.body.error.message, /under way/)
+    assert.equal((await page()).claude.signIn.state, 'waiting')
+    if (end === 'cancelled') assert.equal((await cancel(revision)).status, 200)
+    else await enter('wrong', revision)
+    const before = (await page()).claude
+    assert.equal(before.signIn.state, end)
+
+    const refused = await cancel(revision)
+    assert.equal(refused.status, 409)
+    assert.match(refused.body.error.message, /nothing was done/)
+    assert.deepEqual((await page()).claude, before)
+    // Once the tab shows how it ended, it can be cleared away.
+    assert.deepEqual(shownBy((await dismiss(before.revision)).body), disconnected)
+  }
+})
+
 const connect = async () => {
   await start()
   await enter(fakeSignInCode)
   const { claude } = await page()
   assert.equal(claude.status, 'connected')
-  return claude.revision as number
+  return claude.revision as string
 }
 
 test('a disconnect that waited for confirmation does not delete an account connected meanwhile', async () => {
@@ -244,13 +269,14 @@ test('a disconnect that waited for confirmation does not delete an account conne
 
 test('nothing that is asked for on a page that is out of date is done', async () => {
   const actions = {
-    start: (revision: number) => start('console', revision),
-    'send code': (revision: number) => enter(fakeSignInCode, revision),
-    'cancel or dismiss': dismiss,
+    start: (revision: string) => start('console', revision),
+    'send code': (revision: string) => enter(fakeSignInCode, revision),
+    cancel,
+    dismiss,
     'disconnect or delete data': remove,
   }
   /** Every kind of page that another tab can leave behind, as the revision that it shows. */
-  const stale: Record<string, number> = { 'never connected': 0 }
+  const stale: Record<string, string> = { 'never connected': `${userId}.0` }
   stale.waiting = (await start()).body.claude.revision
   await enter('wrong')
   await dismiss()
@@ -300,11 +326,15 @@ test('whatever changes the account has to say what the page showed', async () =>
   for (const [method, path, body] of [
     ['POST', '/sign-in', { method: 'subscription' }],
     ['POST', '/sign-in/code', { code: fakeSignInCode }],
+    ['POST', '/sign-in/cancel', {}],
+    ['POST', '/sign-in/cancel', { revision: before.revision }],
     ['DELETE', '/sign-in', undefined],
     ['DELETE', '', undefined],
     ['DELETE', '/sign-in?revision=', undefined],
     ['DELETE', '?revision=', undefined],
-    ['DELETE', '?revision=-1', undefined],
+    // Without whose account it is.
+    ['DELETE', `?revision=${before.revision}`, undefined],
+    ['DELETE', `?revision=${userId}.-1`, undefined],
     ['DELETE', '?revision=x', undefined],
   ] as const) {
     assert.equal((await person.request(method, `/account/agents/claude${path}`, body)).status, 400, `${method} ${path}`)
@@ -314,7 +344,7 @@ test('whatever changes the account has to say what the page showed', async () =>
 
 test('of two tabs that ask for the same thing at once, only one gets it', async () => {
   const statuses = async (act: () => Promise<{ status: number }>) => (await Promise.all([act(), act()])).map(({ status }) => status).sort()
-  assert.deepEqual(await statuses(() => start('subscription', 0)), [201, 409])
+  assert.deepEqual(await statuses(() => start('subscription', `${userId}.0`)), [201, 409])
   await enter(fakeSignInCode)
   const { revision } = (await page()).claude
   assert.deepEqual(await statuses(() => remove(revision)), [200, 409])
@@ -369,7 +399,7 @@ test('an attempt is not dismissed or deleted while a newer one is being started'
   try {
     const starting = start()
     await started
-    assert.equal((await stored()).revision, stale)
+    assert.equal(await latest(), stale)
     assert.equal((await dismiss(stale)).status, 409)
     assert.equal((await remove(stale)).status, 409)
     sendAnswer()
@@ -449,10 +479,11 @@ test('nobody else sees or touches it, and it takes a browser session', async () 
   await start()
   const other = (await signUpOwner('Other')).client
   assert.deepEqual(shownBy(await page(other)), disconnected)
-  const { revision } = await stored()
+  const revision = await latest()
   assert.equal((await enter(fakeSignInCode, revision, other)).status, 409)
-  await other.delete(`/account/agents/claude/sign-in?revision=${revision}`)
-  await other.delete(`/account/agents/claude?revision=${revision}`)
+  assert.equal((await other.post('/account/agents/claude/sign-in/cancel', { revision })).status, 409)
+  assert.equal((await other.delete(`/account/agents/claude/sign-in?revision=${revision}`)).status, 409)
+  assert.equal((await other.delete(`/account/agents/claude?revision=${revision}`)).status, 409)
   assert.equal((await page()).claude.signIn.state, 'waiting')
 
   const { token } = (await person.post('/tokens', { name: 'script' })).body
@@ -460,12 +491,60 @@ test('nobody else sees or touches it, and it takes a browser session', async () 
     ['GET', '', undefined],
     ['POST', '/claude/sign-in', { method: 'subscription', revision }],
     ['POST', '/claude/sign-in/code', { code: 'x', revision }],
+    ['POST', '/claude/sign-in/cancel', { revision }],
     ['DELETE', `/claude/sign-in?revision=${revision}`, undefined],
     ['DELETE', `/claude?revision=${revision}`, undefined],
   ] as const) {
     const withToken = await createClient().request(method, `/account/agents${path}`, body, { Authorization: `Bearer ${token}` })
     assert.equal(withToken.status, 403, `${method} ${path}`)
     assert.equal((await createClient().request(method, `/account/agents${path}`, body)).status, 401)
+  }
+})
+
+test('a tab left open by one person changes nothing once another has signed in, however alike their accounts are', async () => {
+  const first = { client: person, userId }
+  const { client, session } = await signUpOwner('Second')
+  const second = { client, userId: session.user.id as string }
+  const as = (who: typeof first) => ({ client: person, userId } = who)
+
+  const stages = {
+    'never connected': async () => {},
+    waiting: async () => void (await start()),
+    failed: async () => void (await enter('wrong')),
+    connected: async () => void (await connect()),
+    disconnected: async () => void (await remove()),
+  }
+  for (const [stage, reach] of Object.entries(stages)) {
+    // Both get there the same way, so their accounts have changed equally often.
+    as(first)
+    await reach()
+    const shown = (await page()).claude
+    as(second)
+    await reach()
+    const own = (await page()).claude
+    const before = await stored()
+    assert.equal(shown.revision.split('.')[1], own.revision.split('.')[1], stage)
+    assert.notEqual(shown.revision, own.revision, stage)
+
+    // The first person's tab now sends the second one's cookie.
+    const signIns = structuredClone([...world.signIns].map(([id, { status }]) => [id, status]))
+    for (const [name, act] of Object.entries({
+      start: () => start('console', shown.revision),
+      'send code': () => enter(fakeSignInCode, shown.revision),
+      cancel: () => cancel(shown.revision),
+      dismiss: () => dismiss(shown.revision),
+      disconnect: () => remove(shown.revision),
+    })) {
+      const refused = await act()
+      assert.equal(refused.status, 409, `${name} when ${stage}`)
+      assert.match(refused.body.error.message, /nothing was done/, `${name} when ${stage}`)
+    }
+    assert.deepEqual((await page()).claude, own, stage)
+    if (before) {
+      assert.deepEqual(await stored(), before, stage)
+      assert.equal(world.accounts.has(before.volumeId), stage === 'connected', stage)
+    }
+    assert.deepEqual([...world.signIns].map(([id, { status }]) => [id, status]), signIns, stage)
   }
 })
 
@@ -490,7 +569,7 @@ test('attempts are limited', async () => {
   const statuses: number[] = []
   for (let i = 0; i < 25; i++) {
     statuses.push((await start()).status)
-    await dismiss()
+    await cancel()
   }
   assert.equal(statuses[0], 201)
   assert.equal(statuses.at(-1), 429)

@@ -144,7 +144,7 @@ Claude Code 2.1.357 on Docker Desktop, with a fake Anthropic API, dummy credenti
 4. Claude Code writes its own credential file. The container ends.
 5. The runner runs `claude auth status` and passes on only: connected or not, the kind of account, and when the sign-in ends. The program also names the email address and organisation, which are dropped there. It does this however the attempt ended, because a sign-in can be saved just before a cancel or a timeout. If the program cannot be asked, the page says so instead of reporting a failure. After every attempt that did not succeed, the page offers to delete what is there.
 
-The page needs a browser session, allows one attempt at a time, and gives up after 10 minutes, or once the program has printed 1 MB. It is plain text and an input, so it works on a phone. The attempt carries on if the page is closed. Whatever the page changes, it sends the revision of the account it showed, so a tab that is out of date cannot replace, cancel or delete a sign-in that was made in another one.
+The page needs a browser session, allows one attempt at a time, and gives up after 10 minutes, or once the program has printed 1 MB. It is plain text and an input, so it works on a phone. The attempt carries on if the page is closed. Whatever the page changes, it sends the revision of the account it showed, so a tab that is out of date cannot replace, cancel or delete a sign-in that was made in another one. The revision also names the account's owner, so neither can a tab that was left open before someone else signed in to Sprout.
 
 **Storage**
 

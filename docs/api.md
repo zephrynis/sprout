@@ -144,15 +144,16 @@ See [Pull requests](pull-requests.md). Members can read those of the repositorie
 
 Signing in to Claude Code with your own account, where a runner is set up. Only for browser sessions. See the [design](agents-design.md#4-signing-in-to-claude).
 
-Everything that changes the account needs the `revision` from the `GET` that the person was looking at: in the body of a `POST`, or as `?revision=<n>` for a `DELETE`. If the account has changed since, for example in another tab, the answer is 409 and nothing is done.
+Everything that changes the account needs the `revision` from the `GET` that the person was looking at: in the body of a `POST`, or as `?revision=<revision>` for a `DELETE`. It is a string to send back as it is, and also names whose account it is. If the account has changed since, for example in another tab, or someone else has signed in to Sprout in that browser, the answer is 409 and nothing is done.
 
 | Method and path | Purpose |
 | --- | --- |
 | `GET /account/agents` | Whether agents are `installed`, and `claude`: its `revision`, `status`, `kind` of account, `expiresAt`, and the latest `signIn` attempt with its `id`, `state` and the program's `output`, unless it succeeded. The state `unknown` means that it has ended, but a sign-in may have been saved |
 | `POST /account/agents/claude/sign-in` | Start signing in (`method`: `subscription` or `console`, which is API billing; `revision`) |
 | `POST /account/agents/claude/sign-in/code` | Hand over the `code` that Anthropic shows, with the `revision`. It goes to Claude Code and is not stored |
-| `DELETE /account/agents/claude/sign-in?revision=<n>` | Cancel, or clear away an attempt that has ended. One whose state is `unknown` stays |
-| `DELETE /account/agents/claude?revision=<n>` | Sign out and delete the sign-in. Answers with what the program said (`output`) |
+| `POST /account/agents/claude/sign-in/cancel` | Cancel the attempt (`revision`). 409 if it has already ended without connecting the account |
+| `DELETE /account/agents/claude/sign-in?revision=<revision>` | Clear away an attempt that has ended. One whose state is `unknown` stays, and one that is under way is refused with 409 |
+| `DELETE /account/agents/claude?revision=<revision>` | Sign out and delete the sign-in. Answers with what the program said (`output`) |
 
 ### Agents
 

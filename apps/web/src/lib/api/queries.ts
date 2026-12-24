@@ -1,6 +1,7 @@
 import { type QueryClient, queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { Issue } from '@/lib/types'
 import {
+  type AgentAccounts,
   type CommentBody,
   type ConnectionAccess,
   type ConnectionOwner,
@@ -96,11 +97,20 @@ export const inviteQuery = (token: string) =>
 // ---------------------------------------------------------------------------
 // Signing in to Claude Code
 
+/**
+ * Shows what a change answered with. A request for the page that is still under way can have been
+ * answered before the change, so it is dropped first and cannot bring back what was there.
+ */
+async function showChanged(queryClient: QueryClient, accounts: AgentAccounts) {
+  await queryClient.cancelQueries({ queryKey: agentAccountsQuery.queryKey })
+  queryClient.setQueryData(agentAccountsQuery.queryKey, accounts)
+}
+
 export function useStartClaudeSignIn() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: api.startClaudeSignIn,
-    onSuccess: (accounts) => queryClient.setQueryData(agentAccountsQuery.queryKey, accounts),
+    onSuccess: (accounts) => showChanged(queryClient, accounts),
     // It may have been refused because the page is out of date.
     onError: () => queryClient.invalidateQueries({ queryKey: agentAccountsQuery.queryKey }),
   })
@@ -120,7 +130,17 @@ export function useCancelClaudeSignIn() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: api.cancelClaudeSignIn,
-    onSuccess: (accounts) => queryClient.setQueryData(agentAccountsQuery.queryKey, accounts),
+    onSuccess: (accounts) => showChanged(queryClient, accounts),
+    // It may have been refused because the page is out of date.
+    onError: () => queryClient.invalidateQueries({ queryKey: agentAccountsQuery.queryKey }),
+  })
+}
+
+export function useDismissClaudeSignIn() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.dismissClaudeSignIn,
+    onSuccess: (accounts) => showChanged(queryClient, accounts),
     // It may have been refused because the page is out of date.
     onError: () => queryClient.invalidateQueries({ queryKey: agentAccountsQuery.queryKey }),
   })

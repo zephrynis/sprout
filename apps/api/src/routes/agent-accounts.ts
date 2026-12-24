@@ -13,8 +13,13 @@ import { agentAccounts } from '../db/schema.ts'
 import { ApiError, jsonBody } from '../http.ts'
 import { LIMITS, countAttempt } from '../rate-limit.ts'
 
-/** The `revision` of the account that the page showed. */
-const revision = z.int().min(0)
+/**
+ * The `revision` that the page showed: whose account it is, and how often that has changed. The owner
+ * is part of it because a tab can outlive its session. What it asks for then comes with the cookie of
+ * whoever signed in after that, whose account can have changed just as often.
+ */
+const revision = z.string().regex(/^[\da-f-]{36}\.\d+$/, 'Must be the revision that was shown')
+const revisionOf = (userId: string, account: Account | null) => `${userId}.${account?.revision ?? 0}`
 const startBody = z.object({
   revision,
   /** A Claude plan, or API billing through Anthropic's Console. */
@@ -29,6 +34,7 @@ const codeBody = z.object({
     .max(5000)
     .regex(/^[^\p{Cc}]+$/u, 'Must be a single line'),
 })
+const cancelBody = z.object({ revision })
 
 const provider = 'claude'
 
@@ -80,10 +86,8 @@ async function alone<T>(
  * a sign-in that the person did not see there. Only means something while the account is claimed, or
  * if what follows names the attempt.
  */
-function mustBeShown(account: Account, shown: number) {
-  if (account.revision !== shown) {
-    throw new ApiError(409, 'conflict', 'This sign-in has changed since the page was loaded, so nothing was done. Look at it again first.')
-  }
+function mustBeShown(userId: string, account: Account | null, shown: string) {
+  if (revisionOf(userId, account) !== shown) throw new ApiError(409, 'conflict', CHANGED)
 }
 
 /** For every change to what the page shows and acts on. See the column. */
@@ -91,9 +95,9 @@ const nextRevision = { revision: sql`${agentAccounts.revision} + 1` }
 
 /** For requests without a body. */
 function shownRevision(c: Context<AppEnv>) {
-  const shown = c.req.query('revision')
-  if (!shown || !/^\d+$/.test(shown)) throw new ApiError(400, 'invalid_request', 'revision: Required')
-  return Number(shown)
+  const shown = revision.safeParse(c.req.query('revision'))
+  if (!shown.success) throw new ApiError(400, 'invalid_request', 'revision: Required')
+  return shown.data
 }
 
 /** Forgets an attempt, unless another one has taken its place in the meantime. */
@@ -130,6 +134,25 @@ async function readAttempt(signInId: string, volumeId: string) {
   return null
 }
 
+/** Claims the account and hands over the attempt that the page showed, with how it is going now. */
+async function withAttempt(
+  userId: string,
+  shown: string,
+  work: (signInId: string, attempt: Awaited<ReturnType<typeof readAttempt>>) => Promise<void>,
+) {
+  const account = await find(userId)
+  if (!account) {
+    mustBeShown(userId, account, shown)
+    throw new ApiError(409, 'conflict', ENDED)
+  }
+  await alone(account.id, async (_save, current) => {
+    mustBeShown(userId, current, shown)
+    const { signInId, volumeId } = current
+    if (!signInId) throw new ApiError(409, 'conflict', ENDED)
+    await work(signInId, await readAttempt(signInId, volumeId))
+  })
+}
+
 async function overview(userId: string) {
   if (!runnerInstalled()) return { installed: false, claude: null }
   let account = await find(userId)
@@ -145,7 +168,7 @@ async function overview(userId: string) {
   return {
     installed: true,
     claude: {
-      revision: account?.revision ?? 0,
+      revision: revisionOf(userId, account),
       status: account?.status ?? 'disconnected',
       kind: account?.kind ?? null,
       expiresAt: account?.expiresAt ?? null,
@@ -166,6 +189,7 @@ async function relay<T>(work: Promise<T>, conflict: string): Promise<T> {
 }
 
 const ENDED = 'This sign-in has ended. Start again.'
+const CHANGED = 'This sign-in has changed since the page was loaded, so nothing was done. Look at it again first.'
 
 /**
  * Mounted at `/account/agents`. Browser sessions only, so that a leaked API token cannot use them.
@@ -188,7 +212,7 @@ export const agentAccountRoutes = new Hono<AppEnv>()
     const { method, revision: shown } = c.req.valid('json')
     await alone(id, async (save, current) => {
       // Another page may have connected an account, which signing in again would replace.
-      mustBeShown(current, shown)
+      mustBeShown(userId, current, shown)
       const signInId = await relay(
         runner.startSignIn(volumeId, method),
         'Claude Code is busy with this account: a run is using it, or a sign-in is under way. One that nobody finishes ends after 10 minutes.',
@@ -203,48 +227,58 @@ export const agentAccountRoutes = new Hono<AppEnv>()
    * account: the runner is told which attempt the code is for, and refuses if that has been replaced.
    */
   .post('/claude/sign-in/code', jsonBody(codeBody), async (c) => {
-    countAttempt(c, LIMITS.agentCodePerUser, c.var.auth.user.id)
+    const userId = c.var.auth.user.id
+    countAttempt(c, LIMITS.agentCodePerUser, userId)
     const { code, revision: shown } = c.req.valid('json')
-    const account = await find(c.var.auth.user.id)
-    if (!account) throw new ApiError(409, 'conflict', ENDED)
-    mustBeShown(account, shown)
-    if (!account.signInId) throw new ApiError(409, 'conflict', ENDED)
+    const account = await find(userId)
+    mustBeShown(userId, account, shown)
+    if (!account?.signInId) throw new ApiError(409, 'conflict', ENDED)
     await relay(runner.enterCode(account.signInId, code), ENDED)
     return c.body(null, 204)
   })
 
   /**
-   * Cancels the attempt, which then still shows how it ended, or clears away one that has ended.
-   * One that may have left a sign-in behind stays until that is known or the account is removed.
+   * Cancels the attempt, which then still shows how it ended. That does not change the revision, nor
+   * does an attempt that fails by itself, so this never clears away one that has ended: the person
+   * may not have seen that yet.
+   */
+  .post('/claude/sign-in/cancel', jsonBody(cancelBody), async (c) => {
+    const userId = c.var.auth.user.id
+    await withAttempt(userId, c.req.valid('json').revision, async (signInId, attempt) => {
+      // It has just succeeded, or nothing came of it. The answer shows which.
+      if (!attempt) return
+      if (attempt.state !== 'waiting') throw new ApiError(409, 'conflict', CHANGED)
+      await runner.cancelSignIn(signInId).catch((error: unknown) => {
+        if (!(error instanceof RunnerRefusal)) throw error
+      })
+    })
+    return c.json(await overview(userId))
+  })
+
+  /**
+   * Clears away an attempt that has ended, and never cancels one. One that may have left a sign-in
+   * behind stays until that is known or the account is removed.
    */
   .delete('/claude/sign-in', async (c) => {
-    const { user } = c.var.auth
-    const shown = shownRevision(c)
-    const account = await find(user.id)
-    if (!account) throw new ApiError(409, 'conflict', ENDED)
-    await alone(account.id, async (_save, current) => {
-      mustBeShown(current, shown)
-      const { signInId, volumeId } = current
-      if (!signInId) throw new ApiError(409, 'conflict', ENDED)
-      const attempt = await readAttempt(signInId, volumeId)
-      if (attempt?.state === 'waiting') {
-        await runner.cancelSignIn(signInId).catch((error: unknown) => {
-          if (!(error instanceof RunnerRefusal)) throw error
-        })
-      } else if (attempt && attempt.state !== 'unknown') {
-        await endAttempt(signInId)
-      }
+    const userId = c.var.auth.user.id
+    await withAttempt(userId, shownRevision(c), async (signInId, attempt) => {
+      if (attempt?.state === 'waiting') throw new ApiError(409, 'conflict', 'This sign-in is still under way. Cancel it first.')
+      if (attempt && attempt.state !== 'unknown') await endAttempt(signInId)
     })
-    return c.json(await overview(user.id))
+    return c.json(await overview(userId))
   })
 
   /** Signs out and deletes the volume. Answers with what Claude Code said about it. */
   .delete('/claude', async (c) => {
+    const userId = c.var.auth.user.id
     const shown = shownRevision(c)
-    const account = await find(c.var.auth.user.id)
-    if (!account) return c.json({ output: '' })
+    const account = await find(userId)
+    if (!account) {
+      mustBeShown(userId, account, shown)
+      return c.json({ output: '' })
+    }
     return alone(account.id, async (save, current) => {
-      mustBeShown(current, shown)
+      mustBeShown(userId, current, shown)
       const { output } = await relay(runner.removeAccount(account.volumeId), 'A run is using this account. Stop it first.')
       await save({ status: 'disconnected', kind: null, expiresAt: null, signInId: null })
       return c.json({ output })

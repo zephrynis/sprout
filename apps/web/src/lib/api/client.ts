@@ -476,8 +476,11 @@ export interface ClaudeSignIn {
 }
 
 export interface ClaudeAccount {
-  /** Sent along with whatever changes the account, which is refused if it has changed since. */
-  revision: number
+  /**
+   * Sent along with whatever changes the account, which is refused if it has changed since. Also names
+   * whose account it is, so two people never have the same one.
+   */
+  revision: string
   status: 'disconnected' | 'connected' | 'expired'
   /** As the program names it, e.g. "Claude Max". */
   kind: string | null
@@ -684,14 +687,15 @@ export const api = {
   // A person's own sign-in to Claude Code
   getAgentAccounts: () => request<AgentAccounts>('GET', '/account/agents'),
   // Each of these takes the revision of the account that the person was looking at.
-  startClaudeSignIn: (input: { method: 'subscription' | 'console'; revision: number }) =>
+  startClaudeSignIn: (input: { method: 'subscription' | 'console'; revision: string }) =>
     request<AgentAccounts>('POST', '/account/agents/claude/sign-in', input),
-  enterClaudeCode: (input: { code: string; revision: number }) =>
+  enterClaudeCode: (input: { code: string; revision: string }) =>
     request<void>('POST', '/account/agents/claude/sign-in/code', input),
-  cancelClaudeSignIn: (revision: number) =>
-    request<AgentAccounts>('DELETE', `/account/agents/claude/sign-in?revision=${revision}`),
-  disconnectClaude: (revision: number) =>
-    request<{ output: string }>('DELETE', `/account/agents/claude?revision=${revision}`),
+  cancelClaudeSignIn: (revision: string) => request<AgentAccounts>('POST', '/account/agents/claude/sign-in/cancel', { revision }),
+  dismissClaudeSignIn: (revision: string) =>
+    request<AgentAccounts>('DELETE', `/account/agents/claude/sign-in?revision=${segment(revision)}`),
+  disconnectClaude: (revision: string) =>
+    request<{ output: string }>('DELETE', `/account/agents/claude?revision=${segment(revision)}`),
 
   // Connections to outside services
   listAvailableIntegrations: () =>

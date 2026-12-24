@@ -17,6 +17,7 @@ import {
   agentAccountsQuery,
   useCancelClaudeSignIn,
   useDisconnectClaude,
+  useDismissClaudeSignIn,
   useEnterClaudeCode,
   useStartClaudeSignIn,
 } from '@/lib/api/queries'
@@ -60,9 +61,13 @@ const UNKNOWN = { label: 'Not checked', tone: 'neutral' } as const
 function ClaudeCode({ account, isChecking, onCheck }: { account: ClaudeAccount; isChecking: boolean; onCheck: () => void }) {
   const start = useStartClaudeSignIn()
   const cancel = useCancelClaudeSignIn()
+  const dismiss = useDismissClaudeSignIn()
   const disconnect = useDisconnectClaude()
-  /** The revision at which Disconnect was pressed. It waits for confirmation, which is for that account only. */
-  const [confirming, setConfirming] = useState<number | null>(null)
+  /**
+   * The revision at which Disconnect was pressed. It waits for confirmation, which is for that account
+   * only: the revision also says whose it is, in case someone else has signed in to Sprout since.
+   */
+  const [confirming, setConfirming] = useState<string | null>(null)
   const { signIn, revision } = account
   const isConnected = account.status === 'connected'
   const { label, tone } = !isConnected && signIn?.state === 'unknown' ? UNKNOWN : STATUS[account.status]
@@ -73,12 +78,14 @@ function ClaudeCode({ account, isChecking, onCheck }: { account: ClaudeAccount; 
   const connect = (method: 'subscription' | 'console') => {
     disconnect.reset()
     cancel.reset()
+    dismiss.reset()
     start.mutate({ method, revision })
   }
 
-  const remove = (shown: number) => {
+  const remove = (shown: string) => {
     start.reset()
     cancel.reset()
+    dismiss.reset()
     disconnect.mutate(shown, { onSettled: () => setConfirming(null) })
   }
 
@@ -161,15 +168,18 @@ function ClaudeCode({ account, isChecking, onCheck }: { account: ClaudeAccount; 
         <EndedSignIn
           state={signIn.state}
           output={signIn.output}
-          isBusy={isChecking || cancel.isPending || disconnect.isPending}
+          isBusy={isChecking || dismiss.isPending || disconnect.isPending}
           onCheck={onCheck}
-          onDismiss={() => cancel.mutate(revision)}
+          onDismiss={() => {
+            cancel.reset()
+            dismiss.mutate(revision)
+          }}
           onDelete={() => remove(revision)}
         />
       )}
-      {cancel.isError && (
+      {(cancel.isError || dismiss.isError) && (
         <p role="alert" className="text-sm text-destructive">
-          {messageOf(cancel.error, 'That did not work. Try again.')}
+          {messageOf(cancel.error ?? dismiss.error, 'That did not work. Try again.')}
         </p>
       )}
       <p className="text-sm text-muted-foreground">
@@ -261,7 +271,7 @@ function SignIn({
   cancel,
 }: {
   signIn: ClaudeSignIn
-  revision: number
+  revision: string
   cancel: ReturnType<typeof useCancelClaudeSignIn>
 }) {
   const enter = useEnterClaudeCode()
