@@ -56,8 +56,8 @@ export function createClient() {
     body?: unknown,
     headers: Record<string, string> = {},
   ): Promise<Response<T>> {
-    // Like the web app, which sends whom it shows along with every change about agents.
-    if (path.startsWith('/agents/') && method !== 'GET' && cookies.size > 0 && !headers['X-Sprout-Viewer']) {
+    // Like the web app, which sends whom it shows along with every request about agents.
+    if (path.startsWith('/agents/') && cookies.size > 0 && !headers['X-Sprout-Viewer']) {
       const { body: session } = await request('GET', '/auth/session')
       if (session?.user) headers = { ...headers, 'X-Sprout-Viewer': `${session.user.id}.${session.workspace.id}` }
     }

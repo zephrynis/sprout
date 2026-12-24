@@ -2,9 +2,12 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createRouter } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { queryClient } from '@/lib/query-client'
+import { goToSignIn, queryClient } from '@/lib/query-client'
+import { watchViewer } from '@/lib/viewer-change'
 import { routeTree } from './routeTree.gen'
 import './index.css'
+
+watchViewer(queryClient, 'BroadcastChannel' in window ? new BroadcastChannel('sprout.viewer') : null, goToSignIn)
 
 const router = createRouter({
   routeTree,

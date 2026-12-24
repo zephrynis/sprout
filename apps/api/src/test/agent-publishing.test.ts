@@ -182,7 +182,7 @@ async function startRun(asks: Part[][], last: AgentStep[] = []) {
   steps.set(input, [...requests, ...last])
   const [run] = await db
     .insert(agentRuns)
-    .values({ id, workspaceId, issueKey: 'SPR-1', starterId: adaId, connectionId, accountId, input, branchPrefix, requestId: randomUUID(), state: 'preparing', startedAt: new Date() })
+    .values({ id, workspaceId, issueKey: 'SPR-1', starterId: adaId, connectionId, accountId, accountRevision: 0, input, branchPrefix, requestId: randomUUID(), state: 'preparing', startedAt: new Date() })
     .returning()
   await db.insert(agentRunRepositories).values({
     ...{ runId: id, repositoryId, integrationId, hostId: '1', name: 'acme/website', access: 'write', visibility: 'private' },

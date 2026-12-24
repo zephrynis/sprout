@@ -531,6 +531,25 @@ describe('stopping', () => {
     await becomes(id, 'stopped')
   })
 
+  test('nothing about agents can be read on a page that shows someone else, or another workspace', async () => {
+    const { id } = (await start(adaClient, await createIssue())).body
+    const key = (await row(id)).issueKey
+    await becomes(id, 'done')
+    const session = (await setup.owner.get('/auth/session')).body
+    const paths = [`/agents/runs?issueKey=${key}`, `/agents/runs/${id}`, `/agents/runs/${id}/log?after=1`, `/agents/runs/${id}/protection`, `/agents/runs/${id}/unclear-push`, '/agents/settings', '/agents/protection']
+    for (const path of paths) {
+      // The owner may read all of it, but not add it to what the page showed Ada, or the owner in another workspace.
+      for (const viewer of [`${adaId}.${session.workspace.id}`, `${session.user.id}.${randomUUID()}`]) {
+        const answer = await setup.owner.request('GET', path, undefined, { 'X-Sprout-Viewer': viewer })
+        assert.deepEqual([answer.status, Object.keys(answer.body), answer.body.error.code], [409, ['error'], 'viewer_changed'], path)
+      }
+    }
+    // Naming someone gives nobody their access.
+    const { user, workspace } = session
+    const other = await benClient.request('GET', `/agents/runs/${id}/log`, undefined, { 'X-Sprout-Viewer': `${user.id}.${workspace.id}` })
+    assert.deepEqual([other.status, other.body.error.code], [409, 'viewer_changed'])
+  })
+
   test('holds although the runner is away, and while a stage is just starting', async () => {
     const id = await startHanging(adaClient)
     await becomes(id, 'working')
@@ -923,6 +942,119 @@ describe('recovery', () => {
     await stale
     assert.equal(world.runs.get(id)!.status.work.state, 'not_started')
     assert.equal((await row(id)).state, 'failed')
+  })
+
+  const disconnect = async () => {
+    const { revision } = (await adaClient.get('/account/agents')).body.claude
+    return adaClient.delete(`/account/agents/claude?revision=${revision}`)
+  }
+  /** A run of Ada's whose start of the work is held up on its way to the runner. */
+  async function holdUpWork() {
+    const id = await startHanging(adaClient)
+    const { arrived, release, pass } = gate()
+    beforeStart = (stage) => {
+      if (stage !== 'work') return
+      beforeStart = null
+      return pass()
+    }
+    await lookAtRuns()
+    await skipAhead()
+    const looking = lookAtRuns()
+    await arrived
+    return { id, release, looking }
+  }
+
+  test('a start that was held up never uses the sign-in that has taken the place of the one agreed to', async () => {
+    for (const isReplaced of [false, true]) {
+      const { id, release, looking } = await holdUpWork()
+      // Its instance hangs or has ended, so another one would go on.
+      if (isReplaced) await db.update(agentRuns).set({ claimId: randomUUID() }).where(eq(agentRuns.id, id))
+      const { status, body } = await disconnect()
+      assert.equal(status, 200, JSON.stringify(body))
+      await connectClaude(adaClient)
+
+      release()
+      await looking
+      assert.equal(world.runs.get(id)!.status.work.state, 'not_started')
+      const run = await becomes(id, 'stopped')
+      assert.match(run.endReason!, /was being changed just as this run/)
+      assert.deepEqual(await logOf(id), [])
+    }
+  })
+
+  test('nor if it was signed in anew without disconnecting first', async () => {
+    const { id, release, looking } = await holdUpWork()
+    await connectClaude(adaClient)
+    release()
+    await looking
+    assert.equal(world.runs.get(id)!.status.work.state, 'not_started')
+    await becomes(id, 'stopped')
+  })
+
+  test('the sign-in stays as it is while the runner cannot be told to forget a start', async () => {
+    const { id, release, looking } = await holdUpWork()
+    const [before] = await db.select().from(agentAccounts).where(eq(agentAccounts.userId, adaId))
+    beforeStop = () => {
+      throw new Error('Lost.')
+    }
+    assert.equal((await disconnect()).status, 503)
+    const [after] = await db.select().from(agentAccounts).where(eq(agentAccounts.userId, adaId))
+    assert.deepEqual([after.status, after.revision, after.busyUntil], ['connected', before.revision, null])
+    assert.ok(world.accounts.has(after.volumeId))
+    beforeStop = null
+    release()
+    await looking
+    await becomes(id, 'stopped')
+  })
+
+  test('a run that works although the answer was lost keeps the account to itself', async () => {
+    const id = await startHanging(adaClient)
+    await lookAtRuns()
+    beforeAnswer = (stage) => {
+      if (stage === 'work') throw new Error('Lost.')
+    }
+    await skipAhead()
+    await lookAtRuns()
+    beforeAnswer = null
+    assert.equal((await row(id)).state, 'preparing')
+    const refused = await disconnect()
+    assert.deepEqual([refused.status, refused.body.error.message], [409, 'A run is using this account. Stop it first.'])
+    await becomes(id, 'working')
+    await adaClient.post(`/agents/runs/${id}/stop`)
+    await becomes(id, 'stopped')
+  })
+
+  test('no work starts while the sign-in is being changed, nor with the new one', async () => {
+    const id = await startHanging(adaClient)
+    await lookAtRuns()
+    const { arrived, release, pass } = gate()
+    const { startSignIn } = FakeRunner.prototype
+    FakeRunner.prototype.startSignIn = async function (account, method) {
+      FakeRunner.prototype.startSignIn = startSignIn
+      await pass()
+      return startSignIn.call(this, account, method)
+    }
+    const { revision } = (await adaClient.get('/account/agents')).body.claude
+    const signingIn = adaClient.post('/account/agents/claude/sign-in', { method: 'subscription', revision })
+    try {
+      await arrived
+      await skipAhead()
+      await lookAtRuns()
+      assert.deepEqual([(await row(id)).state, world.runs.get(id)!.status.work.state], ['preparing', 'not_started'])
+    } finally {
+      release()
+      FakeRunner.prototype.startSignIn = startSignIn
+    }
+    const started = await signingIn
+    assert.equal(started.status, 201)
+    // The code is accepted, and nobody has looked at the account page since.
+    await adaClient.post('/account/agents/claude/sign-in/code', { code: fakeSignInCode, revision: started.body.claude.revision })
+    const key = await createIssue()
+    assert.equal((await preview(adaClient, key)).body.error.code, 'not_signed_in')
+    assert.match((await becomes(id, 'failed')).endReason!, /has changed since this run was started/)
+    assert.equal(world.runs.get(id)!.status.work.state, 'not_started')
+    assert.equal((await adaClient.get('/account/agents')).body.claude.status, 'connected')
+    assert.equal((await preview(adaClient, key)).status, 200)
   })
 
   /** As if the time until the next look at a run that has ended had passed. */

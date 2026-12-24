@@ -77,8 +77,8 @@ export const agentRoutes = new Hono<AppEnv>()
     requireSession(c.var.auth)
     await next()
   })
-  .use(requireOwner)
   .use(requireShownViewer)
+  .use(requireOwner)
 
   .get('/settings', async (c) => c.json(await settingsOf(c.var.auth.workspace.id)))
 

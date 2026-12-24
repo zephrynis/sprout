@@ -1,4 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
+import type { Session } from '@/lib/api/client'
 import { sessionQuery } from '@/lib/api/queries'
 import { queryClient } from '@/lib/query-client'
 
@@ -14,9 +16,13 @@ export function useSession() {
  * by then the browser can be signed in as someone else. Take it when the question is asked, not when it is answered.
  */
 export function useViewer() {
-  const session = useSession()
-  return session ? `${session.user.id}.${session.workspace.id}` : ''
+  return viewerOf(useSession())
 }
+
+const viewerOf = (session: Session | null | undefined) => (session ? `${session.user.id}.${session.workspace.id}` : '')
+
+/** The same, outside of components. Empty while nobody is signed in or that is not known yet. */
+export const viewerIn = (client: QueryClient) => viewerOf(client.getQueryData(sessionQuery.queryKey))
 
 /** Name to attribute changes to when the UI shows them before the server confirms. */
 export function currentUserName() {
