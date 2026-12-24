@@ -6,6 +6,10 @@
 nameOverride: ""
 fullnameOverride: ""
 
+# The tag of all of Sprout's own images below that have none of their own, e.g. sha-3e11b34 for a
+# build of `main`. Defaults to the chart's appVersion.
+imageTag: ""
+
 # Secrets for pulling the images from a private registry, e.g. [{ name: regcred }].
 imagePullSecrets: []
 
@@ -13,7 +17,7 @@ imagePullSecrets: []
 web:
   image:
     repository: ghcr.io/zephrynis/sprout-web
-    # Defaults to the chart's appVersion.
+    # Defaults to `imageTag`.
     tag: ""
     pullPolicy: IfNotPresent
   replicaCount: 1
@@ -32,7 +36,7 @@ web:
 api:
   image:
     repository: ghcr.io/zephrynis/sprout-api
-    # Defaults to the chart's appVersion.
+    # Defaults to `imageTag`.
     tag: ""
     pullPolicy: IfNotPresent
   # The API applies database migrations when it starts. Keep this at 1 unless
@@ -125,7 +129,8 @@ agents:
     name: ""
     # Turn off to make it yourself, with the label pod-security.kubernetes.io/enforce=restricted.
     create: true
-  # An image with Claude Code that you build yourself, e.g. registry.example.com/sprout-claude:2.1.357.
+  # An image with Claude Code that you build yourself, from the same version of Sprout as the other
+  # images, e.g. registry.example.com/sprout-claude:sha-3e11b34. See docs/agents-kubernetes.md.
   claudeImage: ""
   # A Secret with the key `runner-secret`, at least 32 characters, that you made in both namespaces.
   # Left empty, one is generated.
@@ -135,7 +140,7 @@ agents:
   runner:
     image:
       repository: ghcr.io/zephrynis/sprout-runner
-      # Defaults to the chart's appVersion.
+      # Defaults to `imageTag`.
       tag: ""
       pullPolicy: IfNotPresent
     resources: {}
@@ -195,6 +200,10 @@ agents:
   # The pods of agents, not the runner's.
   pods:
     imagePullPolicy: IfNotPresent
+    # Fetches the images on every node that agents can run on, with a small pod on each. A pod of an
+    # agent has two minutes to start, which is short for a first download. It also shows at once if an
+    # image is wrong.
+    prepullImages: true
     # Agents only start if the node is seen to limit the processes of each pod, with podPidsLimit at
     # 4096 or less. With this they start anyway. Repository code is then held to 1024 processes for all
     # runs on a node together, so one run can keep the others from working.

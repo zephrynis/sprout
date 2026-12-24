@@ -24,9 +24,37 @@ Create the first account from the sign-up page. To add demo data instead:
 
 The database password was generated and is stored in the Secret "{{ include "sprout.secretName" . }}".
 {{- end }}
+{{- if .Values.agents.enabled }}
+{{- $agents := include "sprout.agentsNamespace" . }}
+{{- $runner := include "sprout.runnerName" . }}
+
+Agents are installed in the namespace "{{ $agents }}".
+{{- if .Values.agents.pods.prepullImages }} See whether their images could be fetched:
+
+  kubectl --namespace {{ $agents }} rollout status daemonset/{{ $runner }}-images
+{{- end }}
+
+See whether this cluster can hold agents in, which takes a minute or two to find out:
+
+  kubectl --namespace {{ $agents }} logs deployment/{{ $runner }}
+
+It ends with "Agents can start here." or says what is wrong. Nothing starts until it is put right.
+Then the owner of a workspace turns agents on under Settings, Agents.
+{{- if not (or .Values.encryption.key .Values.encryption.existingSecret) }}
+
+WARNING: there is no encryption key, so GitHub cannot be connected and agents have nothing to work on.
+Set encryption.existingSecret.
+{{- end }}
+{{- if .Values.agents.network.allowUnrestrictedNetwork }}
+
+WARNING: agents.network.allowUnrestrictedNetwork is on. If this cluster does not enforce
+NetworkPolicy, code from a repository can reach your network and the internet.
+{{- end }}
+{{- end }}
 {{- if .Values.postgresql.enabled }}
 
-Uninstalling the release keeps the database volume. Delete it yourself if you want the data gone:
+Uninstalling the release keeps the database volume and the Secret with its password. Delete both
+yourself if you want the data gone:
 
-  kubectl --namespace {{ .Release.Namespace }} delete pvc data-{{ include "sprout.fullname" . }}-postgresql-0
+  kubectl --namespace {{ .Release.Namespace }} delete pvc/data-{{ include "sprout.fullname" . }}-postgresql-0 secret/{{ include "sprout.secretName" . }}
 {{- end }}

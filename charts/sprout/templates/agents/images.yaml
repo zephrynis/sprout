@@ -1,0 +1,72 @@
+{{- if and .Values.agents.enabled .Values.agents.pods.prepullImages }}
+{{- $namespace := include "sprout.agentsNamespace" . }}
+{{- $name := printf "%s-images" (include "sprout.runnerName" .) }}
+{{- $labels := include "sprout.selectorLabels" (dict "root" . "component" "agent-images") }}
+{{- $gateway := include "sprout.image" (dict "root" . "image" .Values.agents.gateway.image) }}
+# Has every node fetch the images of agents before someone needs them. It runs nothing of them, and
+# like all pods here it can reach nothing.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "sprout.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent-images
+spec:
+  selector:
+    matchLabels:
+      {{- $labels | nindent 6 }}
+  updateStrategy:
+    rollingUpdate:
+      # All nodes at once, and with these two `helm --wait` waits until each has the images.
+      maxSurge: 100%
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        {{- $labels | nindent 8 }}
+    spec:
+      {{- include "sprout.podDefaults" . | nindent 6 }}
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 1
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 5000
+        runAsGroup: 5000
+      initContainers:
+        {{- range $kind, $image := dict
+          "claude" .Values.agents.claudeImage
+          "git" (include "sprout.image" (dict "root" . "image" .Values.agents.gitImage))
+          "tools" (include "sprout.image" (dict "root" . "image" .Values.agents.toolsImage)) }}
+        - name: {{ $kind }}
+          image: {{ $image }}
+          imagePullPolicy: {{ $.Values.agents.pods.imagePullPolicy }}
+          command: ["true"]
+          securityContext:
+            {{- include "sprout.containerSecurityContext" $ | nindent 12 }}
+          resources:
+            requests: { cpu: 1m, memory: 8Mi }
+            limits: { memory: 32Mi }
+        {{- end }}
+      containers:
+        # Its image is the gateway's, which is needed too.
+        - name: gateway
+          image: {{ $gateway }}
+          imagePullPolicy: {{ .Values.agents.pods.imagePullPolicy }}
+          command: [sleep, infinity]
+          securityContext:
+            {{- include "sprout.containerSecurityContext" . | nindent 12 }}
+          resources:
+            requests: { cpu: 1m, memory: 8Mi }
+            limits: { memory: 32Mi }
+      # The same nodes as the pods of agents.
+      {{- with .Values.agents.pods.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.agents.pods.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

@@ -1,6 +1,6 @@
 # AI development in Sprout: design
 
-**Status: being built in the steps of section 12. So far there are the tables and settings of step 2, the runner interface of step 3, the Docker containers and gateway of step 4, signing in to Claude Code of step 5, fetching and working of step 6, publishing of step 7, the screens of step 8, and the Kubernetes backend and Helm values of step 10. An agent can work on an issue, but nothing it does leaves its containers yet: publishing is switched off until [a trial with the real GitHub](agents-publishing.md#the-provider-trial). The screens are step 8 and a supported way to install it is step 9.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
+**Status: being built in the steps of section 12. So far there are the tables and settings of step 2, the runner interface of step 3, the Docker containers and gateway of step 4, signing in to Claude Code of step 5, fetching and working of step 6, publishing of step 7, the screens of step 8, and the Kubernetes backend and Helm values of step 10. An agent can work on an issue, but nothing it does leaves its containers yet: publishing is switched off until [a trial with the real GitHub](agents-publishing.md#the-provider-trial). It can be [installed on Kubernetes](agents-kubernetes.md); with Compose that is step 9.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
 
 First release: someone presses **Start work** on an issue. An agent works on it in isolated containers, with the browser closed if they like. It pushes to its own branches as often as it wants, in one or more repositories, and opens linked draft pull requests. They are reviewed and merged in Sprout by people. Claude Code comes first; GitHub's native stacks, Codex, triage and summaries come later.
 
@@ -416,7 +416,7 @@ There is no ClusterRole and no `pods/exec`. A break-in to the runner therefore r
 
 **Package mirror.** The recommended source of packages is a read-only mirror the operator runs, set by address. Sprout does not bundle one. Without it, the gateway allows the public registry, and the settings page says that data could leave that way.
 
-**Images.** Sprout publishes the runner, the gateway and a tools image. The Claude image is built by the operator from a Dockerfile we supply, at a pinned version with automatic updates off (decision 1). Compose does this by itself. Helm users build and push it once per version.
+**Images.** Sprout publishes the runner, the gateway, git and a tools image. The Claude image is built by the operator from a Dockerfile we supply, at a pinned version with automatic updates off (decision 1). Compose does this by itself. Helm users build and push it once per version of Sprout, because it also contains Sprout's own programs around Claude Code.
 
 **Developing Sprout in Sprout.** Sprout's tests need Postgres, and run containers cannot start containers. So the project gets its own tools image, with Node 24, pnpm and a Postgres that starts as a normal user inside the container. I have not tried this yet.
 
@@ -551,6 +551,8 @@ Left to later steps: settings for the branch prefix, the tools image and the all
 - **Only the operator can limit the processes of a pod**, with `podPidsLimit` on the node. A pod cannot read that limit, so the runner tries it out: one pod starts processes until it gets no more, and while it keeps them another of the same user on the same node must still get its own. That tests one node, not all. A limit on the user, as a container can set for itself, is shared by all runs on a node, so one run could use it up for the others. It is only used if the operator accepts that.
 - **A container that runs out of memory is ended as a whole**, so a command that does so ends the run.
 - **Errors that programs print are dropped** where their output is read by the runner, because Kubernetes mixes the two.
+- **Images are fetched beforehand**, by a small pod on every node. A pod has two minutes to start, because whoever pressed the button waits for it, and a first download can take longer. A wrong image also shows when it is installed and not when someone signs in.
+- **The runner keeps testing the cluster until it passes**, and then says so in its log. Just after the installation the first test can come too early.
 
 ## 13. Decisions for the owner
 
