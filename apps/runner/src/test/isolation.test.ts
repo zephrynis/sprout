@@ -116,7 +116,8 @@ describe('isolation', { skip }, () => {
         agent: [volumes.claude, volumes.work],
         tools: [`${volumes.clean}:ro`, volumes.work],
         fetch: [`${volumes.clean}:rw`],
-        gateway: [],
+        // Commits that wait to be checked. Neither the agent nor repository code has this volume.
+        gateway: [`${name}-drop-${run}:/drop:rw`],
       }
       for (const [kind, mounts] of Object.entries(expected)) {
         const { Mounts } = await inspect(await only(run, kind))
