@@ -167,6 +167,7 @@ export const newPullState = (): PullState => ({
 interface Repo {
   id: number
   name: string
+  private: boolean
   readers: string[]
   /** Those who may change it. Everyone who can read it, unless given. */
   writers?: string[]
@@ -300,7 +301,7 @@ export function answerPulls(state: PullState, call: Call): boolean {
       kind === 'gitlab'
         ? { id: repo!.id, path_with_namespace: repo!.name, web_url: `${call.baseUrl}/${repo!.name}`, visibility: 'private', default_branch: 'main', permissions: { project_access: { access_level: mayWrite ? 40 : 20 } }, merge_method: 'merge', squash_option: 'default_off' }
         : {
-            id: repo!.id, full_name: repo!.name, html_url: `${call.baseUrl}/${repo!.name}`, private: true, visibility: 'private', default_branch: 'main',
+            id: repo!.id, full_name: repo!.name, html_url: `${call.baseUrl}/${repo!.name}`, private: true, visibility: repo!.private ? 'private' : 'public', default_branch: 'main',
             permissions: { admin: false, push: mayWrite, pull: true, triage: mayWrite }, allow_merge_commits: state.mergeMethods.includes('merge'), allow_squash_merge: state.mergeMethods.includes('squash'),
             allow_rebase: state.mergeMethods.includes('rebase'), allow_rebase_explicit: false, allow_fast_forward_only_merge: false, default_merge_style: 'merge',
           },

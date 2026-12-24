@@ -133,6 +133,7 @@ export type RunnerEventBody =
 
 /** Set by the operator in the runner's configuration, never by a call. */
 export interface Limits {
+  /** For the whole run, from the start of its first stage, whatever happens in between. */
   totalMs: number
   /** One command may take nine tenths of this. That needs its own end, because Claude Code is not silent while it waits. */
   silenceMs: number

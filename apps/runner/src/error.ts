@@ -7,6 +7,8 @@ export type RunnerErrorCode =
   | 'conflict'
   /** The sign-in ends before a run could be over. */
   | 'expires_soon'
+  /** The time that the whole run may take is over. */
+  | 'timed_out'
   /** The run was stopped, so nothing more may start or be published. */
   | 'stopped'
   /** `check()` reports problems. Nothing starts until they are solved. */

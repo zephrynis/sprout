@@ -344,6 +344,43 @@ describe('Docker', { skip }, () => {
       assert.deepEqual(await ended(runner, run), { outcome: 'timed_out', limit: 'total' })
     })
 
+    test('a slow fetch takes its time from the work, also when the runner restarts during each', async () => {
+      const totalMs = 36_000
+      const changes = { programs: { ...world.config.programs, fetch: standIn('fetchSlow') }, limits: { ...defaultLimits, totalMs } }
+      runner = await world.open(changes)
+      const account = await connect(runner)
+      const { input } = await world.createRepository()
+      const fetched = (run: string) =>
+        until('the fetch to end', async () => {
+          const { fetch } = await runner.status(run)
+          return fetch.state === 'ended' && fetch
+        })
+      const restart = async () => {
+        await runner.close()
+        runner = await world.open(changes)
+      }
+
+      const run = randomUUID()
+      await runner.startStage(run, 'fetch', { ...input, token: '18000' })
+      await restart()
+      const fetch = await fetched(run)
+      assert.deepEqual(fetch.end, { outcome: 'done' })
+      await runner.startStage(run, 'work', { account, prompt: say([{ do: 'hang' }]) })
+      await restart()
+      assert.deepEqual(await ended(runner, run), { outcome: 'timed_out', limit: 'total' })
+      const { work: worked } = await runner.status(run)
+      assert.ok(worked.state === 'ended')
+      const took = Date.parse(worked.endedAt) - Date.parse(fetch.startedAt)
+      assert.ok(took < totalMs + 9000, `${took} ms`)
+
+      // One that never ends is ended itself, and nothing can follow it.
+      const endless = randomUUID()
+      await runner.startStage(endless, 'fetch', { ...input, token: '3600000' })
+      await restart()
+      assert.deepEqual((await fetched(endless)).end, { outcome: 'timed_out', limit: 'total' })
+      await assert.rejects(runner.startStage(endless, 'work', { account, prompt: say([]) }), { code: 'timed_out' })
+    })
+
     test('passes on an answer that was given while the gateway could not hear it', async () => {
       runner = await world.open()
       const run = await work(runner, [{ do: 'ask', request: { kind: 'open', repository: 'acme/app' } }])

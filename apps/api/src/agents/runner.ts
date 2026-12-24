@@ -96,7 +96,7 @@ async function call<T>(name: string, values: unknown[], schema: z.ZodType<T>): P
     throw unavailable()
   }
   const refusal = z.object({ error: z.object({ code: z.string(), message: z.string() }) }).safeParse(body).data?.error
-  if (refusal && ['invalid', 'not_found', 'conflict', 'stopped', 'expires_soon'].includes(refusal.code)) throw new RunnerRefusal(refusal.code, refusal.message)
+  if (refusal && ['invalid', 'not_found', 'conflict', 'stopped', 'expires_soon', 'timed_out'].includes(refusal.code)) throw new RunnerRefusal(refusal.code, refusal.message)
   const result = z.object({ result: schema }).safeParse(body)
   if (status !== 200 || !result.success) {
     console.error(`The runner answered ${name} with ${status}:`, refusal?.message ?? 'not what was expected')

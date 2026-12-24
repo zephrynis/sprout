@@ -261,6 +261,13 @@ const programs: Record<string, () => Promise<void> | void> = {
     process.exit(0)
   },
 
+  /** Takes as long as the token says, in milliseconds. */
+  async fetchSlow() {
+    await sleep(Number((JSON.parse(await firstLine()) as FetchInput).token))
+    print({ ok: true })
+    process.exit(0)
+  },
+
   async push() {
     const { url, token, branches } = JSON.parse(await firstLine()) as AllowedPush
     print((await codeHost(url, token, branches)).text)

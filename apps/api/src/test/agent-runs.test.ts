@@ -519,6 +519,100 @@ describe('recovery', () => {
     await stopAll()
   })
 
+  const moved = 'b'.repeat(40)
+  const pinned = async (id: string) =>
+    (await db.select().from(agentRunRepositories).where(eq(agentRunRepositories.runId, id)))[0].baseSha
+
+  test('an instance that hung while it asked for the branch cannot change where its replacement starts', async () => {
+    const { state } = setup.host
+    /** Holds the next question about the branch until it is released. */
+    const holdNext = () => {
+      let release = () => {}
+      const held = new Promise<void>((resolve) => (release = resolve))
+      const arrived = new Promise<void>((resolve) => {
+        state.beforeAnswer = async (path) => {
+          if (!path.endsWith('/branches/main')) return
+          state.beforeAnswer = null
+          resolve()
+          await held
+        }
+      })
+      return { arrived, release }
+    }
+    world.repositories.get('https://code.test/acme/website.git')!.set('other', moved)
+    // For a private one, saving that it was opened would already stop the old instance.
+    setup.host.state.repos[0].private = false
+    try {
+      // The old one answers before its replacement has fixed a commit, and then after that.
+      for (const order of ['before', 'after']) {
+        fetches = []
+        state.heads = { main: commit }
+        const id = await startHanging(adaClient)
+        const old = holdNext()
+        const stale = lookAtRuns()
+        await old.arrived
+        await skipAhead()
+        const next = holdNext()
+        const replacement = lookAtRuns()
+        await next.arrived
+
+        if (order === 'before') {
+          old.release()
+          await stale
+          assert.equal(await pinned(id), null)
+          assert.equal(fetches.length, 0)
+          state.heads = { main: moved }
+          next.release()
+          await replacement
+        } else {
+          next.release()
+          await replacement
+          assert.equal(await pinned(id), commit)
+          state.heads = { main: moved }
+          old.release()
+          await stale
+        }
+        const first = order === 'before' ? moved : commit
+        assert.equal(await pinned(id), first, order)
+        assert.deepEqual(fetches.map(({ branches }) => branches[0].commit), [first])
+        await becomes(id, 'working')
+        await stopAll()
+      }
+    } finally {
+      state.beforeAnswer = null
+      setup.host.state.repos[0].private = true
+    }
+  })
+
+  test('starts from the first commit it fixed, although the branch moved before it could fetch', async () => {
+    const id = await startHanging(adaClient)
+    await hangUp()
+    await lookAtRuns()
+    assert.equal(await pinned(id), null)
+    await listen()
+    // The runner refuses to start anything, but only after the commit has been fixed.
+    world.problems = ['Not now.']
+    await skipAhead()
+    await lookAtRuns()
+    assert.equal(await pinned(id), commit)
+    setup.host.state.heads = { main: moved }
+    world.problems = []
+    await becomes(id, 'working')
+    assert.equal(await pinned(id), commit)
+    assert.ok(fetches.every(({ branches }) => branches[0].commit === commit))
+    await stopAll()
+  })
+
+  test('a run whose time is over before the work can start has timed out', async () => {
+    const id = await startHanging(adaClient)
+    await lookAtRuns()
+    assert.equal(world.runs.get(id)!.status.work.state, 'not_started')
+    world.runs.get(id)!.began -= world.limits.totalMs
+    const run = await becomes(id, 'timed_out')
+    assert.match(run.endReason!, /longer than a run may take/)
+    assert.equal(world.runs.get(id)!.status.work.state, 'not_started')
+  })
+
   /** The API itself, as it is started in production, so that it can be killed. */
   async function startApi() {
     const child = spawn(process.execPath, [fileURLToPath(new URL('../index.ts', import.meta.url))], {

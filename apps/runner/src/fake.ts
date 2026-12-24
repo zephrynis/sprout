@@ -80,6 +80,8 @@ interface FakeRequest {
 }
 
 interface FakeRun {
+  /** When its first stage started, in milliseconds. */
+  began: number
   status: RunStatus
   account: AccountId | null
   stopped: boolean
@@ -211,6 +213,7 @@ export class FakeRunner implements Runner {
       stage === 'fetch' ? this.#prepareFetch(parse(fetchInputSchema, input)) : this.#prepareWork(parse(workInputSchema, input))
     this.#mustBeReady()
     const run = this.#world.runs.get(id) ?? {
+      began: Date.now(),
       status: { fetch: { state: 'not_started' }, work: { state: 'not_started' } },
       account: null,
       stopped: false,
@@ -221,6 +224,7 @@ export class FakeRunner implements Runner {
     if (run.stopped) throw new RunnerError('stopped', 'This run was stopped.')
     if (isRunning(run, stage)) throw new RunnerError('conflict', `This run's ${stage} stage is already running.`)
     if (stage === 'work' && run.status.work.state === 'ended') throw new RunnerError('conflict', 'This run has already worked.')
+    if (Date.now() >= run.began + this.#world.limits.totalMs) throw new RunnerError('timed_out', 'This run has taken as long as it may.')
     start(run)
     this.#world.runs.set(id, run)
   }
@@ -372,7 +376,7 @@ export class FakeRunner implements Runner {
 
   async #work(run: FakeRun, steps: AgentStep[]) {
     const { totalMs, silenceMs } = this.#world.limits
-    const total = setTimeout(() => end(run, 'work', { outcome: 'timed_out', limit: 'total' }), totalMs)
+    const total = setTimeout(() => end(run, 'work', { outcome: 'timed_out', limit: 'total' }), run.began + totalMs - Date.now())
     const silence = setTimeout(() => end(run, 'work', { outcome: 'timed_out', limit: 'silence' }), silenceMs)
     const log = (body: RunnerEventBody) => {
       silence.refresh()

@@ -28,7 +28,7 @@ async function readEvents(runner: Runner, run: RunId, after: Cursor) {
   return events
 }
 
-const statuses: Record<RunnerErrorCode, number> = { invalid: 400, not_found: 404, conflict: 409, stopped: 409, not_ready: 503, expires_soon: 409 }
+const statuses: Record<RunnerErrorCode, number> = { invalid: 400, not_found: 404, conflict: 409, stopped: 409, not_ready: 503, expires_soon: 409, timed_out: 409 }
 
 const maxBodyBytes = 50_000
 /** Holds the whole prompt, each character of which can take several bytes. */

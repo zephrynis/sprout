@@ -387,6 +387,7 @@ export class DockerRunner implements Runner {
         const { state } = await this.#stageStatus(run, stage)
         if (state === 'running') throw new RunnerError('conflict', `This run's ${stage} stage is already running.`)
         if (stage === 'work' && state === 'ended') throw new RunnerError('conflict', 'This run has already worked.')
+        if (Date.now() >= (await this.#deadline(run))) throw new RunnerError('timed_out', 'This run has taken as long as it may.')
       }
       await start(isNew)
     })
@@ -543,7 +544,7 @@ export class DockerRunner implements Runner {
             input,
           ),
         )
-        this.#watchFetch(container, cell.labels, Date.now())
+        this.#watchFetch(container, cell.labels)
         for (const { Id } of old) await ifThere(this.#engine.removeContainer(Id))
       })
   }
@@ -556,7 +557,7 @@ export class DockerRunner implements Runner {
         const volume = this.#accountVolume(account)
         const details = (await this.#hasVolume(volume)) && (await this.#accountDetails(account))
         if (!details) throw new RunnerError('not_found', 'This account is not signed in.')
-        if (details.expiresAt && Date.parse(details.expiresAt) < Date.now() + this.#config.limits.totalMs) {
+        if (details.expiresAt && Date.parse(details.expiresAt) < (isNew ? Date.now() + this.#config.limits.totalMs : await this.#deadline(run))) {
           throw new RunnerError('expires_soon', 'This sign-in ends before the run could be over.')
         }
         // Also before, in case an earlier run could not be cleared up after.
@@ -616,7 +617,7 @@ export class DockerRunner implements Runner {
         throw error
       }
     })
-    this.#watchWork(container, { ...cell.labels, [label.account]: account }, Date.now())
+    this.#watchWork(container, { ...cell.labels, [label.account]: account })
   }
 
   /** Creates the run's volumes first if needed, and takes them away again if the start fails. */
@@ -625,7 +626,8 @@ export class DockerRunner implements Runner {
     const work = this.#workVolume(run)
     const clean = this.#cleanVolume(run)
     try {
-      await this.#engine.createVolume(work, this.#labels('work', { [label.run]: run }))
+      // With when the run began, because all its stages share one limit. See `#deadline`.
+      await this.#engine.createVolume(work, this.#labels('work', { [label.run]: run, [label.value]: new Date().toISOString() }))
       await this.#engine.createVolume(clean, this.#labels('clean', { [label.run]: run }))
       await this.#prepare({ [work]: { user: users.tools, mode: '2775' }, [clean]: { user: users.fetch, mode: '755' } })
       await start()
@@ -655,6 +657,14 @@ export class DockerRunner implements Runner {
     )
     this.#watchPush(container, cell.labels, Date.now())
     return container
+  }
+
+  /** When the whole run has to be over. Kept with the working files, so it outlasts containers and this runner. */
+  async #deadline(run: RunId) {
+    const { Labels } = await this.#engine.volume(this.#workVolume(run))
+    const began = Date.parse(Labels?.[label.value] ?? '')
+    // Without a time there would be no limit at all.
+    return Number.isNaN(began) ? 0 : began + this.#config.limits.totalMs
   }
 
   async #stageStatus(run: RunId, stage: Stage): Promise<StageStatus> {
@@ -823,16 +833,17 @@ export class DockerRunner implements Runner {
     })
   }
 
-  #watchFetch(id: string, labels: Labels, startedAt: number) {
+  #watchFetch(id: string, labels: Labels) {
     const end = (how: StageEnd) => this.#endStage(id, { ...labels, [label.kind]: 'fetch' }, how)
     this.#watch(id, labels[label.cell], async (signal) => {
+      const total = await this.#deadline(labels[label.run])
       const ends = (async () => {
         const output = this.#engine.entries(id, { follow: true, signal })
         const tooMuch = await printsTooMuch(output, { bytes: maxFetchOutput, lineBytes: maxFetchOutput })
         if (tooMuch) return end({ outcome: 'failed', reason: 'error', message: 'The code host sent too many messages.' })
         await this.#engine.wait(id, signal)
       })()
-      const how = await this.#wait(ends, () => startedAt + this.#config.limits.totalMs, signal)
+      const how = await this.#wait(ends, () => total, signal)
       if (how === 'late' && (await this.#isRunning(id))) await end({ outcome: 'timed_out', limit: 'total' })
     })
   }
@@ -845,10 +856,11 @@ export class DockerRunner implements Runner {
     })
   }
 
-  #watchWork(id: string, labels: Labels, startedAt: number) {
+  #watchWork(id: string, labels: Labels) {
     const { limits, maxOutputBytes } = this.#config
     const end = (how: StageEnd, atOnce = false) => this.#endStage(id, { ...labels, [label.kind]: 'agent' }, how, atOnce)
     const limit = async (signal: AbortSignal) => {
+      const total = await this.#deadline(labels[label.run])
       const others = await this.#containers({ [label.cell]: labels[label.cell] })
       const gateway = others.find(({ Labels }) => Labels[label.kind] === 'gateway')
       const tools = others.find(({ Labels }) => Labels[label.kind] === 'tools')
@@ -876,11 +888,11 @@ export class DockerRunner implements Runner {
           ])
         }
       })()
-      const deadline = () => Math.min(startedAt + limits.totalMs, last + limits.silenceMs)
+      const deadline = () => Math.min(total, last + limits.silenceMs)
       const how = await this.#wait(Promise.race([agentEnds, othersEnd]), deadline, signal)
       if (!(await this.#isRunning(id)) || signal.aborted) return
       if (how === 'late') {
-        await end({ outcome: 'timed_out', limit: Date.now() >= startedAt + limits.totalMs ? 'total' : 'silence' })
+        await end({ outcome: 'timed_out', limit: Date.now() >= total ? 'total' : 'silence' })
       } else {
         await end({ outcome: 'failed', reason: 'error', message: 'The container that runs commands has ended.' })
       }
@@ -909,9 +921,9 @@ export class DockerRunner implements Runner {
       const startedAt = Date.parse((await this.#engine.container(Id)).State.StartedAt)
       // A container that has ended is seen as such at once, and the rest of its cell is taken away.
       if (kind === 'signIn') this.#watchSignIn(Id, Labels, startedAt)
-      if (kind === 'fetch') this.#watchFetch(Id, Labels, startedAt)
+      if (kind === 'fetch') this.#watchFetch(Id, Labels)
       if (kind === 'push') this.#watchPush(Id, Labels, startedAt)
-      if (kind === 'agent') this.#watchWork(Id, Labels, startedAt)
+      if (kind === 'agent') this.#watchWork(Id, Labels)
     }
     // What was being set up when the runner stopped. Nothing in there has started its work.
     const known = [...containers, ...(await this.#engine.networks(this.#own({})))].flatMap(({ Labels }) => Labels[label.cell] ?? [])

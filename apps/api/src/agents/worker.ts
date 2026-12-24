@@ -43,6 +43,8 @@ function runsAtOnce() {
 
 /** Ends the run at once, for a reason that will not go away. The message is for the starter. */
 class RunProblem extends Error {}
+/** All the time a run may take went by before its next stage could start. */
+class OutOfTime extends Error {}
 /** Another instance has taken over. */
 class ClaimLost extends Error {}
 
@@ -148,6 +150,7 @@ async function look(run: Claimed) {
 }
 
 async function failed(run: Claimed, error: unknown) {
+  if (isActive(run) && error instanceof OutOfTime) return finish(run, 'timed_out', LIMITS.total)
   if (isActive(run) && error instanceof RunProblem) return finish(run, 'failed', error.message)
   const known = error instanceof ProviderError || error instanceof ApiError || error instanceof RunnerRefusal
   if (!known) console.error(`Looking at run ${run.id} failed:`, error)
@@ -208,6 +211,7 @@ async function startStage(start: Promise<unknown>, reasons: Partial<Record<strin
     if (!(error instanceof RunnerRefusal)) throw error
     // Also when it had started already and that answer was lost. Then the next look sees it.
     if (error.code === 'conflict' || error.code === 'stopped') return
+    if (error.code === 'timed_out') throw new OutOfTime()
     throw new RunProblem(reasons[error.code] ?? 'The runner did not accept this run.')
   }
 }
@@ -220,6 +224,23 @@ async function ask<T>(question: Promise<T>): Promise<T> {
     if (error instanceof ProviderError && (error.isAnswer || error.kind === 'rejected')) throw new RunProblem(error.message)
     throw error
   }
+}
+
+/**
+ * Fixes the commit the run starts from, and returns it: the one that was fixed first, if there is one.
+ * The run stays locked meanwhile, so nobody can take it over between the check of the claim and the change.
+ */
+async function pinCommit(run: Claimed, openedId: string, visibility: string, commit: string) {
+  return db.transaction(async (tx) => {
+    const [still] = await tx.select({ id: agentRuns.id }).from(agentRuns).where(mine(run)).for('update')
+    if (!still) throw new ClaimLost()
+    const [{ baseSha }] = await tx
+      .update(agentRunRepositories)
+      .set({ visibility, baseSha: sql`coalesce(${agentRunRepositories.baseSha}, ${commit})` })
+      .where(eq(agentRunRepositories.id, openedId))
+      .returning({ baseSha: agentRunRepositories.baseSha })
+    return baseSha!
+  })
 }
 
 async function fetch(run: Claimed) {
@@ -250,16 +271,13 @@ async function fetch(run: Claimed) {
 
   // Before access is given, and never taken back. If this is tried again, it starts from the same commit.
   if (seen.visibility !== 'public' && !run.openedPrivateAt) await save(run, { openedPrivateAt: new Date() })
-  await db
-    .update(agentRunRepositories)
-    .set({ visibility: seen.visibility, baseSha: seen.commit })
-    .where(eq(agentRunRepositories.id, opened.id))
+  const commit = await pinCommit(run, opened.id, seen.visibility, seen.commit)
   const connection = await loadConnection(repository.connectionId)
   if (!connection) throw new RunProblem('This workspace no longer shows the repository.')
   const token = await ask(repositoryToken(connection, repository.hostId))
   await startStage(
     // Under the name in the text that the starter saw, which says where the files are.
-    runner.startFetch(run.id, { repository: opened.name, url: seen.url, branches: [{ name: opened.baseBranch, commit: seen.commit }], token }),
+    runner.startFetch(run.id, { repository: opened.name, url: seen.url, branches: [{ name: opened.baseBranch, commit }], token }),
     { invalid: 'The runner cannot fetch this repository. Its address has to start with https://, and its branch needs an ordinary name.' },
   )
 }
