@@ -4,9 +4,9 @@
  */
 import { z } from 'zod'
 import type { ActorClient } from '../actor.ts'
-import { type ProviderClient, ProviderError } from '../client.ts'
+import { type ProviderClient, ProviderError, type RequestOptions } from '../client.ts'
 import type { RepoRef } from '../code-host.ts'
-import { graphql, ownerAndName, parsed, repoPath, requireSame } from './github-pulls.ts'
+import { graphql, graphqlAddress, ownerAndName, parsed, repoPath, requireSame } from './github-pulls.ts'
 
 /** A pull request, as far as it matters for whether an agent may go on with its branch. */
 export interface AgentPull {
@@ -43,6 +43,12 @@ export interface PublishingHost {
   edit(actor: ActorClient, repo: RepoRef, number: number, changes: { title?: string; description?: string; target?: string }): Promise<void>
   /** Where git pushes to. */
   gitUrl(client: ProviderClient, name: string): string
+  /**
+   * Which of the requests above this is: one that only reads, one of the two that change something, or
+   * null for any other. `actForRun` sends no other, so nothing else that takes an actor, such as merging,
+   * works with the one it gives. Decided from what would be sent, and never from `isRead`.
+   */
+  kindOf(client: ProviderClient, repo: RepoRef, address: string, options: RequestOptions): 'read' | 'write' | null
 }
 
 const pull = z.object({
@@ -73,14 +79,17 @@ const PULLS = (which: string) => `query($owner: String!, $name: String!, $branch
   }
 }`
 
-async function readPulls(client: ProviderClient, repo: RepoRef, which: string, branch: string): Promise<AgentPull[]> {
+const PULLS_FROM = PULLS('headRefName: $branch')
+const PULLS_INTO = PULLS('baseRefName: $branch, states: OPEN')
+
+async function readPulls(client: ProviderClient, repo: RepoRef, query: string, branch: string): Promise<AgentPull[]> {
   const answer = z.object({
     repository: z.object({
       databaseId: z.number(),
       pullRequests: z.object({ pageInfo: z.object({ hasNextPage: z.boolean() }), nodes: z.array(pull) }),
     }),
   })
-  const { repository } = await graphql(client, answer, PULLS(which), { ...ownerAndName(repo), branch })
+  const { repository } = await graphql(client, answer, query, { ...ownerAndName(repo), branch })
   requireSame(client, repo, repository.databaseId)
   const { nodes, pageInfo } = repository.pullRequests
   // One that is not shown could be the one that matters.
@@ -138,8 +147,8 @@ export const githubPublishing: PublishingHost = {
     return object.sha
   },
 
-  pullsFrom: (client, repo, branch) => readPulls(client, repo, 'headRefName: $branch', branch),
-  pullsInto: (client, repo, branch) => readPulls(client, repo, 'baseRefName: $branch, states: OPEN', branch),
+  pullsFrom: (client, repo, branch) => readPulls(client, repo, PULLS_FROM, branch),
+  pullsInto: (client, repo, branch) => readPulls(client, repo, PULLS_INTO, branch),
 
   async openDraft(actor, repo, { title, description, source, target }) {
     const { data } = await actor.api(`${repoPath(repo)}/pulls`, {
@@ -154,4 +163,33 @@ export const githubPublishing: PublishingHost = {
   },
 
   gitUrl: (client, name) => `${client.baseUrl}/${name}.git`,
+
+  kindOf(client, repo, address, { method = 'GET', json, form, query, authorization, headers }) {
+    const root = `${client.apiUrl}${repoPath(repo)}`
+    const pulls = `${root}/pulls`
+    // A header can turn a request into another one, as `X-HTTP-Method-Override` does.
+    if (form || query || headers || authorization !== undefined) return null
+    if (method === 'GET') {
+      if (json !== undefined) return null
+      const refs = `${root}/git/ref/heads/`
+      // Unchanged by parsing, so there is no `..` in it, however it is written.
+      const isRef = address.startsWith(refs) && !/[?#]/.test(address) && URL.parse(address)?.href === address
+      return address === root || isRef ? 'read' : null
+    }
+    if (typeof json !== 'object' || json === null) return null
+    const has = (...names: string[]) => Object.keys(json).every((name) => names.includes(name))
+    if (method === 'POST' && address === graphqlAddress(client)) {
+      // GraphQL changes things with a POST to the same address, so only these exact questions are let through.
+      const asked = json as { query?: unknown; variables?: Record<string, unknown> }
+      const { owner, name } = ownerAndName(repo)
+      const isOurs = has('query', 'variables') && (asked.query === PULLS_FROM || asked.query === PULLS_INTO)
+      return isOurs && asked.variables?.owner === owner && asked.variables.name === name ? 'read' : null
+    }
+    if (method === 'POST') {
+      return address === pulls && has('title', 'body', 'head', 'base', 'draft') && (json as { draft?: unknown }).draft === true ? 'write' : null
+    }
+    // Nothing about its state, which closes it or opens it again.
+    const isEdit = method === 'PATCH' && address.startsWith(`${pulls}/`) && /^\d+$/.test(address.slice(pulls.length + 1)) && has('title', 'body', 'base')
+    return isEdit ? 'write' : null
+  },
 }

@@ -1,6 +1,6 @@
 # AI development in Sprout: design
 
-**Status: being built in the steps of section 12. So far there are the tables and settings of step 2, the runner interface of step 3, the Docker containers and gateway of step 4, signing in to Claude Code of step 5, and fetching and working of step 6. An agent can work on an issue through the API, but nothing it does leaves its containers yet: publishing is step 7, the screens step 8 and a supported way to install it step 9.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
+**Status: being built in the steps of section 12. So far there are the tables and settings of step 2, the runner interface of step 3, the Docker containers and gateway of step 4, signing in to Claude Code of step 5, fetching and working of step 6, and publishing of step 7. An agent can work on an issue through the API, but nothing it does leaves its containers yet: publishing is switched off until [a trial with the real GitHub](agents-publishing.md#the-provider-trial). The screens are step 8 and a supported way to install it is step 9.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
 
 First release: someone presses **Start work** on an issue. An agent works on it in isolated containers, with the browser closed if they like. It pushes to its own branches as often as it wants, in one or more repositories, and opens linked draft pull requests. They are reviewed and merged in Sprout by people. Claude Code comes first; GitHub's native stacks, Codex, triage and summaries come later.
 
@@ -81,6 +81,7 @@ interface Runner {
   startStage(run: RunId, stage: 'fetch' | 'work', input: StageInput): Promise<void>
   requests(run: RunId): Promise<AgentRequest[]>                   // open, sync or publish; never trusted
   publish(run: RunId, request: RequestId, allowed: AllowedPush): Promise<PublishResult>
+  published(run: RunId, request: RequestId): Promise<PublishResult | null>  // how that ended; begins nothing
   answer(run: RunId, request: RequestId, answer: Answer): Promise<void>
   status(run: RunId): Promise<RunStatus>                          // of both stages
   events(run: RunId, after: Cursor, options?: { follow?: boolean }): AsyncIterable<RunnerEvent>
@@ -354,10 +355,10 @@ All new tables, so migrations stay additive.
 | `agent_accounts` | Person, provider, random volume ID, status, kind of account, end date, the runner's ID of an attempt under way. **No credential** |
 | `agent_settings` | Workspace, tools image, allowed hosts, branch prefix, whether private-to-public publishing is allowed, whether workflow files may be changed |
 | `agent_excluded_repositories` | Repository by its host's own ID, so that hiding and showing it again keeps it excluded; who excluded it |
-| `agent_runs` | Workspace, issue, starter, connection, account, state, stage, exact input, branch prefix, private mark, end of the permission to push, limits, reason for ending, request ID, times |
+| `agent_runs` | Workspace, issue, starter, connection, account, state, stage, exact input, branch prefix, private mark, end of the permission to push, limits, committer address of its commits, warnings for the starter, reason for ending, request ID, times |
 | `agent_run_repositories` | Each repository the run opened: access and visibility at that moment, starting branch and commit |
 | `agent_run_branches` | Run and repository, name, the branch below it, exact last commit pushed, whether anyone else has changed it, pull request |
-| `agent_run_pushes` | Run, branch, commit before and after, rewritten or not, result or reason for refusal, time |
+| `agent_run_pushes` | Run, branch, commit before and after, the branch below it, rewritten or not, result or reason for refusal, who settled an unclear one, time |
 | `agent_run_events` | Run, sequence number, kind, short text, time |
 
 Together these keep the audit trail: who started what, where it could push, and every push and refusal. Stacks need little storage: pull requests already record their source and target branches, and gain a nullable stack number from GitHub. Notifications gain a link to a run for *finished*, *failed* and *needs you*, which means relaxing one existing check on that table.
@@ -508,7 +509,18 @@ Left to later steps: the real programs (5 to 7; signing in is done), real git ag
 - **Submodules and Git LFS are refused when fetching.** So is history with damaged objects, except for three mistakes that old programs made often.
 - **The reason a run ended is in Sprout's own words**, because everyone who can manage the run sees it. What Claude Code said about it is in the log.
 
-Left to later steps: reading the log (8), who the agent's commits are from (7: they carry a placeholder now), and a tools image chosen by the workspace, which the setting of step 2 has room for but nothing uses.
+Left to later steps: reading the log (8), and a tools image chosen by the workspace, which the setting of step 2 has room for but nothing uses.
+
+### What step 7 settled
+
+The details are in [agents-publishing.md](agents-publishing.md).
+
+- **Publishing is switched off in the code, not by a setting.** Nothing is sent until a trial with the real GitHub has shown what its documentation does not promise. Until then agents are not offered to publish, and a request that repository code makes up is refused.
+- **`actForRun` gives an actor that can change two things:** open a draft and edit a title, description or target, in the run's repository. It reads only the few things publishing asks about that repository. Everything else is refused where requests are sent, whoever asks and whatever they say the request does. It reads from the database before each change whether the run still goes on.
+- **The agent never sees the full name of its branches.** It commits to local branches with short names, and the command server adds the prefix. It also publishes what is committed when Claude Code ends. That has to happen before the run is over, because afterwards nothing may read the agent's `.git` folder but the checks.
+- **Commits have GitHub's private address of the starter as committer**, fixed when the work starts. A name that changes later does not matter then.
+- **A push can outlive the API, the runner and the run.** Each of them can find out later how it ended, and none makes it again. Where nobody can, a person has to look (see [Settling an unclear push](agents-publishing.md#settling-an-unclear-push)).
+- **Checking needs memory.** Its working space is limited by Docker only where it is kept in memory, so the host needs up to 2.6 GB for a moment.
 
 ## 13. Decisions for the owner
 
@@ -538,7 +550,7 @@ SPR-57's other questions: credentials are **per person**, never per workspace. B
 - Renewing a sign-in during a run.
 - A restart of the Docker host itself. The tests kill every container of a run while the runner is away, which is what it finds afterwards.
 - Any of this on Kubernetes, on rootless Docker, or on Docker for Linux. The shared group works on Docker Desktop and in CI. On Kubernetes, two pods sharing one volume on one node depends on the storage class.
-- The whole publish path: the clean copy, checking each commit, the fresh push repository, and GitHub accepting an all-or-nothing push with these conditions.
+- Publishing to the real GitHub, including whether it accepts an all-or-nothing push with these conditions. The tests push with real git to a server of their own.
 - Finding every pull request that contains a branch, including one opened from a fork's branch into its parent repository.
 - What Sprout can read about a repository's protection with the permissions it has. "Can't tell" is shown as a warning.
 - Whether draft pull requests are available on private repositories on every GitHub plan. Without drafts, agents can't publish there.

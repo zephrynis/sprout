@@ -13,7 +13,7 @@ export const workFlags = [
   ...['--tools', 'Read,Edit,Write,Glob,Grep'],
   '--strict-mcp-config',
   ...['--permission-mode', 'dontAsk'],
-  ...['--allowedTools', 'Read,Edit,Write,mcp__sprout_tools__run'],
+  ...['--allowedTools', 'Read,Edit,Write,mcp__sprout_tools__run,mcp__sprout_tools__publish'],
   '--no-session-persistence',
   ...['--output-format', 'stream-json'],
   '--verbose',
@@ -48,9 +48,34 @@ async function work() {
   // It can end before it has read everything.
   child.stdin.on('error', () => {})
   child.stdin.end(prompt)
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => child.kill(signal))
+  let isStopping = false
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.on(signal, () => {
+      isStopping = true
+      // False if it has ended, and this only waits for the rest to be published.
+      if (!child.kill(signal)) process.exit(1)
+    })
+  }
   child.on('error', () => process.exit(1))
-  child.on('exit', (code) => process.exit(code ?? 1))
+  child.on('exit', async (code) => {
+    if (!isStopping) await finish(headers, (Number(COMMAND_SECONDS) + 30) * 1000)
+    process.exit(code ?? 1)
+  })
+}
+
+/** Has the command server publish what was committed and not published. That may not work, and the work is done all the same. */
+async function finish(headers: Record<string, string>, limitMs: number) {
+  // An empty line is no event, but shows the runner that this has not gone silent.
+  const alive = setInterval(() => console.log(), 20_000)
+  try {
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'sprout/finish' })
+    const response = await fetch(toolsUrl, { method: 'POST', headers, body, redirect: 'error', signal: AbortSignal.timeout(limitMs) })
+    // What it says comes from beside repository code, and nothing here depends on it.
+    for await (const _chunk of response.body!) continue
+  } catch {
+    // Nothing more can be done about it.
+  }
+  clearInterval(alive)
 }
 
 if (import.meta.main) await work()

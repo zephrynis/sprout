@@ -34,8 +34,8 @@ const newState = () => ({
   cancelled: [] as string[],
   cancelFails: false,
   requests: [] as { method: string; path: string; body: any }[],
-  /** Runs before each request is answered. */
-  before: null as ((method: string, path: string, body: any) => void) | null,
+  /** Runs before each request is answered, which waits for it. */
+  before: null as ((method: string, path: string, body: any) => void | Promise<void>) | null,
   /** Opens a pull request, and then ends the connection without a word. */
   loseOpening: false,
   noDrafts: false,
@@ -54,7 +54,7 @@ export async function startPublishingHost() {
     const body = text ? JSON.parse(text) : null
     const method = request.method!
     state.requests.push({ method, path, body })
-    state.before?.(method, path, body)
+    await state.before?.(method, path, body)
     const json = (value: unknown, status = 200) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value))
     // Real servers repeat parts of the request.
     const refuse = (status: number) => json({ message: `refused ${text} ${request.headers.authorization}` }, status)

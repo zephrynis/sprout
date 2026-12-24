@@ -259,6 +259,11 @@ export class FakeRunner implements Runner {
     return structuredClone(await entry.push)
   }
 
+  async published(id: RunId, requestId: RequestId) {
+    const { push } = this.#request(this.#run(id), requestId)
+    return push && structuredClone(await push)
+  }
+
   async answer(id: RunId, requestId: RequestId, input: Answer) {
     const run = this.#run(id)
     const entry = this.#request(run, requestId)

@@ -1,19 +1,44 @@
 # Publishing an agent's work: how the parts fit together
 
-The core of step 7 in [the design](agents-design.md#12-delivery): the drop box, the checks on commits, the push and the draft pull requests. **Nothing calls it yet, and it is switched off:** without [the provider trial](#the-provider-trial) it makes no token and sends nothing, whoever calls it. It was built beside step 6, and [a list below](#left-to-connect-once-step-6-is-in) says what is left to connect. The rules themselves are in [section 6 of the design](agents-design.md#6-git-access).
+This is step 7 in [the design](agents-design.md#12-delivery): how what an agent committed becomes a draft pull request. **It is switched off:** without [the provider trial](#the-provider-trial) Sprout makes no token and sends nothing, and agents are not offered to publish. The rules themselves are in [section 6 of the design](agents-design.md#6-git-access).
 
 ## The parts
 
 | Part | Where | Does |
 | --- | --- | --- |
+| Tool | `apps/runner/src/tools/server.ts` | *publish*, for the agent. Packs the commits of its local branches and sends them with the request. Not trusted |
 | Drop box | `apps/runner/src/gateway/drop-box.ts` | Keeps the agent's commits as a file until they are checked |
+| Containers | `apps/runner/src/docker/docker.ts` | `publish` runs the check and then the push, each in a container of its own, and ends those that hang |
 | Check | `apps/runner/src/git/check-commits.ts`, started by `check.ts` | Applies the rules to every new commit. No token, no network. Hands over a new pack and a list of commits |
 | Push | `apps/runner/src/git/push-commits.ts`, started by `push.ts` | Pushes from a fresh repository, all or nothing |
 | Git settings | `apps/runner/src/git/git.ts` | The only settings git gets in both |
 | Decision and pull requests | `apps/api/src/agents/publishing.ts` | What may be pushed, freezing, opening and updating drafts. `publish` runs all steps in order |
+| Run | `apps/api/src/agents/run-publishing.ts` | Takes the agent's requests, keeps the records, finds out what became of a push after a restart, and lets a person settle an unclear one |
+| Acting | `actForRun` in `apps/api/src/connections/actor.ts` | The starter's account without their browser, while the run goes on. Its actor changes nothing but by opening drafts and editing a title, description or target, and reads only what publishing asks about the repository. It decides that from the request itself. The code it runs is trusted all the same: it also gets the starter's connection, to make the token for the push |
 | Token | `apps/api/src/agents/push-token.ts` | Makes a token for one repository, checks what GitHub made, and asks GitHub to cancel it afterwards |
 | Switch | `apps/api/src/agents/provider-trial.ts` | The code hosts where publishing has been tried. Empty |
 | GitHub | `apps/api/src/connections/providers/github-publishing.ts` | The few requests this needs. Merging, approving and marking ready are not among them |
+
+## From a request to an answer
+
+1. The agent commits to a local branch and calls *publish*. When Claude Code ends, the command server does the same for whatever is committed and not published yet, before the run is over.
+2. The worker of the API, which looks at each run every few seconds, asks the runner for the oldest request. It handles one at a time.
+3. It decides, makes the token, and saves a row for each branch in `agent_run_pushes` as `started`. That happens under a lock on the run, so a stop is either seen here or comes after it. Right before it sends the push to the runner it looks once more whether the run was stopped or taken over by another instance. A stop that is saved after that look is up to the runner, which refuses from the moment it hears of it. If the push gets there first it goes on, and the starter is told.
+4. The runner checks and pushes. Each request is pushed at most once, whoever asks and however often.
+5. The API saves the result and the branches, opens or updates the drafts, and answers the agent last.
+
+**If the API ends anywhere in between**, the next instance that looks at the run finds the `started` rows and asks the runner what became of that push (`published`), which waits for one that is under way and begins nothing. If none was ever begun, the request is decided on anew. If all is saved and only the answer is missing, the drafts are looked at again and the answer is given again. This also happens after a stop, because what a push has moved stays moved: the starter then gets a warning on the run.
+
+**If the runner ends**, a check or push that is under way goes on, and its limit still holds afterwards. A check only counts for the rules it went by. One that was allowed under other rules is made again.
+
+## Settling an unclear push
+
+If nobody knows how a push ended and a branch has moved, or cannot be read, the run can publish nothing more. `GET /agents/runs/:id` then has `hasUnclearPush`. The starter or a workspace owner looks at the branches (`GET /agents/runs/:id/unclear-push`), which Sprout reads with that person's own account, and says about exactly what they were shown (`POST`, the same address) whether they are from the run:
+
+- **They are.** The run goes on from where the branches are now. They count as changed by others, so it can add to them and never rewrite them.
+- **They are not.** New branches stay someone else's, and the agent has to choose other names. A branch the run had before stays recorded where it was, and has to be synced if it has moved.
+
+If a branch has moved since it was shown, nothing is saved and they have to look again. It takes someone who can change the repository. Who settled it and when is kept with the push. The page for this comes with step 8.
 
 ## Which part refuses what
 
@@ -60,12 +85,14 @@ Commits can be small to send and costly to look at. Reaching a limit is a refusa
 | Receiving one file | 5 minutes | Drop box |
 | Commits, and objects in all | 5,000 and 200,000 | Check. The objects before git reads them |
 | Checking | 5 minutes in all | Check: git is ended, and nothing is handed over |
+| The container that checks | 5.5 minutes, 1.6 GB in `/tmp`, 1 GB of memory besides, 512 processes | Docker and the runner. If it is ended, that is a refusal |
+| The container that pushes | 5.5 minutes, 600 MB in `/tmp`, 1 GB of memory besides, 512 processes | Docker and the runner. If it is ended, the outcome is unknown |
 | Pushing | 5 minutes in all, with the code host's answers | Push |
 | One file that git writes | 200 MB | Check and push, with `ulimit` |
 | Working space of a check | 1 GB, looked at between steps. One step can go over it by its files of up to 200 MB | Check |
 | Packs kept for a run | 200, and 500 MB together | Check. The run can then publish nothing more |
 
-Memory is not limited here. That, a hard limit on `/tmp` and an end to the whole container are for the backend to set (below).
+Docker keeps `/tmp` in memory. So while it checks, **a host needs up to 2.6 GB more** than the two containers of the run use, and while it pushes 1.6 GB. That much is used only for the largest commits. The two never run at the same time for one run. The volumes for the drop box and for checked packs have no limit from Docker, only those in the table.
 
 ## What building it showed
 
@@ -89,18 +116,14 @@ Memory is not limited here. That, a hard limit on `/tmp` and an end to the whole
 6. With and without `workflows`, also for a push that brings in workflow changes which are already on the main branch.
 7. `forks_count` includes forks that the person cannot see. This takes a second account, which makes a private fork of a private repository that both can read. Read with the first account, which must get 404 for the fork itself, the count has to go from 0 to 1. Also how long that takes. If the fork is not counted, [the refusal of repositories with forks](#pull-requests-in-other-repositories) does not hold, and the host must not be added.
 
-## Left to connect, once step 6 is in
+## Left to later steps
 
-1. **Gateway:** send `POST /bundles` to `DropBox.receive`; call `DropBox.claim` before printing a request, and answer 400 if it gives null; call `release` with the answer. It needs a volume at a folder that only the gateway can write to.
-2. **Docker backend:** `publish` starts the check (`/clean` and `/drop` read only, `/checked` writable, no network, a user of its own) and then the push (`/clean` and `/checked` read only). A check without a result counts as refused, because nothing was sent. The check needs up to 1.6 GB in `/tmp` and the push 600 MB, as a limit that Docker enforces, together with limits on memory and processes. **Both containers also have to be ended from outside** a little after their own 5 minutes: the program does not limit what it does between two calls of git, and a part of git can outlive the one that was ended. An ended check is a refusal, an ended push is unknown. Two new volumes per run have to be made and removed.
-3. **Images:** step 6's git image copies `src/git`, so it has both programs. In `programs.ts`, `push` is still a stand-in and `check` is missing.
-4. **Tools server:** a *publish* tool that runs `git bundle create` for the branches without what `/clean` has, sends the file, and then the request with its ID as `bundle`.
-5. **The agent's committer:** the working copy has to use `committerEmail(...)` instead of the placeholder of step 6, or every commit is refused. It belongs in the input of the work stage.
-6. **`actForRun`** in `connections/actor.ts`: an `ActorClient` for the starter's connection while the run goes on. The tests use `actAs`, which needs a browser session.
-7. **An unclear push:** `hasUnclearPush` has to be true from `started` until `pushed` or a `refused` with `endsPush`, also after a restart. A person needs a way to settle it: either the branches are not the run's, or they confirm that they are. A confirmed branch should count as changed by others, so that it is only added to. Until that exists, such a run cannot publish again.
-8. **Run state:** `PublishSteps` in `publishing.ts` is the whole list: reading `RunFacts` from the tables, saving pushes, branches and pull request numbers, and one lock per run for publishing and opening. The tables of step 2 have the columns, except that a sync has to be able to move `pushed_sha` for a branch that others changed, and that `pullAttempt` needs a column of its own. `pullStarting` has to commit it before it returns. After a restart, asking the runner to `publish` again gives the first result.
-9. **The worker** takes `requests` of the runner, calls `publish`, sends the `answer`, and shows `warnings` to the starter. It also publishes once more at the end, as section 7 of the design asks.
-10. **GitHub App:** the `workflows` permission, for workspaces that let agents change workflow files. Until the app has it, their pushes are refused.
+1. **The provider trial**, and then adding the host to the list.
+2. **Kubernetes:** its backend needs the check, the two volumes, `published`, and the same limits. The tests in `contract.ts` cover the calls.
+3. **Screens** for warnings, pushes and an unclear push (step 8).
+4. ***sync*** (step 12). Until then, a branch that someone else has moved stays refused for the rest of the run, also after a person has confirmed a branch that is at another commit than the one that was pushed.
+5. **GitHub App:** the `workflows` permission, for workspaces that let agents change workflow files. Until the app has it, their pushes are refused.
+6. **The link to Sprout's own copy of a pull request:** a run saves the number, and not yet `pull_request_id`.
 
 ## Not verified
 
@@ -108,4 +131,6 @@ Memory is not limited here. That, a hard limit on `/tmp` and an end to the whole
 - **That a token is always cancelled.** Sprout asks once. If that fails, or Sprout is ended before, the token works until GitHub ends it.
 - Whether `forks_count` includes forks that the starter cannot see. [The trial](#the-provider-trial) has to show it.
 - Large repositories, and pushes near the size limit.
+- **How well Claude uses the tool**, and how good the titles are that the command server makes for what the agent left unpublished. It takes them from the last commit.
+- A push that ends the whole time of a run: if the run is over before its drafts were opened, the branch is there without one.
 - The limit on the size of one file on Windows, where only the tests run. There it does not exist.

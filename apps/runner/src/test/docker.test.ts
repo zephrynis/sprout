@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { after, afterEach, before, describe, test } from 'node:test'
 import type { DockerRunner } from '../docker/docker.ts'
 import { Engine } from '../docker/engine.ts'
-import { defaultLimits, maxEventText } from '../runner.ts'
+import { type AllowedPush, type RunId, defaultLimits, maxEventText } from '../runner.ts'
 import { testRunner } from './contract.ts'
 import { type World, commit, connect, createWorld, docker, ended, readAll, say, signInCode, skip, standIn, until, work } from './docker/world.ts'
 
@@ -516,6 +516,107 @@ describe('Docker', { skip }, () => {
       await world.engine.createVolume(`${name}-note-answer-${request.id}`, { 'sprout.agents': name, ...labels, 'sprout.value': value })
       runner = await world.open()
       assert.deepEqual(await ended(runner, run), { outcome: 'done' })
+    })
+
+    describe('publishing', () => {
+      const name = 'sprout/spr-1-abcd/1-first'
+      let repository: Awaited<ReturnType<World['createRepository']>>
+      const allowed = (): AllowedPush => ({
+        ...{ repository: 'acme/app', url: repository.input.url, prefix: 'sprout/spr-1-abcd', startingBranch: 'main', startingCommit: commit('a') },
+        ...{ committerEmail: 'ada@example.com', allowWorkflowChanges: false, token: 'push-token-value' },
+        branches: [{ name, commit: commit('b'), expected: null, mayRewrite: true }],
+      })
+      const branch = async () => (await repository.branches())[name] ?? null
+      const isRunning = async (run: RunId, kind: string) => {
+        const [id] = await world.containers(run, kind)
+        return Boolean(id) && (await docker('inspect', '-f', '{{.State.Running}}', id)) === 'true'
+      }
+
+      /** With `stuck` in the place of one of the programs. */
+      async function ask(changes: Parameters<World['open']>[0], stuck?: 'check' | 'push') {
+        const { programs } = world.config
+        runner = await world.open({ ...changes, ...(stuck && { programs: { ...programs, [stuck]: standIn('stuck') } }) })
+        repository = await world.createRepository()
+        const branches = [{ name, commit: commit('b'), title: 'x', description: '' }]
+        const run = await work(runner, [{ do: 'ask', request: { kind: 'publish', repository: 'acme/app', branches } }, { do: 'hang' }])
+        const [{ id }] = await until('the request', async () => {
+          const found = await runner.requests(run)
+          return found.length > 0 && found
+        })
+        return { run, id }
+      }
+
+      test('ends a check that hangs, which is a refusal, and sends nothing', async () => {
+        const { run, id } = await ask({ checkMs: 3000 }, 'check')
+        const result = await runner.publish(run, id, allowed())
+        assert.ok(result.result === 'refused' && result.reason.includes('took too long'), JSON.stringify(result))
+        assert.equal(await isRunning(run, 'check'), false)
+        assert.deepEqual(await world.containers(run, 'push'), [])
+        assert.deepEqual(await runner.published(run, id), result)
+        assert.equal(await branch(), null)
+        // The run itself goes on.
+        assert.equal((await runner.status(run)).work.state, 'running')
+      })
+
+      test('ends a push that hangs, and does not know how that went', async () => {
+        const { run, id } = await ask({ pushMs: 3000 }, 'push')
+        assert.deepEqual(await runner.publish(run, id, allowed()), { result: 'unknown' })
+        assert.equal(await isRunning(run, 'push'), false)
+        // Never a second one, not even if the container is gone or another runner is asked.
+        await docker('rm', '-f', ...(await world.containers(run, 'push')))
+        await runner.close()
+        runner = await world.open()
+        assert.deepEqual(await runner.publish(run, id, allowed()), { result: 'unknown' })
+        assert.deepEqual(await runner.published(run, id), { result: 'unknown' })
+        assert.deepEqual(await world.containers(run, 'push'), [])
+      })
+
+      test('a stop gets through during a check, and nothing is pushed after it', async () => {
+        const { run, id } = await ask({}, 'check')
+        const publishing = runner.publish(run, id, allowed())
+        await until('the check', () => isRunning(run, 'check'))
+        await runner.stop(run)
+        assert.equal((await publishing).result, 'refused')
+        assert.equal((await runner.published(run, id))?.result, 'refused')
+        assert.equal(await isRunning(run, 'check'), false)
+        assert.deepEqual(await world.containers(run, 'push'), [])
+      })
+
+      test('goes on after a restart in the middle of a check, whose limit still holds', async () => {
+        const { run, id } = await ask({}, 'check')
+        const publishing = assert.rejects(runner.publish(run, id, allowed()), { code: 'not_ready' })
+        await until('the check', () => isRunning(run, 'check'))
+        await runner.close()
+        await publishing
+        runner = await world.open({ checkMs: 1000 })
+        const result = await runner.published(run, id)
+        assert.ok(result?.result === 'refused', JSON.stringify(result))
+      })
+
+      test('a check counts only for the rules it went by', async () => {
+        const { run, id } = await ask({})
+        const { createContainer } = Engine.prototype
+        const checks: string[] = []
+        Engine.prototype.createContainer = async function (container, spec) {
+          const kind = (spec as { Labels: Record<string, string> }).Labels['sprout.kind']
+          if (kind === 'check') checks.push(container)
+          // The commits pass, but at first nothing can be pushed.
+          if (kind === 'push' && checks.length < 2) throw new Error('Docker has a bad moment.')
+          return createContainer.call(this, container, spec)
+        }
+        try {
+          await assert.rejects(runner.publish(run, id, allowed()), /bad moment/)
+          assert.equal(await runner.published(run, id), null)
+          // The same rules need no second check.
+          await assert.rejects(runner.publish(run, id, allowed()), /bad moment/)
+          assert.equal(checks.length, 1)
+          assert.equal((await runner.publish(run, id, { ...allowed(), allowWorkflowChanges: true })).result, 'pushed')
+          assert.equal(checks.length, 2)
+          assert.equal(await branch(), commit('b'))
+        } finally {
+          Engine.prototype.createContainer = createContainer
+        }
+      })
     })
 
     test('takes away what was half set up when an earlier runner stopped', async () => {

@@ -9,8 +9,7 @@
  * note: an empty volume whose labels hold the value. Docker never changes the labels of a volume
  * that exists, so the first note under a name counts.
  *
- * The programs inside the containers are named in the configuration: see `../programs.ts`. Until step 7
- * of the design there is none to push with, and `publish` has no separate check before the push.
+ * The programs inside the containers are named in the configuration: see `../programs.ts`.
  */
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -89,7 +88,12 @@ export interface DockerConfig {
     fetch: Program
     /** Lists the files at /work that differ from /clean. Can only read both, and has no network. */
     changes: Program
-    /** Gets an `AllowedPush`. */
+    /**
+     * Gets `{ request, rules }`, which is an `AllowedPush` without its address and token. Reads the
+     * commits at /drop and the history at /clean, and writes what passes to /checked. Has no network.
+     */
+    check: Program
+    /** Gets `{ request, allowed, commits }`. Can only read /clean and /checked. */
     push: Program
     /** Gets `{ prompt, turns }`. Works on /work and has the sign-in at /claude. */
     agent: Program
@@ -106,6 +110,11 @@ export interface DockerConfig {
   /** Hosts from any list that may have a private address, such as a package mirror. */
   privateHosts: string[]
   limits: Limits
+  /**
+   * When the containers that check and push are ended. A little more than the five minutes after which
+   * the programs give up by themselves, because a program can hang and a part of git can outlive it.
+   */
+  checkMs: number
   pushMs: number
   /**
    * Ends an agent that prints more than this, because it is all kept on the host's disk. Counts what
@@ -127,8 +136,9 @@ export type AgentOutput = { event: RunnerEventBody } | { end: Extract<StageEnd, 
 
 const megabyte = 1024 * 1024
 
-export const defaultDockerLimits: Pick<DockerConfig, 'pushMs' | 'maxOutputBytes' | 'maxRepositoryBytes' | 'resources'> = {
-  pushMs: 5 * 60_000,
+export const defaultDockerLimits: Pick<DockerConfig, 'checkMs' | 'pushMs' | 'maxOutputBytes' | 'maxRepositoryBytes' | 'resources'> = {
+  checkMs: 5.5 * 60_000,
+  pushMs: 5.5 * 60_000,
   maxOutputBytes: 200_000_000,
   maxRepositoryBytes: 2_000_000_000,
   resources: {
@@ -137,7 +147,7 @@ export const defaultDockerLimits: Pick<DockerConfig, 'pushMs' | 'maxOutputBytes'
   },
 }
 
-type Kind = 'gateway' | 'prepare' | 'probe' | 'signIn' | 'signOut' | 'account' | 'clear' | 'fetch' | 'changes' | 'push' | 'agent' | 'tools'
+type Kind = 'gateway' | 'prepare' | 'probe' | 'signIn' | 'signOut' | 'account' | 'clear' | 'fetch' | 'changes' | 'check' | 'push' | 'agent' | 'tools'
 
 /** The agent and the tools share a group, so that each can change the files of the other. */
 const users: Record<Kind, string> = {
@@ -153,6 +163,7 @@ const users: Record<Kind, string> = {
   fetch: '4000:3000',
   changes: '4000:3000',
   push: '6000:6000',
+  check: '7000:7000',
 }
 
 /** Those a cell exists for. When it ends, the rest of the cell goes. */
@@ -171,6 +182,13 @@ const signOutMs = 60_000
 const maxFetchOutput = 1_000_000
 const changesMs = 60_000
 const smallJob: Resources = { memory: 512 * megabyte, cpus: 1 }
+/**
+ * How much the check and the push may write to /tmp, as docs/agents-publishing.md works it out. Docker
+ * keeps /tmp in memory and counts it as such, so each gets that much memory and one GB for git itself.
+ */
+const checkTmp = 1_600_000_000
+const pushTmp = 600_000_000
+const withTmp = (tmpBytes: number) => ({ tmpBytes, resources: { memory: tmpBytes + 1024 * megabyte, cpus: 1 } })
 
 const label = {
   installation: 'sprout.agents',
@@ -179,6 +197,7 @@ const label = {
   account: 'sprout.account',
   signIn: 'sprout.sign-in',
   request: 'sprout.request',
+  rules: 'sprout.rules',
   cell: 'sprout.cell',
   value: 'sprout.value',
 }
@@ -193,6 +212,10 @@ const fetchResult = z.discriminatedUnion('ok', [
   z.object({ ok: z.literal(false), message: z.string() }),
 ])
 const changesResult = z.array(z.object({ repository: z.string(), files: z.array(z.string()), total: z.int() }))
+const checkResult = z.discriminatedUnion('result', [
+  z.object({ result: z.literal('checked'), commits: z.array(z.string()) }),
+  z.object({ result: z.literal('refused'), reason: z.string() }),
+])
 const pushResult = z.discriminatedUnion('result', [
   z.object({
     result: z.literal('pushed'),
@@ -201,6 +224,9 @@ const pushResult = z.discriminatedUnion('result', [
   z.object({ result: z.literal('refused'), reason: z.string() }),
   z.object({ result: z.literal('unknown') }),
 ])
+
+/** What a request to publish waits for next, or how it ended. */
+type PublishStep = { wait: string } | { ended: PublishResult }
 
 type SignInEnd = 'cancelled' | 'timed_out' | 'failed'
 
@@ -218,6 +244,8 @@ interface CreateOptions {
   stdin?: 'once' | 'open'
   capabilities?: string[]
   maxFileBytes?: number
+  /** A hard limit on /tmp. Without one, only the limit on memory holds. */
+  tmpBytes?: number
   /** When the run has to be over. From then on it is not started, and gets no input. */
   deadline?: number
 }
@@ -244,6 +272,8 @@ async function ifThere(work: Promise<unknown>) {
 }
 
 const stopKey = (run: RunId) => `stop-${run}`
+/** Says that a push was about to begin, also if its container is gone later. */
+const pushKey = (request: RequestId) => `push-${request}`
 
 function mustBeInTime(deadline: number) {
   if (Date.now() >= deadline) throw new RunnerError('timed_out', 'This run has taken as long as it may.')
@@ -260,6 +290,8 @@ export class DockerRunner implements Runner {
   readonly #closed = new AbortController()
   readonly #locks = new Map<string, Promise<void>>()
   readonly #watches = new Map<string, Promise<void>>()
+  /** By run and request, until the result is there. */
+  readonly #publishing = new Map<string, Promise<PublishResult>>()
   /** How stages ended and who signed in. These never change, and reading them takes a log or a container. */
   readonly #ends = new Map<string, StageEnd>()
   readonly #signedIn = new Map<SignInId, AccountDetails | null>()
@@ -414,30 +446,32 @@ export class DockerRunner implements Runner {
     const allowed = parse(allowedPushSchema, input)
     parse(idSchema, request)
     await this.#mustExist(run)
-    const id = await this.#lock(run, async () => {
-      const ask = (await this.#asked(run)).find((one) => one.id === request)
-      if (!ask) throw new RunnerError('not_found', 'No such request.')
-      // The container stays until the run is removed, and its name exists only once. That is what
-      // makes a second push impossible.
-      const [earlier] = await this.#containers({ [label.kind]: 'push', [label.request]: request })
-      if (earlier && earlier.State !== 'created') return earlier.Id
-      // It never got its token.
-      if (earlier) await this.#removeCell(earlier.Labels[label.cell])
+    const key = `${run}/${request}`
+    // Asking again while it is under way waits for the same one.
+    let publishing = this.#publishing.get(key)
+    if (!publishing) {
+      publishing = this.#untilEnded(run, () => this.#publishStep(run, request, allowed)).finally(() => this.#publishing.delete(key))
+      this.#publishing.set(key, publishing)
+    }
+    return publishing
+  }
 
-      await this.#mustNotBeStopped(run)
-      if (ask.kind !== 'publish') throw new RunnerError('invalid', 'The agent did not ask to publish.')
-      if ((await this.#answers(run)).has(request)) throw new RunnerError('conflict', 'This request was already answered.')
-      const asked = new Map(ask.branches.map((branch) => [branch.name, branch.commit]))
-      if (allowed.repository !== ask.repository || allowed.branches.some(({ name, commit }) => asked.get(name) !== commit)) {
-        throw new RunnerError('invalid', 'This allows something the agent did not ask for.')
+  async published(run: RunId, request: RequestId) {
+    parse(idSchema, request)
+    await this.#mustExist(run)
+    // While that is under way, a check that has passed can still be followed by a push.
+    await this.#publishing.get(`${run}/${request}`)?.catch(() => {})
+    return this.#untilEnded(run, async () => {
+      await this.#askOf(run, request)
+      const push = await this.#pushOf(request)
+      if (push) return push
+      for (const { Id, State } of await this.#containers({ [label.kind]: 'check', [label.request]: request })) {
+        if (State === 'running') return { wait: Id }
+        const checked = State === 'created' ? null : await this.#checked(Id)
+        if (checked?.result === 'refused') return { ended: checked }
       }
-      if ((await this.#running({ [label.kind]: 'push', [label.run]: run })).length > 0) {
-        throw new RunnerError('conflict', 'This run is already publishing.')
-      }
-      return this.#push(run, request, allowed)
+      return { ended: null }
     })
-    await this.#watches.get(id)
-    return (await this.#result(id, pushResult)) ?? ({ result: 'unknown' } satisfies PublishResult)
   }
 
   async answer(run: RunId, request: RequestId, input: Answer) {
@@ -498,9 +532,15 @@ export class DockerRunner implements Runner {
       return [
         ...(await this.#running({ ...mine, [label.kind]: 'agent' })),
         ...(await this.#running({ ...mine, [label.kind]: 'fetch' })),
+        ...(await this.#running({ ...mine, [label.kind]: 'check' })),
       ]
     })
-    await Promise.all(running.map(({ Id, Labels }) => this.#endStage(Id, Labels, { outcome: 'stopped' })))
+    await Promise.all(
+      running.map(({ Id, Labels }) =>
+        // Nothing would be done with what a check still found out.
+        Labels[label.kind] === 'check' ? ifThere(this.#engine.stopContainer(Id, 'SIGKILL', 0)) : this.#endStage(Id, Labels, { outcome: 'stopped' }),
+      ),
+    )
   }
 
   async remove(run: RunId) {
@@ -565,7 +605,7 @@ export class DockerRunner implements Runner {
   }
 
   #prepareWork(run: RunId, input: WorkInput) {
-    const { account, prompt } = input
+    const { account } = input
     return (isNew: boolean) =>
       this.#lock(account, async () => {
         await this.#mustBeFree(account)
@@ -577,11 +617,11 @@ export class DockerRunner implements Runner {
         }
         // Also before, in case an earlier run could not be cleared up after.
         await this.#clearAccount(account)
-        await this.#newRun(run, isNew, () => this.#work(run, account, prompt))
+        await this.#newRun(run, isNew, () => this.#work(run, input))
       })
   }
 
-  async #work(run: RunId, account: AccountId, prompt: string) {
+  async #work(run: RunId, { account, prompt, publish }: WorkInput) {
     const { hosts, programs, resources, limits } = this.#config
     const commandLimit = { COMMAND_SECONDS: String(Math.max(1, Math.floor((limits.silenceMs * 0.9) / 1000))) }
     // The request label tells this gateway from those that take no requests.
@@ -594,6 +634,7 @@ export class DockerRunner implements Runner {
         { name: 'tools', hosts: hosts.tools, dropBox: true },
       ],
       { [label.request]: 'taken' },
+      { '/drop': { name: this.#dropVolume(run) } },
     )
     const container = await this.#inCell(cell, async () => {
       const token = randomBytes(24).toString('hex')
@@ -605,6 +646,7 @@ export class DockerRunner implements Runner {
           ...this.#proxy(cell, 'tools'),
           ...commandLimit,
           DROP_BOX: `http://tools:${cell.passwords.tools}@gateway:8080`,
+          ...(publish && { BRANCH_PREFIX: publish.prefix, COMMITTER_EMAIL: publish.committerEmail }),
           // Repository code can read this, so it only gets what is needed to check the token.
           TOOLS_TOKEN_SHA256: createHash('sha256').update(token).digest('hex'),
         },
@@ -643,37 +685,157 @@ export class DockerRunner implements Runner {
     if (!isNew) return start()
     const work = this.#workVolume(run)
     const clean = this.#cleanVolume(run)
+    const drop = this.#dropVolume(run)
+    const checked = this.#checkedVolume(run)
     try {
       // With when the run began, because all its stages share one limit. See `#deadline`.
       await this.#engine.createVolume(work, this.#labels('work', { [label.run]: run, [label.value]: new Date().toISOString() }))
       await this.#engine.createVolume(clean, this.#labels('clean', { [label.run]: run }))
-      await this.#prepare({ [work]: { user: users.tools, mode: '2775' }, [clean]: { user: users.fetch, mode: '755' } })
+      await this.#engine.createVolume(drop, this.#labels('drop', { [label.run]: run }))
+      await this.#engine.createVolume(checked, this.#labels('checked', { [label.run]: run }))
+      // Each belongs to the one that writes to it. All others can only read it.
+      await this.#prepare({
+        [work]: { user: users.tools, mode: '2775' },
+        [clean]: { user: users.fetch, mode: '755' },
+        [drop]: { user: users.gateway, mode: '755' },
+        [checked]: { user: users.check, mode: '755' },
+      })
       await start()
     } catch (error) {
-      await ifThere(this.#engine.removeVolume(clean))
+      for (const name of [clean, drop, checked]) await ifThere(this.#engine.removeVolume(name))
       await ifThere(this.#engine.removeVolume(work))
       throw error
     }
   }
 
-  async #push(run: RunId, request: RequestId, allowed: AllowedPush) {
-    const cell = await this.#openCell({ [label.run]: run }, [{ name: 'push', hosts: [hostOf(allowed.url)] }])
-    const container = await this.#inCell(cell, () =>
-      this.#start(
-        'push',
-        {
-          name: `push-${request}`,
-          program: this.#config.programs.push,
-          labels: { ...cell.labels, [label.request]: request },
-          networks: { [cell.network]: {} },
-          env: this.#proxy(cell, 'push'),
-          volumes: { '/clean': { name: this.#cleanVolume(run), readOnly: true } },
-          stdin: 'once',
+  // Publishing
+
+  /**
+   * Takes one step after the other, and waits in between without the lock, so that a stop gets through.
+   * What is next is read from the containers each time, so a restarted runner goes on in the same way.
+   */
+  async #untilEnded<T extends PublishResult | null>(run: RunId, next: () => Promise<{ wait: string } | { ended: T }>): Promise<T> {
+    while (true) {
+      const step = await this.#lock(run, next)
+      if ('ended' in step) return step.ended
+      await (this.#watches.get(step.wait) ?? this.#engine.wait(step.wait, this.#closed.signal))
+      // The container may still be running, so nothing can be said about it.
+      if (this.#closed.signal.aborted) throw new RunnerError('not_ready', 'The runner is closing.')
+    }
+  }
+
+  async #askOf(run: RunId, request: RequestId) {
+    const ask = (await this.#asked(run)).find(({ id }) => id === request)
+    if (!ask) throw new RunnerError('not_found', 'No such request.')
+    return ask
+  }
+
+  async #publishStep(run: RunId, request: RequestId, allowed: AllowedPush): Promise<PublishStep> {
+    const ask = await this.#askOf(run, request)
+    const push = await this.#pushOf(request)
+    if (push) return push
+
+    const { url: _url, token: _token, ...rules } = allowed
+    // A check only counts for the rules it went by. After a restart they can be others.
+    const hash = createHash('sha256').update(JSON.stringify(rules)).digest('hex')
+    let commits: string[] | null = null
+    for (const { Id, State, Labels } of await this.#containers({ [label.kind]: 'check', [label.request]: request })) {
+      if (State === 'running') return { wait: Id }
+      const checked = State === 'created' ? null : await this.#checked(Id)
+      if (checked?.result === 'refused') return { ended: checked }
+      if (checked && Labels[label.rules] === hash) commits = checked.commits
+      else await ifThere(this.#engine.removeContainer(Id))
+    }
+
+    await this.#mustNotBeStopped(run)
+    if (ask.kind !== 'publish') throw new RunnerError('invalid', 'The agent did not ask to publish.')
+    if ((await this.#answers(run)).has(request)) throw new RunnerError('conflict', 'This request was already answered.')
+    const asked = new Map(ask.branches.map((branch) => [branch.name, branch.commit]))
+    if (allowed.repository !== ask.repository || allowed.branches.some(({ name, commit }) => asked.get(name) !== commit)) {
+      throw new RunnerError('invalid', 'This allows something the agent did not ask for.')
+    }
+    for (const kind of ['check', 'push']) {
+      if ((await this.#running({ [label.kind]: kind, [label.run]: run })).length > 0) {
+        throw new RunnerError('conflict', 'This run is already publishing.')
+      }
+    }
+    return { wait: commits ? await this.#push(run, request, allowed, commits) : await this.#check(run, request, rules, hash) }
+  }
+
+  /** Null if no push was ever begun for this request. */
+  async #pushOf(request: RequestId): Promise<PublishStep | null> {
+    // The container stays until the run is removed, and its name exists only once. That is what makes a
+    // second push impossible. The note says so if someone else has taken the container away.
+    const [push] = await this.#containers({ [label.kind]: 'push', [label.request]: request })
+    if (!push) return (await this.#hasVolume(this.#noteName(pushKey(request)))) ? { ended: { result: 'unknown' } } : null
+    if (push.State === 'running') return { wait: push.Id }
+    if (push.State !== 'created') return { ended: (await this.#result(push.Id, pushResult)) ?? { result: 'unknown' } }
+    // It never got its token.
+    await this.#removeCell(push.Labels[label.cell])
+    await ifThere(this.#engine.removeVolume(this.#noteName(pushKey(request))))
+    return null
+  }
+
+  /** What a check that has ended found. Nothing has been sent by then, so without a clear yes it is a no. */
+  async #checked(id: string): Promise<z.infer<typeof checkResult>> {
+    const { ExitCode, OOMKilled } = (await this.#engine.container(id)).State
+    const result = ExitCode === 0 ? await this.#result(id, checkResult) : null
+    if (result) return result
+    if (OOMKilled) return { result: 'refused', reason: 'Checking these commits needs too much memory. Publish less at once.' }
+    return { result: 'refused', reason: 'The commits could not be checked, or that took too long. Publish less at once.' }
+  }
+
+  async #check(run: RunId, request: RequestId, rules: Omit<AllowedPush, 'url' | 'token'>, hash: string) {
+    const container = await this.#start(
+      'check',
+      {
+        name: `check-${request}`,
+        program: this.#config.programs.check,
+        labels: { [label.run]: run, [label.request]: request, [label.rules]: hash },
+        volumes: {
+          '/clean': { name: this.#cleanVolume(run), readOnly: true },
+          '/drop': { name: this.#dropVolume(run), readOnly: true },
+          '/checked': { name: this.#checkedVolume(run) },
         },
-        allowed,
-      ),
+        stdin: 'once',
+        ...withTmp(checkTmp),
+      },
+      { request, rules },
     )
-    this.#watchPush(container, cell.labels, Date.now())
+    this.#watchPublishing(container, null, Date.now() + this.#config.checkMs)
+    return container
+  }
+
+  async #push(run: RunId, request: RequestId, allowed: AllowedPush, commits: string[]) {
+    const labels = { [label.run]: run }
+    const cell = await this.#openCell(labels, [{ name: 'push', hosts: [hostOf(allowed.url)] }])
+    const container = await this.#inCell(cell, async () => {
+      await this.#note(pushKey(request), labels, true)
+      try {
+        return await this.#start(
+          'push',
+          {
+            name: `push-${request}`,
+            program: this.#config.programs.push,
+            labels: { ...cell.labels, [label.request]: request },
+            networks: { [cell.network]: {} },
+            env: this.#proxy(cell, 'push'),
+            volumes: {
+              '/clean': { name: this.#cleanVolume(run), readOnly: true },
+              '/checked': { name: this.#checkedVolume(run), readOnly: true },
+            },
+            stdin: 'once',
+            ...withTmp(pushTmp),
+          },
+          { request, allowed, commits },
+        )
+      } catch (error) {
+        // It did not get its input, and so has done nothing.
+        await ifThere(this.#engine.removeVolume(this.#noteName(pushKey(request))))
+        throw error
+      }
+    })
+    this.#watchPublishing(container, cell.id, Date.now() + this.#config.pushMs)
     return container
   }
 
@@ -808,16 +970,19 @@ export class DockerRunner implements Runner {
   // Watching over containers
 
   /** Repeats after an error, because the limits must hold also while Docker has a bad moment. */
-  #watch(id: string, cell: string, work: (signal: AbortSignal) => Promise<void>) {
+  #watch(id: string, cell: string | null, work: (signal: AbortSignal) => Promise<void>) {
+    const closeCell = async () => {
+      if (cell) await this.#closeCell(cell)
+    }
     const watching = (async () => {
       while (!this.#closed.signal.aborted) {
         const round = new AbortController()
         try {
           await work(AbortSignal.any([this.#closed.signal, round.signal]))
-          if (!this.#closed.signal.aborted) await this.#closeCell(cell)
+          if (!this.#closed.signal.aborted) await closeCell()
           return
         } catch (error) {
-          if (hasStatus(error, 404)) return await this.#closeCell(cell).catch(() => {})
+          if (hasStatus(error, 404)) return await closeCell().catch(() => {})
           await sleep(1000, null, { signal: this.#closed.signal }).catch(() => {})
         } finally {
           round.abort()
@@ -866,10 +1031,11 @@ export class DockerRunner implements Runner {
     })
   }
 
-  #watchPush(id: string, labels: Labels, startedAt: number) {
-    this.#watch(id, labels[label.cell], async (signal) => {
-      const how = await this.#wait(this.#engine.wait(id, signal), () => startedAt + this.#config.pushMs, signal)
-      // Without a result it counts as unknown.
+  /** For a check, which has no cell, or a push. */
+  #watchPublishing(id: string, cell: string | null, deadline: number) {
+    this.#watch(id, cell, async (signal) => {
+      const how = await this.#wait(this.#engine.wait(id, signal), () => deadline, signal)
+      // Without a result a check counts as a refusal, and a push as unknown.
       if (how === 'late') await ifThere(this.#engine.stopContainer(id, 'SIGKILL', 0))
     })
   }
@@ -927,8 +1093,14 @@ export class DockerRunner implements Runner {
   async #recover() {
     const containers = await this.#containers({})
     const cells = new Set<string>()
+    const { checkMs, pushMs } = this.#config
     for (const { Id, State, Labels } of containers) {
       const kind = Labels[label.kind] as Kind
+      if (kind === 'check' && State === 'running') {
+        this.#watchPublishing(Id, null, Date.parse((await this.#engine.container(Id)).State.StartedAt) + checkMs)
+      }
+      // It never got its token, and is taken away below.
+      if (kind === 'push' && State === 'created') await ifThere(this.#engine.removeVolume(this.#noteName(pushKey(Labels[label.request]))))
       if (!mainKinds.includes(kind)) {
         // Nobody waits for these any more.
         if (['prepare', 'probe', 'account', 'signOut', 'clear'].includes(kind)) await ifThere(this.#engine.removeContainer(Id))
@@ -940,7 +1112,7 @@ export class DockerRunner implements Runner {
       // A container that has ended is seen as such at once, and the rest of its cell is taken away.
       if (kind === 'signIn') this.#watchSignIn(Id, Labels, startedAt)
       if (kind === 'fetch') this.#watchFetch(Id, Labels)
-      if (kind === 'push') this.#watchPush(Id, Labels, startedAt)
+      if (kind === 'push') this.#watchPublishing(Id, Labels[label.cell], startedAt + pushMs)
       if (kind === 'agent') this.#watchWork(Id, Labels)
     }
     // What was being set up when the runner stopped. Nothing in there has started its work.
@@ -1084,6 +1256,7 @@ export class DockerRunner implements Runner {
     owner: Labels,
     grants: { name: string; hosts: string[]; dropBox?: boolean }[],
     gatewayLabels: Labels = {},
+    gatewayVolumes: CreateOptions['volumes'] = {},
   ): Promise<Cell> {
     const { gatewayImage, privateHosts } = this.#config
     const id = randomUUID()
@@ -1114,6 +1287,7 @@ export class DockerRunner implements Runner {
         labels: { ...labels, ...gatewayLabels },
         networks: { [outer]: {}, [network]: { Aliases: ['gateway'] } },
         env: { GATEWAY: JSON.stringify(config) },
+        volumes: gatewayVolumes,
         stdin: 'open',
       })
       for await (const line of this.#engine.logs(cell.gateway, { follow: true, signal: AbortSignal.timeout(30_000) })) {
@@ -1203,6 +1377,7 @@ export class DockerRunner implements Runner {
   #create(kind: Kind, options: CreateOptions) {
     const { name = `${kind.toLowerCase()}-${randomUUID()}`, program, networks = {}, env = {}, volumes = {}, stdin } = options
     const { memory, cpus } = options.resources ?? smallJob
+    const folder = 'exec,nosuid,nodev,mode=1777'
     return this.#engine.createContainer(`${this.#config.name}-${name}`, {
       Image: program.image,
       Entrypoint: program.command,
@@ -1222,7 +1397,7 @@ export class DockerRunner implements Runner {
         SecurityOpt: ['no-new-privileges'],
         Privileged: false,
         ReadonlyRootfs: true,
-        Tmpfs: { '/tmp': 'exec,nosuid,nodev,mode=1777', '/home/run': 'exec,nosuid,nodev,mode=1777' },
+        Tmpfs: { '/tmp': options.tmpBytes ? `${folder},size=${options.tmpBytes}` : folder, '/home/run': folder },
         Mounts: Object.entries(volumes).map(([target, volume]) => ({
           Type: 'volume',
           Source: volume.name,
@@ -1394,7 +1569,7 @@ export class DockerRunner implements Runner {
 
   // Names, labels and notes
 
-  #labels(kind: Kind | 'network' | 'work' | 'clean' | 'account' | 'note', labels: Labels): Labels {
+  #labels(kind: Kind | 'network' | 'work' | 'clean' | 'drop' | 'checked' | 'account' | 'note', labels: Labels): Labels {
     return { ...labels, [label.installation]: this.#config.name, [label.kind]: kind }
   }
 
@@ -1435,6 +1610,16 @@ export class DockerRunner implements Runner {
 
   #cleanVolume(run: RunId) {
     return `${this.#config.name}-clean-${run}`
+  }
+
+  /** Commits as the agent sent them. */
+  #dropVolume(run: RunId) {
+    return `${this.#config.name}-drop-${run}`
+  }
+
+  /** Commits that have passed the check. */
+  #checkedVolume(run: RunId) {
+    return `${this.#config.name}-checked-${run}`
   }
 
   #accountVolume(account: AccountId) {

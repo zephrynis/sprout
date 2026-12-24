@@ -52,6 +52,12 @@ export interface Runner {
    * after a stop. The agent hears nothing until `answer`.
    */
   publish(run: RunId, request: RequestId, allowed: AllowedPush): Promise<PublishResult>
+  /**
+   * How `publish` ended for this request, for a caller that no longer knows what it had allowed. Waits
+   * for one that is under way, and starts nothing. Null if nothing was ever sent and nothing refused:
+   * then the request can be decided on anew.
+   */
+  published(run: RunId, request: RequestId): Promise<PublishResult | null>
   /** The first answer counts. Later ones do nothing. */
   answer(run: RunId, request: RequestId, answer: Answer): Promise<void>
 

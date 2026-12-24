@@ -7,6 +7,7 @@
  */
 import type { ActorClient } from './actor.ts'
 import type { ProviderClient } from './client.ts'
+import type { PublishingHost } from './providers/github-publishing.ts'
 import type { Method, RepositoryList } from './registry.ts'
 
 /** A repository as the host knows it. The id stays the same when it is renamed. */
@@ -226,6 +227,8 @@ export interface CodeHost extends ReadingHost, ActingHost {
   listRepositories(client: ProviderClient, method: Method): Promise<RepositoryList>
   /** Missing where agents cannot work yet. */
   agents?: AgentHost
+  /** Missing where they cannot publish. */
+  publishing?: PublishingHost
 }
 
 export type ActionKind =

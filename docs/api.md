@@ -157,7 +157,7 @@ Everything that changes the account needs the `revision` from the `GET` that the
 
 ### Agents
 
-[Agents](agents-design.md) are off by default. They can work on an issue, but what they do cannot be published yet. Only for browser sessions. The settings are for workspace owners.
+[Agents](agents-design.md) are off by default. They can work on an issue, but publishing what they do is [switched off](agents-publishing.md#the-provider-trial) for now. Only for browser sessions. The settings are for workspace owners.
 
 | Method and path | Purpose |
 | --- | --- |
@@ -167,8 +167,10 @@ Everything that changes the account needs the `revision` from the `GET` that the
 | `DELETE /agents/excluded-repositories/:id` | Let them use it again. `:id` is that of the exclusion, not the repository |
 | `POST /agents/runs/preview` | The exact text (`input`) that an agent would be sent about an issue (`issueKey`, `repositoryId`, optional `note`). Starts nothing |
 | `POST /agents/runs` | Start work: the same fields, the `input` that was shown, and a new `requestId` for each press of the button. 409 `input_changed` if the issue has changed since |
-| `GET /agents/runs/:id` | Its `state` (`queued`, `preparing`, `working`, `done`, `failed`, `stopped` or `timed_out`), whether it `isStopping`, who started it and when. `endReason` is only for the starter and owners |
+| `GET /agents/runs/:id` | Its `state` (`queued`, `preparing`, `working`, `done`, `failed`, `stopped` or `timed_out`), whether it `isStopping`, who started it and when. `endReason` and `hasUnclearPush` are only for the starter and owners, and `warnings` only for the starter |
 | `POST /agents/runs/:id/stop` | Stop it. For the starter and owners |
+| `GET /agents/runs/:id/unclear-push` | The push of which nobody knows how it ended: its `id`, the `repository`, whether you `canSettle` it, and for each branch where the run had left it (`before`), where it was to go (`pushed`) and where it is (`now`). For the starter and owners, read with their own account at the code host. 404 `nothing_unclear` if there is none |
+| `POST /agents/runs/:id/unclear-push` | [Settle it](agents-publishing.md#settling-an-unclear-push): its `id`, whether the branches are from this run (`isOurs`), and the `branches` as they were shown (`name`, `commit`). 409 `branches_changed` if one has moved since |
 
 ### Notifications
 
