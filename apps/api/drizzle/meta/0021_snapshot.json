@@ -1,5 +1,5 @@
 {
-  "id": "a7195b73-2def-460d-8ad9-e4707e61d739",
+  "id": "df917dc6-36bb-48b4-bf22-f9eb02f136ed",
   "prevId": "f2c625ac-e462-4c41-a22c-087b97ea3b5d",
   "version": "7",
   "dialect": "postgresql",
@@ -279,6 +279,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "pull_attempt": {
+          "name": "pull_attempt",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -502,6 +508,12 @@
           "notNull": true,
           "default": false
         },
+        "below": {
+          "name": "below",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "result": {
           "name": "result",
           "type": "text",
@@ -511,6 +523,18 @@
         "reason": {
           "name": "reason",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "settled_by_id": {
+          "name": "settled_by_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "settled_at": {
+          "name": "settled_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
@@ -580,6 +604,19 @@
           "tableTo": "agent_run_branches",
           "columnsFrom": [
             "branch_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "agent_run_pushes_settled_by_id_users_id_fk": {
+          "name": "agent_run_pushes_settled_by_id_users_id_fk",
+          "tableFrom": "agent_run_pushes",
+          "tableTo": "users",
+          "columnsFrom": [
+            "settled_by_id"
           ],
           "columnsTo": [
             "id"
@@ -826,6 +863,19 @@
           "primaryKey": false,
           "notNull": false
         },
+        "committer_email": {
+          "name": "committer_email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "warnings": {
+          "name": "warnings",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
         "limits": {
           "name": "limits",
           "type": "jsonb",
@@ -835,12 +885,6 @@
         },
         "end_reason": {
           "name": "end_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "needs": {
-          "name": "needs",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -2353,12 +2397,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "agent_run_id": {
-          "name": "agent_run_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "type": {
           "name": "type",
           "type": "notification_type",
@@ -2468,19 +2506,6 @@
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
-        },
-        "notifications_agent_run_id_agent_runs_id_fk": {
-          "name": "notifications_agent_run_id_agent_runs_id_fk",
-          "tableFrom": "notifications",
-          "tableTo": "agent_runs",
-          "columnsFrom": [
-            "agent_run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2489,7 +2514,7 @@
       "checkConstraints": {
         "notifications_subject_check": {
           "name": "notifications_subject_check",
-          "value": "case when \"notifications\".\"pull_request_event_id\" is null and \"notifications\".\"agent_run_id\" is null\n        then \"notifications\".\"issue_id\" is not null and \"notifications\".\"event_id\" is not null\n        else \"notifications\".\"issue_id\" is null and \"notifications\".\"event_id\" is null and num_nonnulls(\"notifications\".\"pull_request_event_id\", \"notifications\".\"agent_run_id\") = 1\n      end"
+          "value": "case when \"notifications\".\"pull_request_event_id\" is null\n        then \"notifications\".\"issue_id\" is not null and \"notifications\".\"event_id\" is not null\n        else \"notifications\".\"issue_id\" is null and \"notifications\".\"event_id\" is null\n      end"
         }
       },
       "isRLSEnabled": false
@@ -4881,8 +4906,7 @@
         "assignment",
         "comment",
         "status",
-        "pull_request",
-        "agent"
+        "pull_request"
       ]
     },
     "public.pull_state": {

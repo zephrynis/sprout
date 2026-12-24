@@ -1,0 +1,65 @@
+/** A run's log: reading what is new, forgetting it once it may not be read, and putting it in order. */
+import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
+import { after, test } from 'node:test'
+import { createServer } from 'vite'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const vite = await createServer({
+  root,
+  configFile: false,
+  logLevel: 'error',
+  server: { middlewareMode: true, hmr: false, ws: false },
+  appType: 'custom',
+  optimizeDeps: { noDiscovery: true },
+  resolve: { alias: { '@': `${root}src` } },
+})
+after(() => vite.close())
+const { readRunLog } = await vite.ssrLoadModule('/src/lib/api/agents.ts')
+const { reasonText, summaryOf, timelineOf } = await vite.ssrLoadModule('/src/components/agents/runs.ts')
+
+const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 12, minute)).toISOString()
+const said = (sequence: number, text = `${sequence}`) => ({ sequence, at: at(sequence), kind: 'message', text })
+const page = (events: object[], more = {}) => ({ hidden: null, hasMore: false, isOver: false, events, pushes: [], branches: [], startedFrom: [], ...more })
+const run = (state: string, more = {}) => ({
+  state, isStopping: false, repositories: [], createdAt: at(0), startedAt: at(0), endedAt: state === 'working' ? null : at(59), ...more,
+})
+
+test('reads only what is new, and all of it', async () => {
+  const asked: number[] = []
+  const answers = [page([said(3)], { hasMore: true }), page([said(4)], { isOver: true })]
+  const log = await readRunLog('one', page([said(1), said(2)]), async (_id: string, from: number) => (asked.push(from), answers.shift()))
+  assert.deepEqual(asked, [2, 3])
+  assert.deepEqual(log.events.map(({ sequence }: { sequence: number }) => sequence), [1, 2, 3, 4])
+  assert.equal(log.isOver, true)
+})
+
+test('someone who may no longer read it keeps nothing, and later starts from the beginning', async () => {
+  const hidden = { hidden: { reason: 'no_access', message: 'No.' } }
+  assert.deepEqual(await readRunLog('one', page([said(1)]), async () => hidden), hidden)
+  const asked: number[] = []
+  await readRunLog('one', hidden, async (_id: string, from: number) => (asked.push(from), page([])))
+  assert.deepEqual(asked, [0])
+})
+
+test('puts pushes and pull requests between what the agent said, with its last words apart once it is done', () => {
+  const push = { id: 'p', result: 'done', reason: null, at: at(2), branches: [] }
+  const pull = { id: 'q', number: 7, title: '', state: 'draft', checksState: 'none', openedAt: at(3) }
+  const log = page([said(1), said(4, 'The end.')], { pushes: [push], startedFrom: [{ repository: 'a/b', branch: 'main', commit: 'abcdef0123' }] })
+  const repositories = [{ id: 'r', name: 'a/b', isPrivate: true, pullRequests: [pull] }]
+  const kinds = (one: object) => timelineOf(one, log).map(({ kind }: { kind: string }) => kind)
+
+  assert.equal(summaryOf(run('working'), log), null)
+  assert.deepEqual(kinds(run('working', { repositories })), ['step', 'message', 'push', 'pull', 'message'])
+  assert.equal(summaryOf(run('done'), log).text, 'The end.')
+  assert.deepEqual(kinds(run('done', { repositories })), ['step', 'message', 'push', 'pull', 'step'])
+  // What one that failed said last is no summary of its work.
+  assert.equal(summaryOf(run('failed'), log), null)
+  assert.equal(timelineOf(run('failed'), log).at(-1).text, 'Failed')
+})
+
+test('shows when a limit resets in the time of whoever reads it', () => {
+  const text = reasonText('Limit. It resets at 2026-01-01T10:00:00.000Z.')
+  assert.match(text, /^Limit\. It resets at .+\.$/)
+  assert.ok(!text.includes('T10:00'))
+})

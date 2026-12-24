@@ -29,6 +29,10 @@ export interface AgentRun {
   /** What the person looking has to do before another run of theirs can work. */
   needs: 'sign_in' | null
   canManage: boolean
+  /** Nobody knows how a push ended, and someone who can manage the run has to look. */
+  hasUnclearPush: boolean
+  /** What the starter has to know about its pushes. */
+  warnings: string[]
   /** False while Sprout does not publish to the code host yet. */
   canPublish: boolean
   /** How long a run may take, unless the operator changed that. */
@@ -91,6 +95,14 @@ export interface ReadableLog {
 
 export type RunLog = ReadableLog | { hidden: { reason: 'member' | 'account' | 'no_access'; message: string } }
 
+/** Commits of each branch: where the run had left it, where the push was to move it, and where it is. Null: there is none. */
+export interface UnclearPush {
+  id: string
+  repository: string
+  canSettle: boolean
+  branches: { name: string; before: string | null; pushed: string | null; now: string | null }[]
+}
+
 export interface AgentSettings {
   isInstalled: boolean
   enabled: boolean
@@ -127,6 +139,9 @@ export const agentsApi = {
     request<AgentRun>('POST', '/agents/runs', input),
   stop: (id: string) => request<AgentRun>('POST', `/agents/runs/${segment(id)}/stop`, {}),
   run: (id: string) => request<AgentRun>('GET', `/agents/runs/${segment(id)}`),
+  unclearPush: (id: string) => request<UnclearPush>('GET', `/agents/runs/${segment(id)}/unclear-push`),
+  settlePush: (id: string, input: { id: string; isOurs: boolean; branches: { name: string; commit: string | null }[] }) =>
+    request<AgentRun>('POST', `/agents/runs/${segment(id)}/unclear-push`, input),
   log: (id: string, after: number) => request<RunLog>('GET', `/agents/runs/${segment(id)}/log?after=${after}`),
   runProtection: (id: string) =>
     request<{ repositoryId: string; branch: string; protection: Protection }[]>('GET', `/agents/runs/${segment(id)}/protection`),
@@ -187,6 +202,17 @@ export const runLogQuery = (id: string) =>
 
 export const runProtectionQuery = (id: string) =>
   queryOptions({ queryKey: ['agents', 'run-protection', id], queryFn: () => agentsApi.runProtection(id), staleTime: 5 * 60_000 })
+/** Does not change by itself while someone looks at it, because they answer for what they see. */
+export const unclearPushQuery = (id: string) =>
+  queryOptions({
+    queryKey: ['agents', 'unclear-push', id],
+    queryFn: () => agentsApi.unclearPush(id),
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  })
 export const agentSettingsQuery = queryOptions({ queryKey: ['agents', 'settings'], queryFn: agentsApi.settings })
 export const protectionQuery = queryOptions({ queryKey: ['agents', 'protection'], queryFn: agentsApi.protection })
 
@@ -215,6 +241,22 @@ export function useStopRun() {
       await queryClient.cancelQueries({ queryKey: agentRunQuery(run.id).queryKey })
       showRunChange(queryClient, run)
       void queryClient.invalidateQueries({ queryKey: runLogQuery(run.id).queryKey })
+    },
+  })
+}
+
+export function useSettlePush(runId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: Parameters<typeof agentsApi.settlePush>[1]) => agentsApi.settlePush(runId, input),
+    onSuccess: (run) => {
+      showRunChange(queryClient, run)
+      void queryClient.invalidateQueries({ queryKey: runLogQuery(runId).queryKey })
+    },
+    // The branches may have moved, or someone else was faster.
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: unclearPushQuery(runId).queryKey })
+      void queryClient.invalidateQueries({ queryKey: agentRunQuery(runId).queryKey })
     },
   })
 }

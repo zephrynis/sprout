@@ -468,6 +468,8 @@ export interface AgentNotification {
     issueKey: string
     state: 'done' | 'failed' | 'stopped' | 'timed_out'
     endReason: string | null
+    /** Someone has to say whether its branches are the run's. */
+    hasUnclearPush: boolean
     startedAt: string | null
     endedAt: string | null
     /** Null once the workspace no longer shows it. */

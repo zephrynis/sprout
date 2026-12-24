@@ -1,0 +1,76 @@
+import { useQuery } from '@tanstack/react-query'
+import noteStyles from '@/components/connections/connections.module.css'
+import { messageOf } from '@/components/settings/form-footer'
+import { Button } from '@/components/ui/button/button'
+import { type AgentRun, unclearPushQuery, useSettlePush } from '@/lib/api/agents'
+import styles from './runs.module.css'
+
+const short = (commit: string | null) => (commit ? <code>{commit.slice(0, 7)}</code> : 'no branch')
+
+/**
+ * A push of which nobody knows how it ended. Until someone has said whether its branches are the run's,
+ * the run publishes nothing more. The answer is about exactly the commits shown here.
+ */
+export function UnclearPush({ run }: { run: AgentRun }) {
+  const query = useQuery(unclearPushQuery(run.id))
+  const settle = useSettlePush(run.id)
+  const push = query.data
+  const isMissing = push?.branches.some(({ now }) => now === null) ?? false
+  const isBusy = settle.isPending || query.isFetching
+  const answer = (isOurs: boolean) => () =>
+    push && settle.mutate({ id: push.id, isOurs, branches: push.branches.map(({ name, now }) => ({ name, commit: now })) })
+
+  return (
+    <section className={`${noteStyles.note} ${styles.unclear}`} data-tone="warning" aria-labelledby="unclear-push">
+      <div>
+        <h2 id="unclear-push" className={styles.noteTitle}>
+          It is not known whether a push arrived
+        </h2>
+        The run can’t push anything else until someone has looked at {push && push.branches.length > 1 ? 'these branches' : 'this branch'}
+        {push ? ` in ${push.repository}` : ''}.
+      </div>
+      {query.isError && (
+        <p role="alert" className={styles.reason}>
+          {messageOf(query.error, 'The branches could not be read.')}{' '}
+          <button type="button" className={noteStyles.textButton} onClick={() => void query.refetch()}>
+            Try again
+          </button>
+        </p>
+      )}
+      {push && (
+        <>
+          <ul className={styles.unclearBranches}>
+            {push.branches.map(({ name, before, pushed, now }) => (
+              <li key={name}>
+                <code>{name}</code>
+                <span>
+                  Was at {short(before)}, was to move to {short(pushed)}, is now at {short(now)}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {push.canSettle ? (
+            <>
+              <p>Is what is there now this run’s work? If you say yes, it can add to it, but never rewrite it.</p>
+              <div className={styles.row}>
+                <Button size="sm" variant="secondary" className={styles.button} disabled={isBusy || isMissing} onClick={answer(true)}>
+                  Yes, it is
+                </Button>
+                <Button size="sm" variant="secondary" className={styles.button} disabled={isBusy} onClick={answer(false)}>
+                  No, or I’m not sure
+                </Button>
+              </div>
+            </>
+          ) : (
+            <p>Only someone who can change the repository can settle this.</p>
+          )}
+        </>
+      )}
+      {settle.isError && (
+        <p role="alert" className={styles.reason}>
+          {messageOf(settle.error, 'That could not be saved. Try again.')}
+        </p>
+      )}
+    </section>
+  )
+}

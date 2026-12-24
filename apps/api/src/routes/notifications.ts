@@ -5,6 +5,7 @@ import type { AppEnv, Auth } from '../auth.ts'
 import { db } from '../db/client.ts'
 import {
   agentRunBranches,
+  agentRunPushes,
   agentRunRepositories,
   agentRuns,
   issueEvents,
@@ -69,6 +70,7 @@ async function aboutRuns(auth: Auth) {
         state: agentRuns.state,
         needs: agentRuns.needs,
         endReason: agentRuns.endReason,
+        hasUnclearPush: sql<boolean>`exists (select 1 from ${agentRunPushes} where ${agentRunPushes.runId} = ${agentRuns.id} and ${agentRunPushes.result} = 'unknown')`,
         startedAt: agentRuns.startedAt,
         endedAt: agentRuns.endedAt,
         issueKey: agentRuns.issueKey,
@@ -95,7 +97,7 @@ async function aboutRuns(auth: Auth) {
     const pull = about.find(({ pullId }) => pullId !== null)
     return {
       ...row,
-      event: run.state === 'done' ? ('finished' as const) : needs ? ('needs_you' as const) : ('failed' as const),
+      event: needs || run.hasUnclearPush ? ('needs_you' as const) : run.state === 'done' ? ('finished' as const) : ('failed' as const),
       run: { ...run, repository: about[0]?.repository ?? null, pullRequest: pull ? { id: pull.pullId, number: pull.pullNumber } : null },
     }
   })

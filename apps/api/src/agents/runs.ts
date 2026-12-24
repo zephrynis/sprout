@@ -29,13 +29,14 @@ import {
 import { ApiError, notFound } from '../http.ts'
 import { notify } from '../notify.ts'
 import { findRepository } from '../pulls/repositories.ts'
+import type { Run } from './claim.ts'
 import { BEFORE_NOTE, promptFor } from './prompt.ts'
 import { protectionOf, unknownIfRefused } from './protection.ts'
+import { unclearMessage } from './publishing.ts'
 import { isProven } from './provider-trial.ts'
+import { type Settling, hasUnclearPush, settleUnclear, showUnclear } from './run-publishing.ts'
 import { runner, runnerInstalled } from './runner.ts'
 import { shownToAgents } from './usable.ts'
-
-export type Run = typeof agentRuns.$inferSelect
 
 export const ACTIVE = ['queued', 'preparing', 'working'] as const
 export const isActive = ({ state }: Pick<Run, 'state'>) => ACTIVE.some((active) => active === state)
@@ -296,16 +297,22 @@ async function aboutRun(run: Run) {
  */
 export async function showRun(auth: Auth, id: string) {
   const { run, starterName } = await findRun(auth, id)
+  const isManager = mayManage(auth, run)
+  const isUnclear = isManager && (await hasUnclearPush(id))
   return {
     id: run.id,
     issueKey: run.issueKey,
     state: run.state,
     isStopping: isActive(run) && run.stopRequestedAt !== null,
     starter: run.starterId && starterName ? { id: run.starterId, name: starterName } : null,
-    endReason: mayManage(auth, run) ? run.endReason : null,
+    endReason: isManager ? run.endReason : null,
     /** For the starter alone: nobody else can do it. */
     needs: run.starterId === auth.user.id ? run.needs : null,
-    canManage: mayManage(auth, run),
+    canManage: isManager,
+    /** Someone has to look at its branches before it can publish again. See `showUnclearPush`. */
+    hasUnclearPush: isUnclear,
+    // They name branches, which the agent named. The one about an unclear push would outlast settling it.
+    warnings: run.starterId === auth.user.id ? run.warnings.filter((warning) => isUnclear || warning !== unclearMessage) : [],
     usualMinutes: USUAL_RUN_MS / 60_000,
     ...(await aboutRun(run)),
     createdAt: run.createdAt,
@@ -349,6 +356,17 @@ export async function showProtection(auth: Auth, id: string) {
     rows.map(async ({ repository, branch }) => ({ repositoryId: repository.id, branch, protection: await protectionOf(repository, branch) })),
   )
 }
+
+async function findManaged(auth: Auth, id: string) {
+  const { run } = await findRun(auth, id)
+  if (!mayManage(auth, run)) throw new ApiError(403, 'forbidden', 'Only whoever started it and workspace owners can do this.')
+  return run
+}
+
+/** The push of which nobody knows how it ended, and where its branches are now. */
+export const showUnclearPush = async (auth: Auth, id: string) => showUnclear(auth, await findManaged(auth, id))
+
+export const settleUnclearPush = async (auth: Auth, id: string, settling: Settling) => settleUnclear(auth, await findManaged(auth, id), settling)
 
 export async function stopRun(auth: Auth, id: string) {
   const { run } = await findRun(auth, id)

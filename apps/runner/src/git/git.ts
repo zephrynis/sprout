@@ -154,6 +154,15 @@ export function freshRepository(folder: string, cleanCopy: string, options?: Git
   return git
 }
 
+/** For the container's log, which stays on the host's disk. What git says can be as long as whoever it talks to likes. */
+export function limitedLog(left = 100_000) {
+  return (text: string) => {
+    const part = text.slice(0, left)
+    left -= part.length
+    if (part) process.stderr.write(part)
+  }
+}
+
 /** The size of all files in a folder and the ones below it. */
 export const sizeOf = (folder: string) =>
   readdirSync(folder, { recursive: true, withFileTypes: true })

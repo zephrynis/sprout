@@ -13,7 +13,7 @@ import {
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { Suspense, lazy, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
-import { reasonText } from '@/components/agents/runs'
+
 import { CreateIssueDialog } from '@/components/issues/create-issue-dialog'
 import { Button } from '@/components/ui/button/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
@@ -37,7 +37,7 @@ import { ActionItem, ActionMenu, ActionSeparator } from './action-menu'
 import styles from './inbox-page.module.css'
 import { IssuePreview } from './issue-preview'
 import { NotificationList, NotificationListLoading } from './notification-list'
-import { AGENT_VERB, NOTIFICATION_TYPES, describePullEvent, findComment, verbFor, type InboxItem } from './notifications'
+import { AGENT_VERB, NOTIFICATION_TYPES, describePullEvent, describeRunEnd, findComment, verbFor, type InboxItem } from './notifications'
 import { RunPreview } from './run-preview'
 
 // It brings what is needed to show Markdown, which is a third of this page and often not needed at all.
@@ -112,7 +112,7 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
         title: issue?.title ?? 'Deleted issue',
         status: issue?.status,
         runId: run.id,
-        excerpt: run.endReason ? reasonText(run.endReason) : run.pullRequest ? `Opened draft pull request #${run.pullRequest.number}.` : undefined,
+        excerpt: describeRunEnd(notification) ?? (run.pullRequest ? `Opened draft pull request #${run.pullRequest.number}.` : undefined),
       }
     }
     if (notification.type === 'pull_request') {

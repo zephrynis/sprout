@@ -5,6 +5,7 @@
 import { mkdtempSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import type { AllowedPush } from '../input.ts'
+import { limitedLog } from './git.ts'
 import { pushCommits } from './push-commits.ts'
 
 const line = await new Promise<string>((resolve) => createInterface({ input: process.stdin }).once('line', resolve))
@@ -18,7 +19,7 @@ const result = pushCommits({
   temp: mkdtempSync('/tmp/push-'),
   // The same setting as for the check, and twice for the same reason.
   maxFileBytes: Number(process.env.MAX_BYTES) > 0 ? 2 * Number(process.env.MAX_BYTES) : undefined,
-  log: (text) => process.stderr.write(text),
+  log: limitedLog(),
 })
 // Ends only once all of it is written.
 process.stdout.write(`${JSON.stringify(result)}\n`, () => process.exit(0))

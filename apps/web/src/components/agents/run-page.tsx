@@ -27,6 +27,7 @@ import styles from './runs.module.css'
 import { elapsed, reasonText, stateOf, summaryOf, useNow } from './runs'
 import { StartDialog } from './start-dialog'
 import { StopDialog } from './stop-dialog'
+import { UnclearPush } from './unclear-push'
 
 /** One run of an agent: its state and what to do about it, then everything it said and did. */
 export function RunPage({ runId, onOpenNavigation }: { runId: string; onOpenNavigation: () => void }) {
@@ -103,6 +104,8 @@ function Run({ run }: { run: AgentRun }) {
   const { label, tone } = stateOf(run)
   const summary = log.data && !log.data.hidden ? summaryOf(run, log.data) : null
   const isStarter = run.starter !== null && run.starter.id === session?.user.id
+  // The box about the unclear push says this one, and what to do about it.
+  const warnings = run.warnings.filter((warning) => !run.hasUnclearPush || !warning.startsWith('It is not known whether'))
   return (
     <div className={page.scroll}>
       <div className={page.layout}>
@@ -117,6 +120,12 @@ function Run({ run }: { run: AgentRun }) {
             </span>
           </p>
           <Outcome run={run} log={log.data} />
+          {warnings.map((warning) => (
+            <p key={warning} className={`${noteStyles.note} ${styles.anywhere}`} data-tone="warning">
+              {warning}
+            </p>
+          ))}
+          {run.hasUnclearPush && <UnclearPush run={run} />}
           {summary?.kind === 'message' && (
             <div className={styles.summary}>
               <h2>What the agent said at the end</h2>

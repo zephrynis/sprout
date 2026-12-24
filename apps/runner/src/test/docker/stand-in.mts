@@ -268,9 +268,28 @@ const programs: Record<string, () => Promise<void> | void> = {
     process.exit(0)
   },
 
+  /** Lets everything through that has arrived. */
+  async check() {
+    const { request, rules } = JSON.parse(await firstLine()) as { request: string; rules: Omit<AllowedPush, 'url' | 'token'> }
+    if (existsSync(`/drop/${request}.bundle`)) {
+      const commits = rules.branches.map(({ commit }) => commit)
+      writeFileSync(`/checked/${request}.pack`, JSON.stringify(commits))
+      print({ result: 'checked', commits })
+    } else print({ result: 'refused', reason: 'The commits did not arrive.' })
+    process.exit(0)
+  },
+
+  /** Reads its input and never ends, whatever it is asked. */
+  async stuck() {
+    for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {})
+    await firstLine()
+    await sleep(3_600_000)
+  },
+
   async push() {
-    const { url, token, branches } = JSON.parse(await firstLine()) as AllowedPush
-    print((await codeHost(url, token, branches)).text)
+    const { request, allowed, commits } = JSON.parse(await firstLine()) as { request: string; allowed: AllowedPush; commits: string[] }
+    if (readFileSync(`/checked/${request}.pack`, 'utf8') !== JSON.stringify(commits)) process.exit(1)
+    print((await codeHost(allowed.url, allowed.token, allowed.branches)).text)
     process.exit(0)
   },
 
@@ -280,7 +299,14 @@ const programs: Record<string, () => Promise<void> | void> = {
       const given = createHash('sha256').update(call.headers.authorization?.replace('Bearer ', '') ?? '').digest('hex')
       if (given !== process.env.TOOLS_TOKEN_SHA256) return response.writeHead(401).end()
       const box = process.env.DROP_BOX!
-      const { id } = JSON.parse((await http(`${box}/requests`, { method: 'POST', send: JSON.parse(await body(call)) })).text)
+      let ask = JSON.parse(await body(call))
+      if (ask?.kind === 'publish') {
+        const sent = await http(`${box}/bundles`, { method: 'POST', send: 'commits' })
+        ask = { ...ask, bundle: JSON.parse(sent.text).id }
+      }
+      const asked = await http(`${box}/requests`, { method: 'POST', send: ask })
+      if (asked.status !== 201) return response.end(JSON.stringify({ ok: false, message: `The gateway said ${asked.status}.` }))
+      const { id } = JSON.parse(asked.text)
       while (true) {
         const { status, text } = await http(`${box}/requests/${id}`)
         if (status === 200) return response.end(text)

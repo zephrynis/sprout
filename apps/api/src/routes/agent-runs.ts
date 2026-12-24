@@ -2,7 +2,7 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { readLog } from '../agents/run-log.ts'
-import { previewRun, showForIssue, showProtection, showRun, startRun, stopRun } from '../agents/runs.ts'
+import { previewRun, settleUnclearPush, showForIssue, showProtection, showRun, showUnclearPush, startRun, stopRun } from '../agents/runs.ts'
 import { type AppEnv, requireSession } from '../auth.ts'
 import { jsonBody } from '../http.ts'
 import { LIMITS, countAttempt } from '../rate-limit.ts'
@@ -23,6 +23,14 @@ const startBody = z.object({
 })
 
 const cursor = z.coerce.number().int().min(0).max(2_147_483_647).catch(0)
+
+const settleBody = z.object({
+  /** Which push, as shown. */
+  id: z.uuid(),
+  isOurs: z.boolean(),
+  /** Where each branch was as shown, exactly. Null: there was none. */
+  branches: z.array(z.object({ name: z.string().min(1).max(200), commit: z.string().max(64).nullable() })).min(1).max(50),
+})
 
 /** Mounted at `/agents/runs`. */
 export const agentRunRoutes = new Hono<AppEnv>()
@@ -54,6 +62,18 @@ export const agentRunRoutes = new Hono<AppEnv>()
   .get('/:id/protection', async (c) => {
     countAttempt(c, LIMITS.agentProtectionPerUser, c.var.auth.user.id)
     return c.json(await showProtection(c.var.auth, c.req.param('id')))
+  })
+
+  /** Asks the code host, as the person who looks. */
+  .get('/:id/unclear-push', async (c) => {
+    countAttempt(c, LIMITS.agentRunPerUser, c.var.auth.user.id)
+    return c.json(await showUnclearPush(c.var.auth, c.req.param('id')))
+  })
+
+  .post('/:id/unclear-push', jsonBody(settleBody), async (c) => {
+    countAttempt(c, LIMITS.agentRunPerUser, c.var.auth.user.id)
+    await settleUnclearPush(c.var.auth, c.req.param('id'), c.req.valid('json'))
+    return c.json(await showRun(c.var.auth, c.req.param('id')))
   })
 
   .post('/:id/stop', async (c) => {

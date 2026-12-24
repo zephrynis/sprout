@@ -1,6 +1,6 @@
 import { ArrowUpRight01Icon, BotIcon, Delete02Icon, Mail01Icon } from '@hugeicons/core-free-icons'
 import { Link } from '@tanstack/react-router'
-import { RUN_STATE, minutes, reasonText } from '@/components/agents/runs'
+import { RUN_STATE, minutes } from '@/components/agents/runs'
 import agentStyles from '@/components/agents/runs.module.css'
 import { StatusGlyph } from '@/components/issues/issue-meta'
 import { PullStateIcon } from '@/components/pull-requests/pull-meta'
@@ -9,7 +9,7 @@ import { Icon } from '@/components/ui/lib/icons'
 import type { AgentNotification } from '@/lib/api/client'
 import { BarButton, PreviewBar } from './issue-preview'
 import styles from './issue-preview.module.css'
-import { AGENT_VERB } from './notifications'
+import { AGENT_VERB, describeRunEnd } from './notifications'
 
 /** News about an agent's run. Nothing of its log, which takes access to the repository to read. */
 export function RunPreview({
@@ -26,6 +26,7 @@ export function RunPreview({
   const { event, issue, run, time } = notification
   const title = issue?.title ?? `Work on ${run.issueKey}`
   const { label, tone } = RUN_STATE[run.state]
+  const reason = describeRunEnd(notification)
   const openRun = (
     <Link to="/runs/$runId" params={{ runId: run.id }} className={styles.openIssue} data-primary="">
       <span>Open run</span>
@@ -59,7 +60,7 @@ export function RunPreview({
                 <span className={styles.eventTime}> · {time === 'now' ? 'just now' : `${time} ago`}</span>
               </p>
             </div>
-            {run.endReason && <p className={styles.quote}>{reasonText(run.endReason)}</p>}
+            {reason && <p className={styles.quote}>{reason}</p>}
             {run.pullRequest && (
               <Link to="/pull-requests/$pullRequestId" params={{ pullRequestId: run.pullRequest.id }} className={styles.change}>
                 <PullStateIcon state="draft" />

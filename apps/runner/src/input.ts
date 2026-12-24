@@ -75,6 +75,15 @@ export const workInputSchema = z.strictObject({
   account: idSchema,
   /** The exact text the starter saw. */
   prompt: z.string().min(1).max(200_000),
+  /** What the agent needs in order to publish. Without it, publishing is not offered to it. */
+  publish: z
+    .strictObject({
+      /** The run's own set of branches, such as `sprout/spr-57-k3f9`. The agent names only what comes after it. */
+      prefix: branchName,
+      /** Who the agent's commits are from. The check refuses every other committer. */
+      committerEmail: oneLine(320),
+    })
+    .optional(),
 })
 export type WorkInput = z.infer<typeof workInputSchema>
 

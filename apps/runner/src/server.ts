@@ -9,11 +9,18 @@ import { type IncomingMessage, createServer } from 'node:http'
 import { RunnerError, type RunnerErrorCode } from './error.ts'
 import type { Cursor, RunId, Runner, RunnerEvent } from './runner.ts'
 
-/** What the API needs so far. Each call checks its own arguments. Publishing comes with step 7 of the design. */
+/** What the API needs. Each call checks its own arguments. */
 const calls = [
   ...(['check', 'startSignIn', 'signIn', 'enterCode', 'cancelSignIn', 'account', 'removeAccount'] as const),
   ...(['startStage', 'status', 'events', 'stop', 'remove', 'list'] as const),
+  ...(['requests', 'publish', 'published', 'answer'] as const),
 ] satisfies (keyof Runner)[]
+
+/**
+ * The oldest request only, because the API handles one at a time. Repository code can send many, and
+ * all of them together could be too much for one answer.
+ */
+const readRequests = async (runner: Runner, run: RunId) => (await runner.requests(run)).slice(0, 1)
 
 /** The most events in one answer. The API asks again for the rest. */
 export const maxEvents = 200
@@ -31,8 +38,9 @@ async function readEvents(runner: Runner, run: RunId, after: Cursor) {
 const statuses: Record<RunnerErrorCode, number> = { invalid: 400, not_found: 404, conflict: 409, stopped: 409, not_ready: 503, expires_soon: 409, timed_out: 409 }
 
 const maxBodyBytes = 50_000
-/** Holds the whole prompt, each character of which can take several bytes. */
-const maxStageBytes = 1_500_000
+/** Holds the whole prompt, each character of which can take several bytes, or what is allowed for a tall stack. */
+const maxLargeBytes = 1_500_000
+const large: string[] = ['startStage', 'publish', 'answer']
 const minSecretLength = 32
 
 const hash = (text: string) => createHash('sha256').update(text).digest()
@@ -72,9 +80,10 @@ export function createRunnerServer(runner: Runner, secret: string) {
     const name = calls.find((call) => request.url === `/${call}`)
     if (request.method !== 'POST' || !name) return refuse(404, 'no_such_call', 'No such call.')
     try {
-      const values = await readArguments(request, name === 'startStage' ? maxStageBytes : maxBodyBytes)
+      const values = await readArguments(request, large.includes(name) ? maxLargeBytes : maxBodyBytes)
       const call = runner[name] as (...values: unknown[]) => Promise<unknown>
-      const result = await (name === 'events' ? readEvents(runner, values[0] as RunId, values[1] as Cursor) : call.apply(runner, values))
+      const read = { events: () => readEvents(runner, values[0] as RunId, values[1] as Cursor), requests: () => readRequests(runner, values[0] as RunId) }
+      const result = await (name === 'events' || name === 'requests' ? read[name]() : call.apply(runner, values))
       send(200, { result: result ?? null })
     } catch (error) {
       if (error instanceof RunnerError) return refuse(statuses[error.code], error.code, error.message)

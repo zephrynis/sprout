@@ -425,7 +425,13 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
         assert.ok(request.kind === 'publish')
         assert.deepEqual(request.branches.map((branch) => branch.name), [first, second])
 
-        const result = await runner.publish(run, request.id, allow([first, second]))
+        assert.equal(await runner.published(run, request.id), null)
+        assert.equal(await setup.branch(first), null)
+
+        const publishing = runner.publish(run, request.id, allow([first, second]))
+        // Asking again while it is under way gives the same.
+        const [result, again] = await Promise.all([publishing, runner.publish(run, request.id, allow([first, second]))])
+        assert.deepEqual(again, result)
         assert.deepEqual(result, {
           result: 'pushed',
           branches: [
@@ -437,6 +443,7 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
 
         // A second push would be refused, because the branches now exist.
         assert.deepEqual(await runner.publish(run, request.id, allow([first, second])), result)
+        assert.deepEqual(await runner.published(run, request.id), result)
         assert.equal((await runner.requests(run)).length, 1)
         assert.equal((await runner.status(run)).work.state, 'running')
 
@@ -477,6 +484,7 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
         ]
         for (const input of wrong) await refuses(runner.publish(run, request.id, input), 'invalid')
         await refuses(runner.publish(run, randomUUID(), allowed), 'not_found')
+        await refuses(runner.published(run, randomUUID()), 'not_found')
         await refuses(runner.answer(run, randomUUID(), { ok: true, message: '' }), 'not_found')
         assert.equal(await setup.branch(first), null)
 
@@ -521,6 +529,7 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
 
         assert.deepEqual(await runner.requests(run), [])
         await refuses(runner.publish(run, request.id, allow()), 'stopped')
+        assert.equal(await runner.published(run, request.id), null)
         await refuses(runner.startStage(run, 'fetch', setup.repository), 'stopped')
         assert.equal(await setup.branch(first), null)
         assert.deepEqual(await runner.list(), [run])
@@ -532,6 +541,7 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
         const result = await runner.publish(run, request.id, allow())
         await runner.stop(run)
         assert.deepEqual(await runner.publish(run, request.id, allow()), result)
+        assert.deepEqual(await runner.published(run, request.id), result)
       })
 
       test('stopping a finished run keeps how it ended', async () => {
@@ -605,6 +615,7 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
       assert.equal(result.result, 'pushed')
 
       runner = await setup.restart()
+      assert.deepEqual(await runner.published(run, request.id), result)
       // The branch is where the push expects it, so a runner that forgot would push again.
       const moved = setup.commits[1]
       await setup.moveBranch(first, moved)

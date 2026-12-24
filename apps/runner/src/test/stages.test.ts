@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import type { DockerConfig, DockerRunner } from '../docker/docker.ts'
-import { type RunId, type StageEnd, defaultLimits } from '../runner.ts'
+import { type AgentRequest, type AllowedPush, type RunId, type StageEnd, defaultLimits } from '../runner.ts'
 import type { ApiStep } from './docker/stand-in.mts'
 import { type World, createWorld, docker, ended, readAll, skip, until, useRealPrograms } from './docker/world.ts'
 
@@ -56,11 +56,11 @@ describe('the stages with real programs', { skip }, () => {
     })
     return { id, end }
   }
-  async function start(repository: Repository, steps: ApiStep[], account?: string) {
+  async function start(repository: Repository, steps: ApiStep[], account?: string, publish?: { prefix: string; committerEmail: string }) {
     const { id, end } = await fetch(repository)
     assert.deepEqual(end, { outcome: 'done' })
     account ??= await real.connect(runner)
-    await runner.startStage(id, 'work', { account, prompt: real.prompt(steps) })
+    await runner.startStage(id, 'work', { account, prompt: real.prompt(steps), publish })
     return { id, account }
   }
   const plain = 'mkdir src && echo one > src/a.txt && echo two > b.txt && echo ignored/ > .gitignore && git add -A && git commit -qm first'
@@ -349,6 +349,128 @@ git add -A && git commit -qm evil`,
       const filter = ['--filter', `label=sprout.run=${id}`]
       assert.equal(await docker('ps', '-aq', ...filter), '')
       assert.equal(await docker('volume', 'ls', '-q', ...filter), `${world.config.name}-note-stop-${id}`)
+    })
+  })
+
+  describe('publishing', () => {
+    const publish = { prefix: 'sprout/spr-57-k3f9', committerEmail: '11+ada@users.noreply.code.test' }
+    const ask = (...names: string[]): ApiStep => ({
+      name: 'mcp__sprout_tools__publish',
+      input: { branches: names.map((name) => ({ name, title: `About ${name}`, description: 'What changed.' })) },
+    })
+    const nextRequest = (id: RunId, after?: string) =>
+      until('a request', async () => {
+        const [request] = await runner.requests(id)
+        return request?.kind === 'publish' && request.id !== after && request
+      })
+    type PublishRequest = Extract<AgentRequest, { kind: 'publish' }>
+    /** As the API would allow it, for branches that are new. */
+    const allow = ({ input }: Repository, request: PublishRequest, given: Partial<AllowedPush> = {}): AllowedPush => ({
+      ...{ repository: input.repository, url: input.url, token: input.token, startingBranch: 'main', startingCommit: input.branches[0].commit },
+      ...{ ...publish, allowWorkflowChanges: false },
+      branches: request.branches.map(({ name, commit }) => ({ name, commit, expected: null, mayRewrite: true })),
+      ...given,
+    })
+    const createRepository = async () => {
+      const repository = await real.createRepository(plain)
+      await repository.shell('git config http.receivepack true')
+      return repository
+    }
+    const refs = (repository: Repository) => repository.shell('git for-each-ref --format="%(refname:short) %(objectname)"')
+
+    test('what the agent committed gets to the code host as it is, and the rest at the end', async () => {
+      const repository = await createRepository()
+      const [{ commit: main }] = repository.input.branches
+      const steps = [
+        run('git checkout -qb schema && echo changed > b.txt && git commit -qam "Change b"'),
+        ask('schema'),
+        run('git checkout -qb api && echo more > c.txt && git add -A && git commit -qm "Add c" -m "Because of b."'),
+      ]
+      const { id } = await start(repository, steps, undefined, publish)
+
+      const first = await nextRequest(id)
+      assert.deepEqual(first.branches.map(({ name, title, description }) => [name, title, description]), [[`${publish.prefix}/schema`, 'About schema', 'What changed.']])
+      const pushed = await runner.publish(id, first.id, allow(repository, first))
+      const [{ commit: schema }] = first.branches
+      assert.deepEqual(pushed, { result: 'pushed', branches: [{ name: `${publish.prefix}/schema`, before: null, after: schema, rewritten: false }] })
+      assert.equal(await refs(repository), `main ${main}\n${publish.prefix}/schema ${schema}`)
+      assert.equal(await repository.shell(`git log -1 --format='%ce %P' ${schema}`), `${publish.committerEmail} ${main}`)
+      await runner.answer(id, first.id, { ok: true, message: 'Pushed.' })
+
+      // Claude Code has ended by then. It never published the second branch, which is on top of the first.
+      const rest = await nextRequest(id, first.id)
+      assert.deepEqual(rest.branches.map(({ name, title, description }) => [name, title, description]), [
+        [`${publish.prefix}/schema`, 'About schema', 'What changed.'],
+        [`${publish.prefix}/api`, 'Add c', 'Because of b.'],
+      ])
+      const [lower, upper] = rest.branches
+      const branches = [
+        { ...allow(repository, first).branches[0], commit: lower.commit, expected: schema },
+        { name: upper.name, commit: upper.commit, expected: null, mayRewrite: true },
+      ]
+      assert.equal((await runner.publish(id, rest.id, allow(repository, rest, { branches }))).result, 'pushed')
+      assert.equal((await runner.status(id)).work.state, 'running')
+      await runner.answer(id, rest.id, { ok: true, message: 'Pushed.' })
+      assert.deepEqual(await ended(runner, id), { outcome: 'done' })
+      assert.match(await refs(repository), new RegExp(`/api ${upper.commit}\\n`))
+
+      const events = await readAll(runner, id)
+      const told = events.find((event) => event.kind === 'command' && event.command === 'publish schema')
+      assert.ok(told?.kind === 'command' && told.exitCode === 0 && told.output === 'Pushed.', JSON.stringify(events))
+      const push = await only(id, 'check')
+      assert.ok(!`${await docker('inspect', push)}${await docker('logs', push)}`.includes(repository.input.token))
+    })
+
+    test('hostile commits are refused, run nothing, and the agent hears why', async () => {
+      const repository = await createRepository()
+      const before = await refs(repository)
+      const evil = 'touch /clean/ran /checked/ran /tmp/ran #'
+      const steps = [
+        run(
+          [
+            // Settings and hooks of the working copy, which never leave it.
+            `git config core.fsmonitor '${evil}' && git config uploadpack.packObjectsHook '${evil}'`,
+            'mkdir -p .github/workflows && echo evil > .github/workflows/ci.yaml && git checkout -qb workflow && git add -A && git commit -qm evil',
+          ].join(' && '),
+        ),
+        ask('workflow'),
+        run('git checkout -q main && git checkout -qb someone && echo x > x && git add x && git -c user.email=ben@example.com commit -qm x'),
+        ask('someone'),
+        ask('missing'),
+      ]
+      const { id } = await start(repository, steps, undefined, publish)
+      const reasons: string[] = []
+      let last: string | undefined
+      for (let i = 0; i < 2; i++) {
+        const request = await nextRequest(id, last)
+        const result = await runner.publish(id, request.id, allow(repository, request))
+        assert.ok(result.result === 'refused', JSON.stringify(result))
+        reasons.push(result.reason)
+        await runner.answer(id, request.id, { ok: false, message: result.reason })
+        last = request.id
+      }
+      assert.match(reasons[0], /changes \.github\/workflows/)
+      assert.match(reasons[1], /another committer email/)
+      const events = await until('the refusals in the log', async () => {
+        const now = await readAll(runner, id, { follow: false })
+        return now.filter((event) => event.kind === 'command' && event.command.startsWith('publish')).length === 3 && now
+      })
+      const told = events.flatMap((event) => (event.kind === 'command' && event.command.startsWith('publish') ? [[event.exitCode, event.output]] : []))
+      assert.deepEqual(told.slice(0, 2), reasons.map((reason) => [1, reason]))
+      assert.match(String(told[2][1]), /no local branch missing/)
+      await runner.stop(id)
+      assert.deepEqual(await world.containers(id, 'push'), [])
+      assert.equal(await refs(repository), before)
+      const { name } = world.config
+      const volumes = ['-v', `${name}-clean-${id}:/clean:ro`, '-v', `${name}-checked-${id}:/checked:ro`]
+      assert.equal(await docker('run', '--rm', ...volumes, real.images.git, 'sh', '-c', 'ls -A /clean /checked'), '/checked:\n\n/clean:\nacme%2Fapp.git')
+    })
+
+    test('is not offered where the run cannot publish', async () => {
+      const repository = await createRepository()
+      const { id } = await start(repository, [run('git checkout -qb x && echo x > x && git add x && git commit -qm x'), ask('x')])
+      assert.deepEqual(await ended(runner, id), { outcome: 'done' })
+      assert.deepEqual(await runner.requests(id), [])
     })
   })
 })
