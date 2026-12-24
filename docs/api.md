@@ -9,7 +9,7 @@ AI assistants can use the same data through the [MCP server](mcp.md) at `/api/mc
 | Method and path | Purpose |
 | --- | --- |
 | `POST /auth/sign-up` | Create an account with a new workspace (`workspaceName`) or by joining one (`inviteToken`); signs in |
-| `POST /auth/sign-in`, `POST /auth/sign-out` | Start and end a session |
+| `POST /auth/sign-in`, `POST /auth/sign-out` | Start and end a session. An account in no workspace gets `no_workspace`, and signs in by also sending `workspaceName` (while sign-ups are open) or `inviteToken`; both are ignored for other accounts |
 | `GET /auth/session` | The signed-in user, current workspace and role |
 | `GET /auth/invites/:token` | The workspace an invite link leads to; needs no session |
 

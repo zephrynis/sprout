@@ -26,7 +26,7 @@ import { db } from '../db/client.ts'
 import { oidcLogins, oidcProviders, userIdentities, users, workspaceMembers } from '../db/schema.ts'
 import { LIMITS, addressOf, countAttempt } from '../rate-limit.ts'
 import { getSettings } from '../settings.ts'
-import { createWorkspace, firstMembership, isUniqueViolation, noAdminYet } from './auth.ts'
+import { createWorkspace, defaultWorkspaceName, firstMembership, isUniqueViolation, noAdminYet } from './auth.ts'
 import { publicOrigin } from './oauth.ts'
 
 const LOGIN_COOKIE = 'sprout_oidc'
@@ -237,7 +237,7 @@ async function resolveAccount(provider: Provider, identity: Identity, inviteToke
           .values({ name: name.slice(0, 100), email: identity.email, isAdmin: await noAdminYet(tx) })
           .returning({ id: users.id })
         userId = created.id
-        if (!invite) await createWorkspace(tx, userId, `${name.split(' ')[0].slice(0, 80)}'s workspace`)
+        if (!invite) await createWorkspace(tx, userId, defaultWorkspaceName(name))
       }
       await tx.insert(userIdentities).values({ userId, providerId: provider.id, subject: identity.subject })
     }
@@ -248,8 +248,13 @@ async function resolveAccount(provider: Provider, identity: Identity, inviteToke
       return { userId, workspaceId: invite.workspace.id }
     }
     const membership = await firstMembership(tx, userId)
-    if (!membership) throw new OidcError('no_workspace')
-    return { userId, workspaceId: membership.workspace.id }
+    if (membership) return { userId, workspaceId: membership.workspace.id }
+
+    // Removed from their only workspace: they get a new one on the same terms as a new account.
+    if (!(await getSettings()).allowSignUp) throw new OidcError('no_workspace')
+    const [user] = await tx.select({ name: users.name }).from(users).where(eq(users.id, userId))
+    const workspace = await createWorkspace(tx, userId, defaultWorkspaceName(user.name))
+    return { userId, workspaceId: workspace.id }
   })
 }
 

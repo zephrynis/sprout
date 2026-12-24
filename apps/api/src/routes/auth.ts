@@ -36,10 +36,17 @@ const signUpBody = z
     message: 'Send either workspaceName or inviteToken.',
   })
 
-const signInBody = z.object({
-  email,
-  password: z.string().min(1).max(200),
-})
+const signInBody = z
+  .object({
+    email,
+    password: z.string().min(1).max(200),
+    /** For an account that is in no workspace: the name of one to create, or an invite to join one. */
+    workspaceName: z.string().trim().min(1).max(100).optional(),
+    inviteToken: z.string().min(1).max(200).optional(),
+  })
+  .refine((value) => value.workspaceName === undefined || value.inviteToken === undefined, {
+    message: 'Send workspaceName or inviteToken, not both.',
+  })
 
 export const sessionBody = (auth: Pick<Auth, 'user' | 'workspace' | 'role' | 'isAdmin' | 'hasPassword'>) => ({
   user: auth.user,
@@ -81,6 +88,9 @@ export async function createWorkspace(tx: Database, userId: string, name: string
   return workspace
 }
 
+/** What to call the workspace made for someone who has not been asked for a name. */
+export const defaultWorkspaceName = (name: string) => `${name.split(' ')[0].slice(0, 80)}'s workspace`
+
 /** The workspace a user joined first, which is the one opened when they sign in. */
 export async function firstMembership(database: Database, userId: string) {
   const [membership] = await database
@@ -94,6 +104,36 @@ export async function firstMembership(database: Database, userId: string) {
     .orderBy(workspaceMembers.createdAt)
     .limit(1)
   return membership
+}
+
+/**
+ * The workspace to open for someone who has proved who they are. An account removed from its
+ * only workspace has none, and gets into one the way a new account does: through an invite,
+ * or by creating one while sign-ups are open. Every session belongs to a workspace, so
+ * without either there is nothing to sign in to.
+ */
+async function workspaceToOpen(userId: string, choice: { workspaceName?: string; inviteToken?: string }) {
+  const { allowSignUp } = await getSettings()
+  return db.transaction(async (tx) => {
+    // One at a time for each account, so sending the form twice does not create two workspaces.
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update')
+    const membership = await firstMembership(tx, userId)
+    if (membership) return membership
+
+    if (choice.inviteToken !== undefined) {
+      const invite = await findInvite(tx, choice.inviteToken)
+      if (!invite) throw new ApiError(400, 'invite_invalid', 'This invite link is no longer valid.')
+      await tx.insert(workspaceMembers).values({ workspaceId: invite.workspace.id, userId })
+      return { workspace: invite.workspace, role: 'member' as const }
+    }
+    if (choice.workspaceName !== undefined) {
+      if (!allowSignUp) {
+        throw new ApiError(403, 'sign_up_disabled', 'Sign-ups are closed. Ask someone for an invite link.')
+      }
+      return { workspace: await createWorkspace(tx, userId, choice.workspaceName), role: 'owner' as const }
+    }
+    throw new ApiError(403, 'no_workspace', 'This account does not belong to a workspace.')
+  })
 }
 
 /**
@@ -209,11 +249,7 @@ export const authRoutes = new Hono()
     }
 
     // Open the workspace the user joined first; they can switch once signed in.
-    const membership = await firstMembership(db, user.id)
-    if (!membership) {
-      throw new ApiError(403, 'no_workspace', 'This account does not belong to a workspace.')
-    }
-
+    const membership = await workspaceToOpen(user.id, input)
     await createSession(c, db, user.id, membership.workspace.id)
     return c.json(
       sessionBody({

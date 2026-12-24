@@ -178,7 +178,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
   - Still missing: mapping provider groups to workspaces and roles, signing out at the provider, SAML.
 - [~] Encrypting stored secrets with a key from the environment, which can be changed ([docs/deployment.md](docs/deployment.md#encryption-key))
   - Used for connections and single sign-on client secrets. Still missing: removing the unencrypted copy of the latter, which has to wait for the release after this one.
-- [ ] An account removed from its only workspace cannot sign in again until it is invited elsewhere
+- [x] An account removed from its only workspace can sign in again by creating a workspace or following an invite link
 - [x] Rate limiting for sign-in, sign-up, password checks and app registration (counted in memory, per API instance)
 - [ ] Sign-in hardening: email verification, password reset
 - [ ] Live updates: a change made in one browser only shows in another after a reload

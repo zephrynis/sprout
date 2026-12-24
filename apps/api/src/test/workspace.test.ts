@@ -113,3 +113,86 @@ describe('invites and members', () => {
     assert.equal((await owner.get('/members')).body.length, 1)
   })
 })
+
+describe('signing in without a workspace', () => {
+  /** Someone removed from the only workspace they were in. */
+  async function removedMember() {
+    const { client: owner, session: ownerSession } = await signUpOwner('Owner', 'Acme')
+    const { email, session } = await signUpInvited(owner)
+    assert.equal((await owner.delete(`/members/${session.user.id}`)).status, 204)
+    return { email, userId: session.user.id as string, formerWorkspaceId: ownerSession.workspace.id as string }
+  }
+
+  test('without a choice of workspace there is no session, and a wrong password reveals nothing', async () => {
+    const { email } = await removedMember()
+    const browser = createClient()
+    const refused = await browser.post('/auth/sign-in', { email, password: PASSWORD })
+    assert.equal(refused.status, 403)
+    assert.equal(refused.body.error.code, 'no_workspace')
+    assert.equal((await browser.get('/auth/session')).status, 401)
+
+    const wrong = await browser.post('/auth/sign-in', { email, password: 'wrong-password', workspaceName: 'Fresh' })
+    assert.equal(wrong.status, 401)
+    assert.equal(wrong.body.error.code, 'invalid_credentials')
+  })
+
+  test('they can create a workspace, and sign in normally from then on', async () => {
+    const { email, userId, formerWorkspaceId } = await removedMember()
+    const browser = createClient()
+    const created = await browser.post('/auth/sign-in', { email, password: PASSWORD, workspaceName: ' Fresh ' })
+    assert.equal(created.status, 200)
+    assert.equal(created.body.user.id, userId)
+    assert.equal(created.body.workspace.name, 'Fresh')
+    assert.equal(created.body.role, 'owner')
+    assert.equal((await browser.get('/auth/session')).body.workspace.id, created.body.workspace.id)
+    assert.equal((await browser.get('/labels')).body.length, 3)
+    // Nothing of the workspace they were removed from comes back.
+    assert.equal((await browser.post('/workspaces/switch', { workspaceId: formerWorkspaceId })).status, 404)
+
+    const again = await createClient().post('/auth/sign-in', { email, password: PASSWORD })
+    assert.equal(again.body.workspace.id, created.body.workspace.id)
+  })
+
+  test('they can join through an invite, but only one that still works', async () => {
+    const { email } = await removedMember()
+    const { client: host, session: hostSession } = await signUpOwner('Host', 'Elsewhere')
+    const revoked = (await host.post('/invites')).body
+    await host.delete(`/invites/${revoked.id}`)
+    const invite = (await host.post('/invites')).body
+
+    const browser = createClient()
+    const refused = await browser.post('/auth/sign-in', { email, password: PASSWORD, inviteToken: revoked.token })
+    assert.equal(refused.status, 400)
+    assert.equal(refused.body.error.code, 'invite_invalid')
+    assert.equal((await browser.get('/auth/session')).status, 401)
+
+    const joined = await browser.post('/auth/sign-in', { email, password: PASSWORD, inviteToken: invite.token })
+    assert.equal(joined.status, 200)
+    assert.equal(joined.body.workspace.id, hostSession.workspace.id)
+    assert.equal(joined.body.role, 'member')
+    assert.equal((await browser.get('/members')).body.length, 2)
+  })
+
+  test('an account that has a workspace opens it, whatever else is sent', async () => {
+    const { client: host } = await signUpOwner('Host', 'Elsewhere')
+    const invite = (await host.post('/invites')).body
+    const { email, session } = await signUpOwner('Settled', 'Home')
+    for (const extra of [{ workspaceName: 'Second' }, { inviteToken: invite.token }]) {
+      const browser = createClient()
+      const signedIn = await browser.post('/auth/sign-in', { email, password: PASSWORD, ...extra })
+      assert.equal(signedIn.body.workspace.id, session.workspace.id)
+      assert.equal((await browser.get('/workspaces')).body.length, 1)
+    }
+    const both = { email, password: PASSWORD, workspaceName: 'Second', inviteToken: invite.token }
+    assert.equal((await createClient().post('/auth/sign-in', both)).status, 400)
+  })
+
+  test('sending the form twice at once creates one workspace', async () => {
+    const { email } = await removedMember()
+    const attempt = () => createClient().post('/auth/sign-in', { email, password: PASSWORD, workspaceName: 'Once' })
+    const [first, second] = await Promise.all([attempt(), attempt()])
+    assert.equal(first.status, 200)
+    assert.equal(second.status, 200)
+    assert.equal(first.body.workspace.id, second.body.workspace.id)
+  })
+})

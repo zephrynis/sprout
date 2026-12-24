@@ -592,7 +592,11 @@ export const api = {
       throw error
     }),
 
-  signIn: (input: { email: string; password: string }) =>
+  /**
+   * An account that is in no workspace is refused with `no_workspace`, unless it also names one to
+   * create or sends an invite to join one.
+   */
+  signIn: (input: { email: string; password: string; workspaceName?: string; inviteToken?: string }) =>
     request<Session>('POST', '/auth/sign-in', input),
 
   /** Creates an account with a new workspace, or joining one when `inviteToken` is given. */

@@ -154,7 +154,16 @@ describe('sign-up and password settings', () => {
     })
     assert.equal(refused.status, 403)
     assert.equal(refused.body.error.code, 'sign_up_disabled')
-    await signUpInvited(admin)
+    const { email, session } = await signUpInvited(admin)
+
+    // The same goes for an existing account that was removed from its only workspace.
+    await admin.delete(`/members/${session.user.id}`)
+    const signIn = (extra: object) => createClient().post('/auth/sign-in', { email, password: PASSWORD, ...extra })
+    const closed = await signIn({ workspaceName: 'Mine' })
+    assert.equal(closed.status, 403)
+    assert.equal(closed.body.error.code, 'sign_up_disabled')
+    const invite = (await admin.post('/invites')).body.token
+    assert.equal((await signIn({ inviteToken: invite })).body.workspace.name, 'Acme')
 
     await admin.patch('/admin/settings', { allowSignUp: true })
   })
@@ -255,6 +264,34 @@ describe('single sign-on providers', () => {
     assert.equal(session.role, 'member')
 
     await admin.patch('/admin/settings', { allowSignUp: true })
+  })
+
+  test('someone removed from their only workspace gets a new one, unless sign-ups are closed', async () => {
+    const claims = { sub: 'u-removed', email: uniqueEmail(), email_verified: true, name: 'Rae Moved' }
+    const invite = (await admin.post('/invites')).body.token
+    const first = createClient()
+    await sso(first, 'company-sso', claims, `?invite=${invite}`)
+    const { user, workspace } = (await first.get('/auth/session')).body
+    const remove = () => admin.delete(`/members/${user.id}`)
+    assert.equal((await remove()).status, 204)
+
+    await admin.patch('/admin/settings', { allowSignUp: false })
+    const refused = createClient()
+    assert.equal(await sso(refused, 'company-sso', claims), '/sign-in?error=no_workspace')
+    assert.equal((await refused.get('/auth/session')).status, 401)
+    // An invite still works.
+    const invited = createClient()
+    assert.equal(await sso(invited, 'company-sso', claims, `?invite=${invite}`), '/inbox')
+    assert.equal((await invited.get('/auth/session')).body.workspace.id, workspace.id)
+    assert.equal((await remove()).status, 204)
+    await admin.patch('/admin/settings', { allowSignUp: true })
+
+    const browser = createClient()
+    assert.equal(await sso(browser, 'company-sso', claims), '/inbox')
+    const session = (await browser.get('/auth/session')).body
+    assert.equal(session.user.id, user.id)
+    assert.equal(session.workspace.name, "Rae's workspace")
+    assert.equal(session.role, 'owner')
   })
 
   test('a provider can be limited to people who already have accounts', async () => {

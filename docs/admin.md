@@ -16,7 +16,7 @@ Being an administrator does not give access to workspaces you are not a member o
 
 | Setting | When off |
 | --- | --- |
-| Allow anyone to sign up | New people can only join through an invite link to a workspace |
+| Allow anyone to sign up | New people, and people removed from their only workspace, can only join through an invite link to a workspace |
 | Allow signing in with a password | People must use single sign-on. Needs at least one provider set up first |
 
 Administrators can always sign in with their password, even when password sign-in is off, so a misconfigured provider cannot lock everyone out. On the sign-in page, choose **Administrator? Sign in with a password**.
@@ -38,7 +38,7 @@ How people are matched to accounts:
 
 - Someone who has signed in through the provider before is recognised by the provider's ID for them, even if their email changes.
 - Otherwise, if a Sprout account with the same email exists, it is linked, but only when the provider says it has **verified** that email. This stops someone registering another person's address at the provider to get into their account.
-- Otherwise a new account is created, unless **Create accounts for new people** is off for the provider. The new person gets their own workspace, or joins the workspace of the invite link they followed. With sign-ups closed, they need an invite link.
+- Otherwise a new account is created, unless **Create accounts for new people** is off for the provider. The new person gets their own workspace, or joins the workspace of the invite link they followed. With sign-ups closed, they need an invite link. The same goes for someone whose account was removed from its only workspace.
 
 Accounts created this way have no password. The person can set one under **Account settings**.
 
