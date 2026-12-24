@@ -260,7 +260,14 @@ function Form({
         // The warning about the branch comes along, so that neither has to be scrolled to.
         <div ref={top} className={styles.notes}>
           <p role="alert" className={noteStyles.note} data-tone="warning">
-            {changed} since you opened this. {changed === ISSUE_CHANGED ? 'Look at what will be sent again' : 'Look at everything below again'}, then start it.
+            {changed} since you opened this.{' '}
+            {changed !== ISSUE_CHANGED && !isReading && !readError && (
+              // Here too, because on a phone the text about it is further down than the button.
+              <>
+                It would now use <strong>{preview.account}</strong> and {claude}.{' '}
+              </>
+            )}
+            {changed === ISSUE_CHANGED ? 'Look at what will be sent again' : 'Look at everything below again'}, then start it.
           </p>
           {protection}
         </div>
