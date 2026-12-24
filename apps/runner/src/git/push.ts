@@ -16,6 +16,8 @@ const result = pushCommits({
   cleanCopy: `/clean/${encodeURIComponent(allowed.repository)}.git`,
   pack: `/checked/${request}.pack`,
   temp: mkdtempSync('/tmp/push-'),
+  // The same setting as for the check, and twice for the same reason.
+  maxFileBytes: Number(process.env.MAX_BYTES) > 0 ? 2 * Number(process.env.MAX_BYTES) : undefined,
   log: (text) => process.stderr.write(text),
 })
 console.log(JSON.stringify(result))

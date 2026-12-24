@@ -25,7 +25,7 @@ export const personToken = 'ghu_the-whole-account'
 export const client = { id: 'Iv1.sprout', secret: 'client-secret' }
 
 const newState = () => ({
-  repo: { id: 1, full_name: 'acme/website', private: true, visibility: 'private', archived: false, push: true },
+  repo: { id: 1, full_name: 'acme/website', private: true, visibility: 'private', archived: false, push: true, fork: false as boolean | undefined, forks_count: 0 as number | undefined },
   branches: new Map<string, string>([['main', 'a'.repeat(40)]]),
   pulls: [] as HostPull[],
   /** Changes the answer to a request for a narrower token. */
@@ -39,6 +39,8 @@ const newState = () => ({
   /** Opens a pull request, and then ends the connection without a word. */
   loseOpening: false,
   noDrafts: false,
+  /** Answers these requests with an error that repeats them. */
+  fails: null as ((method: string, path: string) => boolean) | null,
 })
 
 export async function startPublishingHost() {
@@ -57,6 +59,7 @@ export async function startPublishingHost() {
     // Real servers repeat parts of the request.
     const refuse = (status: number) => json({ message: `refused ${text} ${request.headers.authorization}` }, status)
 
+    if (state.fails?.(method, path)) return refuse(500)
     const app = `/api/v3/applications/${client.id}/token`
     if (path.startsWith(app)) {
       if (request.headers.authorization !== `Basic ${Buffer.from(`${client.id}:${client.secret}`).toString('base64')}`) return refuse(401)

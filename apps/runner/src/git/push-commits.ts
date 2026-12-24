@@ -17,37 +17,62 @@ export interface PushOptions extends Pick<GitOptions, 'log'> {
   pack: string
   /** An empty folder that can be thrown away afterwards. */
   temp: string
+  /** For everything, the code host's answers included. */
+  maxMs?: number
+  /** For one file in `temp`. The check has limited the pack, and git may add to it what it refers to. */
+  maxFileBytes?: number
   /** Only the tests use another. */
   protocol?: 'https' | 'http'
 }
 
 const refused = (reason: string): PublishResult => ({ result: 'refused', reason })
 
-export function pushCommits({ allowed, commits, cleanCopy, pack, temp, log, protocol = 'https' }: PushOptions): PublishResult {
+const defaultMaxMs = 5 * 60_000
+
+export function pushCommits(options: PushOptions): PublishResult {
+  const { allowed, commits, cleanCopy, pack, temp, protocol = 'https' } = options
   const { url, token, prefix, branches } = allowed
+  const credentials = Buffer.from(`x-access-token:${token}`).toString('base64')
+  // Git passes on what the code host says, and that can repeat the request.
+  const log = (text: string) => options.log?.(text.replaceAll(token, '[hidden]').replaceAll(credentials, '[hidden]'))
+  const deadline = performance.now() + (options.maxMs ?? defaultMaxMs)
   if (branches.length === 0 || branches.some(({ name, commit }) => !name.startsWith(`${prefix}/`) || /^0*$/.test(commit))) {
     return refused(`Only branches under ${prefix}/ can be published.`)
   }
-  const git = freshRepository(`${temp}/push.git`, cleanCopy, {
+  const gitOptions: GitOptions = {
     log,
+    deadline,
+    maxFileBytes: options.maxFileBytes ?? 200_000_000,
     config: [
       [`protocol.${protocol}.allow`, 'always'],
       // The user name is what GitHub expects with an app's token.
-      [`http.${url}.extraHeader`, `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`],
+      [`http.${url}.extraHeader`, `Authorization: Basic ${credentials}`],
       // When a connection that is used again breaks off, curl sends the whole push a second time without
       // a word. The host then refuses the second, although the first has moved the branches. The name has
       // to be the same as above, or git would leave this one out.
       [`http.${url}.extraHeader`, 'Connection: close'],
       ['http.version', 'HTTP/1.1'],
     ],
-  })
-  if (!withFile(pack, 'r', (file) => git.importPack(file)) || !git.hasCommits([...branches.map(({ commit }) => commit), ...commits])) {
-    return refused('The checked commits did not arrive complete.')
   }
-  const moves = branches.map(({ name, commit, expected, mayRewrite }) => {
-    const rewritten = expected !== null && !git.onlyAdds(expected, commit)
-    return { ref: `refs/heads/${name}`, name, commit, expected, rewritten, isAllowed: mayRewrite || !rewritten }
-  })
+  const prepare = () => {
+    const git = freshRepository(`${temp}/push.git`, cleanCopy, gitOptions)
+    if (!withFile(pack, 'r', (file) => git.importPack(file)) || !git.hasCommits([...branches.map(({ commit }) => commit), ...commits])) return null
+    const moves = branches.map(({ name, commit, expected, mayRewrite }) => {
+      const rewritten = expected !== null && !git.onlyAdds(expected, commit)
+      return { ref: `refs/heads/${name}`, name, commit, expected, rewritten, isAllowed: mayRewrite || !rewritten }
+    })
+    return { git, moves }
+  }
+  let prepared: ReturnType<typeof prepare>
+  try {
+    prepared = prepare()
+  } catch (error) {
+    // Nothing has been sent yet, so this is a refusal and not an unknown outcome.
+    log(`${(error as Error).message}\n`)
+    return refused('The push could not be prepared, so nothing was sent.')
+  }
+  if (!prepared) return refused('The checked commits did not arrive complete.')
+  const { git, moves } = prepared
   const notAllowed = moves.find(({ isAllowed }) => !isAllowed)
   if (notAllowed) return refused(`${notAllowed.name} can only be added to.`)
 

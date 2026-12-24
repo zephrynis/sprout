@@ -3,7 +3,7 @@
  * setting comes from here: nothing is read from the system, a home folder or the environment.
  */
 import { spawnSync } from 'node:child_process'
-import { closeSync, mkdirSync, openSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 
 const settings: Record<string, string> = {
   'protocol.allow': 'never',
@@ -30,6 +30,10 @@ export interface GitOptions {
   config?: [name: string, value: string][]
   /** Gets what git says about its work. That can quote what is hostile, so it is for the log only. */
   log?: (text: string) => void
+  /** When all work has to be over, on the clock of `performance.now()`. Git is ended then, and not started again. */
+  deadline?: number
+  /** Git is ended if it writes a larger file. Not on Windows, where only the tests run. */
+  maxFileBytes?: number
 }
 
 interface RunOptions {
@@ -43,10 +47,14 @@ export class Git {
   readonly folder: string
   readonly #env: Record<string, string>
   readonly #log: (text: string) => void
+  readonly #deadline: number
+  readonly #maxFileBytes: number | undefined
 
-  constructor(folder: string, { config = [], log = () => {} }: GitOptions = {}) {
+  constructor(folder: string, { config = [], log = () => {}, deadline = Infinity, maxFileBytes }: GitOptions = {}) {
     this.folder = folder
     this.#log = log
+    this.#deadline = deadline
+    this.#maxFileBytes = maxFileBytes
     const all = [...Object.entries(settings), ...config]
     // On Windows, where only the tests run, nothing starts without the last three.
     const kept = ['PATH', 'HTTPS_PROXY', 'TMPDIR', 'SystemRoot', 'TEMP', 'TMP'].flatMap((name) => {
@@ -68,9 +76,20 @@ export class Git {
     }
   }
 
-  /** Whatever comes of it. The status is null if git was ended or printed too much. */
+  /** Whatever comes of it. The status is null if git was ended, took too long or printed too much. */
   try(args: string[], { input = '', output }: RunOptions = {}) {
-    const { status, stdout, stderr, error } = spawnSync('git', ['--git-dir', this.folder, ...args], {
+    const left = this.#deadline - performance.now()
+    if (left <= 0) {
+      this.#log(`git ${args[0]}: no time left\n`)
+      return { status: null, stdout: '', stderr: '' }
+    }
+    let command = ['git', '--git-dir', this.folder, ...args]
+    if (this.#maxFileBytes !== undefined && process.platform !== 'win32') {
+      // The shell counts in blocks of 512 bytes. It gets everything as arguments, so none of it is read as code.
+      command = ['sh', '-c', 'ulimit -f "$1" && shift && exec "$@"', 'sh', String(Math.ceil(this.#maxFileBytes / 512)), ...command]
+    }
+    const { status, stdout, stderr, error } = spawnSync(command[0], command.slice(1), {
+      ...(left !== Infinity && { timeout: Math.ceil(left) }),
       cwd: this.folder,
       env: this.#env,
       maxBuffer: maxOutput,
@@ -134,6 +153,12 @@ export function freshRepository(folder: string, cleanCopy: string, options?: Git
   writeFileSync(`${folder}/objects/info/alternates`, `${cleanCopy.replaceAll('\\', '/')}/objects\n`)
   return git
 }
+
+/** The size of all files in a folder and the ones below it. */
+export const sizeOf = (folder: string) =>
+  readdirSync(folder, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .reduce((sum, entry) => sum + statSync(`${entry.parentPath}/${entry.name}`).size, 0)
 
 export function withFile<T>(path: string, flags: string, use: (file: number) => T): T {
   const file = openSync(path, flags)

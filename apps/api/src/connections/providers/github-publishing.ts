@@ -25,10 +25,16 @@ export interface AgentPull {
 }
 
 export interface PublishingHost {
-  repository(client: ProviderClient, repo: RepoRef): Promise<{ name: string; isPublic: boolean; canWrite: boolean }>
+  repository(client: ProviderClient, repo: RepoRef): Promise<{
+    name: string
+    isPublic: boolean
+    canWrite: boolean
+    /** It is a fork or has forks, or nobody can say. Its branches can then have pull requests into other repositories. */
+    mayHaveForks: boolean
+  }>
   /** The commit a branch is at, or null if there is none of that name. */
   branchCommit(client: ProviderClient, repo: RepoRef, branch: string): Promise<string | null>
-  /** Every pull request that was ever opened from branches of this name, forks included, newest first. */
+  /** Every pull request into this repository that was ever opened from branches of this name, forks included, newest first. */
   pullsFrom(client: ProviderClient, repo: RepoRef, branch: string): Promise<AgentPull[]>
   /** The open ones that go into it. */
   pullsInto(client: ProviderClient, repo: RepoRef, branch: string): Promise<AgentPull[]>
@@ -106,6 +112,8 @@ export const githubPublishing: PublishingHost = {
         /** Older Enterprise Servers leave it out. */
         visibility: z.string().optional(),
         archived: z.boolean().optional(),
+        fork: z.boolean().optional(),
+        forks_count: z.number().optional(),
         permissions: z.object({ push: z.boolean() }).optional(),
       }),
       data,
@@ -116,6 +124,7 @@ export const githubPublishing: PublishingHost = {
       // Whether to be careful, so it counts as public as soon as anything says so.
       isPublic: !row.private || row.visibility === 'public',
       canWrite: row.permissions?.push === true && !row.archived,
+      mayHaveForks: row.fork !== false || row.forks_count !== 0,
     }
   },
 

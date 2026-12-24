@@ -19,6 +19,8 @@ export interface Plan {
   run?: string[][]
   /** Takes the push, and then ends the connection without a word. */
   loseAnswer?: boolean
+  /** Takes the push, and then keeps the connection open and says nothing. */
+  hang?: boolean
   /** Sends every request there instead. */
   redirect?: string
 }
@@ -60,6 +62,7 @@ createServer(async (request, response) => {
   const chunks: Buffer[] = []
   for await (const chunk of git.stdout) chunks.push(chunk as Buffer)
   if (plan?.loseAnswer) return request.socket.destroy()
+  if (plan?.hang) return
   const all = Buffer.concat(chunks)
   const end = all.indexOf('\r\n\r\n')
   const headers = all.toString('latin1', 0, end).split('\r\n').map((line) => line.split(/: (.*)/s).slice(0, 2) as [string, string])

@@ -6,7 +6,7 @@
  * Repository code can send these as well, as many as it likes. Nothing here looks inside.
  */
 import { randomUUID } from 'node:crypto'
-import { createWriteStream, renameSync, rmSync } from 'node:fs'
+import { createWriteStream, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -18,6 +18,8 @@ export interface DropBoxOptions {
   maxBytes?: number
   /** For all that are there at the same time. */
   maxTotalBytes?: number
+  /** For one file to arrive. Only one can at a time, so a slow one keeps out the others. */
+  maxMs?: number
 }
 
 /** The most files that no request has named yet. The oldest makes room for a new one. */
@@ -27,16 +29,23 @@ export class DropBox {
   readonly #folder: string
   readonly #maxBytes: number
   readonly #maxTotalBytes: number
+  readonly #maxMs: number
   /** The size of each file that arrived whole, by the ID its sender was given. */
   readonly #waiting = new Map<string, number>()
   readonly #taken = new Map<string, number>()
   #arriving = 0
   #isBusy = false
 
-  constructor({ folder, maxBytes = 100_000_000, maxTotalBytes = 500_000_000 }: DropBoxOptions) {
+  constructor({ folder, maxBytes = 100_000_000, maxTotalBytes = 500_000_000, maxMs = 5 * 60_000 }: DropBoxOptions) {
     this.#folder = folder
     this.#maxBytes = maxBytes
     this.#maxTotalBytes = maxTotalBytes
+    this.#maxMs = maxMs
+    // After a restart, nobody knows the IDs of what was waiting. What a request had named still counts.
+    for (const name of readdirSync(folder)) {
+      if (name.endsWith('.upload')) rmSync(`${folder}/${name}`, { force: true })
+      else if (name.endsWith('.bundle')) this.#taken.set(name.slice(0, -'.bundle'.length), statSync(`${folder}/${name}`).size)
+    }
   }
 
   /** Saves the body of a request as a file, and answers with its ID. One at a time. */
@@ -56,7 +65,7 @@ export class DropBox {
           done(isTooLarge ? new Error('Too large') : null, chunk)
         },
       })
-      await pipeline(request, measure, createWriteStream(path, { flags: 'wx', mode: 0o644 }))
+      await pipeline(request, measure, createWriteStream(path, { flags: 'wx', mode: 0o644 }), { signal: AbortSignal.timeout(this.#maxMs) })
       this.#waiting.set(id, this.#arriving)
       response.writeHead(201, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id }))
     } catch {

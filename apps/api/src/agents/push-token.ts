@@ -1,6 +1,9 @@
 /**
- * The token an agent's commits are pushed with: made from the starter's own sign-in for one push, for
- * one repository, and cancelled right after. See docs/agents-design.md, section 6.
+ * The token an agent's commits are pushed with: made from the starter's own sign-in for one push and
+ * for one repository. See docs/agents-design.md, section 6.
+ *
+ * Sprout asks GitHub to cancel it afterwards, once. That can fail, and never happens if Sprout is ended
+ * in between. The token then works until GitHub ends it.
  *
  * It is not what keeps the agent to its own branches, because GitHub cannot limit a token to those.
  */
@@ -8,6 +11,7 @@ import { z } from 'zod'
 import { ProviderClient, ProviderError } from '../connections/client.ts'
 import type { RepoRef } from '../connections/code-host.ts'
 import { type LoadedConnection, currentToken, openIntegration } from '../connections/credentials.ts'
+import { isProven, notProven } from './provider-trial.ts'
 
 const scopedToken = z.object({
   token: z.string().min(1),
@@ -27,8 +31,11 @@ export async function withPushToken<T>(
   repo: RepoRef,
   { workflows }: { workflows: boolean },
   use: (token: string) => Promise<T>,
+  /** Only for tests. See `provider-trial.ts`. */
+  proven?: readonly string[],
 ): Promise<T> {
   const { connection, integration, provider } = loaded
+  if (!isProven(integration.baseUrl, proven)) throw no(notProven)
   const { clientSecret } = openIntegration(integration)
   const { clientId } = integration.config
   const canNarrow = provider.id === 'github' && connection.ownerType === 'personal' && connection.method === 'oauth'
@@ -72,7 +79,7 @@ export async function withPushToken<T>(
     try {
       await provider.oauth!.revoke!(client, app, token)
     } catch (error) {
-      console.error('A token for a push could not be cancelled, and is left to end by itself:', (error as Error).message)
+      console.error('A token for a push may not have been cancelled. If so, it works until GitHub ends it:', (error as Error).message)
     }
   }
 }

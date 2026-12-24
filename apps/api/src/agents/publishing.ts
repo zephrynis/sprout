@@ -9,6 +9,7 @@ import type { ActorClient } from '../connections/actor.ts'
 import { type ProviderClient, ProviderError } from '../connections/client.ts'
 import type { RepoRef } from '../connections/code-host.ts'
 import type { AgentPull, PublishingHost } from '../connections/providers/github-publishing.ts'
+import { isProven, notProven } from './provider-trial.ts'
 
 /** As the runner passes it on. Its shape has been checked, and nothing else. */
 export interface PublishRequest {
@@ -34,6 +35,11 @@ export interface RunFacts {
   isActive: boolean
   /** The starter is still a member, and agents are still on in the workspace. */
   isPermitted: boolean
+  /**
+   * An earlier push was started, and it is not known how it ended: `started` was called, and after it
+   * neither `pushed` nor a `refused` that ends it. Only a person can settle that. See `settlePush`.
+   */
+  hasUnclearPush: boolean
   /** The workspace still shows the repository, the run opened it, and no owner has excluded it. */
   isRepositoryAllowed: boolean
   /** The name the run opened it under. */
@@ -89,10 +95,14 @@ export class PublishRefusal extends Error {
 export const committerEmail = (account: { id: string; name: string }, baseUrl: string) =>
   `${account.id}+${account.name}@users.noreply.${new URL(baseUrl).hostname}`
 
+const unclearMessage =
+  'It is not known whether an earlier push arrived, or whether what is on the code host now is from this run. A person has to look at the branches before anything else can be published.'
+
 /** What can be said without asking the code host. */
 export function checkRequest(facts: RunFacts, request: PublishRequest) {
   if (!facts.isActive) throw new PublishRefusal('This run has ended, so nothing more can be published.')
   if (!facts.isPermitted) throw new PublishRefusal('The person who started this run may no longer let agents work here.')
+  if (facts.hasUnclearPush) throw new PublishRefusal(unclearMessage)
   if (!facts.isRepositoryAllowed || request.repository !== facts.repository) {
     throw new PublishRefusal(`This run cannot publish to ${request.repository}.`)
   }
@@ -144,8 +154,16 @@ async function checkRepository(host: PublishingHost, client: ProviderClient, rep
  * A pull request that contains the branch and that people or automation have taken over: from the
  * branch itself, or from any branch on top of it, whoever opened it. A merge that is under way needs no
  * check of its own, because drafts cannot be merged.
+ *
+ * Throws if it cannot promise to have seen them all. A pull request can also go into another repository,
+ * but only into one that is a fork of this one or the other way round. GitHub documents no way to find
+ * those reliably, and some can be invisible to the starter, so a repository with forks is refused.
  */
 export async function findFrozen(host: PublishingHost, client: ProviderClient, repo: RepoRef, branch: string): Promise<AgentPull | null> {
+  const { name: repository, mayHaveForks } = await host.repository(client, repo)
+  if (mayHaveForks) {
+    throw new PublishRefusal(`${repository} is a fork or has forks, so ${branch} could have pull requests in other repositories, which Sprout cannot find. Agents cannot publish there yet.`)
+  }
   const seen = new Set<string>()
   const waiting = [branch]
   const isFrozen = (pull: AgentPull) => pull.state === 'open' && (!pull.isDraft || pull.autoMerge || pull.isQueued)
@@ -216,17 +234,22 @@ export async function decidePush(
   }
 }
 
-/** For when nobody knows whether a push arrived: the branches themselves say so. */
-export async function settlePush(host: PublishingHost, client: ProviderClient, repo: RepoRef, { branches }: Pick<AllowedPush, 'branches'>): Promise<PushResult> {
+/**
+ * For when nobody knows whether a push arrived. It never answers `pushed`: that a branch is at the right
+ * commit does not show who put it there, and the run only owns what it made or moved itself. Someone
+ * else can have pushed the same commit, or deleted the branch and made it again.
+ *
+ * If nothing has moved, the run may try again. Should the first push still arrive after that, the branch
+ * is not where Sprout recorded it, and is treated like anyone else's.
+ */
+export async function settlePush(
+  host: PublishingHost,
+  client: ProviderClient,
+  repo: RepoRef,
+  { branches }: Pick<AllowedPush, 'branches'>,
+): Promise<Exclude<PushResult, { result: 'pushed' }>> {
   const now = await Promise.all(branches.map(({ name }) => host.branchCommit(client, repo, name)))
-  if (branches.every(({ commit }, i) => now[i] === commit)) {
-    return {
-      result: 'pushed',
-      // Whether it was a rewrite is not known here. Better to say so once too often.
-      branches: branches.map(({ name, commit, expected }) => ({ name, before: expected, after: commit, rewritten: expected !== null && expected !== commit })),
-    }
-  }
-  if (branches.every(({ expected }, i) => now[i] === expected)) return { result: 'refused', reason: 'The push did not arrive. Try again.' }
+  if (branches.every(({ expected }, i) => now[i] === expected)) return { result: 'refused', reason: 'The push has not arrived: no branch has moved. Try again.' }
   return { result: 'unknown' }
 }
 
@@ -365,10 +388,16 @@ export interface PublishSteps {
   started(allowed: Omit<AllowedPush, 'token'>): Promise<void>
   /** Saves the new commits as the run's own, so that `facts` has them from here on. */
   pushed(branches: Extract<PushResult, { result: 'pushed' }>['branches'], layers: Map<string, string | null>): Promise<void>
-  refused(reason: string, changed: string[]): Promise<void>
-  /** Nobody can say whether it arrived. Until that is settled the run must not push again. */
+  /**
+   * `endsPush`: the push that `started` announced is over, and moved nothing. Otherwise this request never
+   * got that far, which says nothing about an earlier push that is still unclear.
+   */
+  refused(reason: string, changed: string[], endsPush: boolean): Promise<void>
+  /** Nobody can say whether it arrived. From here on `facts` has `hasUnclearPush`, until a person has settled it. */
   unclear(): Promise<void>
   pullOpened(branch: string, number: number): Promise<void>
+  /** Only for tests. See `provider-trial.ts`. */
+  proven?: readonly string[]
 }
 
 export interface PublishOutcome {
@@ -388,6 +417,7 @@ export async function publish(steps: PublishSteps, request: PublishRequest): Pro
   let result: PushResult
   let layers: Map<string, string | null>
   try {
+    if (!isProven(actor.baseUrl, steps.proven)) throw new PublishRefusal(notProven)
     const before = await steps.facts()
     // Without this a request that makes no sense would cost a token.
     checkRequest(before, request)
@@ -403,17 +433,16 @@ export async function publish(steps: PublishSteps, request: PublishRequest): Pro
     })
   } catch (error) {
     if (!(error instanceof PublishRefusal) && !(error instanceof ProviderError)) throw error
-    await steps.refused(error.message, error instanceof PublishRefusal ? error.changed : [])
+    await steps.refused(error.message, error instanceof PublishRefusal ? error.changed : [], false)
     return { answer: { ok: false, message: error.message }, pulls: [], warnings: [] }
   }
   if (result.result === 'refused') {
-    await steps.refused(result.reason, [])
+    await steps.refused(result.reason, [], true)
     return { answer: { ok: false, message: result.reason }, pulls: [], warnings: [] }
   }
   if (result.result === 'unknown') {
     await steps.unclear()
-    const message = 'It is not known whether the push arrived. Sprout has to find out before anything else can be published.'
-    return { answer: { ok: false, message }, pulls: [], warnings: [message] }
+    return { answer: { ok: false, message: unclearMessage }, pulls: [], warnings: [unclearMessage] }
   }
 
   await steps.pushed(result.branches, layers)
@@ -421,7 +450,14 @@ export async function publish(steps: PublishSteps, request: PublishRequest): Pro
   const warnings: string[] = []
   for (const { name, before, after } of result.branches) {
     if (before === after) continue
-    const frozen = await findFrozen(host, actor, repo, name).catch(() => null)
+    let frozen: AgentPull | null
+    try {
+      frozen = await findFrozen(host, actor, repo, name)
+    } catch {
+      // The push is done, so this can only be told. Saying nothing would look like all is well.
+      warnings.push(`Sprout could not check whether a pull request with ${name} was taken out of draft, or set to merge, during the push. Look at it before you merge: the last push may have got in.`)
+      continue
+    }
     if (frozen) warnings.push(`Pull request #${frozen.number} was taken out of draft, or set to merge, while the agent was pushing to ${name}. The last push may have got in.`)
   }
   const lines = pulls.map(({ branch, number, result: how, note }) => {

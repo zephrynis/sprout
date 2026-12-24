@@ -1,7 +1,7 @@
 /** Sending commits to the drop box as repository code could, and on from there to the code host. */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { type IncomingMessage, type Server, type ServerResponse, createServer, request as send } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -75,6 +75,28 @@ test('keeps nothing that did not arrive whole', async () => {
   await dropSlowly(3, false)
   while (files().length > 0) await new Promise((resolve) => setTimeout(resolve, 20))
   assert.equal((await drop('whole')).status, 201)
+})
+
+test('gives up on a file that takes too long, and takes the next one', async () => {
+  box = new DropBox({ folder, maxMs: 100 })
+  const call = send(url, { method: 'POST' })
+  const ended = new Promise<void>((resolve) => call.on('error', () => resolve()))
+  call.write('x')
+  await ended
+  assert.deepEqual(files(), [])
+  assert.equal((await drop('whole')).status, 201)
+})
+
+test('counts what is there after a restart, and removes what nobody can name any more', async () => {
+  const request = randomUUID()
+  writeFileSync(join(folder, `${randomUUID()}.upload`), 'x'.repeat(1000))
+  writeFileSync(join(folder, `${request}.bundle`), 'x'.repeat(900))
+  box = new DropBox({ folder, maxBytes: 1000, maxTotalBytes: 1000 })
+  assert.deepEqual(files(), [`${request}.bundle`])
+  assert.equal(await drop('x'.repeat(200)).then(({ status }) => status, () => null), null)
+  box.release(request)
+  assert.deepEqual(files(), [])
+  assert.equal((await drop('x'.repeat(200))).status, 201)
 })
 
 test('has a limit for everything together, and makes room only by dropping what nobody asked about', async () => {

@@ -1,10 +1,11 @@
 /** What an agent's commits must not do, each tried with real git and sent as a bundle without going through the agent. */
 import assert from 'node:assert/strict'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, beforeEach, test } from 'node:test'
 import { RunnerError } from '../error.ts'
 import { allowedPushSchema, parse } from '../input.ts'
+import { Git, freshRepository, withFile } from '../git/git.ts'
 import { GitWorld, email, prefix, reasonOf } from './git-world.ts'
 
 let world: GitWorld
@@ -38,7 +39,12 @@ test('lets ordinary commits through, and hands over every one of them', () => {
 test('refuses a commit with another committer, also in the middle', () => {
   world.commit({ a: '1' }, { email: 'boss@example.com' })
   const last = world.commit({ a: '2' })
-  assert.match(reasonOf(check(last)), /someone else as its committer/)
+  assert.match(reasonOf(check(last)), /another committer email/)
+})
+
+test('looks at the email of the committer and not at the name, which anyone can choose', () => {
+  const tip = rawCommit(`tree ${treeOf(world.start)}\nparent ${world.start}\nauthor A <a@example.com> 1790000000 +0000\ncommitter The Boss <${email}> 1790000000 +0000\n\nHello\n`)
+  assert.equal(check(tip).result, 'checked')
 })
 
 test('reads the committer as the code host does, whatever text encoding the commit claims', () => {
@@ -47,7 +53,7 @@ test('reads the committer as the code host does, whatever text encoding the comm
   const tip = rawCommit(
     `tree ${treeOf(world.start)}\nparent ${world.start}\nauthor A <a@example.com> 1790000000 +0000\ncommitter A <${disguised}> 1790000000 +0000\nencoding UTF-7\n\nHello\n`,
   )
-  assert.match(reasonOf(check(tip)), /someone else as its committer/)
+  assert.match(reasonOf(check(tip)), /another committer email/)
 })
 
 test('refuses two committers in one commit', () => {
@@ -180,6 +186,106 @@ test('refuses more than the set size, as sent and as it would be pushed', () => 
   world.commit({ a: '1' })
   const last = world.commit({ a: '2' })
   assert.match(reasonOf(world.check(world.allowed([{ name: one, commit: last }]), undefined, { maxCommits: 2 })), /more than the 2 commits/)
+})
+
+test('ends a check that takes too long, and leaves nothing behind', () => {
+  const commit = world.commit({ a: '1' })
+  const allowed = world.allowed([{ name: one, commit }])
+  const bundle = world.bundle(commit)
+  const started = performance.now()
+  // In the middle of starting git, and before anything at all.
+  for (const maxMs of [30, 0]) assert.match(reasonOf(world.check(allowed, bundle, { maxMs })), /took too long/)
+  assert.ok(performance.now() - started < 5000)
+  assert.equal(world.check(allowed, bundle).result, 'checked')
+})
+
+test('ends git while it unpacks what is small to send and large to read', () => {
+  // A quarter of a gigabyte of nothing, in about 250 kB.
+  const path = join(world.work, 'zeros')
+  writeFileSync(path, Buffer.alloc(256_000_000))
+  const blob = world.git(world.work, ['hash-object', '-w', 'zeros'])
+  rmSync(path)
+  const tree = world.git(world.work, ['mktree'], { input: `100644 blob ${blob}\tzeros\n` })
+  const commit = commitTree(tree, world.start)
+  const bundle = world.bundle(commit)
+  assert.ok(statSync(bundle).size < 2_000_000)
+  // The pack alone, without the text before it.
+  const pack = join(world.folder, 'zeros.pack')
+  const whole = readFileSync(bundle)
+  writeFileSync(pack, whole.subarray(whole.indexOf('\n\n') + 2))
+  const unpack = (name: string, share: number) => {
+    const { folder } = freshRepository(join(world.folder, name), world.clean)
+    const started = performance.now()
+    const isDone = withFile(pack, 'r', (file) => new Git(folder, { deadline: started + share }).importPack(file))
+    return { isDone, took: performance.now() - started }
+  }
+  const all = unpack('zeros-1.git', Infinity)
+  assert.ok(all.isDone)
+  const part = unpack('zeros-2.git', all.took / 3)
+  assert.ok(!part.isDone && part.took < all.took, `${part.took} of ${all.took} ms`)
+})
+
+test('refuses too many objects before git reads them', () => {
+  const commit = world.commit(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`many/${i}`, String(i)])))
+  const allowed = world.allowed([{ name: one, commit }])
+  assert.match(reasonOf(world.check(allowed, undefined, { maxObjects: 20 })), /more than the 20 files/)
+  assert.equal(world.check(allowed, undefined, { maxObjects: 30 }).result, 'checked')
+})
+
+/** Text that does not get smaller. */
+const noise = (length: number, seed: number) => {
+  let state = seed
+  return Buffer.from(Array.from({ length }, () => (state = (state * 48_271) % 2_147_483_647) & 255)).toString('base64')
+}
+
+test('limits the space it works in', () => {
+  const commit = world.commit({ noise: noise(100_000, 1) })
+  const allowed = world.allowed([{ name: one, commit }])
+  assert.match(reasonOf(world.check(allowed, undefined, { maxTempBytes: 50_000 })), /too much space/)
+})
+
+test('ends git when it writes a larger file than it may', { skip: process.platform === 'win32' && 'needs ulimit' }, () => {
+  // The change is small, but git adds the whole old file to the pack that it completes.
+  const large = noise(400_000, 2)
+  const before = world.commit({ large })
+  world.git(world.work, ['push', '--quiet', world.host, `${before}:refs/heads/large`])
+  world.fetch('large')
+  const commit = world.commit({ large: `${large}more\n` })
+  const thin = world.bundleOf(world.pack(['--revs', '--thin'], [commit, `^${before}`]))
+  assert.ok(statSync(thin).size < 50_000)
+  const allowed = world.allowed([{ name: one, commit }])
+  assert.match(reasonOf(world.check(allowed, thin, { maxBytes: 100_000 })), /damaged/)
+  assert.equal(world.check(allowed, thin).result, 'checked')
+})
+
+test('keeps only so many packs of a run, and only so much in them', async () => {
+  const other = await GitWorld.open()
+  try {
+    const publish = (text: string, limits: object) => other.check(other.allowed([{ name: one, commit: other.commit({ a: text }) }]), undefined, limits)
+    assert.equal(publish('1', { maxKeptPacks: 2 }).result, 'checked')
+    assert.equal(publish('2', { maxKeptPacks: 2 }).result, 'checked')
+    assert.match(reasonOf(publish('3', { maxKeptPacks: 2 })), /as much as one run can/)
+    // The ones there are small enough, and the new one is not.
+    assert.match(reasonOf(publish(noise(50_000, 3), { maxKeptBytes: 20_000 })), /as much as one run can/)
+    assert.match(reasonOf(publish('4', { maxKeptBytes: 100 })), /as much as one run can/)
+    assert.equal(publish('5', {}).result, 'checked')
+  } finally {
+    other.close()
+  }
+})
+
+test('refuses submodules and Git LFS, as fetching does, in any commit', () => {
+  const gitlink = world.git(world.work, ['mktree'], { input: `160000 commit ${world.start}\tlib\n` })
+  const withSubmodule = commitTree(gitlink, world.start)
+  const rules = { allowWorkflowChanges: true }
+  assert.match(reasonOf(check(withSubmodule, rules)), /submodule/)
+  assert.match(reasonOf(check(commitTree(treeOf(world.start), withSubmodule), rules)), /submodule/)
+
+  world.commit({ 'assets/.gitattributes': '*.bin filter = lfs diff=lfs -text\n' })
+  assert.match(reasonOf(check(world.commit({ 'assets/.gitattributes': null }))), /Git LFS/)
+  world.checkout(world.start)
+  // Only talking about it is fine, and so are other attributes.
+  assert.equal(check(world.commit({ '.gitattributes': '* text=auto\n', 'README.md': 'filter=lfs\n' })).result, 'checked')
 })
 
 test('refuses damaged and unusual bundles', () => {

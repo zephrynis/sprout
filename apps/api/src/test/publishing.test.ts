@@ -4,12 +4,14 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { after, before, beforeEach, describe, test } from 'node:test'
 // Both sides must agree on what a push looks like, so this is the runner's own check of it.
 import { allowedPushSchema } from '../../../runner/src/input.ts'
+import { GitWorld, token as gitToken } from '../../../runner/src/test/git-world.ts'
 import type { AllowedPush, PublishRequest, PublishSteps, PushResult, RunBranch, RunFacts } from '../agents/publishing.ts'
 import type { Auth } from '../auth.ts'
 import { closeDatabase, signUpOwner } from './helpers.ts'
 import { client as app, hostPull, personToken, startPublishingHost } from './publishing-host.ts'
 
 const { withPushToken } = await import('../agents/push-token.ts')
+const { provenHosts } = await import('../agents/provider-trial.ts')
 const { committerEmail, decidePush, findFrozen, publish, settlePush } = await import('../agents/publishing.ts')
 const { actAs } = await import('../connections/actor.ts')
 const { loadConnection, sealConnection, sealIntegration } = await import('../connections/credentials.ts')
@@ -52,7 +54,7 @@ const ask = (...branches: (Partial<PublishRequest['branches'][number]> & { name:
   branches: branches.map((branch) => ({ title: 'A title', description: 'What changed.', ...branch })),
 })
 const factsWith = (given: Partial<RunFacts> = {}): RunFacts => ({
-  ...{ isActive: true, isPermitted: true, isRepositoryAllowed: true, repository: 'acme/website', prefix, startingBranch: 'main' },
+  ...{ isActive: true, isPermitted: true, hasUnclearPush: false, isRepositoryAllowed: true, repository: 'acme/website', prefix, startingBranch: 'main' },
   ...{ startingCommit: sha('a'), openedPrivate: false, allowPrivateToPublic: false, allowWorkflowChanges: false },
   ...{ committerEmail: '11+ada@users.noreply.github.com', branches: [] },
   ...given,
@@ -71,7 +73,7 @@ function there(...branches: RunBranch[]) {
 }
 
 /** A run whose records are kept in memory, and a push that moves the stand-in's branches. */
-function run(given: Partial<RunFacts> = {}, push?: (allowed: AllowedPush) => Promise<PushResult>) {
+function run(given: Partial<RunFacts> = {}, push?: (allowed: AllowedPush) => Promise<PushResult>, proven: readonly string[] | undefined = [github.baseUrl]) {
   const facts = factsWith(given)
   const log: string[] = []
   const pushes: AllowedPush[] = []
@@ -82,23 +84,31 @@ function run(given: Partial<RunFacts> = {}, push?: (allowed: AllowedPush) => Pro
   const steps: Omit<PublishSteps, 'actor'> = {
     host,
     repo,
+    proven,
     facts: async () => structuredClone(facts),
-    withToken: async (workflows, use) => withPushToken((await loadConnection(connectionId))!, repo, { workflows }, use),
+    withToken: async (workflows, use) => withPushToken((await loadConnection(connectionId))!, repo, { workflows }, use, proven),
     async push(allowed) {
       pushes.push(allowed)
       assert.ok(github.state.narrowTokens.has(allowed.token), 'pushes with a narrow token that still works')
       return push ? push(allowed) : move(allowed)
     },
-    started: async () => void log.push('started'),
+    async started() {
+      log.push('started')
+      facts.hasUnclearPush = true
+    },
     async pushed(branches, layers) {
       log.push('pushed')
+      facts.hasUnclearPush = false
       for (const { name, after } of branches) {
         const known = facts.branches.find((row) => row.name === name)
         if (known) Object.assign(known, { commit: after, below: layers.get(name) ?? null })
         else facts.branches.push(branch(name, after, { below: layers.get(name) ?? null }))
       }
     },
-    refused: async (reason, changed) => void log.push(`refused ${changed.join()}: ${reason}`),
+    async refused(reason, changed, endsPush) {
+      log.push(`refused ${changed.join()}: ${reason}`)
+      if (endsPush) facts.hasUnclearPush = false
+    },
     unclear: async () => void log.push('unclear'),
     async pullOpened(name, number) {
       log.push(`opened ${number}`)
@@ -127,6 +137,7 @@ describe('what may be pushed', () => {
     const request = ask({ name: one, commit: sha('b') })
     await assert.rejects(decide(factsWith({ isActive: false }), request), /has ended/)
     await assert.rejects(decide(factsWith({ isPermitted: false }), request), /no longer let agents work/)
+    await assert.rejects(decide(factsWith({ hasUnclearPush: true }), request), /A person has to look/)
     await assert.rejects(decide(factsWith({ isRepositoryAllowed: false }), request), /cannot publish to/)
     await assert.rejects(decide(factsWith(), { ...request, repository: 'acme/other' }), /cannot publish to/)
     assert.deepEqual(github.state.requests, [])
@@ -210,6 +221,19 @@ describe('frozen pull requests', () => {
     assert.equal(await frozen(), null)
   })
 
+  test('could be in another repository, so one with forks is refused, or where that is not known', async () => {
+    const facts = factsWith({ branches: there(branch(one, sha('b'))) })
+    const changes: Partial<typeof github.state.repo>[] = [{ fork: true }, { forks_count: 1 }, { fork: undefined }, { forks_count: undefined }]
+    for (const change of changes) {
+      github.reset()
+      there(branch(one, sha('b')))
+      Object.assign(github.state.repo, change)
+      await assert.rejects(frozen(), /is a fork or has forks/, JSON.stringify(change))
+      // For a new branch too, or the agent could publish once and then never again.
+      for (const name of [one, two]) await assert.rejects(decide(facts, ask({ name, commit: sha('c') })), /is a fork or has forks/)
+    }
+  })
+
   test('are never overlooked in a list that is too long', async () => {
     github.state.pulls = Array.from({ length: 101 }, (_, i) => hostPull({ number: i + 1, head: one }))
     await assert.rejects(frozen(), /too many pull requests/)
@@ -224,7 +248,7 @@ describe('frozen pull requests', () => {
 })
 
 describe('the token for a push', () => {
-  const narrow = async (workflows = false, use = async (token: string) => token) => withPushToken((await loadConnection(connectionId))!, repo, { workflows }, use)
+  const narrow = async (workflows = false, use = async (token: string) => token) => withPushToken((await loadConnection(connectionId))!, repo, { workflows }, use, [github.baseUrl])
 
   test('can push to one repository, and is cancelled afterwards', async () => {
     let seen = ''
@@ -283,7 +307,7 @@ describe('the token for a push', () => {
 
   test('needs a sign-in through the app, to act with', async () => {
     const loaded = (await loadConnection(connectionId))!
-    const other = (given: object) => withPushToken({ ...loaded, connection: { ...loaded.connection, ...given } }, repo, { workflows: false }, async () => assert.fail('used'))
+    const other = (given: object) => withPushToken({ ...loaded, connection: { ...loaded.connection, ...given } }, repo, { workflows: false }, async () => assert.fail('used'), [github.baseUrl])
     await assert.rejects(other({ method: 'token' }), /signed in/)
     await assert.rejects(other({ ownerType: 'workspace' }), /signed in/)
     await assert.rejects(other({ config: { access: 'identify' } }), /signed in/)
@@ -406,15 +430,133 @@ describe('publishing', () => {
     assert.equal(github.state.narrowTokens.size, 0)
   })
 
+  test('warns when it cannot check for that after the push', async () => {
+    const { publish: go, move } = run({ branches: there(branch(one, sha('b'), { pullNumber: 1 })) }, async (allowed) => {
+      github.state.fails = (_method, path) => path === '/api/graphql'
+      return move(allowed)
+    })
+    github.state.pulls = [hostPull({ number: 1, head: one })]
+    const { answer, warnings } = await go(ask({ name: one, commit: sha('c') }))
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0], /could not check whether a pull request with .+1-schema/)
+    // The push did arrive, and the agent is told both.
+    assert.equal(answer.ok, true)
+    assert.ok(answer.message.includes(warnings[0]))
+  })
+
+  test('is off until the code host has been tried', async () => {
+    assert.deepEqual(provenHosts, [], 'Adding a host needs the results of the trial in docs/agents-publishing.md')
+    for (const proven of [provenHosts, ['https://github.com']]) {
+      const { publish: go, log, pushes } = run({}, undefined, proven)
+      const { answer } = await go(ask({ name: one, commit: sha('b') }))
+      assert.match(answer.message, /not available yet/)
+      assert.match(log.join(), /^refused/)
+      assert.deepEqual(pushes, [])
+    }
+    // Without a list, as the real caller does it, and also for the token alone.
+    await assert.rejects(withPushToken((await loadConnection(connectionId))!, repo, { workflows: false }, async () => assert.fail('used')), /not available yet/)
+    assert.deepEqual(github.state.requests, [])
+  })
+
+  test('repeats nothing secret of what the code host says when it fails', async (t) => {
+    const logged: unknown[][] = []
+    t.mock.method(console, 'error', (...args: unknown[]) => void logged.push(args))
+    const root = '/api/v3/repos/acme/website'
+    const failures: ((method: string, path: string) => boolean)[] = [
+      (_method, path) => path.endsWith('/scoped'),
+      (_method, path) => path === '/api/v3/user/installations',
+      (method, path) => method === 'DELETE' && path.includes('/applications/'),
+      (_method, path) => path === root,
+      (_method, path) => path.startsWith(`${root}/git/ref/`),
+      (_method, path) => path === '/api/graphql',
+      (method, path) => method === 'POST' && path === `${root}/pulls`,
+    ]
+    for (const [i, fails] of failures.entries()) {
+      github.reset()
+      github.state.fails = fails
+      const made: string[] = []
+      const { publish: go, log, move } = run({}, async (allowed) => (made.push(allowed.token), move(allowed)))
+      const outcome = await go(ask({ name: one, commit: sha('b') }))
+      const all = JSON.stringify([outcome, log, logged.map((args) => args.map(String))])
+      for (const secret of [personToken, app.secret, Buffer.from(`${app.id}:${app.secret}`).toString('base64'), 'ghu_narrow', ...made]) {
+        assert.ok(!all.includes(secret), `failure ${i}`)
+      }
+      assert.ok(!all.includes('refused {'), `failure ${i} repeats the answer`)
+    }
+    assert.match(String(logged[0]?.[0]), /may not have been cancelled/)
+  })
+
+  test('does not take a branch for its own when nobody knows who made it', async () => {
+    const unknown = { result: 'unknown' as const }
+    // Everything is where it should be, for a new branch and for one that moves.
+    for (const branches of [[], [branch(one, sha('a'))]]) {
+      github.reset()
+      there(...branches)
+      const arrived = run({ branches: structuredClone(branches) }, async (allowed) => (arrived.move(allowed), unknown))
+      const { answer, warnings } = await arrived.publish(ask({ name: one, commit: sha('b') }))
+      assert.equal(answer.ok, false)
+      assert.match(warnings.join(), /A person has to look at the branches/)
+      assert.deepEqual(arrived.log, ['started', 'unclear'])
+      assert.deepEqual(arrived.facts.branches, branches)
+      // Nothing more, on this branch or another, until a person has settled it. Not even a token.
+      const before = github.state.requests.length
+      assert.equal((await arrived.publish(ask({ name: two, commit: sha('c') }))).answer.ok, false)
+      assert.equal((await arrived.publish(ask({ name: two, commit: sha('c') }))).answer.ok, false)
+      assert.ok(arrived.facts.hasUnclearPush, 'being refused does not settle it')
+      assert.equal(arrived.pushes.length, 1)
+      assert.equal(github.state.requests.slice(before).filter(({ path }) => path.includes('/applications/')).length, 0)
+      assert.deepEqual(github.writes(), [])
+    }
+  })
+
+  test('decides the same with real git, whether the push arrived or someone else was first', async () => {
+    for (const isOurs of [true, false]) {
+      github.reset()
+      const world = await GitWorld.open()
+      try {
+        const commit = world.commit({ a: '1' })
+        if (isOurs) world.plan({ when: 'receive', loseAnswer: true })
+        else {
+          world.git(world.work, ['push', '--quiet', world.host, `${commit}:refs/heads/elsewhere`])
+          world.plan({ when: 'receive', run: [['update-ref', `refs/heads/${one}`, commit]] })
+        }
+        const one_ = run({ startingCommit: world.start }, async (allowed) => {
+          const real = { ...allowed, url: world.url, token: gitToken }
+          const checked = world.check(real)
+          assert.equal(checked.result, 'checked')
+          const result = world.push(real, checked.pack)
+          // What the API sees from now on is what is really there.
+          for (const [ref, at] of Object.entries(world.refs())) github.state.branches.set(ref.replace('refs/heads/', ''), at)
+          return result
+        })
+        const { answer } = await one_.publish(ask({ name: one, commit }))
+        assert.equal(world.refs()[`refs/heads/${one}`], commit)
+        assert.equal(answer.ok, false)
+        assert.deepEqual(one_.log, ['started', 'unclear'])
+        assert.deepEqual(one_.facts.branches, [])
+        assert.deepEqual(github.writes(), [])
+      } finally {
+        world.close()
+      }
+    }
+  })
+
+  test('treats a push that arrives late like one of someone else', async () => {
+    const late = run({}, async () => ({ result: 'unknown' }))
+    assert.match((await late.publish(ask({ name: one, commit: sha('b') }))).answer.message, /has not arrived/)
+    github.state.branches.set(one, sha('b'))
+    assert.match((await late.publish(ask({ name: one, commit: sha('b') }))).answer.message, /did not create it/)
+    assert.equal(late.pushes.length, 1)
+  })
+
   test('looks at the branches when nobody knows whether a push arrived', async () => {
     const unknown = { result: 'unknown' as const }
-    const arrived = run({}, async (allowed) => (arrived.move(allowed), unknown))
-    assert.equal((await arrived.publish(ask({ name: one, commit: sha('b') }))).answer.ok, true)
     const lost = run({}, async () => unknown)
-    assert.match((await lost.publish(ask({ name: two, commit: sha('b') }))).answer.message, /did not arrive/)
+    assert.match((await lost.publish(ask({ name: two, commit: sha('b') }))).answer.message, /has not arrived/)
     const odd = run({}, async () => (github.state.branches.set(three, sha('9')), unknown))
     assert.equal((await odd.publish(ask({ name: three, commit: sha('b') }))).answer.ok, false)
     assert.deepEqual(odd.log, ['started', 'unclear'])
+    github.state.branches.set(one, sha('b'))
     const half = await asAda((actor) => settlePush(host, actor, repo, { branches: [
       { name: one, commit: sha('b'), expected: null, mayRewrite: true, above: [] },
       { name: two, commit: sha('b'), expected: null, mayRewrite: true, above: [] },

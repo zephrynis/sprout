@@ -155,6 +155,33 @@ test('says that it does not know when the answer is lost', () => {
   assert.equal(world.refs()[ref(one)], commit)
 })
 
+test('ends a push that gets no answer, and says that it does not know', () => {
+  const commit = world.commit({ a: '1' })
+  const allowed = world.allowed([{ name: one, commit }])
+  const { pack } = world.check(allowed)
+  world.plan({ when: 'receive', hang: true })
+  const started = performance.now()
+  assert.deepEqual(world.push(allowed, pack, [], 8000), { result: 'unknown' })
+  assert.ok(performance.now() - started < 20_000)
+  assert.equal(world.refs()[ref(one)], commit)
+})
+
+test('says that nothing was sent if time runs out before', () => {
+  const allowed = world.allowed([{ name: one, commit: world.commit({ a: '1' }) }])
+  const { pack } = world.check(allowed)
+  assert.match(reasonOf(world.push(allowed, pack, [], 0)), /nothing was sent/)
+  assert.deepEqual(world.requests(), [])
+})
+
+test('keeps the token out of the log when the code host repeats it', () => {
+  const encoded = Buffer.from(`x-access-token:${token}`).toString('base64')
+  writeFileSync(join(world.host, 'hooks', 'pre-receive'), `#!/bin/sh\necho "got ${token}" >&2\necho "header ${encoded}" >&2\nexit 1\n`, { mode: 0o755 })
+  const reason = reasonOf(world.publish([{ name: one, commit: world.commit({ a: '1' }) }]))
+  assert.match(world.log, /got \[hidden\]/)
+  assert.match(world.log, /header \[hidden\]/)
+  for (const text of [world.log, reason]) assert.ok(!text.includes(token) && !text.includes(encoded))
+})
+
 test('does not call it refused if the branch is where it was meant to go', () => {
   const commit = world.commit({ a: '1' })
   world.git(world.work, ['push', '--quiet', world.host, `${commit}:refs/heads/elsewhere`])

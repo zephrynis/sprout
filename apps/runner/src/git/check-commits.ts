@@ -7,7 +7,7 @@
  */
 import { readSync, renameSync, rmSync, statSync } from 'node:fs'
 import type { AllowedPush } from '../input.ts'
-import { Git, type GitOptions, freshRepository, withFile } from './git.ts'
+import { Git, type GitOptions, freshRepository, sizeOf, withFile } from './git.ts'
 
 /** All that checking needs to know. Where it goes and the token are left out on purpose. */
 export type CheckRules = Omit<AllowedPush, 'token' | 'url'>
@@ -29,12 +29,34 @@ export interface CheckOptions extends Pick<GitOptions, 'log'> {
   pack: string
   /** An empty folder that can be thrown away afterwards. */
   temp: string
-  maxBytes?: number
-  maxCommits?: number
+  limits?: Partial<CheckLimits>
 }
 
-export const defaultMaxBytes = 100_000_000
-const defaultMaxCommits = 5000
+/** Hostile commits can be small to send and still cost a lot to look at. Passing any of these is a refusal. */
+export interface CheckLimits {
+  /** The bundle, and the pack that is made of it. */
+  maxBytes: number
+  maxCommits: number
+  /** Everything in the bundle: commits, folders and files. */
+  maxObjects: number
+  /** For the whole check. */
+  maxMs: number
+  /** What the check may need in `temp`. Looked at between steps, so one step can go over by a few files of twice `maxBytes`. */
+  maxTempBytes: number
+  /** The packs of a run have to stay, because later checks need them. These hold for all of them together. */
+  maxKeptBytes: number
+  maxKeptPacks: number
+}
+
+export const defaultLimits: CheckLimits = {
+  maxBytes: 100_000_000,
+  maxCommits: 5000,
+  maxObjects: 200_000,
+  maxMs: 5 * 60_000,
+  maxTempBytes: 1_000_000_000,
+  maxKeptBytes: 500_000_000,
+  maxKeptPacks: 200,
+}
 const maxHeaderBytes = 1_000_000
 
 class Refusal extends Error {}
@@ -43,9 +65,13 @@ const refuse = (reason: string): never => {
 }
 
 export function checkCommits(options: CheckOptions): CheckResult {
+  const limits = { ...defaultLimits, ...options.limits }
+  const deadline = performance.now() + limits.maxMs
   try {
-    return { result: 'checked', commits: check(options) }
+    return { result: 'checked', commits: check(options, limits, deadline) }
   } catch (error) {
+    // Whatever else it looked like, this is why.
+    if (performance.now() >= deadline) return { result: 'refused', reason: 'Checking the commits took too long. Publish less at once.' }
     if (error instanceof Refusal) return { result: 'refused', reason: error.message }
     // Nothing has been sent anywhere, so whatever went wrong, the answer can be no.
     options.log?.(`${(error as Error).message}\n`)
@@ -53,20 +79,33 @@ export function checkCommits(options: CheckOptions): CheckResult {
   }
 }
 
-function check({ rules, cleanCopy, bundle, earlierPacks, pack, temp, log, maxBytes = defaultMaxBytes, maxCommits = defaultMaxCommits }: CheckOptions) {
+function check({ rules, cleanCopy, bundle, earlierPacks, pack, temp, log }: CheckOptions, limits: CheckLimits, deadline: number) {
+  const { maxBytes, maxCommits } = limits
   const { branches, prefix, startingCommit } = rules
   if (branches.some(({ name }) => !name.startsWith(`${prefix}/`))) refuse(`Only branches under ${prefix}/ can be published.`)
   const tooLarge = `This is more than the ${Math.floor(maxBytes / 1_000_000)} MB that can be published.`
   if (statSync(bundle).size > maxBytes) refuse(tooLarge)
 
-  const git = freshRepository(`${temp}/check.git`, cleanCopy, { log })
+  // Before any work, so that a run which has used up its room costs nothing more.
+  const kept = earlierPacks.reduce((sum, earlier) => sum + statSync(earlier).size, 0)
+  const noRoom = 'This run has published as much as one run can. Someone has to start a new one to go on.'
+  if (earlierPacks.length >= limits.maxKeptPacks || kept >= limits.maxKeptBytes) refuse(noRoom)
+
+  // Twice, because git adds what a pack refers to and does not contain.
+  const options = { log, deadline, maxFileBytes: 2 * maxBytes }
+  const checkRoom = () => {
+    if (sizeOf(temp) > limits.maxTempBytes) refuse('Checking these commits needs too much space. Publish less at once.')
+  }
+  const git = freshRepository(`${temp}/check.git`, cleanCopy, options)
   for (const earlier of earlierPacks) {
     if (!withFile(earlier, 'r', (file) => git.importPack(file))) throw new Error('An earlier pack is damaged')
+    checkRoom()
   }
-  importBundle(git, bundle)
+  importBundle(git, bundle, limits.maxObjects)
+  checkRoom()
 
   // What is already on the code host, as fetched. All else is new, also if an earlier push has sent it.
-  const known = new Git(cleanCopy, { log }).lines(['for-each-ref', '--format=%(objectname)', 'refs/heads'])
+  const known = new Git(cleanCopy, options).lines(['for-each-ref', '--format=%(objectname)', 'refs/heads'])
   if (!git.hasCommits([startingCommit, ...known])) throw new Error('The clean copy is not complete')
   const not = [startingCommit, ...known].map((id) => `^${id}`)
   const since = (...ids: string[]) => git.lines(['rev-list', '--stdin'], { input: `${[...ids, ...not].join('\n')}\n` })
@@ -83,6 +122,7 @@ function check({ rules, cleanCopy, bundle, earlierPacks, pack, temp, log, maxByt
   const commits = since(...tips)
   if (commits.length > maxCommits) refuse(`These are more than the ${maxCommits} commits that can be published.`)
   checkEach(git, rules, commits)
+  checkFiles(git, commits)
   checkBranches(git, rules, new Set(commits), since)
 
   const unfinished = `${pack}.new`
@@ -90,7 +130,11 @@ function check({ rules, cleanCopy, bundle, earlierPacks, pack, temp, log, maxByt
     withFile(unfinished, 'wx', (output) =>
       git.run(['pack-objects', '--quiet', '--revs', '--stdout', '--delta-base-offset'], { input: `${[...tips, ...not].join('\n')}\n`, output }),
     )
-    if (statSync(unfinished).size > maxBytes) refuse(tooLarge)
+    const { size } = statSync(unfinished)
+    if (size > maxBytes) refuse(tooLarge)
+    if (kept + size > limits.maxKeptBytes) refuse(noRoom)
+    // Whoever gives up on this check does so by the clock, and must not find a result later.
+    if (performance.now() >= deadline) throw new Error('No time left')
     renameSync(unfinished, pack)
   } finally {
     rmSync(unfinished, { force: true })
@@ -99,7 +143,7 @@ function check({ rules, cleanCopy, bundle, earlierPacks, pack, temp, log, maxByt
 }
 
 /** A bundle is a few lines of text and then a pack. The text names branches, which do not matter here. */
-function importBundle(git: Git, bundle: string) {
+function importBundle(git: Git, bundle: string, maxObjects: number) {
   const damaged = 'The commits arrived damaged, or contain something that git does not allow.'
   withFile(bundle, 'r', (file) => {
     const start = Buffer.alloc(maxHeaderBytes)
@@ -107,6 +151,10 @@ function importBundle(git: Git, bundle: string) {
     const end = text.indexOf('\n\n')
     const [version, ...lines] = text.slice(0, Math.max(end, 0)).split('\n')
     if (version !== '# v2 git bundle' || !lines.every((line) => /^-?[0-9a-f]{40}( |$)/.test(line))) refuse(damaged)
+    // The pack says how many objects it has, and git refuses one that has another number.
+    const pack = Buffer.alloc(12)
+    if (readSync(file, pack, 0, 12, end + 2) !== 12 || pack.toString('latin1', 0, 4) !== 'PACK') refuse(damaged)
+    if (pack.readUInt32BE(8) > maxObjects) refuse(`These are more than the ${maxObjects} files, folders and commits that can be published.`)
     // Moves on to where the pack starts, which is where git goes on reading.
     readSync(file, start, 0, end + 2, null)
     if (!git.importPack(file)) refuse(damaged)
@@ -121,7 +169,7 @@ function checkEach(git: Git, { startingCommit, committerEmail, allowWorkflowChan
   const details = readCommits(git, commits)
   for (const { id, parents, committer } of details) {
     const short = id.slice(0, 10)
-    if (committer !== email) refuse(`Commit ${short} names someone else as its committer. It has to be ${committerEmail}.`)
+    if (committer !== email) refuse(`Commit ${short} has another committer email. It has to be ${committerEmail}.`)
     if (parents.length === 0) refuse(`Commit ${short} is not based on the commit this work started from.`)
     for (const parent of parents) {
       if (isNew.has(parent)) continue
@@ -146,6 +194,27 @@ function checkEach(git: Git, { startingCommit, committerEmail, allowWorkflowChan
       refuse(`Commit ${id.slice(0, 10)} changes .github/workflows, which this workspace does not allow. Leave those files out of every commit.`)
     }
   }
+}
+
+/**
+ * Fetching refuses a repository with submodules or Git LFS, so an agent must not bring them in either:
+ * nobody could fetch its branch for the next run. In any commit, compared with each of its parents.
+ */
+function checkFiles(git: Git, commits: string[]) {
+  const output = git.run(['diff-tree', '--stdin', '-r', '-m', '--raw', '-z', '--no-renames', '--no-commit-id', '--no-ext-diff'], { input: `${commits.join('\n')}\n` })
+  const parts = output.split('\0')
+  const attributes = new Set<string>()
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const [, mode, id] = /^:\d{6} (\d{6}) [0-9a-f]+ ([0-9a-f]+) [A-Z]$/.exec(parts[i]) ?? []
+    if (mode === undefined) throw new Error('git diff-tree gave something else')
+    if (mode === '160000') refuse('These commits add or change a submodule, which agents cannot work with yet.')
+    if (mode !== '000000' && /(^|\/)\.gitattributes$/.test(parts[i + 1])) attributes.add(id)
+  }
+  if (attributes.size === 0) return
+  // All of them in one text. What git prints between them cannot look like a setting.
+  const settings = git.run(['cat-file', '--batch'], { input: `${[...attributes].join('\n')}\n` })
+  // The same words that fetching looks for.
+  if (/filter[^\S\n]*=[^\S\n]*lfs/.test(settings)) refuse('These commits use Git LFS, which agents cannot work with yet.')
 }
 
 /** From the bytes of each commit. Git's own formats would first apply the text encoding that a commit claims to have. */

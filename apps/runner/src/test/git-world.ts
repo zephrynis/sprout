@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
-import { type CheckRules, checkCommits } from '../git/check-commits.ts'
+import { type CheckLimits, type CheckRules, checkCommits } from '../git/check-commits.ts'
 import { pushCommits } from '../git/push-commits.ts'
 import type { AllowedPush } from '../input.ts'
 import type { PublishResult } from '../runner.ts'
@@ -168,20 +168,20 @@ export class GitWorld {
     }
   }
 
-  check(allowed: AllowedPush, bundle = this.bundle(...allowed.branches.map(({ commit }) => commit)), limits: { maxBytes?: number; maxCommits?: number } = {}) {
+  check(allowed: AllowedPush, bundle = this.bundle(...allowed.branches.map(({ commit }) => commit)), limits: Partial<CheckLimits> = {}) {
     const { url: _url, token: _token, ...rules } = allowed
     const pack = join(this.checked, `${randomUUID()}.pack`)
     const earlierPacks = readdirSync(this.checked).filter((name) => name.endsWith('.pack')).map((name) => join(this.checked, name))
     const log = (text: string) => void (this.log += text)
-    const result = checkCommits({ rules: rules satisfies CheckRules, cleanCopy: this.clean, bundle, earlierPacks, pack, temp: this.#temp(), log, ...limits })
+    const result = checkCommits({ rules: rules satisfies CheckRules, cleanCopy: this.clean, bundle, earlierPacks, pack, temp: this.#temp(), log, limits })
     assert.equal(existsSync(pack), result.result === 'checked')
     assert.deepEqual(readdirSync(this.checked).filter((name) => !name.endsWith('.pack')), [])
     return { ...result, pack }
   }
 
-  push(allowed: AllowedPush, pack: string, commits: string[] = []): PublishResult {
+  push(allowed: AllowedPush, pack: string, commits: string[] = [], maxMs?: number): PublishResult {
     const log = (text: string) => void (this.log += text)
-    return pushCommits({ allowed, commits, cleanCopy: this.clean, pack, temp: this.#temp(), log, protocol: 'http' })
+    return pushCommits({ allowed, commits, cleanCopy: this.clean, pack, temp: this.#temp(), log, maxMs, protocol: 'http' })
   }
 
   /** Both, one after the other, as for a request of the agent. */
