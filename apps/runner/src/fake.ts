@@ -267,12 +267,12 @@ export class FakeRunner implements Runner {
     return structuredClone(this.#run(id).status)
   }
 
-  async *events(id: RunId, after: Cursor) {
+  async *events(id: RunId, after: Cursor, { follow = true }: { follow?: boolean } = {}) {
     const run = this.#run(id)
     let next = parse(cursorSchema, after)
     while (true) {
       while (next < run.events.length) yield structuredClone(run.events[next++])
-      if (!isRunning(run, 'fetch') && !isRunning(run, 'work')) return
+      if (!follow || (!isRunning(run, 'fetch') && !isRunning(run, 'work'))) return
       await once(run.changes, 'change')
     }
   }
@@ -395,7 +395,7 @@ export class FakeRunner implements Runner {
           log({ kind: 'command', command: cutText(step.command), exitCode: step.exitCode, output: cutText(step.output) })
           break
         case 'change':
-          log({ kind: 'files', repository: step.repository, files: [...step.files] })
+          log({ kind: 'files', repository: step.repository, files: [...step.files], total: step.files.length })
           break
         case 'ask': {
           const asked = agentAskSchema.safeParse(step.request)

@@ -152,11 +152,12 @@ server.on('connect', async (request, socket, head) => {
   socket.on('error', () => {})
   const target = (request.url ?? '').toLowerCase()
   const grant = grantOf(request.headers['proxy-authorization'])
-  const refuse = (status: string, result: ConnectResult) => {
+  const refuse = (status: string, result: ConnectResult, header = '') => {
     printConnect(target, grant?.name ?? null, result)
-    socket.end(`HTTP/1.1 ${status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)
+    socket.end(`HTTP/1.1 ${status}\r\n${header}Content-Length: 0\r\nConnection: close\r\n\r\n`)
   }
-  if (!grant) return refuse('407 Proxy Authentication Required', 'refused')
+  // Git and curl send their password only once they are asked for it this way.
+  if (!grant) return refuse('407 Proxy Authentication Required', 'refused', 'Proxy-Authenticate: Basic\r\n')
   // Only an exact match counts, so the target needs no further checks.
   if (!grant.hosts.includes(target)) return refuse('403 Forbidden', 'refused')
 

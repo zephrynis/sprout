@@ -8,6 +8,7 @@ import { mcpRoutes } from './mcp.ts'
 import { adminRoutes } from './routes/admin.ts'
 import { accountRoutes, userRoutes } from './routes/account.ts'
 import { agentAccountRoutes } from './routes/agent-accounts.ts'
+import { agentRunRoutes } from './routes/agent-runs.ts'
 import { agentRoutes } from './routes/agents.ts'
 import { authRoutes } from './routes/auth.ts'
 import { authorizeRoutes, connectRoutes } from './routes/connect.ts'
@@ -44,6 +45,8 @@ const signedIn = new Hono<AppEnv>()
   .route('/connections', chooseRepositoryRoutes)
   .route('/repositories', repositoryRoutes)
   .route('/pull-requests', pullRequestRoutes)
+  // Before the settings, which only owners may use.
+  .route('/agents/runs', agentRunRoutes)
   .route('/agents', agentRoutes)
   .route('/admin/integrations', createAppRoutes)
   .route('/admin/integrations', integrationRoutes)

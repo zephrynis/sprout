@@ -5,7 +5,7 @@ import type { DockerRunner } from '../docker/docker.ts'
 import { Engine } from '../docker/engine.ts'
 import { defaultLimits, maxEventText } from '../runner.ts'
 import { testRunner } from './contract.ts'
-import { type World, commit, connect, createWorld, docker, ended, say, signInCode, skip, standIn, until, work } from './docker/world.ts'
+import { type World, commit, connect, createWorld, docker, ended, readAll, say, signInCode, skip, standIn, until, work } from './docker/world.ts'
 
 describe('Docker', { skip }, () => {
   let world: World
@@ -100,6 +100,77 @@ describe('Docker', { skip }, () => {
       // It ignores being asked to stop, so more than this would mean that it was given time to go on.
       const { length } = await docker('logs', agent)
       assert.ok(length > 1_900_000 && length < 20_000_000, `${length} bytes`)
+    })
+
+    test('ends a fetch when the code host sends messages without end', async () => {
+      const { programs } = world.config
+      runner = await world.open({ programs: { ...programs, fetch: standIn('flood') } })
+      const run = randomUUID()
+      await runner.startStage(run, 'fetch', (await world.createRepository()).input)
+      const end = await until('the fetch to end', async () => {
+        const { fetch } = await runner.status(run)
+        return fetch.state === 'ended' && fetch.end
+      })
+      assert.ok(end.outcome === 'failed' && end.reason === 'error' && end.message.includes('too many'), JSON.stringify(end))
+      const [container] = await world.containers(run, 'fetch')
+      const { length } = await docker('logs', container)
+      assert.ok(length > 900_000 && length < 20_000_000, `${length} bytes`)
+    })
+
+    test('clears up beside the sign-in after a run, however it ended, and before one', async () => {
+      runner = await world.open()
+      const account = await connect(runner)
+      const volume = `${world.config.name}-account-${account}`
+      const inVolume = (command: string) =>
+        docker('run', '--rm', '--network', 'none', '-u', '1000:3000', '-v', `${volume}:/claude`, world.config.gatewayImage, 'sh', '-c', command)
+      const leave = () => inVolume('mkdir -p /claude/projects && echo private-code > /claude/projects/record && echo {} > /claude/settings.json')
+      const isClear = () => until('the volume to be clear', async () => (await inVolume('ls -A /claude')) === '.credentials.json')
+
+      const stopped = await work(runner, [{ do: 'hang' }], account)
+      await leave()
+      await runner.stop(stopped)
+      await isClear()
+
+      const killed = await work(runner, [{ do: 'hang' }], account)
+      await leave()
+      await docker('kill', ...(await world.containers(killed, 'agent')))
+      await isClear()
+
+      // It ends while there is no runner to see it.
+      const unseen = await work(runner, [{ do: 'hang' }], account)
+      await leave()
+      await runner.close()
+      await docker('kill', ...(await world.containers(unseen, 'agent')))
+      runner = await world.open()
+      await isClear()
+
+      // Nothing starts beside what could not be cleared.
+      await leave()
+      await runner.close()
+      const { programs } = world.config
+      runner = await world.open({ programs: { ...programs, clear: standIn('accountBroken') } })
+      await assert.rejects(work(runner, [], account), /clear container/)
+      await runner.close()
+      runner = await world.open()
+      const next = await work(runner, [{ do: 'hang' }], account)
+      assert.equal(await inVolume('ls -A /claude'), '.credentials.json')
+      await runner.stop(next)
+    })
+
+    test('says that a run is lost if all its containers ended while there was no runner, as after a restart of the host', async () => {
+      runner = await world.open()
+      const account = await connect(runner)
+      const run = await work(runner, [{ do: 'say', text: 'before' }, { do: 'hang' }], account)
+      await until('the first event', async () => (await readAll(runner, run, { follow: false })).length > 0)
+      await runner.close()
+      await docker('kill', ...(await docker('ps', '-q', '--filter', `label=sprout.run=${run}`)).split('\n'))
+      runner = await world.open()
+      const end = await ended(runner, run)
+      assert.ok(end.outcome === 'failed' && end.reason === 'lost', JSON.stringify(end))
+      // What it said is still there, its network is not, and the account is free.
+      assert.deepEqual((await readAll(runner, run)).map((event) => event.kind === 'message' && event.text), ['before'])
+      await until('the network to go', async () => (await docker('network', 'ls', '-q', '--filter', `label=sprout.run=${run}`)) === '')
+      await ended(runner, await work(runner, [], account))
     })
 
     test('ends a sign-in that prints without end', async () => {

@@ -1,0 +1,373 @@
+/**
+ * Takes runs from the queue and sees them through: fetch, work, log, end, clear up. See
+ * docs/agents-design.md, section 7.
+ *
+ * Every API instance runs one. Whoever looks at a run claims it for a moment and keeps renewing that,
+ * so if this process ends, another goes on half a minute later. Nothing is remembered here: each look
+ * asks the runner how things are and takes the next step from there. So every step has to do no harm
+ * if it was done before and only the answer was lost.
+ */
+import { randomUUID } from 'node:crypto'
+import { and, asc, eq, inArray, isNotNull, lt, lte, max, or, sql } from 'drizzle-orm'
+import { ProviderError } from '../connections/client.ts'
+import { loadConnection, repositoryToken, useConnection } from '../connections/credentials.ts'
+import { db } from '../db/client.ts'
+import { agentAccounts, agentRunEvents, agentRunRepositories, agentRuns, repositories } from '../db/schema.ts'
+import { ApiError } from '../http.ts'
+import { textOf } from './log.ts'
+import { RunnerRefusal, type StageEnd, runner, runnerInstalled } from './runner.ts'
+import { type Run, isActive, problemWith } from './runs.ts'
+
+const SECOND = 1000
+const MINUTE = 60 * SECOND
+const HOUR = 60 * MINUTE
+
+const LOOK_EVERY = SECOND
+const LOOK_AGAIN_AFTER = 2 * SECOND
+const CLAIM_FOR = 30 * SECOND
+const RENEW_EVERY = 10 * SECOND
+const RETRY_AFTER = 10 * SECOND
+/** The runner or the code host can be away for this long. After that the run is given up. */
+const GIVE_UP_AFTER = 15 * MINUTE
+/** Working files are kept this long after a failure. */
+const KEEP_FILES = 24 * HOUR
+const KEEP_LOG = 30 * 24 * HOUR
+/** The most answers with events that are read in one look. */
+const MAX_READS = 20
+
+/** The installation's limit. One for each person and issue is fixed. */
+function runsAtOnce() {
+  const value = Number(process.env.SPROUT_AGENTS_AT_ONCE || 2)
+  return Number.isInteger(value) && value > 0 ? value : 2
+}
+
+/** Ends the run at once, for a reason that will not go away. The message is for the starter. */
+class RunProblem extends Error {}
+/** Another instance has taken over. */
+class ClaimLost extends Error {}
+
+// ---------------------------------------------------------------------------
+// The queue
+
+/** Lets runs start in the order they came, as far as the limits allow. */
+export async function admit() {
+  await db.transaction(async (tx) => {
+    // One at a time, or two instances could each see the last free place.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('sprout.agents.admit'))`)
+    const active = await tx
+      .select({ starterId: agentRuns.starterId, issueId: agentRuns.issueId })
+      .from(agentRuns)
+      .where(inArray(agentRuns.state, ['preparing', 'working']))
+    const waiting = await tx
+      .select({ id: agentRuns.id, starterId: agentRuns.starterId, issueId: agentRuns.issueId })
+      .from(agentRuns)
+      .where(eq(agentRuns.state, 'queued'))
+      .orderBy(asc(agentRuns.createdAt), asc(agentRuns.id))
+    for (const run of waiting) {
+      if (active.length >= runsAtOnce()) return
+      const isTaken = active.some(
+        ({ starterId, issueId }) => (run.starterId && starterId === run.starterId) || (run.issueId && issueId === run.issueId),
+      )
+      if (isTaken) continue
+      const now = new Date()
+      const [started] = await tx
+        .update(agentRuns)
+        .set({ state: 'preparing', startedAt: now, dueAt: now })
+        // Someone may be stopping it right now.
+        .where(and(eq(agentRuns.id, run.id), eq(agentRuns.state, 'queued')))
+        .returning({ id: agentRuns.id })
+      if (started) active.push(run)
+    }
+  })
+}
+
+type Claimed = Run & { claimId: string }
+
+async function claim(): Promise<Claimed | null> {
+  const now = new Date()
+  const claimId = randomUUID()
+  return db.transaction(async (tx) => {
+    const [next] = await tx
+      .select({ id: agentRuns.id })
+      .from(agentRuns)
+      .where(and(lte(agentRuns.dueAt, now), or(inArray(agentRuns.state, ['preparing', 'working']), lte(agentRuns.removeAt, now))))
+      .orderBy(asc(agentRuns.dueAt))
+      .limit(1)
+      .for('update', { skipLocked: true })
+    if (!next) return null
+    const [run] = await tx
+      .update(agentRuns)
+      .set({ claimId, dueAt: new Date(now.getTime() + CLAIM_FOR) })
+      .where(eq(agentRuns.id, next.id))
+      .returning()
+    return { ...run, claimId }
+  })
+}
+
+const mine = (run: Claimed) => and(eq(agentRuns.id, run.id), eq(agentRuns.claimId, run.claimId))
+
+/** Saves something about the run, unless another instance has taken over by now. */
+async function save(run: Claimed, changes: Partial<Run>) {
+  const [saved] = await db.update(agentRuns).set(changes).where(mine(run)).returning({ id: agentRuns.id })
+  if (!saved) throw new ClaimLost()
+  Object.assign(run, changes)
+}
+
+/** Looks at one run and does what is next. */
+async function look(run: Claimed) {
+  const renew = setInterval(() => {
+    db.update(agentRuns)
+      .set({ dueAt: new Date(Date.now() + CLAIM_FOR) })
+      .where(mine(run))
+      .catch(() => {})
+  }, RENEW_EVERY)
+  let wait = LOOK_AGAIN_AFTER
+  try {
+    if (isActive(run)) await advance(run)
+    else {
+      await runner.remove(run.id)
+      await save(run, { removeAt: null })
+    }
+    if (run.failingSince) await save(run, { failingSince: null })
+    // It has just ended and nothing of it is to be kept.
+    if (run.removeAt && run.removeAt <= new Date()) wait = 0
+  } catch (error) {
+    if (error instanceof ClaimLost) return
+    wait = RETRY_AFTER
+    await failed(run, error).catch((again: unknown) => {
+      if (!(again instanceof ClaimLost)) console.error(`Run ${run.id} could not be saved:`, again)
+    })
+  } finally {
+    clearInterval(renew)
+    await db
+      .update(agentRuns)
+      .set({ claimId: null, dueAt: new Date(Date.now() + wait) })
+      .where(mine(run))
+      .catch(() => {})
+  }
+}
+
+async function failed(run: Claimed, error: unknown) {
+  if (isActive(run) && error instanceof RunProblem) return finish(run, 'failed', error.message)
+  const known = error instanceof ProviderError || error instanceof ApiError || error instanceof RunnerRefusal
+  if (!known) console.error(`Looking at run ${run.id} failed:`, error)
+  if (!run.failingSince) return save(run, { failingSince: new Date() })
+  if (!isActive(run) || run.failingSince.getTime() > Date.now() - GIVE_UP_AFTER) return
+  const what = error instanceof ProviderError ? error.message : 'The runner could not be reached or did not answer as expected.'
+  // It is removed as soon as the runner can be reached again, which also ends whatever still runs.
+  await finish(run, run.stopRequestedAt ? 'stopped' : 'failed', run.endReason ?? what, new Date())
+}
+
+// ---------------------------------------------------------------------------
+// One run
+
+/** Null if the runner does not know the run. */
+const statusOf = (run: Run) =>
+  runner.status(run.id).catch((error: unknown) => {
+    if (error instanceof RunnerRefusal && error.code === 'not_found') return null
+    throw error
+  })
+
+async function repositoryOf(run: Run) {
+  const [row] = await db.select().from(agentRunRepositories).where(eq(agentRunRepositories.runId, run.id))
+  return row ?? null
+}
+
+async function advance(run: Claimed) {
+  if (!run.stopRequestedAt) {
+    const opened = await repositoryOf(run)
+    const problem = await problemWith(db, { workspaceId: run.workspaceId, userId: run.starterId }, opened?.repositoryId ?? null)
+    const now = new Date()
+    if (problem) await save(run, { stopRequestedAt: now, pushUntil: now, endReason: problem })
+  }
+  // Again each time, because it is not known whether an earlier one arrived. It does nothing twice.
+  if (run.stopRequestedAt) await runner.stop(run.id)
+
+  // Before the events, so that once it says that the work has ended, no more of them can come.
+  const status = await statusOf(run)
+  if (status && status.work.state !== 'not_started') {
+    if (run.state !== 'working') await save(run, { state: 'working', stage: 'work' })
+    const isRead = await readEvents(run)
+    if (status.work.state === 'ended' && isRead) await end(run, status.work.end)
+    return
+  }
+  if (run.stopRequestedAt) return finish(run, 'stopped', run.endReason)
+  if (run.state === 'working') throw new RunProblem('The runner no longer knows about this run. Its host may have been replaced.')
+  if (!status || status.fetch.state === 'not_started') return fetch(run)
+  if (run.stage !== 'fetch') await save(run, { stage: 'fetch' })
+  if (status.fetch.state === 'running') return
+  if (status.fetch.end.outcome !== 'done') return end(run, status.fetch.end)
+  await work(run)
+}
+
+/** What the runner refuses while something is only in the way for now is tried again. */
+async function startStage(start: Promise<unknown>, reasons: Partial<Record<string, string>>) {
+  try {
+    await start
+  } catch (error) {
+    if (!(error instanceof RunnerRefusal)) throw error
+    // Also when it had started already and that answer was lost. Then the next look sees it.
+    if (error.code === 'conflict' || error.code === 'stopped') return
+    throw new RunProblem(reasons[error.code] ?? 'The runner did not accept this run.')
+  }
+}
+
+/** A clear no from the code host will not change by asking again. */
+async function ask<T>(question: Promise<T>): Promise<T> {
+  try {
+    return await question
+  } catch (error) {
+    if (error instanceof ProviderError && (error.isAnswer || error.kind === 'rejected')) throw new RunProblem(error.message)
+    throw error
+  }
+}
+
+async function fetch(run: Claimed) {
+  const opened = await repositoryOf(run)
+  const [repository] = opened?.repositoryId ? await db.select().from(repositories).where(eq(repositories.id, opened.repositoryId)) : []
+  if (!opened || !repository) throw new RunProblem('This workspace no longer shows the repository.')
+  if (!run.connectionId) throw new RunProblem('The code host account it was started with has been disconnected.')
+
+  // Whether the starter can still change it is asked as themselves, and only read: this client is not one
+  // that can act, which takes their browser.
+  const seen = await ask(
+    useConnection(
+      run.connectionId,
+      async (client, { connection, provider }) => {
+        if (connection.ownerType !== 'personal' || connection.userId !== run.starterId || connection.integrationId !== repository.integrationId) {
+          throw new RunProblem('The code host account it was started with is no longer theirs.')
+        }
+        const host = provider.code?.agents
+        if (!host) throw new RunProblem('Agents cannot work with this code host yet.')
+        const now = await host.repository(client, repository)
+        return { ...now, commit: opened.baseSha ?? (await host.branchCommit(client, repository, opened.baseBranch)), url: host.cloneUrl(client.baseUrl, now.name) }
+      },
+      { answers: true },
+    ),
+  )
+  if (!seen.canWrite) throw new RunProblem(`The account it was started with can no longer change ${seen.name}.`)
+  if (!seen.commit) throw new RunProblem(`${seen.name} has no branch ${opened.baseBranch}.`)
+
+  // Before access is given, and never taken back. If this is tried again, it starts from the same commit.
+  if (seen.visibility !== 'public' && !run.openedPrivateAt) await save(run, { openedPrivateAt: new Date() })
+  await db
+    .update(agentRunRepositories)
+    .set({ visibility: seen.visibility, baseSha: seen.commit })
+    .where(eq(agentRunRepositories.id, opened.id))
+  const connection = await loadConnection(repository.connectionId)
+  if (!connection) throw new RunProblem('This workspace no longer shows the repository.')
+  const token = await ask(repositoryToken(connection, repository.hostId))
+  await startStage(
+    // Under the name in the text that the starter saw, which says where the files are.
+    runner.startFetch(run.id, { repository: opened.name, url: seen.url, branches: [{ name: opened.baseBranch, commit: seen.commit }], token }),
+    { invalid: 'The runner cannot fetch this repository. Its address has to start with https://, and its branch needs an ordinary name.' },
+  )
+}
+
+async function work(run: Claimed) {
+  const [account] = run.accountId ? await db.select().from(agentAccounts).where(eq(agentAccounts.id, run.accountId)) : []
+  if (!account || account.status !== 'connected') throw new RunProblem('Claude Code is no longer connected.')
+  await startStage(runner.startWork(run.id, { account: account.volumeId, prompt: run.input }), {
+    not_found: 'Claude Code is no longer connected.',
+    expires_soon: 'The sign-in to Claude Code ends before the work could be done. Connect it again.',
+  })
+}
+
+/** Copies what is new to the log. False if there is still more. */
+async function readEvents(run: Claimed) {
+  const [{ last }] = await db.select({ last: max(agentRunEvents.sequence) }).from(agentRunEvents).where(eq(agentRunEvents.runId, run.id))
+  let after = last ?? 0
+  for (let reads = 0; reads < MAX_READS; reads++) {
+    const events = await runner.events(run.id, after)
+    if (events.length === 0) return true
+    // The runner numbers them, always the same way, so one that is already there is the same one.
+    await db
+      .insert(agentRunEvents)
+      .values(events.map((event) => ({ runId: run.id, sequence: event.cursor, kind: event.kind, text: textOf(event), createdAt: new Date(event.at) })))
+      .onConflictDoNothing()
+    after = events.at(-1)!.cursor
+  }
+  return false
+}
+
+const LIMITS = {
+  total: 'It took longer than a run may take.',
+  silence: 'Nothing was heard from it for too long.',
+  turns: 'It took more turns than a run may take.',
+}
+
+async function end(run: Claimed, how: StageEnd) {
+  if (how.outcome === 'done') return finish(run, 'done', null)
+  if (how.outcome === 'stopped') return finish(run, 'stopped', run.endReason)
+  if (how.outcome === 'timed_out') return finish(run, 'timed_out', LIMITS[how.limit])
+  switch (how.reason) {
+    case 'usage_limit':
+      return finish(run, 'failed', how.resetsAt ? `${how.message} It resets at ${how.resetsAt}.` : how.message)
+    case 'signed_out':
+      if (run.accountId) {
+        await db
+          .update(agentAccounts)
+          .set({ status: 'expired', revision: sql`${agentAccounts.revision} + 1` })
+          .where(and(eq(agentAccounts.id, run.accountId), eq(agentAccounts.status, 'connected')))
+      }
+      return finish(run, 'failed', `${how.message} Connect it again.`)
+    case 'lost':
+      return finish(run, 'failed', 'Its containers are gone, perhaps because their host restarted. It can be started again.')
+    case 'error':
+      return finish(run, 'failed', how.message)
+  }
+}
+
+function finish(run: Claimed, state: 'done' | 'failed' | 'stopped' | 'timed_out', endReason: string | null, removeAt?: Date) {
+  const now = new Date()
+  const isFailure = state === 'failed' || state === 'timed_out'
+  return save(run, {
+    state,
+    stage: null,
+    endReason,
+    endedAt: now,
+    pushUntil: now,
+    failingSince: null,
+    removeAt: removeAt ?? (isFailure ? new Date(now.getTime() + KEEP_FILES) : now),
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Tidying up
+
+/** Has the runner remove what no run here needs, such as after a workspace was deleted. Deletes old logs. */
+export async function tidy() {
+  await db.delete(agentRunEvents).where(lt(agentRunEvents.createdAt, new Date(Date.now() - KEEP_LOG)))
+  const there = await runner.list()
+  if (there.length === 0) return
+  const needed = await db
+    .select({ id: agentRuns.id })
+    .from(agentRuns)
+    .where(and(inArray(agentRuns.id, there), or(inArray(agentRuns.state, ['preparing', 'working']), isNotNull(agentRuns.removeAt))))
+  const ids = new Set(needed.map(({ id }) => id))
+  for (const id of there) if (!ids.has(id)) await runner.remove(id)
+}
+
+/** Lets runs start and looks at each one that is due. Resolves once those looks are over. */
+export async function lookAtRuns() {
+  await admit()
+  const looks: Promise<void>[] = []
+  for (let run = await claim(); run; run = await claim()) looks.push(look(run))
+  await Promise.all(looks)
+}
+
+export function startAgentWorker() {
+  if (!runnerInstalled()) return
+  let tidiedAt = 0
+  const report = (what: string) => (error: unknown) => {
+    // The runner's client has already said what is wrong with it.
+    if (!(error instanceof ApiError)) console.error(`${what} failed:`, error)
+  }
+  setInterval(() => {
+    // Not held up by a look that takes long: a run that is being looked at is not due.
+    lookAtRuns().catch(report('Looking at the runs of agents'))
+    if (tidiedAt > Date.now() - HOUR) return
+    tidiedAt = Date.now()
+    tidy().catch(report('Tidying up after agents'))
+  }, LOOK_EVERY).unref()
+}

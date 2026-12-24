@@ -92,6 +92,8 @@ export const LIMITS = {
   pullRequestActionPerUser: { name: 'pull-request-action', limit: 60, windowMs: 10 * MINUTE },
   /** Starting a sign-in to Claude Code, each of which starts containers. */
   agentSignInPerUser: { name: 'agent-sign-in', limit: 20, windowMs: 10 * MINUTE },
+  /** Showing what a run would be sent, starting one and stopping one, which ask the code host or the runner. */
+  agentRunPerUser: { name: 'agent-run', limit: 60, windowMs: 10 * MINUTE },
   agentCodePerUser: { name: 'agent-code', limit: 30, windowMs: 10 * MINUTE },
   readPullRequestPerUser: { name: 'pull-request-read', limit: 600, windowMs: 10 * MINUTE },
 } satisfies Record<string, Limit>

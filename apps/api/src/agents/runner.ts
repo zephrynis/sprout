@@ -22,6 +22,37 @@ const signInSchema = z.discriminatedUnion('state', [
   z.object({ state: z.enum(['failed', 'cancelled', 'timed_out', 'unknown']), output }),
 ])
 
+const at = z.iso.datetime()
+const message = z.string()
+const stageEnd = z.union([
+  z.object({ outcome: z.literal('done') }),
+  z.object({ outcome: z.literal('stopped') }),
+  z.object({ outcome: z.literal('timed_out'), limit: z.enum(['total', 'silence', 'turns']) }),
+  z.object({ outcome: z.literal('failed'), reason: z.enum(['error', 'signed_out', 'lost']), message }),
+  z.object({ outcome: z.literal('failed'), reason: z.literal('usage_limit'), message, resetsAt: at.nullable() }),
+])
+const stageStatus = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('not_started') }),
+  z.object({ state: z.literal('running'), startedAt: at }),
+  z.object({ state: z.literal('ended'), startedAt: at, endedAt: at, end: stageEnd }),
+])
+const position = { cursor: z.int().positive(), at }
+const eventSchema = z.discriminatedUnion('kind', [
+  z.object({ ...position, kind: z.literal('message'), text: z.string() }),
+  z.object({ ...position, kind: z.literal('command'), command: z.string(), exitCode: z.int(), output: z.string() }),
+  z.object({ ...position, kind: z.literal('files'), repository: z.string(), files: z.array(z.string()), total: z.int() }),
+])
+export type StageEnd = z.infer<typeof stageEnd>
+/** Hostile, all of it, and it can quote private code. */
+export type RunnerEvent = z.infer<typeof eventSchema>
+
+export interface FetchInput {
+  repository: string
+  url: string
+  branches: { name: string; commit: string }[]
+  token: string
+}
+
 /** Why the runner refused, in its own words. See `apps/runner/src/error.ts`. */
 export class RunnerRefusal extends Error {
   readonly code: string
@@ -43,7 +74,7 @@ export const runnerInstalled = () => settings() !== null
 const unavailable = () =>
   new ApiError(503, 'agents_unavailable', 'Agents are not working on this installation right now. Ask an administrator to look at the runner.')
 
-/** Never logs the arguments, because one of them can be a sign-in code. */
+/** Never logs the arguments, because one of them can be a sign-in code or a token. */
 async function call<T>(name: string, values: unknown[], schema: z.ZodType<T>): Promise<T> {
   const runner = settings()
   if (!runner) throw new ApiError(404, 'agents_not_installed', 'Agents are not installed here.')
@@ -65,7 +96,7 @@ async function call<T>(name: string, values: unknown[], schema: z.ZodType<T>): P
     throw unavailable()
   }
   const refusal = z.object({ error: z.object({ code: z.string(), message: z.string() }) }).safeParse(body).data?.error
-  if (refusal && ['invalid', 'not_found', 'conflict'].includes(refusal.code)) throw new RunnerRefusal(refusal.code, refusal.message)
+  if (refusal && ['invalid', 'not_found', 'conflict', 'stopped', 'expires_soon'].includes(refusal.code)) throw new RunnerRefusal(refusal.code, refusal.message)
   const result = z.object({ result: schema }).safeParse(body)
   if (status !== 200 || !result.success) {
     console.error(`The runner answered ${name} with ${status}:`, refusal?.message ?? 'not what was expected')
@@ -83,4 +114,12 @@ export const runner = {
   cancelSignIn: (id: string) => call('cancelSignIn', [id], nothing),
   account: (account: string) => call('account', [account], accountSchema.nullable()),
   removeAccount: (account: string) => call('removeAccount', [account], z.object({ output })),
+  startFetch: (run: string, input: FetchInput) => call('startStage', [run, 'fetch', input], nothing),
+  startWork: (run: string, input: { account: string; prompt: string }) => call('startStage', [run, 'work', input], nothing),
+  status: (run: string) => call('status', [run], z.object({ fetch: stageStatus, work: stageStatus })),
+  /** What there is after the cursor, but not always all of it. */
+  events: (run: string, after: number) => call('events', [run, after], z.array(eventSchema)),
+  stop: (run: string) => call('stop', [run], nothing),
+  remove: (run: string) => call('remove', [run], nothing),
+  list: () => call('list', [], z.array(z.string())),
 }

@@ -1,0 +1,56 @@
+/**
+ * Starts Claude Code on one piece of work, in the container that holds the sign-in. It gets the
+ * prompt on standard input and lets Claude Code print its own events, which `output.ts` reads.
+ */
+import { spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+import { setTimeout as sleep } from 'node:timers/promises'
+
+/** See docs/agents-design.md, section 3. The tests in claude.test.ts use the same ones. */
+export const workFlags = [
+  '--restricted',
+  ...['--tools', 'Read,Edit,Write,Glob,Grep'],
+  '--strict-mcp-config',
+  ...['--permission-mode', 'dontAsk'],
+  ...['--allowedTools', 'Read,Edit,Write,mcp__sprout_tools__run'],
+  '--no-session-persistence',
+  ...['--output-format', 'stream-json'],
+  '--verbose',
+]
+
+const toolsUrl = 'http://tools:8811/'
+
+async function work() {
+  // The commands run as another user in the same group, who has to be able to change what is made here.
+  process.umask(0o002)
+  const line = await new Promise<string>((resolve) => createInterface({ input: process.stdin }).once('line', resolve))
+  const { prompt, turns } = JSON.parse(line) as { prompt: string; turns: number }
+
+  const { TOOLS_TOKEN, COMMAND_SECONDS, ...env } = process.env
+  const headers = { Authorization: `Bearer ${TOOLS_TOKEN}` }
+  const mcp = `${env.HOME}/mcp.json`
+  writeFileSync(mcp, JSON.stringify({ mcpServers: { sprout_tools: { type: 'http', url: toolsUrl, headers } } }), { mode: 0o600 })
+
+  // It first makes the working copy. If that never ends, the limit on silence ends all this.
+  while (!(await fetch(toolsUrl, { headers, redirect: 'error' }).then(({ status }) => status === 405, () => false))) await sleep(300)
+
+  const child = spawn('claude', ['-p', ...workFlags, '--max-turns', String(turns), '--mcp-config', mcp], {
+    env: {
+      ...env,
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+      // The command server ends a command by itself. This is for one that repository code has taken over: while
+      // Claude Code waits it keeps printing, so the limit on silence would not notice.
+      MCP_TOOL_TIMEOUT: String((Number(COMMAND_SECONDS) + 30) * 1000),
+    },
+    stdio: ['pipe', 'inherit', 'inherit'],
+  })
+  // It can end before it has read everything.
+  child.stdin.on('error', () => {})
+  child.stdin.end(prompt)
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => child.kill(signal))
+  child.on('error', () => process.exit(1))
+  child.on('exit', (code) => process.exit(code ?? 1))
+}
+
+if (import.meta.main) await work()

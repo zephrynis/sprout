@@ -1,6 +1,6 @@
 # AI development in Sprout: design
 
-**Status: being built in the steps of section 12. So far there are the tables and settings of step 2, the runner interface of step 3, the Docker containers and gateway of step 4, and signing in to Claude Code of step 5. What fetches, works and pushes in those containers is still a stand-in, so no agent can run.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
+**Status: being built in the steps of section 12. So far there are the tables and settings of step 2, the runner interface of step 3, the Docker containers and gateway of step 4, signing in to Claude Code of step 5, and fetching and working of step 6. An agent can work on an issue through the API, but nothing it does leaves its containers yet: publishing is step 7, the screens step 8 and a supported way to install it step 9.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
 
 First release: someone presses **Start work** on an issue. An agent works on it in isolated containers, with the browser closed if they like. It pushes to its own branches as often as it wants, in one or more repositories, and opens linked draft pull requests. They are reviewed and merged in Sprout by people. Claude Code comes first; GitHub's native stacks, Codex, triage and summaries come later.
 
@@ -83,7 +83,7 @@ interface Runner {
   publish(run: RunId, request: RequestId, allowed: AllowedPush): Promise<PublishResult>
   answer(run: RunId, request: RequestId, answer: Answer): Promise<void>
   status(run: RunId): Promise<RunStatus>                          // of both stages
-  events(run: RunId, after: Cursor): AsyncIterable<RunnerEvent>
+  events(run: RunId, after: Cursor, options?: { follow?: boolean }): AsyncIterable<RunnerEvent>
   stop(run: RunId): Promise<void>
   remove(run: RunId): Promise<void>
   list(): Promise<RunId[]>                                        // for tidying up after a restart
@@ -115,7 +115,8 @@ Claude edits files directly and runs commands, including git, through the MCP se
 ```
 claude --restricted -p … --tools Read,Edit,Write,Glob,Grep
        --strict-mcp-config --mcp-config <ours> --permission-mode dontAsk
-       --allowedTools Read,Edit,Write,mcp__sprout_tools__run,…open,…publish,…sync --output-format stream-json --verbose
+       --allowedTools Read,Edit,Write,mcp__sprout_tools__run,…open,…publish,…sync
+       --no-session-persistence --max-turns … --output-format stream-json --verbose
 ```
 
 `--restricted` removes tools that run commands, keeps file tools inside the working directory and some of Claude Code's own files, and ignores the repository's own Claude settings. That last point matters: without it, `claude -p` "runs the hooks in a project's `.claude/settings.json`", which would be repository code beside the sign-in. Because some of Claude Code's own files stay reachable, the flag is not trusted alone: the tests below run again for every version. `bypassPermissions` is never used. The repository's `CLAUDE.md` or `AGENTS.md` is passed in as text instead.
@@ -486,6 +487,24 @@ Left to later steps: the real programs (5 to 7; signing in is done), real git ag
 - **Signing in uses two hosts:** `platform.claude.com` and `api.anthropic.com`. That was seen with a made-up code, which Anthropic refused. A sign-in that succeeds may need more, and what signing out uses was not looked at.
 - **The API reaches the runner over plain HTTP with a shared secret**, and only for the calls it needs so far. On another machine that connection has to be encrypted (section 10).
 
+### What step 6 settled
+
+- **A run names one repository when it starts**, until *open* exists (step 11). It has to be on GitHub, connected through the installed app, and the starter has to be able to change it. The token to fetch with is made for that repository alone and can only read its contents. A workspace that is connected with a pasted token cannot use agents, because that token cannot be narrowed.
+- **The API remembers nothing outside Postgres.** Each look at a run asks the runner how things are and takes the next step from there, so a step whose answer was lost is not done twice. An instance claims a run for half a minute at a time and keeps renewing that. If it is killed, another goes on after that.
+- **If the runner or the code host stays away for 15 minutes, the run is given up.** The runner removes it, and ends what still runs, once it can be reached again.
+- **A run also ends when its reason to exist does**: the starter leaves the workspace, agents are turned off there, or the repository is excluded or no longer shown. That is checked every few seconds.
+- **The list of changed files comes from a container of its own, after the work has ended.** It has no network and no credential, and can change nothing. It uses the settings and history of the clean copy and never looks at the agent's `.git` folder, whose settings can name programs to run. There is no list while the work goes on.
+- **The command server runs as the same user as the commands.** Without privileges it cannot be another one, so repository code can take its place, as the trial warned. It then can lie about what commands did and nothing else: Claude Code uses only the one tool it was allowed, and the server's token opens only that server.
+- **Claude Code is not silent while a command runs**: it prints a sign of life every 30 seconds. So the limit on silence does not catch a command that hangs. Commands therefore have a limit of their own, nine tenths of the one on silence.
+- **Claude Code does not end during a command when interrupted**, or not always. The kill after 10 seconds is what ends it.
+- **The sign-in volume is cleared by a container before and after each run**, also after a kill or a restart of the runner. `.claude.json` is not simply kept, because it mixes who is signed in with records of what was done: only five named fields stay. No conversation is saved in the first place.
+- **The gateway has to say how it wants its password.** Git sends one only after an answer that names the method. The stand-ins had not needed that.
+- **A fetch is limited in what it prints and in the size of the repository**, 2 GB by default. All of it arrives as one file, and that is a limit Docker can set. The working files still have none.
+- **Submodules and Git LFS are refused when fetching.** So is history with damaged objects, except for three mistakes that old programs made often.
+- **The reason a run ended is in Sprout's own words**, because everyone who can manage the run sees it. What Claude Code said about it is in the log.
+
+Left to later steps: reading the log (8), who the agent's commits are from (7: they carry a placeholder now), and a tools image chosen by the workspace, which the setting of step 2 has room for but nothing uses.
+
 ## 13. Decisions for the owner
 
 **3, 4, 10 and 11 are decided.** The others are recommendations and still open; 12 is new.
@@ -508,8 +527,12 @@ SPR-57's other questions: credentials are **per person**, never per workspace. B
 ## 14. Not verified
 
 - A real sign-in: finishing it from the account page, keeping it across containers, renewing it, and doing so through the gateway. The page and the gateway were tried up to the point where Anthropic refuses a made-up code. The same goes for API billing, and for signing out with Anthropic's confirmation.
-- How well Claude works without its own shell tool.
-- Any of this on Kubernetes, on rootless Docker, or on Docker for Linux. Volume ownership between the two users needs care: files Claude created in my test were not writable by the other container's user. On Kubernetes, two pods sharing one volume on one node depends on the storage class.
+- How well Claude works without its own shell tool. The tests of step 6 run the real Claude Code, but a stand-in for Anthropic's API tells it what to do.
+- What Claude Code prints when a real plan reaches its limit or a real sign-in ends. The tests use answers made up from Anthropic's documented errors and the headers the program looks for.
+- That the five fields kept from `.claude.json` are all that a real sign-in needs. For a plan the credential is in the other file, which is not touched.
+- Renewing a sign-in during a run.
+- A restart of the Docker host itself. The tests kill every container of a run while the runner is away, which is what it finds afterwards.
+- Any of this on Kubernetes, on rootless Docker, or on Docker for Linux. The shared group works on Docker Desktop and in CI. On Kubernetes, two pods sharing one volume on one node depends on the storage class.
 - The whole publish path: the clean copy, checking each commit, the fresh push repository, and GitHub accepting an all-or-nothing push with these conditions.
 - Finding every pull request that contains a branch, including one opened from a fork's branch into its parent repository.
 - What Sprout can read about a repository's protection with the permissions it has. "Can't tell" is shown as a warning.

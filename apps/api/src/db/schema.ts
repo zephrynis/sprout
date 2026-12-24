@@ -785,7 +785,7 @@ export const syncJobs = pgTable(
 )
 
 // ---------------------------------------------------------------------------
-// Agents. See docs/agents-design.md. Only the settings, exclusions and accounts are used so far.
+// Agents. See docs/agents-design.md. Branches and pushes are not used yet.
 
 /** What a workspace's owners chose for agents. Without a row: off, and every default below. */
 export const agentSettings = pgTable('agent_settings', {
@@ -908,6 +908,16 @@ export const agentRuns = pgTable(
     endReason: text(),
     /** Chosen by the browser for each press of Start, so that sending it twice starts one run. */
     requestId: uuid().notNull(),
+    /** Someone stopped it, or it may no longer go on. It ends once the runner has ended its containers. */
+    stopRequestedAt: timestamp({ withTimezone: true }),
+    /** When an API instance has to look at it next. While one does, a moment after which another may take over. */
+    dueAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    /** Whoever is looking at it now. Nobody else may save anything about it. */
+    claimId: uuid(),
+    /** Since when looking at it has failed. Null while that works. */
+    failingSince: timestamp({ withTimezone: true }),
+    /** When the runner is to delete what is left of it. Null before it has ended and once that is done. */
+    removeAt: timestamp({ withTimezone: true }),
     createdAt: createdAt(),
     startedAt: timestamp({ withTimezone: true }),
     endedAt: timestamp({ withTimezone: true }),
@@ -942,7 +952,7 @@ export const agentRunRepositories = pgTable(
     /** `public`, `private`, `internal` or `unknown`. All but the first count as private. */
     visibility: text().notNull(),
     baseBranch: text().notNull(),
-    /** The commit it started from. Null until it has been fetched. */
+    /** The commit it started from. Null until it is about to be fetched. */
     baseSha: text(),
     createdAt: createdAt(),
   },
@@ -1010,9 +1020,11 @@ export const agentRunEvents = pgTable(
     runId: uuid()
       .notNull()
       .references(() => agentRuns.id, { onDelete: 'cascade' }),
-    /** Counts up from 1 within the run. */
+    /** Counts up from 1 within the run. The runner's cursor. */
     sequence: integer().notNull(),
+    /** `message`, `command` or `files`. */
     kind: text().notNull(),
+    /** What the agent said. For the others JSON: see `textOf` in `agents/log.ts`. */
     text: text().notNull(),
     createdAt: createdAt(),
   },

@@ -159,7 +159,8 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [~] Agents that work on issues ([docs/agents-design.md](docs/agents-design.md))
   - Database tables, and endpoints for owners to turn agents on and exclude repositories. Off by default.
   - The runner (`apps/runner`) with its Docker backend, and signing in to Claude Code from the account settings. That was tested with stand-ins and refused codes, not yet with a real account.
-  - Still missing: everything that runs an agent, its screens, and a supported way to install it.
+  - Fetching a repository and working on an issue in containers, with a queue, limits, stopping and going on after restarts. Tested with the real git and Claude Code, but only with a stand-in for Anthropic's API. Only through the API so far.
+  - Still missing: publishing what an agent did, its screens, and a supported way to install it.
 - [ ] Issue relations: blocked by / blocking, related issues (the API returns these empty)
 - [x] Deleting issues
 - [ ] Renaming and deleting labels and projects; removing teams

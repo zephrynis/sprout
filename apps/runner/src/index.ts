@@ -1,30 +1,55 @@
 /**
- * Starts the runner with Docker. So far it can only sign people in: the programs that fetch, work
- * and push come with steps 6 and 7 of docs/agents-design.md, and a supported way to install all
- * this with step 9.
+ * Starts the runner with Docker. It can sign people in, fetch and work. Pushing comes with step 7 of
+ * docs/agents-design.md, and a supported way to install all this with step 9.
  */
-import { claudeHosts, claudePrograms } from './claude/programs.ts'
-import { DockerRunner, type Program, defaultDockerLimits } from './docker/docker.ts'
+import { claudeHosts } from './claude/programs.ts'
+import { claudeReader } from './claude/output.ts'
+import { DockerRunner, type Resources, defaultDockerLimits } from './docker/docker.ts'
+import { programs } from './programs.ts'
 import { defaultLimits } from './runner.ts'
 import { createRunnerServer } from './server.ts'
 
 const { env } = process
-const gatewayImage = env.GATEWAY_IMAGE || 'sprout-agents-gateway'
-const claudeImage = env.CLAUDE_IMAGE || 'sprout-agents-claude'
 
-/** Ends at once with an error. Nothing can start it, because the server does not offer those calls. */
-const notBuiltYet: Program = { image: gatewayImage, command: ['false'] }
+/** Stops here if a limit is set but makes no sense, rather than running without it. */
+function positive(name: string, otherwise: number) {
+  const value = env[name] ? Number(env[name]) : otherwise
+  if (!(value > 0 && Number.isFinite(value))) throw new Error(`${name} must be a number above 0.`)
+  return value
+}
+const minutes = (name: string, otherwise: number) => positive(name, otherwise / 60_000) * 60_000
+const megabyte = 1024 * 1024
+const resources = (name: string, { memory, cpus }: Resources): Resources => ({
+  memory: Math.round(positive(`${name}_MEMORY_MB`, memory / megabyte)) * megabyte,
+  cpus: positive(`${name}_CPUS`, cpus),
+})
+/** Hosts as `name:port`, with commas in between. */
+const hosts = (name: string, otherwise: string[]) => env[name]?.split(',').map((host) => host.trim()).filter(Boolean) ?? otherwise
 
 const runner = await DockerRunner.open({
   name: env.SPROUT_RUNNER_NAME || 'sprout-agents',
   socketPath: env.DOCKER_SOCKET || '/var/run/docker.sock',
-  gatewayImage,
-  programs: { ...claudePrograms(claudeImage), fetch: notBuiltYet, push: notBuiltYet, agent: notBuiltYet, tools: notBuiltYet },
-  readAgent: () => [],
-  hosts: { agent: claudeHosts, tools: [] },
-  privateHosts: [],
-  limits: defaultLimits,
+  gatewayImage: env.GATEWAY_IMAGE || 'sprout-agents-gateway',
+  programs: programs({
+    claude: env.CLAUDE_IMAGE || 'sprout-agents-claude',
+    git: env.GIT_IMAGE || 'sprout-agents-git',
+    tools: env.TOOLS_IMAGE || 'sprout-agents-tools',
+  }),
+  agentReader: claudeReader,
+  // Without a mirror of its own, whatever the tools can reach here can also receive data. See section 10.
+  hosts: { agent: claudeHosts, tools: hosts('TOOLS_HOSTS', ['registry.npmjs.org:443']) },
+  privateHosts: hosts('PRIVATE_HOSTS', []),
   ...defaultDockerLimits,
+  limits: {
+    ...defaultLimits,
+    totalMs: minutes('RUN_MINUTES', defaultLimits.totalMs),
+    silenceMs: minutes('SILENT_MINUTES', defaultLimits.silenceMs),
+    turns: Math.round(positive('MAX_TURNS', defaultLimits.turns)),
+  },
+  resources: {
+    agent: resources('AGENT', defaultDockerLimits.resources.agent),
+    tools: resources('TOOLS', defaultDockerLimits.resources.tools),
+  },
 })
 
 const server = createRunnerServer(runner, env.SPROUT_RUNNER_SECRET ?? '')

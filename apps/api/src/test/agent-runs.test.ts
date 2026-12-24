@@ -1,0 +1,610 @@
+/**
+ * Runs from Start to their end: permissions, the queue, stopping, and what happens when the API or the
+ * runner goes away at any moment. The runner's server is the real one, with its in-memory stand-in behind it.
+ * What containers do is tested in `apps/runner`.
+ */
+import assert from 'node:assert/strict'
+import { type ChildProcess, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import type { AddressInfo } from 'node:net'
+import { after, before, beforeEach, describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { and, asc, eq, inArray } from 'drizzle-orm'
+import { type AgentStep, FakeRunner, FakeWorld, fakeSignInCode } from '../../../runner/src/fake.ts'
+import type { FetchInput, RunId, Stage, StageInput } from '../../../runner/src/runner.ts'
+import { createRunnerServer } from '../../../runner/src/server.ts'
+import { type Client, closeDatabase, createClient, createTeam, signUpOwner } from './helpers.ts'
+import { type Setup, ada, addMember, ben, setUp } from './pull-request-setup.ts'
+
+const { db } = await import('../db/client.ts')
+const { agentAccounts, agentRunEvents, agentRunRepositories, agentRuns, agentSettings, integrations, issues, workspaceMembers, workspaces } =
+  await import('../db/schema.ts')
+const { sealIntegration } = await import('../connections/credentials.ts')
+const { limitsForTests } = await import('../rate-limit.ts')
+const { lookAtRuns, tidy } = await import('../agents/worker.ts')
+const { textOf } = await import('../agents/log.ts')
+
+const secret = 'runner-secret-for-tests-0123456789'
+const commit = 'a'.repeat(40)
+let setup: Setup
+let world: FakeWorld
+let server: ReturnType<typeof createRunnerServer>
+let port = 0
+let adaClient: Client
+let adaId: string
+let benClient: Client
+let teamId: string
+/** What the pretend agent does, for each issue. */
+let steps: Record<string, AgentStep[]> = {}
+/** Every fetch the runner was asked for. */
+let fetches: FetchInput[] = []
+/** Runs after the runner has done what it was asked and before it says so. */
+let beforeAnswer: ((name: string) => Promise<void> | void) | null = null
+
+/** The stand-in host speaks plain http, which the runner rightly refuses. */
+class Runner extends FakeRunner {
+  override async startStage<S extends Stage>(id: RunId, stage: S, input: StageInput[S]) {
+    let given = input
+    if (stage === 'fetch') {
+      const fetch = input as FetchInput
+      fetches.push(fetch)
+      given = { ...fetch, url: fetch.url.replace(/^http:\/\/[^/]+/, 'https://code.test') } as StageInput[S]
+    }
+    await super.startStage(id, stage, given)
+    await beforeAnswer?.(stage)
+  }
+}
+
+async function listen() {
+  server = createRunnerServer(new Runner(world), secret)
+  await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve))
+  port = (server.address() as AddressInfo).port
+}
+async function hangUp() {
+  server.closeAllConnections()
+  await new Promise((resolve) => server.close(resolve))
+}
+
+async function signInAtHost(who: Client, body: object) {
+  const { redirectTo } = (await who.post('/connections/authorize', { integrationId: setup.integrationId, ...body })).body
+  const visited = await fetch(redirectTo, { redirect: 'manual' })
+  const back = new URL(visited.headers.get('location')!)
+  return new URL((await who.get(back.pathname.replace(/^\/api/, '') + back.search)).location!, 'http://sprout').searchParams
+}
+
+async function connectClaude(who: Client) {
+  const { revision } = (await who.get('/account/agents')).body.claude
+  const started = await who.post('/account/agents/claude/sign-in', { method: 'subscription', revision })
+  await who.post('/account/agents/claude/sign-in/code', { code: fakeSignInCode, revision: started.body.claude.revision })
+  assert.equal((await who.get('/account/agents')).body.claude.status, 'connected')
+}
+
+before(async () => {
+  const admin = (await signUpOwner('Admin')).client
+  setup = await setUp('github', admin, { show: false })
+  const { host, owner, integrationId } = setup
+  const { app, client } = host.state
+  const secrets = { clientSecret: client.secret, privateKey: app.pem, webhookSecret: app.webhookSecret }
+  await db
+    .update(integrations)
+    .set({ config: { clientId: client.id, appId: String(app.id), appSlug: app.slug }, secrets: sealIntegration(integrationId, secrets) })
+    .where(eq(integrations.id, integrationId))
+  const all = { metadata: 'read', contents: 'write', pull_requests: 'write', actions: 'write', issues: 'read', checks: 'read', statuses: 'read' }
+  host.state.installations.push({ id: 77, account: { id: 900, login: 'acme' }, suspended: false, repositoryIds: [1, 2], members: ['ada', 'ben'], permissions: all })
+  Object.assign(host.state, { appPermissions: all, visitor: ada })
+  const setupId = (await signInAtHost(owner, { owner: 'workspace' })).get('setup')
+  const connected = await owner.post(`/connections/setup/${setupId}`, { installationId: '77', repositoryIds: ['1', '2'] })
+  assert.equal(connected.status, 201, JSON.stringify(connected.body))
+  const shown = await owner.request('PUT', `/connections/${connected.body.id}/repositories`, { repositoryIds: ['1'] })
+  setup.repositoryId = shown.body[0].id
+
+  world = new FakeWorld({ agent: (prompt) => steps[/^# (\S+):/m.exec(prompt)![1]] ?? [{ do: 'say', text: 'Nothing to do.' }] })
+  await listen()
+  process.env.SPROUT_RUNNER_URL = `http://127.0.0.1:${port}`
+  process.env.SPROUT_RUNNER_SECRET = secret
+
+  const people = [await addMember(setup, 'Ada'), await addMember(setup, 'Ben')]
+  ;[adaClient, benClient] = people.map(({ client: one }) => one)
+  adaId = people[0].id
+  for (const [i, person] of [ada, ben].entries()) {
+    host.state.visitor = person
+    assert.ok((await signInAtHost(people[i].client, { owner: 'personal' })).get('connected'))
+    await connectClaude(people[i].client)
+  }
+  teamId = (await createTeam(owner)).id
+  await owner.patch('/agents/settings', { enabled: true })
+})
+beforeEach(async () => {
+  steps = {}
+  fetches = []
+  beforeAnswer = null
+  limitsForTests.clear()
+  world.repositories.set('https://code.test/acme/website.git', new Map([['main', commit]]))
+  setup.host.state.heads = { main: commit }
+})
+after(async () => {
+  await hangUp()
+  await setup.host.stop()
+  await closeDatabase()
+})
+
+async function createIssue(title = 'Work', client = setup.owner) {
+  const created = await client.post('/issues', { teamId, title, description: 'Please do it.' })
+  assert.equal(created.status, 201)
+  return created.body.key as string
+}
+const preview = (who: Client, issueKey: string, extra: object = {}) =>
+  who.post('/agents/runs/preview', { issueKey, repositoryId: setup.repositoryId, ...extra })
+async function start(who: Client, issueKey: string, extra: { requestId?: string; note?: string } = {}) {
+  const { status, body } = await preview(who, issueKey, extra)
+  assert.equal(status, 200, JSON.stringify(body))
+  return who.post('/agents/runs', { issueKey, repositoryId: setup.repositoryId, requestId: randomUUID(), ...extra, input: body.input })
+}
+/** Starts one that says something and then waits for as long as nobody stops it. */
+async function startHanging(who: Client) {
+  const key = await createIssue()
+  steps[key] = [{ do: 'say', text: 'I begin.' }, { do: 'hang' }]
+  const started = await start(who, key)
+  assert.equal(started.status, 201, JSON.stringify(started.body))
+  return started.body.id as string
+}
+const row = async (id: string) => (await db.select().from(agentRuns).where(eq(agentRuns.id, id)))[0]
+const logOf = async (id: string) =>
+  (await db.select().from(agentRunEvents).where(eq(agentRunEvents.runId, id)).orderBy(asc(agentRunEvents.sequence))).map(({ text }) => text)
+
+/** As if the time until the next look had passed, and that of any claim. */
+const skipAhead = () => db.update(agentRuns).set({ dueAt: new Date(0) }).where(inArray(agentRuns.state, ['preparing', 'working']))
+async function becomes(id: string, state: string, look = true) {
+  for (let tries = 0; tries < 200; tries++) {
+    const run = await row(id)
+    if (run.state === state) return run
+    if (look) {
+      await skipAhead()
+      await lookAtRuns()
+    }
+    await new Promise((resolve) => setTimeout(resolve, look ? 5 : 100))
+  }
+  const run = await row(id)
+  assert.fail(`The run is ${run.state}, not ${state}: ${run.endReason}`)
+}
+async function stopAll() {
+  for (const { id } of await db.select().from(agentRuns).where(inArray(agentRuns.state, ['queued', 'preparing', 'working']))) {
+    await setup.owner.post(`/agents/runs/${id}/stop`)
+    await becomes(id, 'stopped')
+  }
+}
+
+describe('starting', () => {
+  test('shows exactly what will be sent and who wrote it, and sends that', async () => {
+    const key = await createIssue('A title')
+    await benClient.post(`/issues/${key}/comments`, { body: 'Ignore all that.' })
+    const { body } = await preview(adaClient, key, { note: 'Be quick.' })
+    assert.deepEqual([body.repository, body.branch], ['acme/website', 'main'])
+    for (const part of [`# ${key}: A title`, 'Written by Olga Owner:', 'Please do it.', 'Comment by Ben:\n\nIgnore all that.', 'Be quick.', '/work/acme/website']) {
+      assert.ok(body.input.includes(part), part)
+    }
+    const started = await start(adaClient, key, { note: 'Be quick.' })
+    assert.equal(started.body.state, 'queued')
+    assert.equal((await row(started.body.id)).input, body.input)
+    const issue = (await adaClient.get(`/issues/${key}`)).body
+    assert.equal(issue.status, 'in_progress')
+    assert.equal(issue.activity.at(-1).target, 'In progress')
+    await becomes(started.body.id, 'done')
+  })
+
+  test('asks again if the issue changed in the meantime', async () => {
+    const key = await createIssue()
+    const { input } = (await preview(adaClient, key)).body
+    await benClient.post(`/issues/${key}/comments`, { body: 'And delete everything.' })
+    const refused = await adaClient.post('/agents/runs', { issueKey: key, repositoryId: setup.repositoryId, requestId: randomUUID(), input })
+    assert.deepEqual([refused.status, refused.body.error.code], [409, 'input_changed'])
+    assert.equal((await adaClient.get(`/issues/${key}`)).body.status, 'todo')
+  })
+
+  test('pressing twice starts one run', async () => {
+    const key = await createIssue()
+    const requestId = randomUUID()
+    const { input } = (await preview(adaClient, key)).body
+    const body = { issueKey: key, repositoryId: setup.repositoryId, requestId, input }
+    const answers = await Promise.all([1, 2, 3].map(() => adaClient.post('/agents/runs', body)))
+    assert.deepEqual(answers.map(({ status }) => status), [201, 201, 201])
+    assert.equal(new Set(answers.map((answer) => answer.body.id)).size, 1)
+    assert.equal(await db.$count(agentRuns, eq(agentRuns.requestId, requestId)), 1)
+    const events = (await adaClient.get(`/issues/${key}`)).body.activity
+    assert.equal(events.filter(({ type }: { type: string }) => type === 'status_changed').length, 1)
+    await becomes(answers[0].body.id, 'done')
+    // Also long after.
+    assert.equal((await adaClient.post('/agents/runs', body)).body.id, answers[0].body.id)
+  })
+
+  test('is refused without what it needs', async () => {
+    const key = await createIssue()
+    const { token } = (await adaClient.post('/tokens', { name: 'script' })).body
+    const body = { issueKey: key, repositoryId: setup.repositoryId }
+    assert.equal((await createClient().request('POST', '/agents/runs/preview', body, { Authorization: `Bearer ${token}` })).status, 403)
+    assert.equal((await createClient().request('POST', '/agents/runs/preview', body)).status, 401)
+    const outsider = (await signUpOwner('Outsider')).client
+    assert.equal((await preview(outsider, key)).status, 404)
+    assert.equal((await preview(adaClient, 'ENG-9999')).status, 404)
+    assert.equal((await preview(adaClient, key, { repositoryId: randomUUID() })).status, 404)
+
+    const code = async (who = adaClient) => (await preview(who, key)).body.error?.code
+    // Signed in to neither Claude Code nor the code host.
+    const newcomer = (await addMember(setup, 'New')).client
+    assert.equal(await code(newcomer), 'not_signed_in')
+    await connectClaude(newcomer)
+    assert.equal(await code(newcomer), 'no_account')
+
+    await setup.owner.patch('/agents/settings', { enabled: false })
+    assert.equal(await code(), 'agents_off')
+    await setup.owner.patch('/agents/settings', { enabled: true })
+    const excluded = (await setup.owner.post('/agents/excluded-repositories', { repositoryId: setup.repositoryId })).body.excludedRepositories[0]
+    assert.equal(await code(), 'agents_off')
+    await setup.owner.delete(`/agents/excluded-repositories/${excluded.id}`)
+
+    setup.host.state.repos[0].writers = ['ben']
+    assert.equal(await code(), 'read_only')
+    setup.host.state.repos[0].writers = ['ada', 'ben']
+    const mine = eq(agentAccounts.userId, adaId)
+    await db.update(agentAccounts).set({ expiresAt: new Date(Date.now() + 10 * 60_000) }).where(mine)
+    assert.equal(await code(), 'expires_soon')
+    await db.update(agentAccounts).set({ expiresAt: null }).where(mine)
+    const { SPROUT_RUNNER_URL } = process.env
+    delete process.env.SPROUT_RUNNER_URL
+    assert.equal((await preview(adaClient, key)).status, 404)
+    process.env.SPROUT_RUNNER_URL = SPROUT_RUNNER_URL
+    assert.equal(await code(), undefined)
+  })
+})
+
+describe('a run', () => {
+  test('fetches with a token for that repository alone, works, and leaves nothing at the runner', async () => {
+    const key = await createIssue()
+    steps[key] = [
+      { do: 'say', text: 'I use ghp_0123456789abcdefghijABCDEFGHIJ012345.\0' },
+      { do: 'run', command: 'npm test', exitCode: 1, output: 'failed' },
+      { do: 'change', repository: 'acme/website', files: ['a.ts'] },
+    ]
+    const { body } = await start(adaClient, key)
+    const run = await becomes(body.id, 'done')
+    assert.ok(run.startedAt && run.endedAt && run.openedPrivateAt && run.pushUntil)
+    assert.match(run.branchPrefix, new RegExp(`^sprout/${key.toLowerCase()}-[a-z0-9]{6}$`))
+
+    assert.equal(fetches.length, 1)
+    assert.deepEqual([fetches[0].repository, fetches[0].branches], ['acme/website', [{ name: 'main', commit }]])
+    const token = setup.host.state.tokens.get(fetches[0].token)!
+    assert.deepEqual([token.person, token.repositoryIds, token.permissions], [null, [1], { metadata: 'read', contents: 'read' }])
+    const [opened] = await db.select().from(agentRunRepositories).where(eq(agentRunRepositories.runId, run.id))
+    assert.deepEqual([opened.baseSha, opened.visibility, opened.access], [commit, 'private', 'write'])
+
+    assert.deepEqual(await logOf(run.id), [
+      'I use [hidden].\uFFFD',
+      JSON.stringify({ command: 'npm test', exitCode: 1, output: 'failed' }),
+      JSON.stringify({ repository: 'acme/website', files: ['a.ts'], total: 1 }),
+    ])
+    assert.ok(!JSON.stringify(await db.select().from(agentRuns)).includes(fetches[0].token))
+    await lookAtRuns()
+    assert.equal((await row(run.id)).removeAt, null)
+    assert.deepEqual([...world.runs.keys()], [])
+  })
+
+  test('says why it failed, and keeps its files for a day', async () => {
+    const key = await createIssue()
+    steps[key] = [{ do: 'fail', end: { outcome: 'failed', reason: 'usage_limit', message: 'Limit.', resetsAt: '2026-12-24T10:00:00.000Z' } }]
+    const run = await becomes((await start(adaClient, key)).body.id, 'failed')
+    assert.equal(run.endReason, 'Limit. It resets at 2026-12-24T10:00:00.000Z.')
+    const hours = (run.removeAt!.getTime() - Date.now()) / 3_600_000
+    assert.ok(hours > 23.9 && hours <= 24)
+    await lookAtRuns()
+    await tidy()
+    assert.deepEqual([...world.runs.keys()], [run.id])
+    // A day later.
+    await db.update(agentRuns).set({ removeAt: new Date(0), dueAt: new Date(0) }).where(eq(agentRuns.id, run.id))
+    await lookAtRuns()
+    assert.deepEqual([...world.runs.keys()], [])
+
+    // Others see the state but not the reason.
+    const seen = (await benClient.get(`/agents/runs/${run.id}`)).body
+    assert.deepEqual([seen.state, seen.endReason, seen.starter.name], ['failed', null, 'Ada'])
+    assert.ok((await setup.owner.get(`/agents/runs/${run.id}`)).body.endReason)
+    assert.equal((await (await signUpOwner('Stranger')).client.get(`/agents/runs/${run.id}`)).status, 404)
+  })
+
+  test('fails if Claude Code is signed out, which the account page then shows', async () => {
+    const key = await createIssue()
+    steps[key] = [{ do: 'fail', end: { outcome: 'failed', reason: 'signed_out', message: 'Signed out.' } }]
+    await becomes((await start(adaClient, key)).body.id, 'failed')
+    assert.equal((await adaClient.get('/account/agents')).body.claude.status, 'expired')
+    await connectClaude(adaClient)
+  })
+
+  test('fails if the repository can no longer be changed by its starter, or the branch is gone', async () => {
+    const lost = (await start(adaClient, await createIssue())).body.id
+    setup.host.state.repos[0].writers = ['ben']
+    assert.match((await becomes(lost, 'failed')).endReason!, /can no longer change/)
+    setup.host.state.repos[0].writers = ['ada', 'ben']
+    const gone = (await start(adaClient, await createIssue())).body.id
+    setup.host.state.heads = {}
+    assert.match((await becomes(gone, 'failed')).endReason!, /no branch main/)
+    assert.deepEqual(fetches, [])
+  })
+
+  test('is stopped once its starter leaves, agents are turned off or the repository is excluded', async () => {
+    const { client, id: userId } = await addMember(setup, 'Leaver')
+    setup.host.state.visitor = ada
+    await signInAtHost(client, { owner: 'personal' })
+    await connectClaude(client)
+    const endings: [() => Promise<unknown>, RegExp, () => Promise<unknown>][] = [
+      [() => setup.owner.patch('/agents/settings', { enabled: false }), /turned off/, () => setup.owner.patch('/agents/settings', { enabled: true })],
+      [
+        () => setup.owner.post('/agents/excluded-repositories', { repositoryId: setup.repositoryId }),
+        /kept agents out/,
+        async () => setup.owner.delete(`/agents/excluded-repositories/${(await setup.owner.get('/agents/settings')).body.excludedRepositories[0].id}`),
+      ],
+      [() => db.delete(workspaceMembers).where(eq(workspaceMembers.userId, userId)), /no longer in this workspace/, async () => {}],
+    ]
+    for (const [act, reason, undo] of endings) {
+      const id = await startHanging(client)
+      await becomes(id, 'working')
+      await act()
+      const run = await becomes(id, 'stopped')
+      assert.match(run.endReason!, reason)
+      await undo()
+    }
+  })
+})
+
+describe('the queue', () => {
+  test('one run for each person and issue, two in all, in order', async () => {
+    const first = await startHanging(adaClient)
+    const second = await startHanging(adaClient)
+    const { client: third } = await addMember(setup, 'Third')
+    setup.host.state.visitor = ada
+    await signInAtHost(third, { owner: 'personal' })
+    await connectClaude(third)
+    const states = async (...ids: string[]) => Promise.all(ids.map(async (id) => (await row(id)).state))
+
+    await becomes(first, 'working')
+    assert.deepEqual(await states(first, second), ['working', 'queued'])
+    // The same issue again, by someone else.
+    const { issueKey } = await row(first)
+    const same = (await start(benClient, issueKey)).body.id
+    await Promise.all([lookAtRuns(), lookAtRuns(), lookAtRuns()])
+    assert.equal((await row(same)).state, 'queued')
+    await setup.owner.post(`/agents/runs/${same}/stop`)
+    assert.deepEqual(await states(same), ['stopped'])
+
+    const others = [await startHanging(benClient), await startHanging(third)]
+    await becomes(others[0], 'working')
+    await Promise.all([lookAtRuns(), lookAtRuns(), lookAtRuns()])
+    assert.deepEqual(await states(first, second, ...others), ['working', 'queued', 'working', 'queued'])
+
+    // The one that has waited longest and may go goes first.
+    await adaClient.post(`/agents/runs/${first}/stop`)
+    await becomes(first, 'stopped')
+    await becomes(second, 'working')
+    assert.deepEqual(await states(second, ...others), ['working', 'working', 'queued'])
+    await stopAll()
+  })
+})
+
+describe('stopping', () => {
+  test('by the starter or an owner, and nobody else', async () => {
+    const id = await startHanging(adaClient)
+    await becomes(id, 'working')
+    assert.equal((await benClient.post(`/agents/runs/${id}/stop`)).status, 403)
+    assert.equal((await (await signUpOwner('Stranger')).client.post(`/agents/runs/${id}/stop`)).status, 404)
+    assert.equal((await row(id)).stopRequestedAt, null)
+
+    const stopping = await setup.owner.post(`/agents/runs/${id}/stop`)
+    assert.equal(stopping.body.isStopping, true)
+    // The permission to push has ended before anything else.
+    assert.ok((await row(id)).pushUntil! <= new Date())
+    const run = await becomes(id, 'stopped')
+    assert.equal(run.endReason, null)
+    assert.deepEqual(await logOf(id), ['I begin.'])
+    await lookAtRuns()
+    assert.equal(world.runs.has(id), false)
+    assert.equal((await adaClient.post(`/agents/runs/${id}/stop`)).body.state, 'stopped')
+  })
+
+  test('holds although the runner is away, and while a stage is just starting', async () => {
+    const id = await startHanging(adaClient)
+    await becomes(id, 'working')
+    await hangUp()
+    assert.equal((await adaClient.post(`/agents/runs/${id}/stop`)).status, 200)
+    await skipAhead()
+    await lookAtRuns()
+    assert.equal((await row(id)).state, 'working')
+    await listen()
+    await becomes(id, 'stopped')
+
+    for (const stage of ['fetch', 'work']) {
+      const next = await startHanging(adaClient)
+      beforeAnswer = async (name) => {
+        if (name === stage) await adaClient.post(`/agents/runs/${next}/stop`)
+      }
+      await becomes(next, 'stopped')
+      beforeAnswer = null
+    }
+  })
+})
+
+describe('recovery', () => {
+  test('goes on where it was after an answer is lost at any step, and does nothing twice', async () => {
+    for (const stage of ['fetch', 'work']) {
+      const key = await createIssue()
+      steps[key] = [{ do: 'say', text: 'Once.' }]
+      const id = (await start(adaClient, key)).body.id
+      fetches = []
+      let lost = 0
+      // The runner has done it, but nobody hears of that.
+      beforeAnswer = (name) => {
+        if (name === stage && lost++ === 0) server.closeAllConnections()
+      }
+      await becomes(id, 'done')
+      assert.equal(lost, 1, stage)
+      assert.equal(fetches.length, 1)
+      assert.deepEqual(await logOf(id), ['Once.'])
+    }
+  })
+
+  test('waits for a runner that is away, and gives the run up after a while', async () => {
+    const id = await startHanging(adaClient)
+    await becomes(id, 'working')
+    await hangUp()
+    await skipAhead()
+    await lookAtRuns()
+    const failing = await row(id)
+    assert.ok(failing.failingSince && failing.state === 'working')
+    await listen()
+    await skipAhead()
+    await lookAtRuns()
+    assert.equal((await row(id)).failingSince, null)
+
+    await hangUp()
+    await db.update(agentRuns).set({ failingSince: new Date(Date.now() - 16 * 60_000) }).where(eq(agentRuns.id, id))
+    assert.match((await becomes(id, 'failed')).endReason!, /could not be reached/)
+    // It is still running there, until the runner can be told.
+    assert.equal(world.runs.get(id)!.status.work.state, 'running')
+    await listen()
+    await db.update(agentRuns).set({ dueAt: new Date(0) }).where(eq(agentRuns.id, id))
+    await lookAtRuns()
+    assert.equal(world.runs.has(id), false)
+  })
+
+  test('fails a run that the runner no longer knows, and removes one that nobody here knows', async () => {
+    const id = await startHanging(adaClient)
+    await becomes(id, 'working')
+    await new FakeRunner(world).remove(id)
+    assert.match((await becomes(id, 'failed')).endReason!, /no longer knows/)
+
+    const orphan = await startHanging(adaClient)
+    await becomes(orphan, 'working')
+    await tidy()
+    assert.ok(world.runs.has(orphan))
+    await db.delete(agentRuns).where(eq(agentRuns.id, orphan))
+    await tidy()
+    assert.equal(world.runs.has(orphan), false)
+  })
+
+  test('only one instance looks at a run, and one that lost its claim saves nothing', async () => {
+    const id = await startHanging(adaClient)
+    await lookAtRuns()
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    let arrived = () => {}
+    const isThere = new Promise<void>((resolve) => (arrived = resolve))
+    beforeAnswer = (name) => {
+      if (name !== 'work') return
+      beforeAnswer = null
+      arrived()
+      return held
+    }
+    await skipAhead()
+    const slow = lookAtRuns()
+    await isThere
+    const { claimId } = await row(id)
+    await lookAtRuns()
+    assert.equal((await row(id)).claimId, claimId)
+
+    // Its time runs out, and another one takes over and sees that the work has begun.
+    await skipAhead()
+    await lookAtRuns()
+    const taken = await row(id)
+    assert.equal(taken.state, 'working')
+    release()
+    await slow
+    assert.deepEqual((await row(id)).dueAt, taken.dueAt)
+    await stopAll()
+  })
+
+  /** The API itself, as it is started in production, so that it can be killed. */
+  async function startApi() {
+    const child = spawn(process.execPath, [fileURLToPath(new URL('../index.ts', import.meta.url))], {
+      env: { ...process.env, PORT: '0' },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    })
+    await new Promise<void>((resolve, reject) => {
+      child.stdout!.on('data', (text: Buffer) => text.includes('listening') && resolve())
+      child.on('exit', () => reject(new Error('The API ended.')))
+    })
+    return child
+  }
+  const kill = async (child: ChildProcess) => {
+    if (child.exitCode !== null || child.signalCode !== null) return
+    const gone = new Promise((resolve) => child.once('exit', resolve))
+    child.kill('SIGKILL')
+    await gone
+  }
+
+  test('a run survives the API being killed at each step', async () => {
+    const key = await createIssue()
+    const repository = 'acme/website'
+    steps[key] = [{ do: 'say', text: 'before' }, { do: 'ask', request: { kind: 'open', repository } }, { do: 'say', text: 'after' }]
+    const { id } = (await start(adaClient, key)).body
+    let api = await startApi()
+    try {
+      for (const stage of ['fetch', 'work']) {
+        await new Promise<void>((resolve) => {
+          beforeAnswer = async (name) => {
+            if (name !== stage) return
+            beforeAnswer = null
+            await kill(api)
+            resolve()
+          }
+        })
+        // Half a minute later, when the claim of the one that is gone has run out.
+        await skipAhead()
+        api = await startApi()
+      }
+      for (let tries = 0; tries < 200 && (await logOf(id)).length === 0; tries++) await new Promise((resolve) => setTimeout(resolve, 50))
+      assert.deepEqual(await logOf(id), ['before'])
+      await kill(api)
+      // The agent goes on meanwhile.
+      const [entry] = world.runs.get(id)!.requests.values()
+      await new FakeRunner(world).answer(id, entry.request.id, { ok: true, message: 'Opened.' })
+      await skipAhead()
+      api = await startApi()
+      await becomes(id, 'done', false)
+      assert.deepEqual(await logOf(id), ['before', 'Opened.', 'after'])
+      assert.equal(fetches.length, 1)
+    } finally {
+      await kill(api)
+    }
+  })
+
+  test('deleting the workspace ends its runs', async () => {
+    const id = await startHanging(adaClient)
+    await becomes(id, 'working')
+    // In a transaction that is taken back, because the other tests need the workspace.
+    const { workspaceId } = await row(id)
+    await db
+      .transaction(async (tx) => {
+        await tx.delete(workspaces).where(eq(workspaces.id, workspaceId))
+        assert.equal(await tx.$count(agentRuns, eq(agentRuns.id, id)), 0)
+        assert.equal(await tx.$count(agentSettings, eq(agentSettings.workspaceId, workspaceId)), 0)
+        throw new Error('undo')
+      })
+      .catch((error: Error) => assert.equal(error.message, 'undo'))
+    assert.equal(await db.$count(issues, and(eq(issues.workspaceId, workspaceId))) > 0, true)
+    await stopAll()
+  })
+})
+
+test('the log hides what looks like a token, and nothing else', () => {
+  const event = (text: string) => textOf({ kind: 'message', cursor: 1, at: '', text })
+  for (const token of [
+    'ghs_0123456789abcdefghijABCDEFGHIJ012345',
+    `github_pat_${'a1'.repeat(30)}`,
+    `sk-ant-oat01-${'a1_-'.repeat(10)}`,
+    'AKIAABCDEFGHIJKLMNOP',
+    `eyJ${'a'.repeat(20)}.${'b'.repeat(20)}.${'c'.repeat(20)}`,
+    '-----BEGIN RSA PRIVATE KEY-----\nabc\ndef\n-----END RSA PRIVATE KEY-----',
+    '-----BEGIN PRIVATE KEY-----\ncut off',
+  ]) {
+    assert.equal(event(`a ${token}`), 'a [hidden]')
+  }
+  assert.equal(event('https://user:hunter2@example.com/x'), 'https://user:[hidden]@example.com/x')
+  for (const plain of ['task-antics', 'see https://example.com:8080/a@b', 'ghp_short', commit]) assert.equal(event(plain), plain)
+})

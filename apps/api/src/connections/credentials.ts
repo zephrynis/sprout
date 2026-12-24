@@ -169,6 +169,31 @@ async function appAccess({ connection, integration, provider }: LoadedConnection
 }
 
 /**
+ * A token that can read the code of one repository and nothing else, for git to fetch with outside
+ * this process. Only an installed app can make one: whatever else a workspace is connected with
+ * reaches further than that, so it is never handed out.
+ */
+export async function repositoryToken({ connection, integration, provider }: LoadedConnection, hostId: string): Promise<string> {
+  const { installationId, repositoryIds } = connection.config
+  if (connection.method !== 'app' || !provider.app || !installationId || !repositoryIds?.includes(hostId)) {
+    throw new ProviderError('unavailable', 'This repository is not connected through an installed app.', 403)
+  }
+  if (!integration.enabled) throw new ProviderError('unavailable', `${integration.name} is turned off.`)
+  const client = new ProviderClient(provider, integration)
+  const app = appCredentials(integration)
+  const installation = await provider.app.installation(client, app, installationId)
+  if (!installation) throw new ProviderError('rejected', 'The GitHub App has been uninstalled from this account.')
+  if (!installation.permissions.contents) throw new ProviderError('unavailable', 'The GitHub App may not read code there.', 403)
+  const { token } = await provider.app.installationToken(client, app, {
+    installationId,
+    repositoryIds: [hostId],
+    granted: installation.permissions,
+    only: ['contents'],
+  })
+  return token
+}
+
+/**
  * Swaps a refresh token for a new pair. Providers cancel a refresh token the moment it is used,
  * so the row is locked throughout: a second request waits, then finds the new token.
  */

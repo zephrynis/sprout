@@ -102,7 +102,8 @@ export interface AppSupport {
   installationToken(
     client: ProviderClient,
     app: AppCredentials,
-    installation: { installationId: string; repositoryIds: string[]; granted: Record<string, string> },
+    /** `only`: the permissions to ask for, if not everything that Sprout reads. */
+    installation: { installationId: string; repositoryIds: string[]; granted: Record<string, string>; only?: string[] },
   ): Promise<{ token: string; expiresAt: Date }>
   /** What the app has on a repository: what it asks for, and what the account it is installed on has approved. */
   repositoryPermissions(client: ProviderClient, app: AppCredentials, repositoryName: string): Promise<Record<string, string> | null>

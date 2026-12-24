@@ -1,4 +1,5 @@
 import { serve } from '@hono/node-server'
+import { startAgentWorker } from './agents/worker.ts'
 import { app } from './app.ts'
 import { encryptStoredClientSecrets } from './client-secrets.ts'
 import { reencryptConnectionSecrets } from './connections/credentials.ts'
@@ -39,6 +40,7 @@ if (keys) {
 }
 startDailyChecks()
 startWorker()
+startAgentWorker()
 
 const port = Number(process.env.PORT ?? 3000)
 const server = serve({ fetch: app.fetch, port }, (info) => {
