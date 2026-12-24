@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, afterEach, before, describe, test } from 'node:test'
 import type { DockerRunner } from '../docker/docker.ts'
+import { Engine } from '../docker/engine.ts'
 import { defaultLimits, maxEventText } from '../runner.ts'
 import { testRunner } from './contract.ts'
 import { type World, commit, connect, createWorld, docker, ended, say, signInCode, skip, standIn, until, work } from './docker/world.ts'
@@ -183,6 +184,33 @@ describe('Docker', { skip }, () => {
       const removing = runner.removeAccount(account)
       await assert.rejects(runner.signIn(id))
       await removing
+    })
+
+    test('does not report a sign-in from memory if removing it fails halfway', async () => {
+      runner = await world.open({ programs: signInWith('signInSaved') })
+      const account = randomUUID()
+      const id = await runner.startSignIn(account, 'subscription')
+      await runner.enterCode(id, 'cancel')
+      await until('the sign-in to be saved', async () => (await runner.signIn(id)).output.includes('Saved.'))
+      await runner.cancelSignIn(id)
+      assert.equal((await over(id)).state, 'done')
+      // Docker fails once the container is gone, when the note of how it ended is to go too.
+      const { removeVolume } = Engine.prototype
+      Engine.prototype.removeVolume = async function (name) {
+        if (name.includes('-note-end-')) throw new Error('Docker has a bad moment.')
+        return removeVolume.call(this, name)
+      }
+      try {
+        const removing = assert.rejects(runner.removeAccount(account), /bad moment/)
+        // Asked while the container is still there, and answered after the failure.
+        await assert.rejects(runner.signIn(id), { code: 'not_found' })
+        await removing
+      } finally {
+        Engine.prototype.removeVolume = removeVolume
+      }
+      assert.equal(await docker('ps', '-aq', '--filter', `label=sprout.sign-in=${id}`), '')
+      assert.match((await runner.removeAccount(account)).output, /Signed out/)
+      assert.equal(await runner.account(account), null)
     })
 
     test('deletes a sign-in even if the program cannot sign out', async () => {

@@ -45,16 +45,22 @@ after(async () => {
 })
 
 const page = async (client = person) => (await client.get('/account/agents')).body
-const start = (method = 'subscription', client = person) => client.post('/account/agents/claude/sign-in', { method })
-const enter = (code: string, client = person) => client.post('/account/agents/claude/sign-in/code', { code })
 const stored = async () => (await db.select().from(agentAccounts).where(eq(agentAccounts.userId, userId)))[0]
-/** What the page asks for while it shows this attempt, by default the latest one. */
-const dismiss = async (attempt?: string | null) => person.delete(`/account/agents/claude/sign-in?attempt=${attempt ?? (await stored()).signInId}`)
-const remove = async (attempt?: string | null) => {
-  const shown = attempt ?? (await stored())?.signInId
-  return person.delete(`/account/agents/claude${shown ? `?attempt=${shown}` : ''}`)
+/** What the page asks for while it shows this revision, by default the latest one. */
+const latest = async () => (await stored())?.revision ?? 0
+const start = async (method = 'subscription', revision?: number) =>
+  person.post('/account/agents/claude/sign-in', { method, revision: revision ?? (await latest()) })
+const enter = async (code: string, revision?: number, client = person) =>
+  client.post('/account/agents/claude/sign-in/code', { code, revision: revision ?? (await latest()) })
+const dismiss = async (revision?: number) => person.delete(`/account/agents/claude/sign-in?revision=${revision ?? (await latest())}`)
+const remove = async (revision?: number) => person.delete(`/account/agents/claude?revision=${revision ?? (await latest())}`)
+/** What the page shows, without the revision. */
+const shownBy = ({ claude: { revision, ...shown } }: { claude: { revision: number } }) => {
+  assert.ok(Number.isInteger(revision))
+  return shown
 }
 const disconnected = { status: 'disconnected', kind: null, expiresAt: null, signIn: null }
+const connected = { ...disconnected, status: 'connected', kind: 'fake' }
 
 test('is absent until a runner is set up', async () => {
   delete process.env.SPROUT_RUNNER_URL
@@ -65,7 +71,7 @@ test('is absent until a runner is set up', async () => {
 })
 
 test('signs in with the code, and keeps neither the code nor what was printed', async () => {
-  assert.deepEqual(await page(), { installed: true, claude: disconnected })
+  assert.deepEqual(await page(), { installed: true, claude: { revision: 0, ...disconnected } })
   const started = await start()
   assert.equal(started.status, 201)
   assert.equal(started.body.claude.signIn.state, 'waiting')
@@ -75,7 +81,7 @@ test('signs in with the code, and keeps neither the code nor what was printed', 
   assert.equal((await page()).claude.signIn.state, 'waiting')
   const entered = await enter(` ${fakeSignInCode}\n`)
   assert.deepEqual([entered.status, entered.body], [204, null])
-  assert.deepEqual(await page(), { installed: true, claude: { ...disconnected, status: 'connected', kind: 'fake' } })
+  assert.deepEqual(shownBy(await page()), connected)
 
   const row = JSON.stringify(await stored())
   assert.ok(!row.includes(fakeSignInCode) && !row.includes('https://'))
@@ -114,8 +120,7 @@ test('one attempt at a time, which can be cancelled', async () => {
   assert.deepEqual([cancelled.body.claude.status, cancelled.body.claude.signIn.state], ['disconnected', 'cancelled'])
   // Shown until it is cleared away.
   assert.equal((await page()).claude.signIn.state, 'cancelled')
-  assert.deepEqual((await dismiss()).body.claude, disconnected)
-  assert.equal((await person.delete('/account/agents/claude/sign-in')).status, 400)
+  assert.deepEqual(shownBy((await dismiss()).body), disconnected)
   assert.equal((await start()).status, 201)
 })
 
@@ -129,8 +134,7 @@ test('a sign-in that was saved before the attempt was cancelled is shown, and ca
   await start()
   const { volumeId } = await stored()
   world.accounts.set(volumeId, { kind: 'fake', expiresAt: null })
-  const { claude } = (await dismiss()).body
-  assert.deepEqual(claude, { ...disconnected, status: 'connected', kind: 'fake' })
+  assert.deepEqual(shownBy((await dismiss()).body), connected)
   await remove()
   assert.ok(!world.accounts.has(volumeId))
 })
@@ -149,12 +153,12 @@ test('an attempt that may have left a sign-in behind stays until that is known o
       if (end === 'remove') {
         assert.equal((await remove()).status, 200)
         assert.ok(!world.accounts.has(volumeId))
-        assert.deepEqual((await page()).claude, disconnected)
+        assert.deepEqual(shownBy(await page()), disconnected)
       }
     } finally {
       world.accountsUnreadable = false
     }
-    if (end !== 'remove') assert.deepEqual((await page()).claude, { ...disconnected, status: 'connected', kind: 'fake' })
+    if (end !== 'remove') assert.deepEqual(shownBy(await page()), connected)
     await remove()
   }
 })
@@ -164,12 +168,12 @@ async function openStalePage(state: 'failed' | 'unknown') {
   await start()
   await enter(state === 'failed' ? 'wrong' : fakeSignInCode)
   world.accountsUnreadable = state === 'unknown'
-  const { signIn } = (await page()).claude
+  const { signIn, revision } = (await page()).claude
   world.accountsUnreadable = false
   assert.equal(signIn.state, state)
   // Nothing is left of it when the other page connects.
-  if (state === 'unknown') await remove(signIn.id)
-  return signIn.id as string
+  if (state === 'unknown') await remove(revision)
+  return revision as number
 }
 
 test('a page that is out of date does not delete a newer sign-in', async () => {
@@ -196,18 +200,156 @@ test('a page that is out of date does not delete a newer sign-in', async () => {
 
 test('a page that is out of date does not cancel or clear away a newer attempt', async () => {
   const stale = await openStalePage('failed')
-  const { id } = (await start()).body.claude.signIn
-  assert.notEqual(id, stale)
+  const { signIn, revision } = (await start()).body.claude
+  const { id } = signIn
   assert.equal((await dismiss(stale)).status, 409)
   assert.deepEqual([(await page()).claude.signIn.id, (await page()).claude.signIn.state], [id, 'waiting'])
   // Nor does a page that showed no attempt at all.
-  assert.equal((await person.delete('/account/agents/claude')).status, 409)
+  assert.equal((await remove(0)).status, 409)
   assert.equal((await page()).claude.signIn.state, 'waiting')
 
   await enter('wrong')
   assert.equal((await dismiss(stale)).status, 409)
   assert.deepEqual([(await page()).claude.signIn.id, (await page()).claude.signIn.state], [id, 'failed'])
-  assert.deepEqual((await dismiss(id)).body.claude, disconnected)
+  assert.deepEqual(shownBy((await dismiss(revision)).body), disconnected)
+})
+
+const connect = async () => {
+  await start()
+  await enter(fakeSignInCode)
+  const { claude } = await page()
+  assert.equal(claude.status, 'connected')
+  return claude.revision as number
+}
+
+test('a disconnect that waited for confirmation does not delete an account connected meanwhile', async () => {
+  // One tab shows the first account and asks whether to disconnect it.
+  const confirming = await connect()
+  // Another disconnects that one and connects a second. Neither tab shows an attempt.
+  assert.equal((await remove()).status, 200)
+  const second = await connect()
+  const before = await stored()
+  assert.equal(before.signInId, null)
+
+  const refused = await remove(confirming)
+  assert.equal(refused.status, 409)
+  assert.match(refused.body.error.message, /nothing was done/)
+  assert.ok(world.accounts.has(before.volumeId))
+  assert.deepEqual(await stored(), before)
+  assert.deepEqual(shownBy(await page()), connected)
+  // Once it shows the second account, it can.
+  assert.equal((await remove(second)).status, 200)
+  assert.ok(!world.accounts.has(before.volumeId))
+})
+
+test('nothing that is asked for on a page that is out of date is done', async () => {
+  const actions = {
+    start: (revision: number) => start('console', revision),
+    'send code': (revision: number) => enter(fakeSignInCode, revision),
+    'cancel or dismiss': dismiss,
+    'disconnect or delete data': remove,
+  }
+  /** Every kind of page that another tab can leave behind, as the revision that it shows. */
+  const stale: Record<string, number> = { 'never connected': 0 }
+  stale.waiting = (await start()).body.claude.revision
+  await enter('wrong')
+  await dismiss()
+  stale['cleared away'] = (await page()).claude.revision
+  await start()
+  await enter('wrong')
+  stale.failed = (await page()).claude.revision
+  await start()
+  await enter(fakeSignInCode)
+  world.accountsUnreadable = true
+  stale.unknown = (await page()).claude.revision
+  world.accountsUnreadable = false
+  stale.connected = (await page()).claude.revision
+  await remove()
+  stale.disconnected = (await page()).claude.revision
+  assert.equal(new Set(Object.values(stale)).size, Object.keys(stale).length)
+
+  /** All that an action could change. */
+  const everything = async () => {
+    const account = await stored()
+    const signIns = [...world.signIns].filter(([, { account: volume }]) => volume === account.volumeId)
+    return structuredClone({ account, signIns: signIns.map(([id, { status }]) => [id, status]), saved: world.accounts.get(account.volumeId) })
+  }
+  const refuseAll = async (now: string) => {
+    const before = await everything()
+    for (const [shown, revision] of Object.entries(stale)) {
+      for (const [name, act] of Object.entries(actions)) {
+        limitsForTests.clear()
+        assert.equal((await act(revision)).status, 409, `${name} on a page that shows ${shown}, now ${now}`)
+        assert.deepEqual(await everything(), before, `${name} on a page that shows ${shown}, now ${now}`)
+      }
+    }
+  }
+  await start()
+  await refuseAll('waiting')
+  await enter('wrong')
+  await refuseAll('failed')
+  await start()
+  await enter(fakeSignInCode)
+  await page()
+  await refuseAll('connected')
+})
+
+test('whatever changes the account has to say what the page showed', async () => {
+  await connect()
+  const before = await stored()
+  for (const [method, path, body] of [
+    ['POST', '/sign-in', { method: 'subscription' }],
+    ['POST', '/sign-in/code', { code: fakeSignInCode }],
+    ['DELETE', '/sign-in', undefined],
+    ['DELETE', '', undefined],
+    ['DELETE', '/sign-in?revision=', undefined],
+    ['DELETE', '?revision=', undefined],
+    ['DELETE', '?revision=-1', undefined],
+    ['DELETE', '?revision=x', undefined],
+  ] as const) {
+    assert.equal((await person.request(method, `/account/agents/claude${path}`, body)).status, 400, `${method} ${path}`)
+  }
+  assert.deepEqual(await stored(), before)
+})
+
+test('of two tabs that ask for the same thing at once, only one gets it', async () => {
+  const statuses = async (act: () => Promise<{ status: number }>) => (await Promise.all([act(), act()])).map(({ status }) => status).sort()
+  assert.deepEqual(await statuses(() => start('subscription', 0)), [201, 409])
+  await enter(fakeSignInCode)
+  const { revision } = (await page()).claude
+  assert.deepEqual(await statuses(() => remove(revision)), [200, 409])
+  assert.deepEqual(shownBy(await page()), disconnected)
+})
+
+test('a page never gets a newer revision than what it shows', async () => {
+  await start()
+  await enter(fakeSignInCode)
+  // One tab learns that the attempt succeeded, but only gets on once another has started the next one.
+  let hasAsked = () => {}
+  let goOn = () => {}
+  const asked = new Promise<void>((resolve) => (hasAsked = resolve))
+  const later = new Promise<void>((resolve) => (goOn = resolve))
+  const { signIn } = FakeRunner.prototype
+  FakeRunner.prototype.signIn = async function (id) {
+    FakeRunner.prototype.signIn = signIn
+    const status = await signIn.call(this, id)
+    hasAsked()
+    await later
+    return status
+  }
+  try {
+    const slow = page()
+    await asked
+    await page()
+    await remove()
+    const next = (await start()).body.claude
+    goOn()
+    assert.deepEqual((await slow).claude, next)
+    assert.equal(next.signIn.state, 'waiting')
+  } finally {
+    goOn()
+    FakeRunner.prototype.signIn = signIn
+  }
 })
 
 test('an attempt is not dismissed or deleted while a newer one is being started', async () => {
@@ -227,7 +369,7 @@ test('an attempt is not dismissed or deleted while a newer one is being started'
   try {
     const starting = start()
     await started
-    assert.equal((await stored()).signInId, stale)
+    assert.equal((await stored()).revision, stale)
     assert.equal((await dismiss(stale)).status, 409)
     assert.equal((await remove(stale)).status, 409)
     sendAnswer()
@@ -269,7 +411,7 @@ test('a slow disconnect does not overwrite a newer sign-in', async () => {
     sendAnswer()
     FakeRunner.prototype.removeAccount = removeAccount
   }
-  assert.deepEqual((await page()).claude, disconnected)
+  assert.deepEqual(shownBy(await page()), disconnected)
   assert.equal((await start()).status, 201)
   await enter(fakeSignInCode)
   assert.equal((await page()).claude.status, 'connected')
@@ -287,7 +429,7 @@ test('an account is free again after a refusal, and after a request that never f
 test('an attempt the runner no longer knows is forgotten', async () => {
   await start()
   world.signIns.clear()
-  assert.deepEqual((await page()).claude, disconnected)
+  assert.deepEqual(shownBy(await page()), disconnected)
   assert.equal((await start()).status, 201)
 })
 
@@ -300,25 +442,26 @@ test('disconnecting removes the sign-in and says what Claude Code said', async (
   assert.ok(world.accounts.has(volumeId))
   assert.match((await remove()).body.output, /Signed out/)
   assert.ok(!world.accounts.has(volumeId))
-  assert.deepEqual((await page()).claude, disconnected)
+  assert.deepEqual(shownBy(await page()), disconnected)
 })
 
 test('nobody else sees or touches it, and it takes a browser session', async () => {
   await start()
   const other = (await signUpOwner('Other')).client
-  assert.deepEqual((await page(other)).claude, disconnected)
-  assert.equal((await enter(fakeSignInCode, other)).status, 409)
-  await other.delete('/account/agents/claude/sign-in')
-  await other.delete('/account/agents/claude')
+  assert.deepEqual(shownBy(await page(other)), disconnected)
+  const { revision } = await stored()
+  assert.equal((await enter(fakeSignInCode, revision, other)).status, 409)
+  await other.delete(`/account/agents/claude/sign-in?revision=${revision}`)
+  await other.delete(`/account/agents/claude?revision=${revision}`)
   assert.equal((await page()).claude.signIn.state, 'waiting')
 
   const { token } = (await person.post('/tokens', { name: 'script' })).body
   for (const [method, path, body] of [
     ['GET', '', undefined],
-    ['POST', '/claude/sign-in', { method: 'subscription' }],
-    ['POST', '/claude/sign-in/code', { code: 'x' }],
-    ['DELETE', '/claude/sign-in', undefined],
-    ['DELETE', '/claude', undefined],
+    ['POST', '/claude/sign-in', { method: 'subscription', revision }],
+    ['POST', '/claude/sign-in/code', { code: 'x', revision }],
+    ['DELETE', `/claude/sign-in?revision=${revision}`, undefined],
+    ['DELETE', `/claude?revision=${revision}`, undefined],
   ] as const) {
     const withToken = await createClient().request(method, `/account/agents${path}`, body, { Authorization: `Bearer ${token}` })
     assert.equal(withToken.status, 403, `${method} ${path}`)

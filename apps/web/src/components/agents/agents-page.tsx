@@ -61,9 +61,9 @@ function ClaudeCode({ account, isChecking, onCheck }: { account: ClaudeAccount; 
   const start = useStartClaudeSignIn()
   const cancel = useCancelClaudeSignIn()
   const disconnect = useDisconnectClaude()
-  /** Disconnect was pressed once and is waiting for confirmation. */
-  const [confirming, setConfirming] = useState(false)
-  const { signIn } = account
+  /** The revision at which Disconnect was pressed. It waits for confirmation, which is for that account only. */
+  const [confirming, setConfirming] = useState<number | null>(null)
+  const { signIn, revision } = account
   const isConnected = account.status === 'connected'
   const { label, tone } = !isConnected && signIn?.state === 'unknown' ? UNKNOWN : STATUS[account.status]
   const facts = isConnected
@@ -73,7 +73,13 @@ function ClaudeCode({ account, isChecking, onCheck }: { account: ClaudeAccount; 
   const connect = (method: 'subscription' | 'console') => {
     disconnect.reset()
     cancel.reset()
-    start.mutate(method)
+    start.mutate({ method, revision })
+  }
+
+  const remove = (shown: number) => {
+    start.reset()
+    cancel.reset()
+    disconnect.mutate(shown, { onSettled: () => setConfirming(null) })
   }
 
   return (
@@ -112,25 +118,17 @@ function ClaudeCode({ account, isChecking, onCheck }: { account: ClaudeAccount; 
             <p className="text-xs text-muted-foreground">{facts}</p>
           </div>
           <div className={styles.actions}>
-            {confirming ? (
+            {confirming !== null && confirming === revision ? (
               <>
-                <SettingsButton
-                  variant="danger"
-                  compact
-                  disabled={disconnect.isPending}
-                  onClick={() => {
-                    cancel.reset()
-                    disconnect.mutate(signIn?.id, { onSettled: () => setConfirming(false) })
-                  }}
-                >
+                <SettingsButton variant="danger" compact disabled={disconnect.isPending} onClick={() => remove(confirming)}>
                   {disconnect.isPending ? 'Disconnecting…' : 'Confirm disconnect'}
                 </SettingsButton>
-                <SettingsButton variant="ghost" compact disabled={disconnect.isPending} onClick={() => setConfirming(false)}>
+                <SettingsButton variant="ghost" compact disabled={disconnect.isPending} onClick={() => setConfirming(null)}>
                   Cancel
                 </SettingsButton>
               </>
             ) : isConnected ? (
-              <SettingsButton compact onClick={() => setConfirming(true)}>
+              <SettingsButton compact disabled={disconnect.isPending} onClick={() => setConfirming(revision)}>
                 Disconnect
               </SettingsButton>
             ) : (
@@ -155,15 +153,18 @@ function ClaudeCode({ account, isChecking, onCheck }: { account: ClaudeAccount; 
             : messageOf(disconnect.error, 'Claude Code could not be disconnected. Try again.')}
         </p>
       )}
-      {signIn && !start.isPending && signIn.state === 'waiting' && <SignIn signIn={signIn} cancel={cancel} />}
+      {signIn && !start.isPending && signIn.state === 'waiting' && (
+        // By its id, so that a code typed for one attempt is not sent to the next.
+        <SignIn key={signIn.id} signIn={signIn} revision={revision} cancel={cancel} />
+      )}
       {signIn && !start.isPending && signIn.state !== 'waiting' && (
         <EndedSignIn
           state={signIn.state}
           output={signIn.output}
           isBusy={isChecking || cancel.isPending || disconnect.isPending}
           onCheck={onCheck}
-          onDismiss={() => cancel.mutate(signIn.id)}
-          onDelete={() => disconnect.mutate(signIn.id)}
+          onDismiss={() => cancel.mutate(revision)}
+          onDelete={() => remove(revision)}
         />
       )}
       {cancel.isError && (
@@ -254,7 +255,15 @@ function answerTo(sentAt: string | null, output: string) {
 }
 
 /** What the program prints, its link, and where the code goes. */
-function SignIn({ signIn, cancel }: { signIn: ClaudeSignIn; cancel: ReturnType<typeof useCancelClaudeSignIn> }) {
+function SignIn({
+  signIn,
+  revision,
+  cancel,
+}: {
+  signIn: ClaudeSignIn
+  revision: number
+  cancel: ReturnType<typeof useCancelClaudeSignIn>
+}) {
   const enter = useEnterClaudeCode()
   const [code, setCode] = useState('')
   /** What the program had printed when the code was sent. Until that changes, it is still checking. */
@@ -265,7 +274,7 @@ function SignIn({ signIn, cancel }: { signIn: ClaudeSignIn; cancel: ReturnType<t
   function submit(event: FormEvent) {
     event.preventDefault()
     if (!code.trim() || isChecking) return
-    enter.mutate(code.trim(), { onSuccess: () => setSentAt(signIn.output) })
+    enter.mutate({ code: code.trim(), revision }, { onSuccess: () => setSentAt(signIn.output) })
     setCode('')
   }
 
@@ -298,7 +307,7 @@ function SignIn({ signIn, cancel }: { signIn: ClaudeSignIn; cancel: ReturnType<t
         <SettingsButton data-primary type="submit" disabled={!code.trim() || isChecking}>
           Send code
         </SettingsButton>
-        <SettingsButton variant="ghost" type="button" disabled={cancel.isPending} onClick={() => cancel.mutate(signIn.id)}>
+        <SettingsButton variant="ghost" type="button" disabled={cancel.isPending} onClick={() => cancel.mutate(revision)}>
           Cancel
         </SettingsButton>
         <p role="status" className="text-sm text-muted-foreground">

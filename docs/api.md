@@ -144,13 +144,15 @@ See [Pull requests](pull-requests.md). Members can read those of the repositorie
 
 Signing in to Claude Code with your own account, where a runner is set up. Only for browser sessions. See the [design](agents-design.md#4-signing-in-to-claude).
 
+Everything that changes the account needs the `revision` from the `GET` that the person was looking at: in the body of a `POST`, or as `?revision=<n>` for a `DELETE`. If the account has changed since, for example in another tab, the answer is 409 and nothing is done.
+
 | Method and path | Purpose |
 | --- | --- |
-| `GET /account/agents` | Whether agents are `installed`, and `claude`: its `status`, `kind` of account, `expiresAt`, and the latest `signIn` attempt with its `id`, `state` and the program's `output`, unless it succeeded. The state `unknown` means that it has ended, but a sign-in may have been saved |
-| `POST /account/agents/claude/sign-in` | Start signing in (`method`: `subscription` or `console`, which is API billing) |
-| `POST /account/agents/claude/sign-in/code` | Hand over the `code` that Anthropic shows. It goes to Claude Code and is not stored |
-| `DELETE /account/agents/claude/sign-in?attempt=<id>` | Cancel, or clear away an attempt that has ended. One whose state is `unknown` stays. Refused with 409 if that is no longer the latest attempt |
-| `DELETE /account/agents/claude` | Sign out and delete the sign-in. Answers with what the program said (`output`). Needs `?attempt=<id>` while `signIn` is not null, and is refused with 409 if that has changed |
+| `GET /account/agents` | Whether agents are `installed`, and `claude`: its `revision`, `status`, `kind` of account, `expiresAt`, and the latest `signIn` attempt with its `id`, `state` and the program's `output`, unless it succeeded. The state `unknown` means that it has ended, but a sign-in may have been saved |
+| `POST /account/agents/claude/sign-in` | Start signing in (`method`: `subscription` or `console`, which is API billing; `revision`) |
+| `POST /account/agents/claude/sign-in/code` | Hand over the `code` that Anthropic shows, with the `revision`. It goes to Claude Code and is not stored |
+| `DELETE /account/agents/claude/sign-in?revision=<n>` | Cancel, or clear away an attempt that has ended. One whose state is `unknown` stays |
+| `DELETE /account/agents/claude?revision=<n>` | Sign out and delete the sign-in. Answers with what the program said (`output`) |
 
 ### Agents
 

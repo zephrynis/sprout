@@ -469,7 +469,6 @@ export interface NotificationSettings {
  * With `unknown` it has ended, but it could not be checked whether a sign-in was saved.
  */
 export interface ClaudeSignIn {
-  /** Sent along when it is cancelled, dismissed or deleted, so that a newer one is left alone. */
   id: string
   state: 'waiting' | 'failed' | 'cancelled' | 'timed_out' | 'unknown'
   /** What the program printed. Plain text. */
@@ -477,6 +476,8 @@ export interface ClaudeSignIn {
 }
 
 export interface ClaudeAccount {
+  /** Sent along with whatever changes the account, which is refused if it has changed since. */
+  revision: number
   status: 'disconnected' | 'connected' | 'expired'
   /** As the program names it, e.g. "Claude Max". */
   kind: string | null
@@ -682,14 +683,15 @@ export const api = {
 
   // A person's own sign-in to Claude Code
   getAgentAccounts: () => request<AgentAccounts>('GET', '/account/agents'),
-  startClaudeSignIn: (method: 'subscription' | 'console') =>
-    request<AgentAccounts>('POST', '/account/agents/claude/sign-in', { method }),
-  enterClaudeCode: (code: string) => request<void>('POST', '/account/agents/claude/sign-in/code', { code }),
-  cancelClaudeSignIn: (attempt: string) =>
-    request<AgentAccounts>('DELETE', `/account/agents/claude/sign-in?attempt=${segment(attempt)}`),
-  /** With the attempt that is shown, if there is one. */
-  disconnectClaude: (attempt?: string) =>
-    request<{ output: string }>('DELETE', `/account/agents/claude${attempt ? `?attempt=${segment(attempt)}` : ''}`),
+  // Each of these takes the revision of the account that the person was looking at.
+  startClaudeSignIn: (input: { method: 'subscription' | 'console'; revision: number }) =>
+    request<AgentAccounts>('POST', '/account/agents/claude/sign-in', input),
+  enterClaudeCode: (input: { code: string; revision: number }) =>
+    request<void>('POST', '/account/agents/claude/sign-in/code', input),
+  cancelClaudeSignIn: (revision: number) =>
+    request<AgentAccounts>('DELETE', `/account/agents/claude/sign-in?revision=${revision}`),
+  disconnectClaude: (revision: number) =>
+    request<{ output: string }>('DELETE', `/account/agents/claude?revision=${revision}`),
 
   // Connections to outside services
   listAvailableIntegrations: () =>

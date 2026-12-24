@@ -120,6 +120,13 @@
       "when": 1798071571482,
       "tag": "0016_account_claims",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798075807978,
+      "tag": "0017_account_revision",
+      "breakpoints": true
     }
   ]
 }

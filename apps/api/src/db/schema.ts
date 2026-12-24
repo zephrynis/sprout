@@ -847,6 +847,11 @@ export const agentAccounts = pgTable(
     expiresAt: timestamp({ withTimezone: true }),
     /** The runner's id for the latest attempt to sign in, until it has succeeded or been cleared away. */
     signInId: uuid(),
+    /**
+     * Goes up whenever an attempt starts, ends or is cleared away and when the account is removed,
+     * and never back. A page sends the one it showed, so that it cannot change what it did not show.
+     */
+    revision: integer().notNull().default(0),
     /** Set while a sign-in is being started or removed, so that only one request does that at a time. */
     busyUntil: timestamp({ withTimezone: true }),
     createdAt: createdAt(),
