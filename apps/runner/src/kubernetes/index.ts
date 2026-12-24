@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { getServers } from 'node:dns'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
 import { claudeHosts } from '../claude/programs.ts'
 import { programs } from '../programs.ts'
@@ -75,9 +76,6 @@ const runner = await KubernetesRunner.open({
 const server = createRunnerServer(runner, env.SPROUT_RUNNER_SECRET ?? '')
 server.listen(Number(env.PORT || 3100), '0.0.0.0', () => console.log('The runner is listening.'))
 
-const { problems } = await runner.check()
-for (const problem of problems) console.error(problem)
-
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
     server.close()
@@ -85,3 +83,16 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     void runner.close().then(() => process.exit(0))
   })
 }
+
+// For the operator. Just after the installation the images are often still on their way, and later a
+// setting of the cluster can be put right, so this goes on until all is well.
+let told = ''
+for (let waitMs = 15_000; ; waitMs = Math.min(waitMs * 2, 600_000)) {
+  const { ready, problems } = await runner.check()
+  if (ready) break
+  const now = problems.join('\n')
+  if (now !== told) console.error(`Agents cannot start yet:\n${now}`)
+  told = now
+  await sleep(waitMs)
+}
+console.log('Agents can start here.')

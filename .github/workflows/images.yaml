@@ -43,6 +43,17 @@ jobs:
             target: web-prod
           - image: sprout-api
             target: api-prod
+          - image: sprout-runner
+            target: runner-prod
+          - image: sprout-agents-gateway
+            target: gateway
+            context: apps/runner
+          - image: sprout-agents-git
+            target: git
+            context: apps/runner
+          - image: sprout-agents-tools
+            target: tools
+            context: apps/runner
     steps:
       # Actions are pinned to a commit so a moved tag cannot change what runs here.
       - name: Check out the repository
@@ -75,7 +86,7 @@ jobs:
       - name: Build${{ github.event_name != 'pull_request' && ' and push' || '' }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: .
+          context: ${{ matrix.context || '.' }}
           target: ${{ matrix.target }}
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}

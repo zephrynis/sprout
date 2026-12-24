@@ -9,7 +9,9 @@ The repository's "Images" GitHub Actions workflow publishes both images to the G
 - `ghcr.io/zephrynis/sprout-web`
 - `ghcr.io/zephrynis/sprout-api`
 
-A git tag `v0.1.0` produces the image tag `0.1.0` (plus `0.1` and `latest`); every push to `main` produces `main` and `sha-<commit>`. The chart defaults to these repositories and to the tag matching its `appVersion`.
+A git tag `v0.1.0` produces the image tag `0.1.0` (plus `0.1` and `latest`); every push to `main` produces `main` and `sha-<commit>`, with the first 7 characters of the commit. The chart defaults to these repositories and to the tag matching its `appVersion`.
+
+**There is no release yet**, so that tag does not exist. Until there is one, set `imageTag`, which counts for all of Sprout's own images. Take a `sha-<commit>`: nodes that have an image called `main` do not look for a newer one.
 
 Packages on ghcr.io start out private. Either make the two packages public in their settings on GitHub, or give the cluster a pull secret and pass it as `imagePullSecrets`.
 
@@ -25,10 +27,8 @@ then set `web.image.repository` and `api.image.repository` to match.
 ## 2. Install
 
 ```sh
-helm install sprout charts/sprout --namespace sprout --create-namespace
+helm install sprout charts/sprout --namespace sprout --create-namespace --set imageTag=sha-<commit>
 ```
-
-Add `--set web.image.tag=main --set api.image.tag=main` to run the latest build of `main` instead of a release.
 
 The notes printed after installing explain how to reach it. Without an ingress:
 
@@ -56,7 +56,7 @@ All traffic goes to the web pods, which forward `/api` to the API, so the browse
 
 ## Database
 
-**Bundled (default).** One PostgreSQL pod with a persistent volume. The password is generated on first install, stored in the release's Secret and reused on upgrades. Uninstalling keeps the volume; delete the `data-<release>-postgresql-0` claim to remove the data. There are no backups or replication: use it for small installs and trials.
+**Bundled (default).** One PostgreSQL pod with a persistent volume. The password is generated on first install, stored in the release's Secret and reused on upgrades. Uninstalling keeps the volume and that Secret, so that installing again finds its data; delete the `data-<release>-postgresql-0` claim and the Secret to remove both. There are no backups or replication: use it for small installs and trials.
 
 **External.** Point the API at a database you run yourself:
 
@@ -91,40 +91,18 @@ Setting `encryption.key` (and `encryption.previousKey`) works too, but keeps the
 
 **Off by default, and not finished.** With `agents.enabled` people can sign in to Claude Code from their account settings. The runner can also work on issues where a workspace owner allows it. Publishing remains switched off pending the [provider trial](../../docs/agents-publishing.md#the-provider-trial). What it is meant to become, and what it protects against, is in the [design](../../docs/agents-design.md).
 
-You need:
-
-- **A network plugin that enforces NetworkPolicy**, such as Calico, Cilium or kube-router. Many clusters accept these policies and ignore them. The runner tests this before anything starts, and each pod waits until its limits work. If they don't, nothing starts and the runner's log says why.
-- **A limit on the processes of each pod.** Set `podPidsLimit` to 4096 or less in the kubelet configuration of every node that runs agents. Many clusters have none. The runner tries it out on one node before anything starts, so make sure that the others have it too. `agents.pods.allowSharedProcessLimit` does without: repository code is then held to 1024 processes for all runs on a node together, and one run can keep the others from working.
-- **An image with Claude Code**, which Sprout does not publish. Build it, and push it where your cluster can pull it:
-
-  ```sh
-  docker build --target claude -t registry.example.com/sprout-claude:2.1.357 apps/runner
-  ```
-
-- **The runner, Git, tools and gateway images.** They are not published yet either:
-
-  ```sh
-  docker build --target runner-prod -t registry.example.com/sprout-runner:0.1.0 .
-  docker build --target git -t registry.example.com/sprout-agents-git:0.1.0 apps/runner
-  docker build --target tools -t registry.example.com/sprout-agents-tools:0.1.0 apps/runner
-  docker build --target gateway -t registry.example.com/sprout-agents-gateway:0.1.0 apps/runner
-  ```
+**[Installing agents on Kubernetes](../../docs/agents-kubernetes.md) goes through it step by step**: what the cluster needs, the image with Claude Code that you have to build, and how to see that it works. In short, you need a network plugin that enforces NetworkPolicy, `podPidsLimit` on the nodes, and that image:
 
 ```yaml
+imageTag: sha-1234567
 agents:
   enabled: true
-  claudeImage: registry.example.com/sprout-claude:2.1.357
-  runner:
-    image: { repository: registry.example.com/sprout-runner, tag: 0.1.0 }
-  gitImage: { repository: registry.example.com/sprout-agents-git, tag: 0.1.0 }
-  toolsImage: { repository: registry.example.com/sprout-agents-tools, tag: 0.1.0 }
-  gateway:
-    image: { repository: registry.example.com/sprout-agents-gateway, tag: 0.1.0 }
+  claudeImage: registry.example.com/sprout-claude:sha-1234567
 ```
 
-Pull secrets named in `imagePullSecrets` have to exist in the agents' namespace as well.
+The runner tests the first two before anything starts, on one node, so make sure that the others are set up the same.
 
-**What it adds.** A namespace, `<release namespace>-agents`, with the runner, one pod for each part of a run, and a small one named `…-control`. That is what new pods test their network limits with, so while it is down nothing new starts. Keep everything else out of it: whoever can create pods there can use every volume and Secret in it, and the runner can. It has a Role in that namespace and nothing outside it. The API still has no access to the cluster.
+**What it adds.** A namespace, `<release namespace>-agents`, with the runner, one pod for each part of a run, and a small one named `…-control`. That is what new pods test their network limits with, so while it is down nothing new starts. One more on each node, `…-images`, does nothing but fetch the images beforehand. Keep everything else out of it: whoever can create pods there can use every volume and Secret in it, and the runner can. It has a Role in that namespace and nothing outside it. The API still has no access to the cluster.
 
 **Sign-ins are kept unencrypted** in a volume for each person. Whoever can read those volumes, or create pods in that namespace, can use them. Leave them out of backups. **Disconnect** in the account settings deletes one, and tells Anthropic.
 
@@ -145,9 +123,10 @@ kubectl delete namespace <release namespace>-agents
 
 | Key | Default | Purpose |
 | --- | --- | --- |
-| `web.image.repository`, `web.image.tag` | `ghcr.io/zephrynis/sprout-web`, chart `appVersion` | Web image |
-| `api.image.repository`, `api.image.tag` | `ghcr.io/zephrynis/sprout-api`, chart `appVersion` | API image |
-| `imagePullSecrets` | `[]` | Secrets for a private registry |
+| `web.image.repository`, `web.image.tag` | `ghcr.io/zephrynis/sprout-web`, `imageTag` | Web image |
+| `api.image.repository`, `api.image.tag` | `ghcr.io/zephrynis/sprout-api`, `imageTag` | API image |
+| `imageTag` | chart `appVersion` | Tag of all of Sprout's own images that have none of their own |
+| `imagePullSecrets` | `[]` | Secrets for a private registry. With agents, they have to exist in both namespaces |
 | `web.replicaCount` | `1` | Web pods; safe to raise |
 | `api.replicaCount` | `1` | API pods; safe to raise |
 | `api.extraEnv` | `[]` | Extra environment variables for the API |
@@ -162,7 +141,7 @@ kubectl delete namespace <release namespace>-agents
 | `postgresql.persistence.size`, `.storageClass` | `8Gi`, cluster default | Bundled database volume |
 | `externalDatabase.url`, `.existingSecret`, `.existingSecretKey` | empty, empty, `database-url` | External database connection |
 | `agents.enabled` | `false` | Install the runner. See [Agents](#agents) |
-| `agents.claudeImage` | empty | Your image with Claude Code. Required for agents |
+| `agents.claudeImage` | empty | Your image with Claude Code, built from the same version of Sprout. Required for agents |
 | `agents.namespace.name`, `.create` | release namespace with `-agents`, `true` | Where the runner and its pods live |
 | `agents.existingSecret` | empty, generated | Secret with the key `runner-secret`, in both namespaces |
 | `agents.runner.*`, `agents.gateway.image.*`, `agents.gitImage.*`, `agents.toolsImage.*` | see `values.yaml` | Images, and where the runner is placed |
@@ -172,6 +151,7 @@ kubectl delete namespace <release namespace>-agents
 | `agents.storage.className`, `.work`, `.clean`, `.account` | cluster default, `10Gi`, `5Gi`, `1Gi` | Volumes of a run and of a sign-in |
 | `agents.limits.*`, `agents.resources.*` | 60 and 10 minutes, 4 GB and 2 CPUs | Limits of a run |
 | `agents.pods.allowSharedProcessLimit` | `false` | Start even where nothing limits the processes of a single pod. Runs then share one limit |
+| `agents.pods.prepullImages` | `true` | Have every node fetch the images of agents beforehand |
 | `agents.pods.*` | see `values.yaml` | Pull policy, `runtimeClassName`, node selector and tolerations of the pods |
 
 See `values.yaml` for the full list, including node selectors, tolerations and affinity for each component.

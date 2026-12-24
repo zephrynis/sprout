@@ -141,7 +141,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [x] Members list; labels and projects can be listed and created
 - [x] Database migrations, applied when the API starts; demo seed script
 - [x] Docker Compose services for the API and Postgres, in development and production
-- [x] Helm chart (`charts/sprout`) — linted and schema-checked, and its container settings tested locally, but never installed on a real cluster
+- [x] Helm chart (`charts/sprout`) — linted, schema-checked and installed whole on a local kind cluster, with and without agents, but never on a real cluster
 - [x] GitHub Actions workflow that builds and publishes the images to ghcr.io
 - [x] CI workflow: typecheck, lint and API tests on every push and pull request
 - [x] Upgrades without manual steps: migrations are additive, locked against running twice, and CI upgrades a database built by the previous version
@@ -163,7 +163,8 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
   - Fetching a repository and working on an issue in containers, with a queue, limits, stopping and going on after restarts. Tested with the real git and Claude Code, but only with a stand-in for Anthropic's API.
   - Publishing what an agent did as draft pull requests: checks, push, recovery, and settling a push of which nobody knows how it ended. Switched off until [a trial with the real GitHub](docs/agents-publishing.md#the-provider-trial).
   - Screens: starting an agent from an issue, following and stopping its run, its log for people who can read the code, warnings about unprotected branches, workspace settings, and news in the inbox.
-  - Still missing: that trial, and a supported way to install it.
+  - Can be [installed on Kubernetes](docs/agents-kubernetes.md) with the Helm chart. Tried on a local cluster with the real images, except for a dummy in place of Claude Code.
+  - Still missing: that trial, and a supported way to install it with Compose.
 - [ ] Issue relations: blocked by / blocking, related issues (the API returns these empty)
 - [x] Deleting issues
 - [ ] Renaming and deleting labels and projects; removing teams

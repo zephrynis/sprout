@@ -70,7 +70,7 @@ Current versions of kind enforce NetworkPolicy. The tests check that: whatever t
 
 ## Signing in to Claude Code
 
-There is no supported way to install [agents](agents-design.md) yet. To work on them, build the images and start the runner next to an API that runs without containers:
+[Agents](agents-design.md) can be [installed on Kubernetes](agents-kubernetes.md), but not with Compose yet. To work on them, build the images and start the runner next to an API that runs without containers:
 
 ```sh
 cd apps/runner

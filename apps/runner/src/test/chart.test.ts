@@ -35,10 +35,11 @@ describe('the chart', { skip }, () => {
     for (const one of all) assert.doesNotMatch(one, /agents|runner|^kind: (Namespace|NetworkPolicy|Role|RoleBinding|ServiceAccount)$/im)
   })
 
-  test('with agents keeps what shuts them in, and only that and the namespace', async () => {
+  test('with agents keeps what shuts them in, the namespace and the database password, and no more', async () => {
     const all = await render('sprout', ...agents)
     const kept = all.filter((one) => one.includes('helm.sh/resource-policy: keep')).map((one) => /^kind: (.*)$/m.exec(one)![1])
-    assert.deepEqual(kept.sort(), ['Namespace', 'NetworkPolicy'])
+    // The Secret is that of the database, which stays too.
+    assert.deepEqual(kept.sort(), ['Namespace', 'NetworkPolicy', 'Secret'])
     const shut = named(all, 'NetworkPolicy', 'sprout-runner-default')
     assert.match(shut, /helm\.sh\/resource-policy: keep/)
     assert.match(shut, /^spec:\n  podSelector: \{\}\n  policyTypes: \[Ingress, Egress\]\s*$/m)
@@ -55,5 +56,22 @@ describe('the chart', { skip }, () => {
     // It is the value of a label too, which can have 63 characters.
     const long = (await render('r'.repeat(53), ...agents)).join('\n')
     assert.ok(/SPROUT_RUNNER_NAME\n\s+value: (.*)/.exec(long)![1].length <= 63)
+  })
+
+  test('takes all of its own images from one version, and has the nodes fetch those of agents', async () => {
+    const all = await render('sprout', ...agents, 'imageTag=sha-1234567', 'api.image.tag=other')
+    const own = [...all.join('\n').matchAll(/ghcr\.io\/zephrynis\/([a-z-]+):([\w.-]+)/g)].map(([, name, tag]) => `${name}:${tag}`)
+    assert.deepEqual([...new Set(own)].sort(), [
+      'sprout-agents-gateway:sha-1234567',
+      'sprout-agents-git:sha-1234567',
+      'sprout-agents-tools:sha-1234567',
+      'sprout-api:other',
+      'sprout-runner:sha-1234567',
+      'sprout-web:sha-1234567',
+    ])
+    const fetched = named(all, 'DaemonSet', 'sprout-runner-images')
+    for (const image of ['claude:1', 'sprout-agents-gateway:', 'sprout-agents-git:', 'sprout-agents-tools:']) assert.ok(fetched.includes(image), image)
+    const without = await render('sprout', ...agents, 'agents.pods.prepullImages=false')
+    assert.ok(!without.some((one) => /^kind: DaemonSet$/m.test(one)))
   })
 })

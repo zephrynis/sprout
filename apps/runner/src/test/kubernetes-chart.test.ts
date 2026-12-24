@@ -29,7 +29,10 @@ describe('charts/sprout in a cluster', { skip }, () => {
     helm(
       ...['upgrade', '--install', release, join(root, 'charts/sprout'), '--create-namespace', '--wait', '--timeout', '180s'],
       ...['--set', 'api.replicaCount=0', '--set', 'web.replicaCount=0', '--set', 'postgresql.enabled=false', '--set', 'externalDatabase.url=postgres://unused'],
-      ...['--set', `agents.enabled=${enabled}`, '--set', 'agents.claudeImage=unused'],
+      // Nothing works here, so any image that the cluster has will do.
+      ...['--set', `agents.enabled=${enabled}`, '--set', `agents.claudeImage=${images.gateway}`],
+      ...image('agents.gitImage', images.gateway),
+      ...image('agents.toolsImage', images.gateway),
       ...image('agents.runner.image', images.runner),
       ...image('agents.gateway.image', images.gateway),
     )
@@ -82,7 +85,17 @@ describe('charts/sprout in a cluster', { skip }, () => {
     await install(true)
     await start(release, 'outside', {})
     assert.deepEqual(await check(), { result: { ready: true, problems: [] } })
-    assert.doesNotMatch(await kubectl(['-n', agents, 'logs', `deploy/${name}`]), /problem|error|did not/i)
+    const log = () => kubectl(['-n', agents, 'logs', `deploy/${name}`])
+    await until('the log to say so', async () => (await log()).includes('Agents can start here.'))
+    assert.doesNotMatch(await log(), /problem|error|did not/i)
+  })
+
+  test('every node has fetched the images of agents', async () => {
+    const [nodes, ready] = await Promise.all([
+      kubectl(['get', 'nodes', '-o', 'name']),
+      kubectl(['-n', agents, 'get', `daemonset/${name}-images`, '-o', 'jsonpath={.status.numberReady}']),
+    ])
+    assert.equal(Number(ready), nodes.split(/\s+/).filter(Boolean).length)
   })
 
   test('what it makes has the name of the release', async () => {

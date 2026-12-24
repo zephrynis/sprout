@@ -42,7 +42,7 @@ app.kubernetes.io/component: {{ .component }}
 
 {{/* Image reference for a component. Call with (dict "root" . "image" .Values.api.image). */}}
 {{- define "sprout.image" -}}
-{{- printf "%s:%s" .image.repository (default .root.Chart.AppVersion .image.tag) }}
+{{- printf "%s:%s" .image.repository (.image.tag | default .root.Values.imageTag | default .root.Chart.AppVersion) }}
 {{- end }}
 
 {{/* Name of the Secret this chart creates (database password, connection string and encryption key). */}}
