@@ -47,7 +47,7 @@ The price is that a lost answer stops a run although the push most likely arrive
 
 ## Pull requests in other repositories
 
-A frozen pull request has to be found wherever it is. One from the run's branch can also go into another repository, but only within the same family of forks. GitHub documents no reliable way to find those from the branch, and private forks can be invisible to the starter. **So agents cannot publish to a repository that is a fork or has any fork**, or where GitHub does not say. That is read again each time. It shuts out many public repositories. To lift it, someone has to show that GitHub lists such pull requests completely.
+A frozen pull request has to be found wherever it is. One from the run's branch can also go into another repository, but only within the same family of forks. GitHub documents no reliable way to find those from the branch, and private forks can be invisible to the starter. **So agents cannot publish to a repository that is a fork or has any fork**, or where GitHub does not say. That is read again each time. This is a look and not a lock: a fork made after the last look, such as during the check and the push, is only noticed at the next one. It shuts out many public repositories. To lift it, someone has to show that GitHub lists such pull requests completely.
 
 ## Limits
 
@@ -74,7 +74,8 @@ Memory is not limited here. That, a hard limit on `/tmp` and an end to the whole
 - **A commit can claim a text encoding that turns another committer's address into the allowed one** in what git prints. The check reads the bytes of the commit.
 - **An ID of only zeros means "nothing" to git**, and pushing nothing deletes a branch. The runner's input no longer accepts it.
 - **The clean copy never gets what was pushed.** Later checks know those commits from the packs of earlier ones, which therefore have to stay until the run is removed.
-- **What belongs to an upper layer is decided from Sprout's own records.** The API sends them along in `above`, also for branches that do not move now.
+- **What belongs to an upper layer is decided from Sprout's own records.** The API sends them along in `above`, also for branches that do not move now, and for those that the request puts a new layer under. Whether their commits were fetched since makes no difference. Only what the starting branch has belongs to nobody.
+- **The same person can open a pull request by hand from the run's branch.** So Sprout saves a random ID before it asks for a draft, and writes it at the end of the description. One without a saved number is only taken for the run's own if it still ends with that ID. Any other is left alone.
 
 ## The provider trial
 
@@ -97,7 +98,7 @@ Memory is not limited here. That, a hard limit on `/tmp` and an end to the whole
 5. **The agent's committer:** the working copy has to use `committerEmail(...)` instead of the placeholder of step 6, or every commit is refused. It belongs in the input of the work stage.
 6. **`actForRun`** in `connections/actor.ts`: an `ActorClient` for the starter's connection while the run goes on. The tests use `actAs`, which needs a browser session.
 7. **An unclear push:** `hasUnclearPush` has to be true from `started` until `pushed` or a `refused` with `endsPush`, also after a restart. A person needs a way to settle it: either the branches are not the run's, or they confirm that they are. A confirmed branch should count as changed by others, so that it is only added to. Until that exists, such a run cannot publish again.
-8. **Run state:** `PublishSteps` in `publishing.ts` is the whole list: reading `RunFacts` from the tables, saving pushes, branches and pull request numbers, and one lock per run for publishing and opening. The tables of step 2 have the columns, except that a sync has to be able to move `pushed_sha` for a branch that others changed. After a restart, asking the runner to `publish` again gives the first result.
+8. **Run state:** `PublishSteps` in `publishing.ts` is the whole list: reading `RunFacts` from the tables, saving pushes, branches and pull request numbers, and one lock per run for publishing and opening. The tables of step 2 have the columns, except that a sync has to be able to move `pushed_sha` for a branch that others changed, and that `pullAttempt` needs a column of its own. `pullStarting` has to commit it before it returns. After a restart, asking the runner to `publish` again gives the first result.
 9. **The worker** takes `requests` of the runner, calls `publish`, sends the `answer`, and shows `warnings` to the starter. It also publishes once more at the end, as section 7 of the design asks.
 10. **GitHub App:** the `workflows` permission, for workspaces that let agents change workflow files. Until the app has it, their pushes are refused.
 

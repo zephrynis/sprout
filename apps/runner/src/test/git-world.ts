@@ -160,6 +160,7 @@ export class GitWorld {
       url: this.url,
       prefix,
       branches: branches.map((branch) => ({ expected: null, mayRewrite: true, ...branch })),
+      startingBranch: 'main',
       startingCommit: this.start,
       committerEmail: email,
       allowWorkflowChanges: false,

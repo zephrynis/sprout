@@ -48,6 +48,7 @@ describe('what only the in-memory runner can be made to do', () => {
     url,
     prefix: 'sprout/spr-1-abcd',
     branches: [{ name, commit: commit('b'), expected: null, mayRewrite: true }],
+    startingBranch: 'main',
     startingCommit: commit('a'),
     committerEmail: 'ada@example.com',
     allowWorkflowChanges: false,

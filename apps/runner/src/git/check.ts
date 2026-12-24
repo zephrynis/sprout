@@ -23,5 +23,5 @@ const result = checkCommits({
   limits: Number(process.env.MAX_BYTES) > 0 ? { maxBytes: Number(process.env.MAX_BYTES) } : {},
   log: (text) => process.stderr.write(text),
 })
-console.log(JSON.stringify(result))
-process.exit(0)
+// Ends only once all of it is written.
+process.stdout.write(`${JSON.stringify(result)}\n`, () => process.exit(0))

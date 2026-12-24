@@ -60,7 +60,7 @@ const factsWith = (given: Partial<RunFacts> = {}): RunFacts => ({
   ...given,
 })
 const branch = (name: string, commit: string, given: Partial<RunBranch> = {}): RunBranch => ({
-  name, commit, below: null, changedByOthers: false, pullNumber: null, ...given,
+  name, commit, below: null, changedByOthers: false, pullNumber: null, pullAttempt: null, ...given,
 })
 /** As the starter. Until `actForRun` exists, only someone at their browser can be one. */
 const asAda = <T>(use: Parameters<typeof actAs<T>>[3]) => actAs(auth, { id: integrationId, name: 'GitHub' }, randomUUID(), use)
@@ -110,6 +110,10 @@ function run(given: Partial<RunFacts> = {}, push?: (allowed: AllowedPush) => Pro
       if (endsPush) facts.hasUnclearPush = false
     },
     unclear: async () => void log.push('unclear'),
+    async pullStarting(name, attempt) {
+      assert.ok(!github.writes().some(({ body }) => body.head === name), 'saved before the draft is asked for')
+      facts.branches.find((row) => row.name === name)!.pullAttempt = attempt
+    },
     async pullOpened(name, number) {
       log.push(`opened ${number}`)
       facts.branches.find((row) => row.name === name)!.pullNumber = number
@@ -131,6 +135,16 @@ describe('what may be pushed', () => {
     const checked = allowedPushSchema.safeParse({ ...allowed, url: 'https://github.com/acme/website.git', token: 'x' })
     assert.ok(checked.success, String(checked.error))
     assert.deepEqual(github.writes(), [])
+  })
+
+  test('protects a layer from a new one that goes under it', async () => {
+    const branches = there(branch(one, sha('b')), branch(three, sha('c'), { below: one }), branch(`${prefix}/4`, sha('d'), { below: three }))
+    const upper = [{ name: three, commit: sha('c'), base: sha('b') }, { name: `${prefix}/4`, commit: sha('d'), base: sha('c') }]
+    const between = await decide(factsWith({ branches }), ask({ name: one, commit: sha('b') }, { name: two, commit: sha('e') }, { name: three, commit: sha('c') }))
+    assert.deepEqual(between.branches.map(({ above }) => above), [upper, upper, upper.slice(1)])
+    // Under the lowest one, which was on the starting branch.
+    const lowest = await decide(factsWith({ branches }), ask({ name: two, commit: sha('e') }, { name: one, commit: sha('b') }))
+    assert.deepEqual(lowest.branches[0].above, [{ name: one, commit: sha('b'), base: null }, ...upper])
   })
 
   test('refuses a run that ended, lost its permission or may not use the repository', async () => {
@@ -370,6 +384,58 @@ describe('publishing', () => {
     const { pulls } = await go(ask({ name: one, commit: sha('b') }))
     assert.match(pulls[0].note!, /Someone else opened/)
     assert.deepEqual(github.writes(), [])
+  })
+
+  test('leaves a draft alone that the starter opened by hand', async () => {
+    const byHand = { number: 1, head: one, title: 'By hand', body: 'Mine.', base: 'release' }
+    github.state.pulls = [hostPull(byHand)]
+    const { publish: go, log } = run({ branches: there(branch(one, sha('b'))) })
+    for (const commit of [sha('b'), sha('c')]) {
+      const { pulls } = await go(ask({ name: one, commit }))
+      assert.match(pulls[0].note!, /#1 for this branch was not opened by this run/)
+    }
+    assert.deepEqual(github.state.pulls, [hostPull(byHand)])
+    assert.deepEqual(github.writes(), [])
+    assert.ok(!log.some((line) => line.startsWith('opened')))
+  })
+
+  test('takes a draft back whose number was never saved, also next to one made by hand', async () => {
+    const first = run()
+    await first.publish(ask({ name: one, commit: sha('b') }))
+    github.state.pulls.push(hostPull({ number: 2, head: one, base: 'release' }))
+    const { pullAttempt } = first.facts.branches[0]
+    assert.ok(pullAttempt && github.state.pulls[0].body.includes(pullAttempt))
+    // Another attempt, or none: then it is not this run's.
+    for (const other of [null, randomUUID()]) {
+      const { pulls } = await run({ branches: [branch(one, sha('b'), { pullAttempt: other })] }).publish(ask({ name: one, commit: sha('b'), title: 'New title' }))
+      assert.match(pulls[0].note!, /was not opened by this run/)
+    }
+    const { publish: go, facts } = run({ branches: [branch(one, sha('b'), { pullAttempt })] })
+    const { pulls } = await go(ask({ name: one, commit: sha('b'), title: 'New title' }))
+    assert.deepEqual(pulls.map(({ number, result }) => [number, result]), [[1, 'updated']])
+    assert.equal(facts.branches[0].pullNumber, 1)
+    assert.equal(github.state.pulls[1].title, 'A title')
+  })
+
+  test('writes nothing if the repository or the run changed while it was looking', async () => {
+    for (const pullNumber of [1, null]) {
+      for (const change of ['public', 'read only', 'stopped']) {
+        github.reset()
+        if (pullNumber) github.state.pulls = [hostPull({ number: 1, head: one })]
+        const one_ = run({ openedPrivate: true, branches: there(branch(one, sha('b'), { pullNumber })) }, async (allowed) => {
+          github.state.before = (_method, path) => {
+            if (path !== '/api/graphql') return
+            if (change === 'public') Object.assign(github.state.repo, { private: false, visibility: 'public' })
+            else if (change === 'read only') github.state.repo.push = false
+            else one_.facts.isActive = false
+          }
+          return one_.move(allowed)
+        })
+        const { pulls } = await one_.publish(ask({ name: one, commit: sha('b'), title: 'New title' }))
+        assert.equal(pulls[0].result, 'skipped', `${pullNumber} ${change}`)
+        assert.deepEqual(github.writes(), [], `${pullNumber} ${change}`)
+      }
+    }
   })
 
   test('finds a pull request again whose answer was lost', async () => {

@@ -5,6 +5,7 @@
  * The request is hostile. What it is compared with comes from Sprout's own records and from the code
  * host, read just now. Nothing here can merge, approve, or mark a pull request ready.
  */
+import { randomUUID } from 'node:crypto'
 import type { ActorClient } from '../connections/actor.ts'
 import { type ProviderClient, ProviderError } from '../connections/client.ts'
 import type { RepoRef } from '../connections/code-host.ts'
@@ -27,6 +28,8 @@ export interface RunBranch {
   /** Someone else has changed it, at any time. */
   changedByOthers: boolean
   pullNumber: number | null
+  /** Saved by `pullStarting` before Sprout first asked for a draft. Null: it never has, so any that is there is not the run's. */
+  pullAttempt: string | null
 }
 
 /** Everything about the run that the decision depends on, read from the database just before. */
@@ -69,6 +72,7 @@ export interface AllowedPush {
     mayRewrite: boolean
     above: { name: string; commit: string; base: string | null }[]
   }[]
+  startingBranch: string
   startingCommit: string
   committerEmail: string
   allowWorkflowChanges: boolean
@@ -116,13 +120,15 @@ export function checkRequest(facts: RunFacts, request: PublishRequest) {
 
 const recorded = ({ branches }: RunFacts, name: string) => branches.find((branch) => branch.name === name)
 
-function isOnTopOf(facts: RunFacts, upper: string, lower: string) {
+/** `layers`: how the request wants them, where that is not what is recorded. */
+function isOnTopOf(facts: RunFacts, upper: string, lower: string, layers = new Map<string, string | null>()) {
+  const below = (name: string) => (layers.has(name) ? layers.get(name)! : (recorded(facts, name)?.below ?? null))
   const seen = new Set<string>()
-  let at = recorded(facts, upper)?.below ?? null
+  let at = below(upper)
   while (at !== null && !seen.has(at)) {
     if (at === lower) return true
     seen.add(at)
-    at = recorded(facts, at)?.below ?? null
+    at = below(at)
   }
   return false
 }
@@ -218,6 +224,7 @@ export async function decidePush(
     if (frozen) throw new PublishRefusal(whyFrozen(frozen))
   }
 
+  const layers = layersOf(facts, request)
   return {
     repository: facts.repository,
     url: host.gitUrl(client, name),
@@ -229,11 +236,13 @@ export async function decidePush(
         commit,
         expected: known?.commit ?? null,
         mayRewrite: !known?.changedByOthers,
+        // Also the ones that only this request puts there: a new layer must not take commits from the one it goes under.
         above: facts.branches
-          .filter((other) => isOnTopOf(facts, other.name, name))
-          .map((other) => ({ name: other.name, commit: other.commit, base: recorded(facts, other.below!)?.commit ?? null })),
+          .filter((other) => isOnTopOf(facts, other.name, name) || isOnTopOf(facts, other.name, name, layers))
+          .map((other) => ({ name: other.name, commit: other.commit, base: other.below === null ? null : (recorded(facts, other.below)?.commit ?? null) })),
       }
     }),
+    startingBranch: facts.startingBranch,
     startingCommit: facts.startingCommit,
     committerEmail: facts.committerEmail,
     allowWorkflowChanges: facts.allowWorkflowChanges,
@@ -268,16 +277,25 @@ export interface PullOutcome {
   note?: string
 }
 
-const footer = '\n\n---\n*Made by an agent in Sprout, for the person who opened this pull request.*'
+/**
+ * The end of every description. It has the ID that was saved before the draft was asked for, so that one
+ * whose number was lost can be told from one that the same person opened by hand.
+ */
+const footerOf = (attempt: string | null) =>
+  `---\n*Made by an agent in Sprout, for the person who opened this pull request.*${attempt === null ? '' : `\n<!-- sprout: ${attempt} -->`}`
 
-const textOf = ({ title, description }: { title: string; description: string }) => ({
+/** GitHub may send the lines back with other endings. */
+const plain = (text: string) => text.replaceAll('\r\n', '\n').trim()
+
+const textOf = ({ title, description }: PublishRequest['branches'][number], attempt: string | null) => ({
   title: title.replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, 250) || 'Untitled',
-  description: `${description.trim()}${footer}`.trim(),
+  description: `${description.trim()}\n\n${footerOf(attempt)}`.trim(),
 })
 
 /**
  * Opens and updates the drafts for branches that were just pushed, from the bottom up. Doing it again
- * after a failure is safe: it first looks for what is there. `opened` saves a number at once.
+ * after a failure is safe: it first looks for what is there. `starting` saves an attempt before GitHub is
+ * asked for a draft, and `opened` its number at once.
  */
 export async function updatePulls(
   host: PublishingHost,
@@ -286,25 +304,37 @@ export async function updatePulls(
   /** Read before each write, because the run can be stopped or marked as private in between. */
   readFacts: () => Promise<RunFacts>,
   request: PublishRequest,
+  starting: (branch: string, attempt: string) => Promise<void>,
   opened: (branch: string, number: number) => Promise<void>,
 ): Promise<PullOutcome[]> {
   const outcomes: PullOutcome[] = []
   const layers = layersOf(await readFacts(), request)
   for (const branch of request.branches) {
     const say = (result: PullOutcome['result'], number: number | null, note?: string) => outcomes.push({ branch: branch.name, number, result, note })
-    try {
+    const checkNow = async () => {
       const facts = await readFacts()
       checkRequest(facts, request)
       await checkRepository(host, actor, repo, facts)
-      const wanted = { ...textOf(branch), target: layers.get(branch.name) ?? facts.startingBranch }
+      return facts
+    }
+    try {
+      const facts = await checkNow()
+      const known = recorded(facts, branch.name)
+      const saved = known?.pullAttempt ?? null
+      const target = layers.get(branch.name) ?? facts.startingBranch
 
-      const found = await findOwn(host, actor, repo, facts, branch.name)
+      const found = await findOwn(host, actor, repo, branch.name, known?.pullNumber ?? null, saved)
       if (found && 'note' in found) {
         say('skipped', found.number, found.note)
         continue
       }
       if (!found) {
-        const number = await open(host, actor, repo, facts, { ...wanted, source: branch.name })
+        // The same one each time, because an earlier request can still arrive.
+        const attempt = saved ?? randomUUID()
+        if (saved === null) await starting(branch.name, attempt)
+        // Again, because looking took time. The same before an edit.
+        await checkNow()
+        const number = await open(host, actor, repo, attempt, { ...textOf(branch, attempt), target, source: branch.name })
         if (number === null) say('unknown', null, 'GitHub did not say whether it opened the pull request. Publish again to find out.')
         else {
           await opened(branch.name, number)
@@ -313,7 +343,8 @@ export async function updatePulls(
         continue
       }
       const { pull } = found
-      if (recorded(facts, branch.name)?.pullNumber !== pull.number) await opened(branch.name, pull.number)
+      const wanted = { ...textOf(branch, saved), target }
+      if (known?.pullNumber !== pull.number) await opened(branch.name, pull.number)
       const frozen = await findFrozen(host, actor, repo, branch.name)
       if (frozen) {
         say('skipped', pull.number, whyFrozen(frozen))
@@ -321,11 +352,13 @@ export async function updatePulls(
       }
       const changes = {
         ...(pull.title !== wanted.title && { title: wanted.title }),
-        // GitHub may send the lines back with other endings.
-        ...(pull.description.replaceAll('\r\n', '\n').trim() !== wanted.description.replaceAll('\r\n', '\n') && { description: wanted.description }),
+        ...(plain(pull.description) !== plain(wanted.description) && { description: wanted.description }),
         ...(pull.target !== wanted.target && { target: wanted.target }),
       }
-      if (Object.keys(changes).length > 0) await host.edit(actor, repo, pull.number, changes)
+      if (Object.keys(changes).length > 0) {
+        await checkNow()
+        await host.edit(actor, repo, pull.number, changes)
+      }
       say(Object.keys(changes).length > 0 ? 'updated' : 'unchanged', pull.number)
     } catch (error) {
       if (!(error instanceof PublishRefusal) && !(error instanceof ProviderError)) throw error
@@ -342,18 +375,21 @@ async function findOwn(
   host: PublishingHost,
   actor: ActorClient,
   repo: RepoRef,
-  facts: RunFacts,
   branch: string,
+  /** As saved. */
+  known: number | null,
+  attempt: string | null,
 ): Promise<{ pull: AgentPull } | { number: number; note: string } | null> {
   const all = (await host.pullsFrom(actor, repo, branch)).filter(({ sourceRepositoryId }) => sourceRepositoryId === repo.hostId)
-  const known = recorded(facts, branch)?.pullNumber ?? null
-  // Without a number: one whose answer was lost, or one that someone opened by hand.
-  const pull = known !== null ? all.find(({ number }) => number === known) : (all.find(({ state }) => state === 'open') ?? all[0])
+  // Without a number: one whose answer was lost, or one that someone opened by hand, maybe the starter.
+  const isOurs = ({ description }: AgentPull) => attempt !== null && plain(description).endsWith(footerOf(attempt))
+  const pull = known !== null ? all.find(({ number }) => number === known) : (all.find((one) => isOurs(one) && one.authorId === actor.account.id) ?? all.find(({ state }) => state === 'open') ?? all[0])
   if (!pull) return known === null ? null : { number: known, note: `Pull request #${known} could not be found, so nothing was changed.` }
   if (pull.state !== 'open') {
     return { number: pull.number, note: `Pull request #${pull.number} was ${pull.state}. It is not opened again, and neither is another one for this branch.` }
   }
   if (pull.authorId !== actor.account.id) return { number: pull.number, note: `Someone else opened pull request #${pull.number} for this branch, so it was left alone.` }
+  if (known === null && !isOurs(pull)) return { number: pull.number, note: `Pull request #${pull.number} for this branch was not opened by this run, so it was left alone.` }
   return { pull }
 }
 
@@ -362,17 +398,15 @@ async function open(
   host: PublishingHost,
   actor: ActorClient,
   repo: RepoRef,
-  facts: RunFacts,
+  attempt: string,
   input: Parameters<PublishingHost['openDraft']>[2],
 ): Promise<number | null> {
-  // Once more, because looking for an existing one took time.
-  await checkRepository(host, actor, repo, facts)
   try {
     return await host.openDraft(actor, repo, input)
   } catch (error) {
     if (!(error instanceof ProviderError)) throw error
     if (error.outcomeUnknown) {
-      const found = await findOwn(host, actor, repo, facts, input.source)
+      const found = await findOwn(host, actor, repo, input.source, null, attempt)
       return found && 'pull' in found ? found.pull.number : null
     }
     if (error.status === 422) {
@@ -403,6 +437,8 @@ export interface PublishSteps {
   refused(reason: string, changed: string[], endsPush: boolean): Promise<void>
   /** Nobody can say whether it arrived. From here on `facts` has `hasUnclearPush`, until a person has settled it. */
   unclear(): Promise<void>
+  /** Before a draft is asked for. Has to be saved for good when this returns, so that `facts` has it as `pullAttempt`. */
+  pullStarting(branch: string, attempt: string): Promise<void>
   pullOpened(branch: string, number: number): Promise<void>
   /** Only for tests. See `provider-trial.ts`. */
   proven?: readonly string[]
@@ -454,7 +490,7 @@ export async function publish(steps: PublishSteps, request: PublishRequest): Pro
   }
 
   await steps.pushed(result.branches, layers)
-  const pulls = await updatePulls(host, actor, repo, steps.facts, request, steps.pullOpened)
+  const pulls = await updatePulls(host, actor, repo, steps.facts, request, steps.pullStarting, steps.pullOpened)
   const warnings: string[] = []
   for (const { name, before, after } of result.branches) {
     if (before === after) continue

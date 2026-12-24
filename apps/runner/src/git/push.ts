@@ -20,5 +20,5 @@ const result = pushCommits({
   maxFileBytes: Number(process.env.MAX_BYTES) > 0 ? 2 * Number(process.env.MAX_BYTES) : undefined,
   log: (text) => process.stderr.write(text),
 })
-console.log(JSON.stringify(result))
-process.exit(0)
+// Ends only once all of it is written.
+process.stdout.write(`${JSON.stringify(result)}\n`, () => process.exit(0))

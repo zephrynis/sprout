@@ -143,6 +143,8 @@ export const allowedPushSchema = z
       .min(1)
       .max(50)
       .refine((branches) => unique(branches, (branch) => branch.name), { message: 'Names a branch twice' }),
+    /** Where the stack goes in the end. What it has belongs to no layer. */
+    startingBranch: branchName,
     /** The run's starting commit. Older history is refused. */
     startingCommit: commit,
     /** The only committer the new commits may have. */

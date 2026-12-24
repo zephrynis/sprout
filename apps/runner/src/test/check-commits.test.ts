@@ -162,6 +162,51 @@ test('refuses an upper layer in the branch below it', () => {
   assert.match(reasonOf(check(more, {}, { expected: lower, above: unknown })), /Sync first/)
 })
 
+test('refuses a new layer that takes commits from the one it goes under', () => {
+  const lower = world.commit({ lower: '1' })
+  const part = world.commit({ upper: '1' })
+  const top = world.commit({ upper: '2' })
+  const above = [{ name: two, commit: top, base: lower }]
+  const insert = (commit: string, upper: string) =>
+    world.check(world.allowed([{ name: one, commit: lower, expected: null }, { name: `${prefix}/between`, commit, above }, { name: two, commit: upper, expected: top }]))
+  // As it was published before.
+  assert.equal(world.check(world.allowed([{ name: one, commit: lower }, { name: two, commit: top }])).result, 'checked')
+  assert.match(reasonOf(insert(part, top)), /contains commits of/)
+  world.checkout(lower)
+  const between = world.commit({ between: '1' })
+  assert.equal(insert(between, world.commit({ upper: '2' })).result, 'checked')
+})
+
+test('knows the commits of an upper layer also after they were fetched', async () => {
+  const other = await GitWorld.open()
+  try {
+    const lower = other.commit({ lower: '1' })
+    const upper = other.commit({ upper: '1' })
+    other.git(other.work, ['push', '--quiet', other.host, `${lower}:refs/heads/${one}`, `${upper}:refs/heads/${two}`])
+    other.fetch(one, two)
+    const above = [{ name: two, commit: upper, base: lower }]
+    const publish = (commit: string, expected = lower, layers = above) => other.check(other.allowed([{ name: one, commit, expected, above: layers }]))
+    assert.match(reasonOf(publish(other.commit({ lower: '2' }))), /contains commits of/)
+
+    // What main has belongs to no layer, also if the upper one had it first.
+    const theirs = other.someoneElse('main', other.start)
+    other.fetch('main')
+    const merge = (commit: string) => {
+      const tree = other.git(other.work, ['merge-tree', '--write-tree', commit, theirs])
+      return other.git(other.work, ['commit-tree', tree, '-p', commit, '-p', theirs, '-m', 'Merge'])
+    }
+    const merged = [{ name: two, commit: merge(upper), base: lower }]
+    assert.equal(other.check(other.allowed([{ name: two, commit: merged[0].commit, expected: upper }])).result, 'checked')
+    assert.equal(publish(merge(lower), lower, merged).result, 'checked')
+
+    // A person has put the upper one into the lower one already, so going on from there moves nothing.
+    other.checkout(upper)
+    assert.equal(publish(other.commit({ lower: '3' }), upper).result, 'checked')
+  } finally {
+    other.close()
+  }
+})
+
 test('lets a branch that others have changed only grow', () => {
   const mine = world.commit({ mine: '1' })
   world.git(world.work, ['push', '--quiet', world.host, `${mine}:refs/heads/${one}`])

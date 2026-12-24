@@ -108,7 +108,10 @@ function check({ rules, cleanCopy, bundle, earlierPacks, pack, temp, log }: Chec
   const known = new Git(cleanCopy, options).lines(['for-each-ref', '--format=%(objectname)', 'refs/heads'])
   if (!git.hasCommits([startingCommit, ...known])) throw new Error('The clean copy is not complete')
   const not = [startingCommit, ...known].map((id) => `^${id}`)
-  const since = (...ids: string[]) => git.lines(['rev-list', '--stdin'], { input: `${[...ids, ...not].join('\n')}\n` })
+  const list = (ids: string[]) => git.lines(['rev-list', '--stdin'], { input: `${ids.join('\n')}\n` })
+  // For who a commit belongs to it does not matter whether it is new: a sync also fetches the run's own branches.
+  const main = new Git(cleanCopy, options).lines(['for-each-ref', '--format=%(objectname)', `refs/heads/${rules.startingBranch}`])
+  const inLayers = (...ids: string[]) => list([...ids, ...[startingCommit, ...main].map((id) => `^${id}`)])
 
   for (const { name, commit } of branches) {
     // A tag has an ID as well.
@@ -119,11 +122,11 @@ function check({ rules, cleanCopy, bundle, earlierPacks, pack, temp, log }: Chec
   const everything = git.try(['rev-list', '--objects', '--quiet', '--stdin'], { input: `${[...tips, ...not].join('\n')}\n` })
   if (everything.status !== 0) refuse('Some of what the commits need did not arrive.')
 
-  const commits = since(...tips)
+  const commits = list([...tips, ...not])
   if (commits.length > maxCommits) refuse(`These are more than the ${maxCommits} commits that can be published.`)
   checkEach(git, rules, commits)
   checkFiles(git, commits)
-  checkBranches(git, rules, new Set(commits), since)
+  checkBranches(git, rules, new Set(commits), inLayers)
 
   const unfinished = `${pack}.new`
   try {
@@ -239,7 +242,7 @@ function readCommits(git: Git, ids: string[]) {
 }
 
 /** The rules about where each branch may go, and how they lie on top of one another. */
-function checkBranches(git: Git, { branches }: CheckRules, isNew: Set<string>, since: (...ids: string[]) => string[]) {
+function checkBranches(git: Git, { branches }: CheckRules, isNew: Set<string>, inLayers: (...ids: string[]) => string[]) {
   for (const [i, { name, commit, expected, mayRewrite, above = [] }] of branches.entries()) {
     if (commit !== expected && !isNew.has(commit)) refuse(`${name} has no commits of its own yet.`)
     if (expected && !mayRewrite && !git.onlyAdds(expected, commit)) {
@@ -249,12 +252,13 @@ function checkBranches(git: Git, { branches }: CheckRules, isNew: Set<string>, s
       if (git.isAncestor(upper.commit, commit)) refuse(`${name} contains all of ${upper.name}, which belongs on top of it.`)
     }
     if (above.length === 0) continue
-    const inThis = new Set(since(commit))
+    // What the branch has already is not being moved into it now.
+    const added = new Set(inLayers(commit, ...(expected && git.hasCommits([expected]) ? [`^${expected}`] : [])))
     for (const upper of above) {
       const ends = upper.base ? [upper.commit, upper.base] : [upper.commit]
       if (!git.hasCommits(ends)) refuse(`${upper.name}, which is on top of ${name}, has changed. Sync first.`)
-      const layer = since(upper.commit, ...(upper.base ? [`^${upper.base}`] : []))
-      if (layer.some((id) => inThis.has(id))) refuse(`${name} contains commits of ${upper.name}, which belong on top of it.`)
+      const layer = inLayers(upper.commit, ...(upper.base ? [`^${upper.base}`] : []))
+      if (layer.some((id) => added.has(id))) refuse(`${name} contains commits of ${upper.name}, which belong on top of it.`)
     }
   }
 }
