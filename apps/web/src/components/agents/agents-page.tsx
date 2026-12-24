@@ -120,7 +120,7 @@ function ClaudeCode({ account, isChecking, onCheck }: { account: ClaudeAccount; 
                   disabled={disconnect.isPending}
                   onClick={() => {
                     cancel.reset()
-                    disconnect.mutate(undefined, { onSettled: () => setConfirming(false) })
+                    disconnect.mutate(signIn?.id, { onSettled: () => setConfirming(false) })
                   }}
                 >
                   {disconnect.isPending ? 'Disconnecting…' : 'Confirm disconnect'}
@@ -162,8 +162,8 @@ function ClaudeCode({ account, isChecking, onCheck }: { account: ClaudeAccount; 
           output={signIn.output}
           isBusy={isChecking || cancel.isPending || disconnect.isPending}
           onCheck={onCheck}
-          onDismiss={() => cancel.mutate()}
-          onDelete={() => disconnect.mutate()}
+          onDismiss={() => cancel.mutate(signIn.id)}
+          onDelete={() => disconnect.mutate(signIn.id)}
         />
       )}
       {cancel.isError && (
@@ -298,7 +298,7 @@ function SignIn({ signIn, cancel }: { signIn: ClaudeSignIn; cancel: ReturnType<t
         <SettingsButton data-primary type="submit" disabled={!code.trim() || isChecking}>
           Send code
         </SettingsButton>
-        <SettingsButton variant="ghost" type="button" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
+        <SettingsButton variant="ghost" type="button" disabled={cancel.isPending} onClick={() => cancel.mutate(signIn.id)}>
           Cancel
         </SettingsButton>
         <p role="status" className="text-sm text-muted-foreground">

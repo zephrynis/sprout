@@ -117,16 +117,19 @@ export function useEnterClaudeCode() {
 export function useCancelClaudeSignIn() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: api.cancelClaudeSignIn,
+    mutationFn: (attempt: string) => api.cancelClaudeSignIn(attempt),
     onSuccess: (accounts) => queryClient.setQueryData(agentAccountsQuery.queryKey, accounts),
+    // It may have been refused because the page is out of date.
+    onError: () => queryClient.invalidateQueries({ queryKey: agentAccountsQuery.queryKey }),
   })
 }
 
 export function useDisconnectClaude() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: api.disconnectClaude,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: agentAccountsQuery.queryKey }),
+    mutationFn: (attempt?: string) => api.disconnectClaude(attempt),
+    // Also after a refusal, which can mean that the page is out of date.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: agentAccountsQuery.queryKey }),
   })
 }
 

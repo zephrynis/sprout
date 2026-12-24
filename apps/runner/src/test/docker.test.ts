@@ -173,6 +173,18 @@ describe('Docker', { skip }, () => {
       assert.equal((await runner.signIn(id)).state, 'done')
     })
 
+    test('does not report a sign-in from memory once it is removed', async () => {
+      runner = await world.open()
+      const account = randomUUID()
+      const id = await runner.startSignIn(account, 'subscription')
+      await runner.enterCode(id, signInCode)
+      assert.equal((await over(id)).state, 'done')
+      // The question comes while the account is being removed, and is answered after that.
+      const removing = runner.removeAccount(account)
+      await assert.rejects(runner.signIn(id))
+      await removing
+    })
+
     test('deletes a sign-in even if the program cannot sign out', async () => {
       runner = await world.open()
       const account = await connect(runner)

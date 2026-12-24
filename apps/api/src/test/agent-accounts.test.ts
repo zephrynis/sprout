@@ -48,6 +48,12 @@ const page = async (client = person) => (await client.get('/account/agents')).bo
 const start = (method = 'subscription', client = person) => client.post('/account/agents/claude/sign-in', { method })
 const enter = (code: string, client = person) => client.post('/account/agents/claude/sign-in/code', { code })
 const stored = async () => (await db.select().from(agentAccounts).where(eq(agentAccounts.userId, userId)))[0]
+/** What the page asks for while it shows this attempt, by default the latest one. */
+const dismiss = async (attempt?: string | null) => person.delete(`/account/agents/claude/sign-in?attempt=${attempt ?? (await stored()).signInId}`)
+const remove = async (attempt?: string | null) => {
+  const shown = attempt ?? (await stored())?.signInId
+  return person.delete(`/account/agents/claude${shown ? `?attempt=${shown}` : ''}`)
+}
 const disconnected = { status: 'disconnected', kind: null, expiresAt: null, signIn: null }
 
 test('is absent until a runner is set up', async () => {
@@ -104,28 +110,28 @@ test('one attempt at a time, which can be cancelled', async () => {
   await start()
   assert.equal((await start()).status, 409)
   assert.equal((await start('bedrock')).status, 400)
-  const cancelled = await person.delete('/account/agents/claude/sign-in')
+  const cancelled = await dismiss()
   assert.deepEqual([cancelled.body.claude.status, cancelled.body.claude.signIn.state], ['disconnected', 'cancelled'])
   // Shown until it is cleared away.
   assert.equal((await page()).claude.signIn.state, 'cancelled')
-  assert.deepEqual((await person.delete('/account/agents/claude/sign-in')).body.claude, disconnected)
-  assert.equal((await person.delete('/account/agents/claude/sign-in')).status, 200)
+  assert.deepEqual((await dismiss()).body.claude, disconnected)
+  assert.equal((await person.delete('/account/agents/claude/sign-in')).status, 400)
   assert.equal((await start()).status, 201)
 })
 
 test('a sign-in that finished while nobody looked still counts, also when it is cancelled late', async () => {
   await start()
   await enter(fakeSignInCode)
-  assert.equal((await person.delete('/account/agents/claude/sign-in')).body.claude.status, 'connected')
+  assert.equal((await dismiss()).body.claude.status, 'connected')
 })
 
 test('a sign-in that was saved before the attempt was cancelled is shown, and can be removed', async () => {
   await start()
   const { volumeId } = await stored()
   world.accounts.set(volumeId, { kind: 'fake', expiresAt: null })
-  const { claude } = (await person.delete('/account/agents/claude/sign-in')).body
+  const { claude } = (await dismiss()).body
   assert.deepEqual(claude, { ...disconnected, status: 'connected', kind: 'fake' })
-  await person.delete('/account/agents/claude')
+  await remove()
   assert.ok(!world.accounts.has(volumeId))
 })
 
@@ -139,9 +145,9 @@ test('an attempt that may have left a sign-in behind stays until that is known o
       if (end === 'lost') world.signIns.clear()
       assert.equal((await page()).claude.signIn.state, 'unknown')
       // It cannot be cleared away like one that failed.
-      assert.equal((await person.delete('/account/agents/claude/sign-in')).body.claude.signIn.state, 'unknown')
+      assert.equal((await dismiss()).body.claude.signIn.state, 'unknown')
       if (end === 'remove') {
-        assert.equal((await person.delete('/account/agents/claude')).status, 200)
+        assert.equal((await remove()).status, 200)
         assert.ok(!world.accounts.has(volumeId))
         assert.deepEqual((await page()).claude, disconnected)
       }
@@ -149,8 +155,89 @@ test('an attempt that may have left a sign-in behind stays until that is known o
       world.accountsUnreadable = false
     }
     if (end !== 'remove') assert.deepEqual((await page()).claude, { ...disconnected, status: 'connected', kind: 'fake' })
-    await person.delete('/account/agents/claude')
+    await remove()
   }
+})
+
+/** Leaves a page open that shows an attempt which failed, or of which nobody knows how it ended. */
+async function openStalePage(state: 'failed' | 'unknown') {
+  await start()
+  await enter(state === 'failed' ? 'wrong' : fakeSignInCode)
+  world.accountsUnreadable = state === 'unknown'
+  const { signIn } = (await page()).claude
+  world.accountsUnreadable = false
+  assert.equal(signIn.state, state)
+  // Nothing is left of it when the other page connects.
+  if (state === 'unknown') await remove(signIn.id)
+  return signIn.id as string
+}
+
+test('a page that is out of date does not delete a newer sign-in', async () => {
+  for (const state of ['failed', 'unknown'] as const) {
+    const stale = await openStalePage(state)
+    await start()
+    // Neither while the newer attempt is under way, nor once it has connected the account.
+    assert.equal((await remove(stale)).status, 409)
+    assert.equal((await page()).claude.signIn.state, 'waiting')
+    await enter(fakeSignInCode)
+    assert.equal((await page()).claude.status, 'connected')
+    const refused = await remove(stale)
+    assert.equal(refused.status, 409)
+    assert.match(refused.body.error.message, /nothing was done/)
+    assert.equal((await dismiss(stale)).status, 409)
+
+    const { volumeId, busyUntil } = await stored()
+    assert.ok(world.accounts.has(volumeId))
+    assert.equal(busyUntil, null)
+    assert.equal((await page()).claude.status, 'connected')
+    assert.equal((await remove()).status, 200)
+  }
+})
+
+test('a page that is out of date does not cancel or clear away a newer attempt', async () => {
+  const stale = await openStalePage('failed')
+  const { id } = (await start()).body.claude.signIn
+  assert.notEqual(id, stale)
+  assert.equal((await dismiss(stale)).status, 409)
+  assert.deepEqual([(await page()).claude.signIn.id, (await page()).claude.signIn.state], [id, 'waiting'])
+  // Nor does a page that showed no attempt at all.
+  assert.equal((await person.delete('/account/agents/claude')).status, 409)
+  assert.equal((await page()).claude.signIn.state, 'waiting')
+
+  await enter('wrong')
+  assert.equal((await dismiss(stale)).status, 409)
+  assert.deepEqual([(await page()).claude.signIn.id, (await page()).claude.signIn.state], [id, 'failed'])
+  assert.deepEqual((await dismiss(id)).body.claude, disconnected)
+})
+
+test('an attempt is not dismissed or deleted while a newer one is being started', async () => {
+  const stale = await openStalePage('failed')
+  // The runner has started the newer one, but its answer takes a while, so the older is still stored.
+  let hasStarted = () => {}
+  let sendAnswer = () => {}
+  const started = new Promise<void>((resolve) => (hasStarted = resolve))
+  const answer = new Promise<void>((resolve) => (sendAnswer = resolve))
+  const { startSignIn } = FakeRunner.prototype
+  FakeRunner.prototype.startSignIn = async function (account, method) {
+    const id = await startSignIn.call(this, account, method)
+    hasStarted()
+    await answer
+    return id
+  }
+  try {
+    const starting = start()
+    await started
+    assert.equal((await stored()).signInId, stale)
+    assert.equal((await dismiss(stale)).status, 409)
+    assert.equal((await remove(stale)).status, 409)
+    sendAnswer()
+    assert.equal((await starting).body.claude.signIn.state, 'waiting')
+  } finally {
+    sendAnswer()
+    FakeRunner.prototype.startSignIn = startSignIn
+  }
+  await enter(fakeSignInCode)
+  assert.equal((await page()).claude.status, 'connected')
 })
 
 test('a slow disconnect does not overwrite a newer sign-in', async () => {
@@ -170,12 +257,12 @@ test('a slow disconnect does not overwrite a newer sign-in', async () => {
     return result
   }
   try {
-    const disconnecting = person.delete('/account/agents/claude')
+    const disconnecting = remove()
     await removed
     const early = await start()
     assert.equal(early.status, 409)
     assert.match(early.body.error.message, /right now/)
-    assert.equal((await person.delete('/account/agents/claude')).status, 409)
+    assert.equal((await remove()).status, 409)
     sendAnswer()
     assert.equal((await disconnecting).status, 200)
   } finally {
@@ -205,13 +292,13 @@ test('an attempt the runner no longer knows is forgotten', async () => {
 })
 
 test('disconnecting removes the sign-in and says what Claude Code said', async () => {
-  assert.deepEqual((await person.delete('/account/agents/claude')).body, { output: '' })
+  assert.deepEqual((await remove()).body, { output: '' })
   await start()
   await enter(fakeSignInCode)
   await page()
   const { volumeId } = await stored()
   assert.ok(world.accounts.has(volumeId))
-  assert.match((await person.delete('/account/agents/claude')).body.output, /Signed out/)
+  assert.match((await remove()).body.output, /Signed out/)
   assert.ok(!world.accounts.has(volumeId))
   assert.deepEqual((await page()).claude, disconnected)
 })
@@ -249,9 +336,9 @@ test('a runner that is away, not ready or has another secret changes nothing', a
   assert.equal(notReady.status, 503)
   assert.ok(!notReady.body.error.message.includes('detail'))
   process.env.SPROUT_RUNNER_SECRET = 'another-secret-0123456789-0123456789'
-  assert.equal((await person.delete('/account/agents/claude')).status, 503)
+  assert.equal((await remove()).status, 503)
   process.env.SPROUT_RUNNER_URL = 'http://127.0.0.1:1'
-  assert.equal((await person.delete('/account/agents/claude')).status, 503)
+  assert.equal((await remove()).status, 503)
   // What is stored is shown without asking the runner.
   assert.equal((await page()).claude.status, 'connected')
 })
@@ -260,7 +347,7 @@ test('attempts are limited', async () => {
   const statuses: number[] = []
   for (let i = 0; i < 25; i++) {
     statuses.push((await start()).status)
-    await person.delete('/account/agents/claude/sign-in')
+    await dismiss()
   }
   assert.equal(statuses[0], 201)
   assert.equal(statuses.at(-1), 429)

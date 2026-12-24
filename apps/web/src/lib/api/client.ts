@@ -469,6 +469,8 @@ export interface NotificationSettings {
  * With `unknown` it has ended, but it could not be checked whether a sign-in was saved.
  */
 export interface ClaudeSignIn {
+  /** Sent along when it is cancelled, dismissed or deleted, so that a newer one is left alone. */
+  id: string
   state: 'waiting' | 'failed' | 'cancelled' | 'timed_out' | 'unknown'
   /** What the program printed. Plain text. */
   output: string
@@ -683,8 +685,11 @@ export const api = {
   startClaudeSignIn: (method: 'subscription' | 'console') =>
     request<AgentAccounts>('POST', '/account/agents/claude/sign-in', { method }),
   enterClaudeCode: (code: string) => request<void>('POST', '/account/agents/claude/sign-in/code', { code }),
-  cancelClaudeSignIn: () => request<AgentAccounts>('DELETE', '/account/agents/claude/sign-in'),
-  disconnectClaude: () => request<{ output: string }>('DELETE', '/account/agents/claude'),
+  cancelClaudeSignIn: (attempt: string) =>
+    request<AgentAccounts>('DELETE', `/account/agents/claude/sign-in?attempt=${segment(attempt)}`),
+  /** With the attempt that is shown, if there is one. */
+  disconnectClaude: (attempt?: string) =>
+    request<{ output: string }>('DELETE', `/account/agents/claude${attempt ? `?attempt=${segment(attempt)}` : ''}`),
 
   // Connections to outside services
   listAvailableIntegrations: () =>

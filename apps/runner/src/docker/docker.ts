@@ -899,6 +899,7 @@ export class DockerRunner implements Runner {
     for (const { Id, Labels } of await this.#containers({ [label.kind]: 'signIn', [label.account]: account })) {
       await this.#removeCell(Labels[label.cell])
       await ifThere(this.#engine.removeVolume(this.#noteName(`end-${Id}`)))
+      this.#signedIn.delete(Labels[label.signIn])
     }
   }
 

@@ -37,29 +37,47 @@ async function find(userId: string) {
 }
 type Account = NonNullable<Awaited<ReturnType<typeof find>>>
 
-/** Longer than a call to the runner can take. It only runs out if the API was stopped in between. */
+/**
+ * Longer than a call to the runner can take, so it only runs out if the API was stopped in between.
+ * Dismissing can make more than one call, but those name the attempt and cannot hit a newer one.
+ */
 const CLAIM_MS = TIMEOUT_MS + 30_000
 
 /**
  * Starts or removes a sign-in while no other request does. The runner takes one call after the
  * other, but what is saved here follows later, and could otherwise overwrite what a newer request
  * has saved. A row lock would hold one of the few database connections for as long as the runner takes.
+ *
+ * `work` gets the account as it is now that nobody else can start or remove a sign-in.
  */
-async function alone<T>(id: string, work: (save: (changes: Partial<Account>) => Promise<unknown>) => Promise<T>): Promise<T> {
+async function alone<T>(
+  id: string,
+  work: (save: (changes: Partial<Account>) => Promise<unknown>, account: Account) => Promise<T>,
+): Promise<T> {
   const busyUntil = new Date(Date.now() + CLAIM_MS)
-  const claimed = await db
+  const [account] = await db
     .update(agentAccounts)
     .set({ busyUntil })
     .where(and(eq(agentAccounts.id, id), or(isNull(agentAccounts.busyUntil), lt(agentAccounts.busyUntil, new Date()))))
-    .returning({ id: agentAccounts.id })
-  if (claimed.length === 0) {
+    .returning()
+  if (!account) {
     throw new ApiError(409, 'conflict', 'This account is being connected or disconnected right now. Try again in a moment.')
   }
   const mine = and(eq(agentAccounts.id, id), eq(agentAccounts.busyUntil, busyUntil))
   try {
-    return await work((changes) => db.update(agentAccounts).set(changes).where(mine))
+    return await work((changes) => db.update(agentAccounts).set(changes).where(mine), account)
   } finally {
     await db.update(agentAccounts).set({ busyUntil: null }).where(mine)
+  }
+}
+
+/**
+ * Refuses what was asked for on a page that is out of date, which would otherwise hit an attempt or
+ * a sign-in that the person did not see there. Only means something while the account is claimed.
+ */
+function mustBeShown(account: Account, attempt: string | undefined) {
+  if ((account.signInId ?? undefined) !== attempt) {
+    throw new ApiError(409, 'conflict', 'This sign-in has changed since the page was loaded, so nothing was done. Look at it again first.')
   }
 }
 
@@ -100,15 +118,16 @@ async function readAttempt(signInId: string, volumeId: string) {
 async function overview(userId: string) {
   if (!runnerInstalled()) return { installed: false, claude: null }
   let account = await find(userId)
-  const signIn = account?.signInId ? await readAttempt(account.signInId, account.volumeId) : null
-  if (account?.signInId && !signIn) account = await find(userId)
+  const signInId = account?.signInId
+  const attempt = account && signInId ? await readAttempt(signInId, account.volumeId) : null
+  if (signInId && !attempt) account = await find(userId)
   return {
     installed: true,
     claude: {
       status: account?.status ?? 'disconnected',
       kind: account?.kind ?? null,
       expiresAt: account?.expiresAt ?? null,
-      signIn,
+      signIn: signInId && attempt ? { id: signInId, ...attempt } : null,
     },
   }
 }
@@ -167,29 +186,37 @@ export const agentAccountRoutes = new Hono<AppEnv>()
   /**
    * Cancels the attempt, which then still shows how it ended, or clears away one that has ended.
    * One that may have left a sign-in behind stays until that is known or the account is removed.
+   * `attempt` is the one the page showed.
    */
   .delete('/claude/sign-in', async (c) => {
     const { user } = c.var.auth
+    const shown = c.req.query('attempt')
+    if (!shown) throw new ApiError(400, 'invalid_request', 'attempt: Required')
     const account = await find(user.id)
-    if (account?.signInId) {
-      const { signInId, volumeId } = account
-      const attempt = await readAttempt(signInId, volumeId)
+    if (!account) throw new ApiError(409, 'conflict', ENDED)
+    await alone(account.id, async (_save, current) => {
+      mustBeShown(current, shown)
+      const attempt = await readAttempt(shown, current.volumeId)
       if (attempt?.state === 'waiting') {
-        await runner.cancelSignIn(signInId).catch((error: unknown) => {
+        await runner.cancelSignIn(shown).catch((error: unknown) => {
           if (!(error instanceof RunnerRefusal)) throw error
         })
       } else if (attempt && attempt.state !== 'unknown') {
-        await endAttempt(signInId)
+        await endAttempt(shown)
       }
-    }
+    })
     return c.json(await overview(user.id))
   })
 
-  /** Signs out and deletes the volume. Answers with what Claude Code said about it. */
+  /**
+   * Signs out and deletes the volume. Answers with what Claude Code said about it. `attempt` is the
+   * one the page showed, and is left out if it showed none.
+   */
   .delete('/claude', async (c) => {
     const account = await find(c.var.auth.user.id)
     if (!account) return c.json({ output: '' })
-    return alone(account.id, async (save) => {
+    return alone(account.id, async (save, current) => {
+      mustBeShown(current, c.req.query('attempt'))
       const { output } = await relay(runner.removeAccount(account.volumeId), 'A run is using this account. Stop it first.')
       await save({ status: 'disconnected', kind: null, expiresAt: null, signInId: null })
       return c.json({ output })

@@ -146,11 +146,11 @@ Signing in to Claude Code with your own account, where a runner is set up. Only 
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /account/agents` | Whether agents are `installed`, and `claude`: its `status`, `kind` of account, `expiresAt`, and the latest `signIn` attempt with its `state` and the program's `output`, unless it succeeded. The state `unknown` means that it has ended, but a sign-in may have been saved |
+| `GET /account/agents` | Whether agents are `installed`, and `claude`: its `status`, `kind` of account, `expiresAt`, and the latest `signIn` attempt with its `id`, `state` and the program's `output`, unless it succeeded. The state `unknown` means that it has ended, but a sign-in may have been saved |
 | `POST /account/agents/claude/sign-in` | Start signing in (`method`: `subscription` or `console`, which is API billing) |
 | `POST /account/agents/claude/sign-in/code` | Hand over the `code` that Anthropic shows. It goes to Claude Code and is not stored |
-| `DELETE /account/agents/claude/sign-in` | Cancel, or clear away an attempt that has ended. One whose state is `unknown` stays |
-| `DELETE /account/agents/claude` | Sign out and delete the sign-in. Answers with what the program said (`output`) |
+| `DELETE /account/agents/claude/sign-in?attempt=<id>` | Cancel, or clear away an attempt that has ended. One whose state is `unknown` stays. Refused with 409 if that is no longer the latest attempt |
+| `DELETE /account/agents/claude` | Sign out and delete the sign-in. Answers with what the program said (`output`). Needs `?attempt=<id>` while `signIn` is not null, and is refused with 409 if that has changed |
 
 ### Agents
 
