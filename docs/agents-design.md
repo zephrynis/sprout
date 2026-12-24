@@ -147,7 +147,7 @@ Claude Code 2.1.357 on Docker Desktop, with a fake Anthropic API, dummy credenti
 4. Claude Code writes its own credential file. The container ends.
 5. The runner runs `claude auth status` and passes on only: connected or not, the kind of account, and when the sign-in ends. The program also names the email address and organisation, which are dropped there. It does this however the attempt ended, because a sign-in can be saved just before a cancel or a timeout. If the program cannot be asked, the page says so instead of reporting a failure. After every attempt that did not succeed, the page offers to delete what is there.
 
-The page needs a browser session, allows one attempt at a time, and gives up after 10 minutes, or once the program has printed 1 MB. It is plain text and an input, so it works on a phone. The attempt carries on if the page is closed. Whatever the page changes, it sends the revision of the account it showed, so a tab that is out of date cannot replace, cancel or delete a sign-in that was made in another one. The revision also names the account's owner, so neither can a tab that was left open before someone else signed in to Sprout.
+The page needs a browser session, allows one attempt at a time, and gives up after 10 minutes, or once the program has printed 1 MB. It is plain text and an input, so it works on a phone. The attempt carries on if the page is closed. Whatever the page changes, it sends the revision of the account it showed, so a tab that is out of date cannot replace, cancel or delete a sign-in that was made in another one. The revision also names the account's owner, so neither can a tab that was left open before someone else signed in to Sprout. A sign-in is never replaced or removed under a run that is about to start: Sprout saves that a start may be on its way in the same step in which it checks the revision, and before it changes the sign-in it has the runner stop such a run for good. If the runner can't be told, the sign-in stays as it is.
 
 **Storage**
 
@@ -535,7 +535,7 @@ The details are in [agents-publishing.md](agents-publishing.md).
 - **The starter hears of a run that ended**, unless they or an owner stopped it. It *needs you* if the sign-in has ended or a push is unclear. There is no news yet while a run is still going on.
 - **With several repositories that agents may use, nobody can start one** until *open* exists (step 11). The dialog says so and sends owners to the settings.
 
-Left to later steps: settings for the branch prefix, the tools image and the allowed hosts, which have columns but no page; the operator's own limit on time, which the runner does not tell, so the page names the usual 60 minutes; and saying on a pull request's page that it is frozen.
+Left to later steps: settings for the branch prefix, the tools image and the allowed hosts, which have columns but no page; the operator's own limit on time, which the runner does not tell, so the page names the usual 60 minutes; saying on a pull request's page that it is frozen; and knowing whose account a deleted run was to use. `agent_runs_at_runner` does not say, so changing any sign-in first has the runner stop every deleted run it has not yet confirmed as removed, also those of other people. That is safe, but one that cannot be stopped holds up everyone's changes. Keeping the account in that table would avoid it, and needs a migration.
 
 ### What step 10 settled
 

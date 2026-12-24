@@ -224,7 +224,8 @@ async function advance(run: Claimed, proven?: readonly string[]) {
   if (run.stopRequestedAt) return finish(run, 'stopped', run.endReason)
   if (run.state === 'working') throw new RunProblem('The runner no longer knows about this run. Its host may have been replaced.')
   if (!status || status.fetch.state === 'not_started') return fetch(run)
-  if (run.stage !== 'fetch') await save(run, { stage: 'fetch' })
+  // Not once it says `work`: a start of that may still be on its way. See `reserveAccount`.
+  if (run.stage === null) await save(run, { stage: 'fetch' })
   if (status.fetch.state === 'running') return
   if (status.fetch.end.outcome !== 'done') return end(run, status.fetch.end)
   await work(run, proven)
@@ -239,9 +240,13 @@ async function startStage(run: Claimed, start: () => Promise<unknown>, reasons: 
     if (!(error instanceof RunnerRefusal)) throw error
     // Also when it had started already and that answer was lost. Then the next look sees it.
     if (error.code === 'conflict') return
-    // Whoever holds the claim starts nothing once a stop was asked for, so this is an instance that was
-    // replaced, and then this is not saved. Otherwise there is nothing to wait for.
-    if (error.code === 'stopped') throw new RunProblem('The runner had already stopped this run.')
+    if (error.code === 'stopped') {
+      // Someone asked for that while the start was on its way. The next look ends the run accordingly.
+      const [now] = await db.select({ stopRequestedAt: agentRuns.stopRequestedAt }).from(agentRuns).where(eq(agentRuns.id, run.id))
+      if (now?.stopRequestedAt) return
+      // Otherwise this is an instance that was replaced, and then this is not saved, or there is nothing to wait for.
+      throw new RunProblem('The runner had already stopped this run.')
+    }
     if (error.code === 'timed_out') throw new OutOfTime()
     const reason = reasons[error.code]
     // Only the work uses the sign-in, and gives reasons for these.
@@ -314,15 +319,42 @@ async function fetch(run: Claimed) {
   )
 }
 
-async function work(run: Claimed, proven?: readonly string[]) {
-  const [account] = run.accountId ? await db.select().from(agentAccounts).where(eq(agentAccounts.id, run.accountId)) : []
+/** Throws unless it is still exactly the sign-in that the starter agreed to. */
+function mustBeAgreedTo(run: Run, account: typeof agentAccounts.$inferSelect | undefined): asserts account {
   if (!account || account.status !== 'connected') throw new RunProblem('Claude Code is no longer connected.', 'sign_in')
   // It waited, and someone signed in anew meanwhile, perhaps to another Claude account than the starter agreed to.
-  if (run.accountRevision !== null && account.revision !== run.accountRevision) {
+  // While an attempt is stored, nobody has looked yet whether it has replaced the sign-in.
+  if (account.revision !== run.accountRevision || account.signInId) {
     throw new RunProblem('The sign-in to Claude Code has changed since this run was started, so it was not used. Start it again.')
   }
+}
+
+/**
+ * Saves that a start of the work may be on its way from now on, in one step with the check that the sign-in
+ * is still the one agreed to. Whoever changes the sign-in marks the account first and then looks for such
+ * runs (see `account-change.ts`), so either this sees the mark, or they see this and stop the run at the
+ * runner. That also holds if the start is held up for however long, or this instance ends.
+ *
+ * Returns the volume, or null if the run has to wait or was stopped.
+ */
+const reserveAccount = (run: Claimed) =>
+  whileMine(run, async (tx, now) => {
+    if (now.stopRequestedAt || !run.accountId) return null
+    const [account] = await tx.select().from(agentAccounts).where(eq(agentAccounts.id, run.accountId)).for('share')
+    mustBeAgreedTo(run, account)
+    if (account.busyUntil && account.busyUntil > new Date()) return null
+    await tx.update(agentRuns).set({ stage: 'work' }).where(eq(agentRuns.id, run.id))
+    return account.volumeId
+  })
+
+async function work(run: Claimed, proven?: readonly string[]) {
+  const [account] = run.accountId ? await db.select().from(agentAccounts).where(eq(agentAccounts.id, run.accountId)) : []
+  mustBeAgreedTo(run, account)
   const publish = (await preparePublishing(run, proven)) ?? undefined
-  await startStage(run, () => runner.startWork(run.id, { account: account.volumeId, prompt: run.input, publish }), {
+  const volumeId = await reserveAccount(run)
+  if (!volumeId) return
+  run.stage = 'work'
+  await startStage(run, () => runner.startWork(run.id, { account: volumeId, prompt: run.input, publish }), {
     not_found: 'Claude Code is no longer connected.',
     expires_soon: 'The sign-in to Claude Code ends before the work could be done. Connect it again.',
   })
@@ -359,11 +391,12 @@ async function end(run: Claimed, how: StageEnd) {
     case 'usage_limit':
       return finish(run, 'failed', how.resetsAt ? `${how.message} It resets at ${how.resetsAt}.` : how.message)
     case 'signed_out':
-      if (run.accountId) {
+      // Only the sign-in it worked with. This can be heard long after, when there is a new one that works.
+      if (run.accountId && run.accountRevision !== null) {
         await db
           .update(agentAccounts)
           .set({ status: 'expired', revision: sql`${agentAccounts.revision} + 1` })
-          .where(and(eq(agentAccounts.id, run.accountId), eq(agentAccounts.status, 'connected')))
+          .where(and(eq(agentAccounts.id, run.accountId), eq(agentAccounts.revision, run.accountRevision), eq(agentAccounts.status, 'connected')))
       }
       return finish(run, 'failed', `${how.message} Connect it again.`, { needs: 'sign_in' })
     case 'lost':

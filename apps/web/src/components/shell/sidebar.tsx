@@ -127,9 +127,12 @@ function WorkspaceSwitcher() {
   const switchWorkspace = useMutation({
     mutationFn: api.switchWorkspace,
     onSuccess: (next) => {
-      // Everything cached belongs to the previous workspace; this screen reloads for the new one.
-      queryClient.clear()
+      // The session first, so that whatever is on the screen moves to the new workspace. That also deletes
+      // what was read about agents: see `viewer-change.ts`.
       queryClient.setQueryData(sessionQuery.queryKey, next)
+      // Everything else cached belongs to the previous workspace, too, and is read anew.
+      const isKept = [sessionQuery.queryKey[0], 'agents']
+      void queryClient.resetQueries({ predicate: ({ queryKey }) => !isKept.includes(String(queryKey[0])) })
     },
   })
 

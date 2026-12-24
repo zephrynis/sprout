@@ -137,6 +137,8 @@ async function prepare(auth: Auth, { issueKey, repositoryId, note }: Wanted, sho
   const [acting] = await actingAccounts(auth, integration, repository.id)
   if (shown && shown.connectionId !== acting?.connectionId) throw accountsChanged()
   if (account?.status !== 'connected') throw refuse('not_signed_in', 'Connect Claude Code in your account settings first.')
+  // Until someone has looked at how it went, it is not known whose sign-in is there.
+  if (account.signInId) throw refuse('not_signed_in', 'A sign-in to Claude Code was begun. Finish it or clear it away in your account settings first.')
   if (account.expiresAt && account.expiresAt.getTime() < Date.now() + USUAL_RUN_MS) {
     throw refuse('expires_soon', 'Your sign-in to Claude Code ends before the work could be done. Connect it again first.')
   }

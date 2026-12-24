@@ -1,7 +1,7 @@
 /** Agents: working on issues, their runs and logs, and a workspace's settings for them. */
 import { type QueryClient, queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { PullRequestRef } from '@/lib/types'
-import { useViewer } from '@/lib/session'
+import { useViewer, viewerIn } from '@/lib/session'
 import { ApiError, request } from './client'
 
 const segment = encodeURIComponent
@@ -139,11 +139,12 @@ type Switches = Pick<AgentSettings, 'enabled' | 'allowPrivateToPublic' | 'allowW
 // ---------------------------------------------------------------------------
 // Endpoints
 
-/** Whatever changes something names whom the page showed (see `useViewer`), and is refused if that is not who is signed in. */
+/** Every request names whom the page shows (see `useViewer`), and is refused if that is not who is signed in. */
 const as = (viewer: string) => ({ 'X-Sprout-Viewer': viewer })
 
 export const agentsApi = {
-  forIssue: (issueKey: string) => request<IssueAgents>('GET', `/agents/runs?issueKey=${segment(issueKey)}`),
+  forIssue: (issueKey: string, viewer: string) =>
+    request<IssueAgents>('GET', `/agents/runs?issueKey=${segment(issueKey)}`, undefined, as(viewer)),
   preview: (input: { issueKey: string; repositoryId: string }, viewer: string) =>
     request<RunPreview>('POST', '/agents/runs/preview', input, as(viewer)),
   start: ({
@@ -152,25 +153,33 @@ export const agentsApi = {
   }: { viewer: string; issueKey: string; repositoryId: string; note: string; input: string; requestId: string } & Pick<RunPreview, 'accounts'>) =>
     request<AgentRun>('POST', '/agents/runs', input, as(viewer)),
   stop: ({ id, viewer }: { id: string; viewer: string }) => request<AgentRun>('POST', `/agents/runs/${segment(id)}/stop`, {}, as(viewer)),
-  run: (id: string) => request<AgentRun>('GET', `/agents/runs/${segment(id)}`),
-  unclearPush: (id: string) => request<UnclearPush>('GET', `/agents/runs/${segment(id)}/unclear-push`),
+  run: (id: string, viewer: string) => request<AgentRun>('GET', `/agents/runs/${segment(id)}`, undefined, as(viewer)),
+  unclearPush: (id: string, viewer: string) =>
+    request<UnclearPush>('GET', `/agents/runs/${segment(id)}/unclear-push`, undefined, as(viewer)),
   settlePush: (id: string, { viewer, ...input }: { viewer: string; id: string; isOurs: boolean; branches: { name: string; commit: string | null }[] }) =>
     request<AgentRun>('POST', `/agents/runs/${segment(id)}/unclear-push`, input, as(viewer)),
-  log: (id: string, after: number) => request<RunLog>('GET', `/agents/runs/${segment(id)}/log?after=${after}`),
-  runProtection: (id: string) =>
-    request<{ repositoryId: string; branch: string; protection: Protection }[]>('GET', `/agents/runs/${segment(id)}/protection`),
-  settings: () => request<AgentSettings>('GET', '/agents/settings'),
+  log: (id: string, after: number, viewer: string) =>
+    request<RunLog>('GET', `/agents/runs/${segment(id)}/log?after=${after}`, undefined, as(viewer)),
+  runProtection: (id: string, viewer: string) =>
+    request<{ repositoryId: string; branch: string; protection: Protection }[]>('GET', `/agents/runs/${segment(id)}/protection`, undefined, as(viewer)),
+  settings: (viewer: string) => request<AgentSettings>('GET', '/agents/settings', undefined, as(viewer)),
   updateSettings: (changes: Partial<Switches>, viewer: string) => request<AgentSettings>('PATCH', '/agents/settings', changes, as(viewer)),
   exclude: (repositoryId: string, viewer: string) =>
     request<AgentSettings>('POST', '/agents/excluded-repositories', { repositoryId }, as(viewer)),
   letIn: (exclusionId: string, viewer: string) =>
     request<void>('DELETE', `/agents/excluded-repositories/${segment(exclusionId)}`, undefined, as(viewer)),
   /** By repository. */
-  protection: () => request<Record<string, Protection>>('GET', '/agents/protection'),
+  protection: (viewer: string) => request<Record<string, Protection>>('GET', '/agents/protection', undefined, as(viewer)),
 }
 
 // ---------------------------------------------------------------------------
 // Queries
+
+/**
+ * Everything read here is kept for one person in one workspace, and never shown to another. See
+ * `viewer-change.ts`, which also deletes it once someone else is signed in.
+ */
+const keyFor = (viewer: string, ...rest: string[]) => ['agents', viewer, ...rest]
 
 export const isActive = ({ state }: Pick<AgentRun, 'state'>) => state === 'queued' || state === 'preparing' || state === 'working'
 
@@ -178,17 +187,19 @@ const LOOK_AGAIN = 2_000
 /** After an answer that did not come, so that a code host that is away is not asked all the time. */
 const TRY_AGAIN = 10_000
 
-export const issueAgentsQuery = (issueKey: string) =>
+export const issueAgentsQuery = (issueKey: string, viewer: string) =>
   queryOptions({
-    queryKey: ['agents', 'issue', issueKey],
-    queryFn: () => agentsApi.forIssue(issueKey),
+    queryKey: keyFor(viewer, 'issue', issueKey),
+    queryFn: () => agentsApi.forIssue(issueKey, viewer),
+    enabled: viewer !== '',
     refetchInterval: ({ state }) => (state.data?.run && isActive(state.data.run) ? 5_000 : false),
   })
 
-export const agentRunQuery = (id: string) =>
+export const agentRunQuery = (id: string, viewer: string) =>
   queryOptions({
-    queryKey: ['agents', 'run', id],
-    queryFn: () => agentsApi.run(id),
+    queryKey: keyFor(viewer, 'run', id),
+    queryFn: () => agentsApi.run(id, viewer),
+    enabled: viewer !== '',
     refetchInterval: ({ state }) => (!state.data || !isActive(state.data) ? false : state.status === 'error' ? TRY_AGAIN : LOOK_AGAIN),
   })
 
@@ -196,7 +207,7 @@ export const agentRunQuery = (id: string) =>
  * Adds what is new to what was read before. An answer that says the log is hidden replaces all of it,
  * so nothing stays on the page of someone who may no longer read it.
  */
-export async function readRunLog(id: string, known: RunLog | undefined, read = agentsApi.log): Promise<RunLog> {
+export async function readRunLog(id: string, known: RunLog | undefined, read: (id: string, after: number) => Promise<RunLog>): Promise<RunLog> {
   let events = known && !known.hidden ? known.events : []
   for (;;) {
     const page = await read(id, events.at(-1)?.sequence ?? 0)
@@ -206,57 +217,65 @@ export async function readRunLog(id: string, known: RunLog | undefined, read = a
   }
 }
 
-export const runLogQuery = (id: string) =>
+export const runLogQuery = (id: string, viewer: string) =>
   queryOptions({
-    queryKey: ['agents', 'log', id],
-    queryFn: ({ client, queryKey }) => readRunLog(id, client.getQueryData<RunLog>(queryKey)),
+    queryKey: keyFor(viewer, 'log', id),
+    queryFn: ({ client, queryKey }) => readRunLog(id, client.getQueryData<RunLog>(queryKey), (run, after) => agentsApi.log(run, after, viewer)),
+    enabled: viewer !== '',
     // Not kept for long after leaving the page: it can quote code.
     gcTime: 60_000,
     refetchInterval: ({ state }) =>
       state.status === 'error' ? TRY_AGAIN : !state.data || state.data.hidden || state.data.isOver ? false : LOOK_AGAIN,
   })
 
-export const runProtectionQuery = (id: string) =>
-  queryOptions({ queryKey: ['agents', 'run-protection', id], queryFn: () => agentsApi.runProtection(id), staleTime: 5 * 60_000 })
+export const runProtectionQuery = (id: string, viewer: string) =>
+  queryOptions({ queryKey: keyFor(viewer, 'run-protection', id), queryFn: () => agentsApi.runProtection(id, viewer), staleTime: 5 * 60_000 })
 /** Does not change by itself while someone looks at it, because they answer for what they see. */
-export const unclearPushQuery = (id: string) =>
+export const unclearPushQuery = (id: string, viewer: string) =>
   queryOptions({
-    queryKey: ['agents', 'unclear-push', id],
-    queryFn: () => agentsApi.unclearPush(id),
+    queryKey: keyFor(viewer, 'unclear-push', id),
+    queryFn: () => agentsApi.unclearPush(id, viewer),
+    enabled: viewer !== '',
     staleTime: 0,
     gcTime: 0,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,
   })
-export const agentSettingsQuery = queryOptions({ queryKey: ['agents', 'settings'], queryFn: agentsApi.settings })
-export const protectionQuery = queryOptions({ queryKey: ['agents', 'protection'], queryFn: agentsApi.protection })
+export const agentSettingsQuery = (viewer: string) =>
+  queryOptions({ queryKey: keyFor(viewer, 'settings'), queryFn: () => agentsApi.settings(viewer), enabled: viewer !== '' })
+export const protectionQuery = (viewer: string) =>
+  queryOptions({ queryKey: keyFor(viewer, 'protection'), queryFn: () => agentsApi.protection(viewer), enabled: viewer !== '' })
 
 // ---------------------------------------------------------------------------
 // Changes
 
-/** A run on an issue's page and on its own are the same one, and starting one moves the issue. */
-const showRunChange = (queryClient: QueryClient, run: AgentRun) => {
-  queryClient.setQueryData(agentRunQuery(run.id).queryKey, run)
-  void queryClient.invalidateQueries({ queryKey: ['agents', 'issue', run.issueKey] })
+/**
+ * A run on an issue's page and on its own are the same one, and starting one moves the issue. `viewer` is who
+ * changed it: an answer that comes once someone else is signed in is not kept.
+ */
+export const showRunChange = (queryClient: QueryClient, run: AgentRun, viewer: string) => {
+  if (viewerIn(queryClient) !== viewer) return
+  queryClient.setQueryData(agentRunQuery(run.id, viewer).queryKey, run)
+  void queryClient.invalidateQueries({ queryKey: issueAgentsQuery(run.issueKey, viewer).queryKey })
   void queryClient.invalidateQueries({ queryKey: ['issues', 'detail', run.issueKey] })
   void queryClient.invalidateQueries({ queryKey: ['issues', 'list'] })
 }
 
 export function useStartRun() {
   const queryClient = useQueryClient()
-  return useMutation({ mutationFn: agentsApi.start, onSuccess: (run) => showRunChange(queryClient, run) })
+  return useMutation({ mutationFn: agentsApi.start, onSuccess: (run, { viewer }) => showRunChange(queryClient, run, viewer) })
 }
 
 export function useStopRun() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: agentsApi.stop,
-    onSuccess: async (run) => {
+    onSuccess: async (run, { viewer }) => {
       // One that was asked for before the stop would show it as still working.
-      await queryClient.cancelQueries({ queryKey: agentRunQuery(run.id).queryKey })
-      showRunChange(queryClient, run)
-      void queryClient.invalidateQueries({ queryKey: runLogQuery(run.id).queryKey })
+      await queryClient.cancelQueries({ queryKey: agentRunQuery(run.id, viewer).queryKey })
+      showRunChange(queryClient, run, viewer)
+      void queryClient.invalidateQueries({ queryKey: runLogQuery(run.id, viewer).queryKey })
     },
   })
 }
@@ -265,16 +284,16 @@ export function useSettlePush(runId: string) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (input: Parameters<typeof agentsApi.settlePush>[1]) => agentsApi.settlePush(runId, input),
-    onSuccess: (run) => {
-      showRunChange(queryClient, run)
-      void queryClient.invalidateQueries({ queryKey: runLogQuery(runId).queryKey })
+    onSuccess: (run, { viewer }) => {
+      showRunChange(queryClient, run, viewer)
+      void queryClient.invalidateQueries({ queryKey: runLogQuery(runId, viewer).queryKey })
     },
     // The branches may have moved, or someone else was faster. For another person nothing is read anew: they
     // would be asked about what they have not looked at, on a page that shows someone else.
-    onError: (error) => {
+    onError: (error, { viewer }) => {
       if (error instanceof ApiError && error.code === 'viewer_changed') return
-      void queryClient.invalidateQueries({ queryKey: unclearPushQuery(runId).queryKey })
-      void queryClient.invalidateQueries({ queryKey: agentRunQuery(runId).queryKey })
+      void queryClient.invalidateQueries({ queryKey: unclearPushQuery(runId, viewer).queryKey })
+      void queryClient.invalidateQueries({ queryKey: agentRunQuery(runId, viewer).queryKey })
     },
   })
 }

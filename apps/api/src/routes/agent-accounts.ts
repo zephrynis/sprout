@@ -3,9 +3,10 @@
  * container, and keeps the credential in a volume that Sprout never reads. This passes on what the
  * program prints and the code the person pastes, and stores neither.
  */
-import { and, eq, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, eq, gt, isNull, lt, or, sql } from 'drizzle-orm'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
+import { stopPendingStarts } from '../agents/account-change.ts'
 import { claudeRevision as revisionOf } from '../agents/identity.ts'
 import { RunnerRefusal, TIMEOUT_MS, runner, runnerInstalled } from '../agents/runner.ts'
 import { type AppEnv, requireSession } from '../auth.ts'
@@ -58,26 +59,44 @@ const CLAIM_MS = TIMEOUT_MS + 30_000
  * other, but what is saved here follows later, and could otherwise overwrite what a newer request
  * has saved. A row lock would hold one of the few database connections for as long as the runner takes.
  *
- * `work` gets the account as it is now that nobody else can start or remove a sign-in.
+ * No run starts with the account meanwhile either: see `reserveAccount` in `agents/worker.ts`.
+ *
+ * `work` gets the account as it is now that nobody else can start or remove a sign-in. Before it replaces or
+ * removes the sign-in, it has to call `noStarts`.
  */
 async function alone<T>(
   id: string,
-  work: (save: (changes: Omit<Partial<Account>, 'revision'>) => Promise<unknown>, account: Account) => Promise<T>,
+  work: (
+    save: (changes: Omit<Partial<Account>, 'revision'>) => Promise<unknown>,
+    account: Account,
+    noStarts: () => Promise<void>,
+  ) => Promise<T>,
 ): Promise<T> {
-  const busyUntil = new Date(Date.now() + CLAIM_MS)
+  let busyUntil = new Date(Date.now() + CLAIM_MS)
   const [account] = await db
     .update(agentAccounts)
     .set({ busyUntil })
     .where(and(eq(agentAccounts.id, id), or(isNull(agentAccounts.busyUntil), lt(agentAccounts.busyUntil, new Date()))))
     .returning()
-  if (!account) {
-    throw new ApiError(409, 'conflict', 'This account is being connected or disconnected right now. Try again in a moment.')
+  const isBusy = () => new ApiError(409, 'conflict', 'This account is being connected or disconnected right now. Try again in a moment.')
+  if (!account) throw isBusy()
+  const mine = () => and(eq(agentAccounts.id, id), eq(agentAccounts.busyUntil, busyUntil))
+  const noStarts = async () => {
+    await stopPendingStarts(id)
+    // That can have taken long. If the claim ran out meanwhile, a run may have started to use the account.
+    const until = new Date(Date.now() + CLAIM_MS)
+    const [held] = await db
+      .update(agentAccounts)
+      .set({ busyUntil: until })
+      .where(and(mine(), gt(agentAccounts.busyUntil, new Date())))
+      .returning({ id: agentAccounts.id })
+    if (!held) throw isBusy()
+    busyUntil = until
   }
-  const mine = and(eq(agentAccounts.id, id), eq(agentAccounts.busyUntil, busyUntil))
   try {
-    return await work((changes) => db.update(agentAccounts).set({ ...changes, ...nextRevision }).where(mine), account)
+    return await work((changes) => db.update(agentAccounts).set({ ...changes, ...nextRevision }).where(mine()), account, noStarts)
   } finally {
-    await db.update(agentAccounts).set({ busyUntil: null }).where(mine)
+    await db.update(agentAccounts).set({ busyUntil: null }).where(mine())
   }
 }
 
@@ -210,9 +229,10 @@ export const agentAccountRoutes = new Hono<AppEnv>()
     await db.insert(agentAccounts).values({ userId, provider }).onConflictDoNothing()
     const { id, volumeId } = (await find(userId))!
     const { method, revision: shown } = c.req.valid('json')
-    await alone(id, async (save, current) => {
+    await alone(id, async (save, current, noStarts) => {
       // Another page may have connected an account, which signing in again would replace.
       mustBeShown(userId, current, shown)
+      await noStarts()
       const signInId = await relay(
         runner.startSignIn(volumeId, method),
         'Claude Code is busy with this account: a run is using it, or a sign-in is under way. One that nobody finishes ends after 10 minutes.',
@@ -277,8 +297,9 @@ export const agentAccountRoutes = new Hono<AppEnv>()
       mustBeShown(userId, account, shown)
       return c.json({ output: '' })
     }
-    return alone(account.id, async (save, current) => {
+    return alone(account.id, async (save, current, noStarts) => {
       mustBeShown(userId, current, shown)
+      await noStarts()
       const { output } = await relay(runner.removeAccount(account.volumeId), 'A run is using this account. Stop it first.')
       await save({ status: 'disconnected', kind: null, expiresAt: null, signInId: null })
       return c.json({ output })

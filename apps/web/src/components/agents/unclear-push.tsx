@@ -13,10 +13,10 @@ import styles from './runs.module.css'
  * Either way it is about exactly the commits shown here.
  */
 export function UnclearPush({ run }: { run: AgentRun }) {
-  const query = useQuery(unclearPushQuery(run.id))
-  const settle = useSettlePush(run.id)
   // Whoever was shown the box is who answers, whatever this browser is signed in as by then.
   const [viewer] = useState(useViewer())
+  const query = useQuery(unclearPushQuery(run.id, viewer))
+  const settle = useSettlePush(run.id)
   const [showsWhole, setShowsWhole] = useState(false)
   const canStillPush = isActive(run) && !run.isStopping
   const push = query.data

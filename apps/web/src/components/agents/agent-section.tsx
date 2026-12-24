@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button/button'
 import { Icon, StopGlyph } from '@/components/ui/lib/icons'
 import { PropertySection } from '@/components/ui/property'
 import { type AgentRun, isActive, issueAgentsQuery } from '@/lib/api/agents'
+import { useViewer } from '@/lib/session'
 import { ConnectClaude, useNeedsSignIn } from './connect-claude'
 import { RunPullLink } from './run-pull-link'
 import styles from './runs.module.css'
@@ -17,7 +18,7 @@ import { StopDialog, useStopQuestion } from './stop-dialog'
 
 /** What an agent does on an issue: a way to start one, or how it is going. Absent where none could work. */
 export function AgentSection({ issueKey }: { issueKey: string }) {
-  const agents = useQuery(issueAgentsQuery(issueKey)).data
+  const agents = useQuery(issueAgentsQuery(issueKey, useViewer())).data
   const [isStarting, setIsStarting] = useState(false)
   if (!agents?.isOn || (agents.repositories.length === 0 && !agents.run)) return null
   const { run, repositories } = agents

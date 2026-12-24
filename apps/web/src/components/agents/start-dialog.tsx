@@ -60,7 +60,7 @@ function Content({ issueKey, repositories: current, onClose, onStarted }: Conten
   const [repositories] = useState(current)
   const repositoryId = repositories.length === 1 ? repositories[0].id : null
   const preview = useQuery({
-    queryKey: ['agent-preview', issueKey, repositoryId],
+    queryKey: ['agent-preview', viewer, issueKey, repositoryId],
     queryFn: () => agentsApi.preview({ issueKey, repositoryId: repositoryId! }, viewer),
     enabled: repositoryId !== null,
     // What someone is reading must not change by itself: they agree to the text they saw.

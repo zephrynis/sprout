@@ -17,7 +17,7 @@ import {
   useLetAgentsIn,
   useUpdateAgentSettings,
 } from '@/lib/api/agents'
-import { useSession } from '@/lib/session'
+import { useSession, useViewer } from '@/lib/session'
 
 const ADVICE = [
   'Require a pull request, passing checks, and an approval from someone other than the last person to push. If you work alone, leave out the approval: you can’t approve your own.',
@@ -30,7 +30,7 @@ const ADVICE = [
 export function WorkspaceAgentsPage() {
   const session = useSession()
   const isOwner = session?.role === 'owner'
-  const settings = useQuery({ ...agentSettingsQuery, enabled: isOwner })
+  const settings = useQuery({ ...agentSettingsQuery(useViewer()), enabled: isOwner })
   if (!isOwner) {
     return (
       <SettingsPlaceholder
@@ -131,7 +131,7 @@ function warningOf(protection: Protection | undefined, branch: string | null, ho
 }
 
 function Repositories({ settings }: { settings: AgentSettings }) {
-  const protection = useQuery(protectionQuery)
+  const protection = useQuery(protectionQuery(useViewer()))
   const exclude = useExcludeRepository()
   const letIn = useLetAgentsIn()
   const isBusy = exclude.isPending || letIn.isPending

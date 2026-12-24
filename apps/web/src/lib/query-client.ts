@@ -6,7 +6,10 @@ import { UnauthorizedError } from '@/lib/api/client'
  * go to sign-in and come back to this page afterwards.
  */
 function handleSessionLost(error: unknown) {
-  if (!(error instanceof UnauthorizedError)) return
+  if (error instanceof UnauthorizedError) goToSignIn()
+}
+
+export function goToSignIn() {
   const { pathname, search } = window.location
   if (pathname === '/sign-in' || pathname === '/sign-up') return
   window.location.assign(`/sign-in?redirect=${encodeURIComponent(pathname + search)}`)

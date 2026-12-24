@@ -159,7 +159,7 @@ Everything that changes the account needs the `revision` from the `GET` that the
 
 [Agents](agents-design.md) are off by default. They can work on an issue, but publishing what they do is [switched off](agents-publishing.md#the-provider-trial) for now. Only for browser sessions. The settings are for workspace owners.
 
-Every request here that is not a `GET` needs the header `X-Sprout-Viewer: <user id>.<workspace id>`: whom the page showed as signed in when the person was asked. If that is not who is signed in by now, the answer is 409 `viewer_changed` and nothing is done. It never gives anyone a permission.
+Every request here needs the header `X-Sprout-Viewer: <user id>.<workspace id>`: whom the page showed as signed in when it read something or asked the person. That includes a `GET`, so that a page never adds what one person may read to what another one was shown. If that is not who is signed in by now, the answer is 409 `viewer_changed` and nothing is done. It never gives anyone a permission.
 
 | Method and path | Purpose |
 | --- | --- |

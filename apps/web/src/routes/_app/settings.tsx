@@ -4,7 +4,7 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 import { SettingsLayout, type SettingsNavItem } from '@/components/settings/settings-layout'
 import { agentSettingsQuery } from '@/lib/api/agents'
 import { sessionQuery } from '@/lib/api/queries'
-import { useSession } from '@/lib/session'
+import { useSession, useViewer } from '@/lib/session'
 
 const pages: SettingsNavItem[] = [
   { title: 'Members', to: '/settings/members', icon: UserIcon },
@@ -25,7 +25,7 @@ export const Route = createFileRoute('/_app/settings')({
 
 function WorkspaceSettings() {
   const session = useSession()
-  const hasAgents = useQuery({ ...agentSettingsQuery, enabled: session?.role === 'owner' }).data?.isInstalled
+  const hasAgents = useQuery({ ...agentSettingsQuery(useViewer()), enabled: session?.role === 'owner' }).data?.isInstalled
   return (
     <SettingsLayout
       title="Workspace settings"

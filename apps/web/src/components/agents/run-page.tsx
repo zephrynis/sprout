@@ -18,7 +18,7 @@ import { Property, PropertyList, PropertySection } from '@/components/ui/propert
 import { type AgentRun, type RunLog as Log, agentRunQuery, isActive, issueAgentsQuery, runLogQuery, runProtectionQuery } from '@/lib/api/agents'
 import { NotFoundError } from '@/lib/api/client'
 import { ago } from '@/lib/dates'
-import { useSession } from '@/lib/session'
+import { useSession, useViewer } from '@/lib/session'
 import { ConnectClaude, useNeedsSignIn } from './connect-claude'
 import { HowToProtect, isWarned } from './protection-note'
 import { RunLog } from './run-log'
@@ -31,7 +31,7 @@ import { UnclearPush } from './unclear-push'
 
 /** One run of an agent: its state and what to do about it, then everything it said and did. */
 export function RunPage({ runId, onOpenNavigation }: { runId: string; onOpenNavigation: () => void }) {
-  const query = useQuery(agentRunQuery(runId))
+  const query = useQuery(agentRunQuery(runId, useViewer()))
   const run = query.data
   const stopping = useStopQuestion(run)
   const canStop = run !== undefined && isActive(run) && run.canManage
@@ -99,7 +99,7 @@ export function RunPage({ runId, onOpenNavigation }: { runId: string; onOpenNavi
 }
 
 function Run({ run }: { run: AgentRun }) {
-  const log = useQuery(runLogQuery(run.id))
+  const log = useQuery(runLogQuery(run.id, useViewer()))
   const session = useSession()
   const { label, tone } = stateOf(run)
   const summary = log.data && !log.data.hidden ? summaryOf(run, log.data) : null
@@ -269,7 +269,7 @@ function PullLines({ pull }: { pull: AgentRun['repositories'][number]['pullReque
 /** Another run on the same issue, for whoever presses it and with their own accounts. */
 function StartAgain({ issueKey }: { issueKey: string }) {
   const navigate = useNavigate()
-  const agents = useQuery(issueAgentsQuery(issueKey)).data
+  const agents = useQuery(issueAgentsQuery(issueKey, useViewer())).data
   const [isStarting, setIsStarting] = useState(false)
   // While another one is at it, that is the one to look at.
   if (!agents?.isOn || agents.repositories.length === 0 || (agents.run && isActive(agents.run))) return null
@@ -293,7 +293,7 @@ function StartAgain({ issueKey }: { issueKey: string }) {
 function Side({ run, log }: { run: AgentRun; log: Log | undefined }) {
   const active = isActive(run)
   const now = useNow(active)
-  const protection = useQuery({ ...runProtectionQuery(run.id), enabled: run.canManage })
+  const protection = useQuery({ ...runProtectionQuery(run.id, useViewer()), enabled: run.canManage })
   const branches = log && !log.hidden ? log.branches : []
   // Not said while a push is under way, or nobody knows how one ended.
   const hasPushedNothing = log !== undefined && !log.hidden && branches.length === 0 && log.pushes.every(({ result }) => result === 'refused' || result === 'failed')

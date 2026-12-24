@@ -19,6 +19,8 @@ export const sessionQuery = queryOptions({
   queryKey: ['session'],
   queryFn: api.getSession,
   staleTime: 5 * 60_000,
+  // Someone may have signed in as another person in another tab, or opened another workspace there.
+  refetchOnWindowFocus: 'always',
 })
 
 export const workspacesQuery = queryOptions({ queryKey: ['workspaces'], queryFn: api.listWorkspaces })
