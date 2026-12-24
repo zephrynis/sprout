@@ -45,6 +45,29 @@ The web app only has a few tests, in `apps/web/test`, for the order and address 
 
 Some runner tests start real containers, with stand-ins for Claude Code and the code host. Those in `claude.test.ts` and `stages.test.ts` install the real Claude Code and give it dummy credentials and a stand-in for Anthropic's API. The latter also fetch from a server of their own and push to it, with real git. They all need Docker Engine 28 or newer, take a few minutes and remove what they started. Without Docker they are skipped, except in CI, where they fail.
 
+### Tests with Kubernetes
+
+`kubernetes.test.ts`, `kubernetes-isolation.test.ts` and `kubernetes-chart.test.ts` need a throwaway cluster made with [kind](https://kind.sigs.k8s.io), and `kubectl` and `helm`. They are skipped unless `SPROUT_TEST_KUBECONFIG` names its kubeconfig file. They read no other one, and refuse a cluster that is not kind's on this machine. The namespaces and images they make are removed at the end, but not after a crash. The cluster has to limit the processes of each pod to 1024, which kind does not do by itself.
+
+```sh
+cat > /tmp/sprout-test.yaml <<'END'
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+kubeadmConfigPatches:
+  - |
+    kind: KubeletConfiguration
+    podPidsLimit: 1024
+END
+kind create cluster --name sprout-test --kubeconfig /tmp/sprout-test.kubeconfig --config /tmp/sprout-test.yaml
+cd apps/runner
+SPROUT_TEST_KUBECONFIG=/tmp/sprout-test.kubeconfig node --test --test-concurrency=1 "src/test/kubernetes*.test.ts"
+kind delete cluster --name sprout-test --kubeconfig /tmp/sprout-test.kubeconfig
+```
+
+`chart.test.ts` only needs `helm`, and runs in CI too. `kubernetes-pods.test.ts` needs nothing: it looks at which pods the runner asks for, and what it makes of those it finds, with a cluster that only exists in memory.
+
+Current versions of kind enforce NetworkPolicy. The tests check that: whatever they find blocked, they also reach from a pod without limits.
+
 ## Signing in to Claude Code
 
 There is no supported way to install [agents](agents-design.md) yet. To work on them, build the images and start the runner next to an API that runs without containers:
@@ -92,11 +115,12 @@ apps/runner              Runs agents in containers. Signs people in, fetches, wo
   src/runner.ts          What every backend does
   src/input.ts           What it accepts, and the checks on it
   src/docker             The backend for Docker
+  src/kubernetes         The backend for Kubernetes; its index.ts starts the runner in a cluster, set up by charts/sprout
   src/claude             How Claude Code signs in and out, and what is asked about the account
   src/gateway            The containers' only way out, and the test that this is so. Runs in its own image
   src/fake.ts            Stand-in that only exists in memory, for tests
   src/test/contract.ts   Tests that every backend must pass
-  src/test/isolation.test.ts  What a hostile repository can reach
+  src/test/isolation.test.ts  What a hostile repository can reach; kubernetes-isolation.test.ts asks the same in a cluster
   src/test/claude.test.ts     The real Claude Code: its sign-in, and whether its file tools stay in their folder
 charts/sprout            Helm chart
 Dockerfile               One file with a build stage per service and environment

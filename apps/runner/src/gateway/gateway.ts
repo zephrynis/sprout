@@ -11,6 +11,8 @@ import { lookup } from 'node:dns/promises'
 import { type IncomingMessage, type ServerResponse, createServer } from 'node:http'
 import { BlockList, connect } from 'node:net'
 import { createInterface } from 'node:readline'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { reaches } from './reach.ts'
 import { DropBox } from './drop-box.ts'
 
 export interface GatewayConfig {
@@ -18,6 +20,11 @@ export interface GatewayConfig {
   grants: { name: string; password: string; hosts: string[]; dropBox: boolean }[]
   /** Hosts, as `name:port`, that may have a private address. */
   privateHosts: string[]
+  /**
+   * Only for Kubernetes, as `address:port`. The gateway is ready once it has reached this, which the
+   * other pods must not. So it is shown to be there from a pod that may: see `control.ts`.
+   */
+  control?: string
 }
 
 type ConnectResult = 'allowed' | 'refused' | 'private' | 'failed'
@@ -203,4 +210,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   for (const done of [...entry.waiting]) done()
 })
 
-server.listen(8080, '0.0.0.0', () => print({ ready: true }))
+server.listen(8080, '0.0.0.0', async () => {
+  while (config.control && !(await reaches(config.control))) await sleep(200)
+  print({ ready: true })
+})

@@ -45,3 +45,12 @@ WORKDIR /repo/apps/api
 USER node
 EXPOSE 3000
 CMD ["node", "src/index.ts"]
+
+# Runs agents, with Kubernetes. Optional: see charts/sprout. The images it starts are in apps/runner/Dockerfile.
+FROM base AS runner-prod
+ENV NODE_ENV=production
+COPY apps/runner apps/runner
+WORKDIR /repo/apps/runner
+USER node
+EXPOSE 3100
+CMD ["node", "src/kubernetes/index.ts"]

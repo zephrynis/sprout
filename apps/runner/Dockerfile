@@ -39,4 +39,6 @@ WORKDIR /app
 COPY package.json ./
 COPY src/claude ./
 USER 1000:3000
+# How Kubernetes asks it to end. Docker is told by the runner each time.
+STOPSIGNAL SIGINT
 CMD ["claude", "--version"]

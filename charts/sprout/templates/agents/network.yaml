@@ -1,0 +1,88 @@
+{{- if .Values.agents.enabled }}
+{{- $namespace := include "sprout.agentsNamespace" . }}
+{{- $name := include "sprout.runnerName" . }}
+# No pod in the namespace can reach anything or be reached. What follows makes the exceptions, and
+# the runner adds one for the pods of each run among themselves.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-default
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "sprout.labels" . | nindent 4 }}
+  annotations:
+    # Pods of agents outlive the runner, so what shuts them in has to outlive this chart. Everything
+    # below only opens something, and can go at any time.
+    helm.sh/resource-policy: keep
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Gateways reach the internet, and look up names. They check each host against the list for that run.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-gateways
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "sprout.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      sprout.kind: gateway
+  policyTypes: [Egress]
+  egress:
+    - ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+    # The port that all others must not reach. A gateway shows that it is there: see control.yaml.
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "sprout.selectorLabels" (dict "root" . "component" "network-control") | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: 8091 }
+    {{- with .Values.agents.network.extraGatewayEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+# The runner is called by the API and calls Kubernetes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "sprout.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "sprout.selectorLabels" (dict "root" . "component" "runner") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "sprout.selectorLabels" (dict "root" . "component" "api") | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: 3100 }
+  egress:
+    - ports:
+        {{- range .Values.agents.network.kubernetesApiPorts }}
+        - { protocol: TCP, port: {{ . }} }
+        {{- end }}
+{{- end }}

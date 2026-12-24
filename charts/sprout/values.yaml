@@ -115,3 +115,92 @@ externalDatabase:
   # Or read it from a Secret you manage, which keeps the password out of values files.
   existingSecret: ""
   existingSecretKey: database-url
+
+# -- Agents that work on issues, in pods of their own. Off by default. Publishing remains disabled.
+# Read "Agents" in the chart README before turning this on.
+agents:
+  enabled: false
+  namespace:
+    # Defaults to the release's namespace with "-agents" after it. Must hold nothing else.
+    name: ""
+    # Turn off to make it yourself, with the label pod-security.kubernetes.io/enforce=restricted.
+    create: true
+  # An image with Claude Code that you build yourself, e.g. registry.example.com/sprout-claude:2.1.357.
+  claudeImage: ""
+  # A Secret with the key `runner-secret`, at least 32 characters, that you made in both namespaces.
+  # Left empty, one is generated.
+  existingSecret: ""
+
+  # The service that starts the pods. There is only ever one.
+  runner:
+    image:
+      repository: ghcr.io/zephrynis/sprout-runner
+      # Defaults to the chart's appVersion.
+      tag: ""
+      pullPolicy: IfNotPresent
+    resources: {}
+    #  requests: { cpu: 50m, memory: 128Mi }
+    #  limits: { memory: 512Mi }
+    podAnnotations: {}
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+
+  gitImage:
+    repository: ghcr.io/zephrynis/sprout-agents-git
+    tag: ""
+  toolsImage:
+    repository: ghcr.io/zephrynis/sprout-agents-tools
+    tag: ""
+  # The only way out for the pods of agents.
+  gateway:
+    image:
+      repository: ghcr.io/zephrynis/sprout-agents-gateway
+      tag: ""
+
+  network:
+    # Agents only start if the cluster is seen to enforce NetworkPolicy. With this they start anyway,
+    # and code from a repository can then reach your network and the internet.
+    allowUnrestrictedNetwork: false
+    # Hosts, as name:port, that the commands of an agent may reach, such as a package mirror. Whatever
+    # can be reached here can also receive data.
+    toolsHosts: []
+    # Those of them that have a private address. Allow the way there below as well.
+    privateHosts: []
+    # More egress rules for the gateways, as in a NetworkPolicy. They reach only public addresses otherwise.
+    extraGatewayEgress: []
+    #  - to: [{ ipBlock: { cidr: 10.1.2.3/32 } }]
+    #    ports: [{ protocol: TCP, port: 443 }]
+    # Where the cluster's own API listens, behind its Service.
+    kubernetesApiPorts: [443, 6443]
+
+  storage:
+    # Empty uses the cluster's default storage class.
+    className: ""
+    # The working files of one run.
+    work: 10Gi
+    # The clean copy of its repositories.
+    clean: 5Gi
+    # One person's sign-in.
+    account: 1Gi
+
+  limits:
+    totalMinutes: 60
+    silenceMinutes: 10
+  # For each run. Repository code runs in `tools`.
+  resources:
+    agent: { memoryMb: 1024, cpus: 0.5 }
+    tools: { memoryMb: 3072, cpus: 1.5 }
+
+  # The pods of agents, not the runner's.
+  pods:
+    imagePullPolicy: IfNotPresent
+    # Agents only start if the node is seen to limit the processes of each pod, with podPidsLimit at
+    # 4096 or less. With this they start anyway. Repository code is then held to 1024 processes for all
+    # runs on a node together, so one run can keep the others from working.
+    allowSharedProcessLimit: false
+    # Such as gvisor, for stronger isolation.
+    runtimeClassName: ""
+    # Volumes that exist on one node or in one zone need this, so that all pods end up there.
+    nodeSelector: {}
+    tolerations: []

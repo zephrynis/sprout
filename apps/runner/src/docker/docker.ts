@@ -147,10 +147,10 @@ export const defaultDockerLimits: Pick<DockerConfig, 'checkMs' | 'pushMs' | 'max
   },
 }
 
-type Kind = 'gateway' | 'prepare' | 'probe' | 'signIn' | 'signOut' | 'account' | 'clear' | 'fetch' | 'changes' | 'check' | 'push' | 'agent' | 'tools'
+export type Kind = 'gateway' | 'prepare' | 'probe' | 'signIn' | 'signOut' | 'account' | 'clear' | 'fetch' | 'changes' | 'check' | 'push' | 'agent' | 'tools'
 
 /** The agent and the tools share a group, so that each can change the files of the other. */
-const users: Record<Kind, string> = {
+export const users: Record<Kind, string> = {
   gateway: '5000:5000',
   prepare: '0:0',
   probe: '5000:5000',
@@ -167,30 +167,30 @@ const users: Record<Kind, string> = {
 }
 
 /** Those a cell exists for. When it ends, the rest of the cell goes. */
-const mainKinds: Kind[] = ['signIn', 'fetch', 'push', 'agent']
+export const mainKinds: Kind[] = ['signIn', 'fetch', 'push', 'agent']
 
 /** The first whose networks can be cut off from the host as well. */
 const minEngine = 28
 const pidsLimit = 512
-const readyMs = 60 * 60_000
+export const readyMs = 60 * 60_000
 /** Signing in prints a few lines. Like all output it is kept on the host's disk. */
-const maxSignInBytes = 1_000_000
+export const maxSignInBytes = 1_000_000
 /** The most characters of it that are passed on. */
-const maxSignInText = 20_000
-const signOutMs = 60_000
+export const maxSignInText = 20_000
+export const signOutMs = 60_000
 /** Git prints little when it fetches, but passes on what the code host says, which can go on for ever. */
-const maxFetchOutput = 1_000_000
-const changesMs = 60_000
-const smallJob: Resources = { memory: 512 * megabyte, cpus: 1 }
+export const maxFetchOutput = 1_000_000
+export const changesMs = 60_000
+export const smallJob: Resources = { memory: 512 * megabyte, cpus: 1 }
 /**
  * How much the check and the push may write to /tmp, as docs/agents-publishing.md works it out. Docker
  * keeps /tmp in memory and counts it as such, so each gets that much memory and one GB for git itself.
  */
-const checkTmp = 1_600_000_000
-const pushTmp = 600_000_000
-const withTmp = (tmpBytes: number) => ({ tmpBytes, resources: { memory: tmpBytes + 1024 * megabyte, cpus: 1 } })
+export const checkTmp = 1_600_000_000
+export const pushTmp = 600_000_000
+export const withTmp = (tmpBytes: number) => ({ tmpBytes, resources: { memory: tmpBytes + 1024 * megabyte, cpus: 1 } })
 
-const label = {
+export const label = {
   installation: 'sprout.agents',
   kind: 'sprout.kind',
   run: 'sprout.run',
@@ -202,21 +202,21 @@ const label = {
   value: 'sprout.value',
 }
 
-const accountResult = z.object({
+export const accountResult = z.object({
   signedIn: z.boolean(),
   kind: z.string().max(100).default(''),
   expiresAt: z.iso.datetime().nullable().default(null),
 })
-const fetchResult = z.discriminatedUnion('ok', [
+export const fetchResult = z.discriminatedUnion('ok', [
   z.object({ ok: z.literal(true) }),
   z.object({ ok: z.literal(false), message: z.string() }),
 ])
-const changesResult = z.array(z.object({ repository: z.string(), files: z.array(z.string()), total: z.int() }))
-const checkResult = z.discriminatedUnion('result', [
+export const changesResult = z.array(z.object({ repository: z.string(), files: z.array(z.string()), total: z.int() }))
+export const checkResult = z.discriminatedUnion('result', [
   z.object({ result: z.literal('checked'), commits: z.array(z.string()) }),
   z.object({ result: z.literal('refused'), reason: z.string() }),
 ])
-const pushResult = z.discriminatedUnion('result', [
+export const pushResult = z.discriminatedUnion('result', [
   z.object({
     result: z.literal('pushed'),
     branches: z.array(z.object({ name: z.string(), before: z.string().nullable(), after: z.string(), rewritten: z.boolean() })),
@@ -228,7 +228,7 @@ const pushResult = z.discriminatedUnion('result', [
 /** What a request to publish waits for next, or how it ended. */
 type PublishStep = { wait: string } | { ended: PublishResult }
 
-type SignInEnd = 'cancelled' | 'timed_out' | 'failed'
+export type SignInEnd = 'cancelled' | 'timed_out' | 'failed'
 
 interface CreateOptions {
   name?: string
@@ -275,11 +275,11 @@ const stopKey = (run: RunId) => `stop-${run}`
 /** Says that a push was about to begin, also if its container is gone later. */
 const pushKey = (request: RequestId) => `push-${request}`
 
-function mustBeInTime(deadline: number) {
+export function mustBeInTime(deadline: number) {
   if (Date.now() >= deadline) throw new RunnerError('timed_out', 'This run has taken as long as it may.')
 }
 
-const hostOf = (url: string) => {
+export const hostOf = (url: string) => {
   const { hostname, port } = new URL(url)
   return `${hostname}:${port || 443}`
 }
@@ -1690,7 +1690,7 @@ const images = ({ signIn, ...others }: DockerConfig['programs']) =>
   [...Object.values(signIn), ...Object.values(others)].map(({ image }) => image)
 
 /** The request on a line that the gateway printed, with `ask` null if it makes no sense. */
-function readRequest(text: string | null) {
+export function readRequest(text: string | null) {
   if (text === null) return null
   let line: GatewayLine
   try {
@@ -1702,7 +1702,7 @@ function readRequest(text: string | null) {
   return { id: line.request.id, ask: agentAskSchema.safeParse(line.request.ask).data ?? null }
 }
 
-function cut(event: RunnerEventBody): RunnerEventBody {
+export function cut(event: RunnerEventBody): RunnerEventBody {
   if (event.kind === 'message') return { ...event, text: cutText(event.text) }
   if (event.kind === 'command') return { ...event, command: cutText(event.command), output: cutText(event.output) }
   return { ...event, files: event.files.slice(0, maxEventFiles) }

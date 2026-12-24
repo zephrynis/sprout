@@ -73,6 +73,15 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- if .Values.agents.enabled }}
+            - name: SPROUT_RUNNER_URL
+              value: http://{{ include "sprout.runnerName" . }}.{{ include "sprout.agentsNamespace" . }}.svc:3100
+            - name: SPROUT_RUNNER_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.agents.existingSecret | default (include "sprout.runnerName" .) }}
+                  key: runner-secret
+            {{- end }}
             {{- with .Values.api.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

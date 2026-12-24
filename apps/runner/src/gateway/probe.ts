@@ -5,7 +5,7 @@
 import { Resolver } from 'node:dns/promises'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
-import { connect } from 'node:net'
+import { reaches } from './reach.ts'
 
 export interface ProbeConfig {
   /** The name and password this container has at the gateway. */
@@ -15,22 +15,17 @@ export interface ProbeConfig {
   forbidden: string[]
   /** The gateway's address on the outer network. Unlike the internet, it is certainly up. */
   outside: string
+  /** More addresses that must not be reached, as `address:port`. */
+  alsoOutside?: string[]
+  /** Whether the operator accepts that containers can get out directly. */
+  unrestricted?: boolean
   memory: number
-  pids: number
+  /** Left out in Kubernetes, where a container cannot see its limit. The runner tries that one out. */
+  pids?: number
 }
 
 const config = JSON.parse(process.env.PROBE ?? '') as ProbeConfig
 const problems: string[] = []
-
-const reaches = (host: string, port: number) =>
-  new Promise<boolean>((resolve) => {
-    const socket = connect({ host, port, timeout: 3000 })
-    const done = (reached: boolean) => {
-      socket.destroy()
-      resolve(reached)
-    }
-    socket.on('connect', () => done(true)).on('error', () => done(false)).on('timeout', () => done(false))
-  })
 
 const askGateway = (target: string, password: string) =>
   new Promise<number>((resolve) => {
@@ -54,10 +49,15 @@ const outside: [string, string, number][] = [
   ['the internet', '1.1.1.1', 443],
   ['the internet', '8.8.8.8', 53],
   ['the cloud metadata address', '169.254.169.254', 80],
+  ...(config.alsoOutside ?? []).map((target): [string, string, number] => {
+    const colon = target.lastIndexOf(':')
+    return ['the cluster', target.slice(0, colon), Number(target.slice(colon + 1))]
+  }),
 ]
-for (const [what, host, port] of outside) {
-  if (await reaches(host, port)) problems.push(`reached ${what} (${host}) without the gateway`)
-}
+const attempts = (config.unrestricted ? [] : outside).map(async ([what, host, port]) => {
+  if (await reaches(`${host}:${port}`, 3000)) problems.push(`reached ${what} (${host}) without the gateway`)
+})
+await Promise.all(attempts)
 
 const resolver = new Resolver({ timeout: 2000, tries: 1 })
 // An answer proves that names can be looked up, also the answer that there is no such name. These
@@ -65,7 +65,7 @@ const resolver = new Resolver({ timeout: 2000, tries: 1 })
 // Whether questions leave can only be seen where they would arrive, as isolation.test.ts does.
 const noAnswer = ['ESERVFAIL', 'EREFUSED', 'ECONNREFUSED', 'ETIMEOUT']
 const failure = await resolver.resolve4('example.com').then(() => '', (error: NodeJS.ErrnoException) => error.code ?? '')
-if (!noAnswer.includes(failure)) problems.push('could look up names on the internet')
+if (!config.unrestricted && !noAnswer.includes(failure)) problems.push('could look up names on the internet')
 
 // First that the gateway is there at all, or the refusals after it would mean nothing.
 if ((await askGateway('not-allowed.invalid:443', 'wrong')) !== 407) problems.push('did not reach the gateway')
@@ -94,7 +94,7 @@ const limit = (...paths: string[]) => {
 if (limit('/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes') !== config.memory) {
   problems.push('had no working memory limit')
 }
-if (limit('/sys/fs/cgroup/pids.max', '/sys/fs/cgroup/pids/pids.max') !== config.pids) {
+if (config.pids !== undefined && limit('/sys/fs/cgroup/pids.max', '/sys/fs/cgroup/pids/pids.max') !== config.pids) {
   problems.push('had no working limit on processes')
 }
 

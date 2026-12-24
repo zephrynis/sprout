@@ -1,0 +1,111 @@
+{{- if .Values.agents.enabled }}
+{{- $namespace := include "sprout.agentsNamespace" . }}
+{{- $name := include "sprout.runnerName" . }}
+{{- with .Values.agents }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "sprout.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: runner
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "sprout.selectorLabels" (dict "root" $ "component" "runner") | nindent 4 }}
+  ports:
+    - name: http
+      port: 3100
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "sprout.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: runner
+spec:
+  # Two at once would get in each other's way, also during an upgrade. Runs carry on without it.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "sprout.selectorLabels" (dict "root" $ "component" "runner") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sprout.selectorLabels" (dict "root" $ "component" "runner") | nindent 8 }}
+      {{- with .runner.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ $name }}
+      # The only pod of this chart that talks to Kubernetes.
+      automountServiceAccountToken: true
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        # The `node` user in the image.
+        runAsUser: 1000
+        runAsGroup: 1000
+      containers:
+        - name: runner
+          image: {{ include "sprout.image" (dict "root" $ "image" .runner.image) }}
+          imagePullPolicy: {{ .runner.image.pullPolicy }}
+          securityContext:
+            {{- include "sprout.containerSecurityContext" $ | nindent 12 }}
+          env:
+            - name: PORT
+              value: "3100"
+            - name: NODE_ENV
+              value: production
+            # Starts the name of everything it makes, and is how it finds that again.
+            - name: SPROUT_RUNNER_NAME
+              value: {{ $name }}
+            - name: SPROUT_RUNNER_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .existingSecret | default $name }}
+                  key: runner-secret
+            - name: SPROUT_RUNNER_SETTINGS
+              value: {{ include "sprout.runnerSettings" $ | quote }}
+          ports:
+            - name: http
+              containerPort: 3100
+          # It listens once it has taken over what an earlier one left. Whether agents can really
+          # work is not a matter of its health: it says so when it is asked to start something.
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+          {{- with .runner.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with .runner.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .runner.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .runner.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
+{{- end }}
