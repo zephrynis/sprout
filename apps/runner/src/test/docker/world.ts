@@ -5,8 +5,11 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { type DockerConfig, DockerRunner, type Program, defaultDockerLimits } from '../../docker/docker.ts'
 import { Engine } from '../../docker/engine.ts'
+import { claudeReader } from '../../claude/output.ts'
 import type { AgentStep } from '../../fake.ts'
-import { type FetchInput, type RunId, defaultLimits } from '../../runner.ts'
+import { programs } from '../../programs.ts'
+import { type FetchInput, type RunId, type RunnerEvent, defaultLimits } from '../../runner.ts'
+import type { ApiStep } from './stand-in.mts'
 
 const run = promisify(execFile)
 
@@ -66,12 +69,14 @@ export async function createWorld() {
       signIn: { subscription: standIn('signIn'), console: standIn('signIn') },
       account: standIn('account'),
       signOut: standIn('signOut'),
+      clear: standIn('clear'),
+      changes: standIn('changes'),
       fetch: standIn('fetch'),
       push: standIn('push'),
       agent: standIn('agent'),
       tools: standIn('tools'),
     },
-    readAgent: (line) => {
+    agentReader: () => (line) => {
       try {
         return [JSON.parse(line)]
       } catch {
@@ -132,6 +137,88 @@ export async function createWorld() {
       await docker('network', 'rm', outer)
     },
   }
+}
+
+/** The port of the hosts that real programs talk to. The stand-ins have 443. */
+const tlsPort = 8443
+
+/** Dummy credentials, as Claude Code keeps those of a plan. */
+export const claudeCredentials = (secret: string) => ({
+  claudeAiOauth: {
+    accessToken: secret,
+    refreshToken: `${secret}-refresh`,
+    expiresAt: 1_900_000_000_000,
+    refreshTokenExpiresAt: 1_910_000_000_000,
+    scopes: ['user:inference', 'user:profile'],
+    subscriptionType: 'max',
+  },
+})
+
+/**
+ * Real git, Claude Code and command server, as they are installed. Only the hosts they talk to are
+ * stand-ins, and the images for git and Claude Code trust the certificate of those.
+ */
+export async function useRealPrograms(world: World) {
+  const { name, socketPath: _socketPath } = world.config
+  for (const target of ['git', 'tools', 'claude']) {
+    await docker('build', '-q', '-t', `sprout-agents-${target}:test`, '--target', target, folder('../../..'))
+  }
+  const images = { git: 'sprout-agents-git-with-names:test', tools: 'sprout-agents-tools:test', claude: 'sprout-agents-claude-with-names:test' }
+  for (const target of ['git', 'claude'] as const) await docker('build', '-q', '-t', images[target], '--target', target, folder('.'))
+  const host = `${name}-tls-host`
+  await docker('run', '-d', '--name', host, '--network', 'host', standInImage, 'node', '/app/stand-in.mts', 'tlsHost', world.codeHostAddress)
+  await until('the stand-in hosts', async () => (await docker('logs', host)).includes('ready'))
+
+  const config: Partial<DockerConfig> = {
+    programs: { ...programs(images), signIn: world.config.programs.signIn },
+    agentReader: claudeReader,
+    hosts: { agent: [`anthropic.test:${tlsPort}`], tools: ['tools.test:443'] },
+    privateHosts: [`anthropic.test:${tlsPort}`, `code.test:${tlsPort}`],
+  }
+  const secret = 'dummy-credential-value'
+  return {
+    images,
+    config,
+    secret,
+    /** What the hosts printed: every request to them. */
+    seen: () => docker('logs', host),
+    /** Makes a bare repository on the code host with a script that starts in a working copy of it. */
+    async createRepository(script: string) {
+      const path = `acme/${randomUUID()}.git`
+      const setUp = [
+        `git init -q --bare -b main /repos/${path}`,
+        `git init -q -b main /tmp/${path} && cd /tmp/${path}`,
+        'git config user.name Ada && git config user.email ada@example.com',
+        script,
+        `git push -q /repos/${path} --all`,
+      ]
+      await docker('exec', host, 'sh', '-ec', setUp.join('\n'))
+      const commit = await docker('exec', host, 'git', '-C', `/repos/${path}`, 'rev-parse', 'main')
+      const input: FetchInput = {
+        repository: 'acme/app',
+        url: `https://code.test:${tlsPort}/${path}`,
+        branches: [{ name: 'main', commit }],
+        token: 'fetch-token-value',
+      }
+      return { input, path, shell: (command: string) => docker('exec', '-w', `/repos/${path}`, host, 'sh', '-ec', command) }
+    },
+    /** An account that Claude Code takes for signed in. */
+    async connect(runner: DockerRunner) {
+      const account = randomUUID()
+      await runner.cancelSignIn(await runner.startSignIn(account, 'subscription'))
+      const write = `umask 077; echo '${JSON.stringify(claudeCredentials(secret))}' > /claude/.credentials.json`
+      await docker('run', '--rm', '--network', 'none', '-u', '1000:3000', '-v', `${name}-account-${account}:/claude`, images.claude, 'sh', '-c', write)
+      return account
+    },
+    prompt: (steps: ApiStep[], text = 'Go') => `${text} <steps>${JSON.stringify(steps)}</steps>`,
+    close: () => docker('rm', '-f', '-v', host),
+  }
+}
+
+export async function readAll(runner: DockerRunner, run: RunId, options?: { follow?: boolean }) {
+  const events: RunnerEvent[] = []
+  for await (const event of runner.events(run, 0, options)) events.push(event)
+  return events
 }
 
 export async function until<T>(what: string, read: () => Promise<T | null | undefined | false>): Promise<T> {

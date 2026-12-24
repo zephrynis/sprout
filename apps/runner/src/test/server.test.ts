@@ -2,18 +2,20 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
-import { FakeRunner, FakeWorld, fakeSignInCode } from '../fake.ts'
-import { createRunnerServer } from '../server.ts'
+import { type AgentStep, FakeRunner, FakeWorld, fakeSignInCode } from '../fake.ts'
+import { createRunnerServer, maxEvents } from '../server.ts'
 
 const secret = 'secret-for-these-tests-0123456789'
 const logged: string[] = []
+/** What the pretend agent does next. */
+let steps: AgentStep[] = []
 const { error } = console
 let server: ReturnType<typeof createRunnerServer>
 let url: string
 
 before(async () => {
   console.error = (...values) => void logged.push(values.join(' '))
-  server = createRunnerServer(new FakeRunner(new FakeWorld()), secret)
+  server = createRunnerServer(new FakeRunner(new FakeWorld({ agent: () => steps })), secret)
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 })
@@ -47,7 +49,7 @@ test('signs someone in and out', async () => {
 })
 
 test('offers only the calls the API needs, and passes on refusals', async () => {
-  for (const name of ['startStage', 'publish', 'list', 'constructor', 'toString', '__proto__', '', 'check/']) {
+  for (const name of ['publish', 'requests', 'answer', 'close', 'constructor', 'toString', '__proto__', '', 'check/']) {
     assert.equal((await call(name)).status, 404, name)
   }
   assert.equal((await send('check', '', undefined, 'GET')).status, 404)
@@ -56,6 +58,35 @@ test('offers only the calls the API needs, and passes on refusals', async () => 
   const account = randomUUID()
   await call('startSignIn', account, 'console')
   assert.equal((await call('startSignIn', account, 'console')).body.error?.code, 'conflict')
+})
+
+test('starts a run, hands over its events in parts, and ends and removes it', async () => {
+  const account = randomUUID()
+  const id = (await call('startSignIn', account, 'subscription')).body.result as string
+  await call('enterCode', id, fakeSignInCode)
+  const run = randomUUID()
+  // As long as a prompt may be, with characters that take three bytes each.
+  const said = '€'.repeat(150_000)
+  steps = [...Array.from({ length: maxEvents + 5 }, (_, i): AgentStep => ({ do: 'say', text: String(i) })), { do: 'hang' }]
+  assert.deepEqual((await call('startStage', run, 'work', { account, prompt: said })).body, { result: null })
+  assert.equal((await call('startStage', randomUUID(), 'work', { account, prompt: 'x'.repeat(200_001) })).status, 400)
+
+  // It answers at once with what there is, although the run goes on.
+  let events: { cursor: number; text: string }[] = []
+  while (events.length < maxEvents) events = (await call('events', run, 0)).body.result
+  assert.equal(events.length, maxEvents)
+  let rest: typeof events = []
+  while (rest.length < 5) rest = (await call('events', run, events.at(-1)!.cursor)).body.result
+  assert.deepEqual([...events, ...rest].map(({ text }) => text), steps.slice(0, -1).map((_, i) => String(i)))
+  assert.deepEqual((await call('events', run, rest.at(-1)!.cursor)).body.result, [])
+
+  assert.equal((await call('status', run)).body.result.work.state, 'running')
+  assert.deepEqual((await call('list')).body.result, [run])
+  await call('stop', run)
+  assert.deepEqual((await call('status', run)).body.result.work.end, { outcome: 'stopped' })
+  assert.equal((await call('startStage', run, 'work', { account, prompt: 'x' })).body.error?.code, 'stopped')
+  await call('remove', run)
+  assert.equal((await call('status', run)).status, 404)
 })
 
 test('repeats nothing of what it was sent, not in answers and not in the log', async () => {

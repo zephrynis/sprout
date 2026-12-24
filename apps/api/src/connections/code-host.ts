@@ -207,8 +207,25 @@ export interface ActingHost {
   open(actor: ActorClient, repo: RepoRef, input: NewPull): Promise<number>
 }
 
+/** What agents need to know about a repository. Only reads. */
+export interface AgentHost {
+  /** As whoever the client belongs to sees it. */
+  repository(client: ProviderClient, repo: RepoRef): Promise<{
+    name: string
+    visibility: 'public' | 'private' | 'internal' | 'unknown'
+    canWrite: boolean
+    defaultBranch: string | null
+  }>
+  /** The commit a branch is at, or null if there is no such branch. */
+  branchCommit(client: ProviderClient, repo: RepoRef, branch: string): Promise<string | null>
+  /** Where git fetches it from. */
+  cloneUrl(baseUrl: string, name: string): string
+}
+
 export interface CodeHost extends ReadingHost, ActingHost {
   listRepositories(client: ProviderClient, method: Method): Promise<RepositoryList>
+  /** Missing where agents cannot work yet. */
+  agents?: AgentHost
 }
 
 export type ActionKind =

@@ -127,6 +127,27 @@
       "when": 1798075807978,
       "tag": "0017_account_revision",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798080266087,
+      "tag": "0018_agent_run_progress",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798121742929,
+      "tag": "0019_agent_stop_pending",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798122982796,
+      "tag": "0020_agent_runs_at_runner",
+      "breakpoints": true
     }
   ]
 }

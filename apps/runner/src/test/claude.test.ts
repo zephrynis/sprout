@@ -10,32 +10,13 @@ import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { claudePrograms } from '../claude/programs.ts'
+import { workFlags } from '../claude/work.ts'
 import type { DockerRunner } from '../docker/docker.ts'
-import { type World, createWorld, docker, skip, standInImage, until } from './docker/world.ts'
+import { type World, claudeCredentials, createWorld, docker, skip, standInImage, until } from './docker/world.ts'
 
 const image = 'sprout-agents-claude:test'
 const secret = 'dummy-credential-value'
-const credentials = {
-  claudeAiOauth: {
-    accessToken: secret,
-    refreshToken: `${secret}-refresh`,
-    expiresAt: 1_900_000_000_000,
-    refreshTokenExpiresAt: 1_910_000_000_000,
-    scopes: ['user:inference', 'user:profile'],
-    subscriptionType: 'max',
-  },
-}
-
-/** What the agent's container will be started with in step 6. See docs/agents-design.md, section 3. */
-const workFlags = [
-  '--restricted',
-  ...['--tools', 'Read,Edit,Write,Glob,Grep'],
-  '--strict-mcp-config',
-  ...['--permission-mode', 'dontAsk'],
-  ...['--allowedTools', 'Read,Edit,Write'],
-  ...['--output-format', 'stream-json'],
-  '--verbose',
-]
+const credentials = claudeCredentials(secret)
 
 interface Step {
   name: string
