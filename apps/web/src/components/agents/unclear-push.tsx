@@ -7,10 +7,10 @@ import { type AgentRun, isActive, unclearPushQuery, useSettlePush } from '@/lib/
 import { useViewer } from '@/lib/session'
 import styles from './runs.module.css'
 
-
 /**
  * A push of which nobody knows how it ended. Until someone has said whether its branches are the run's,
- * the run publishes nothing more. Once it has ended it never does, and the answer is only for its record. It is about exactly the commits shown here.
+ * the run publishes nothing more. Once it has ended it never does, and the answer is only for its record.
+ * Either way it is about exactly the commits shown here.
  */
 export function UnclearPush({ run }: { run: AgentRun }) {
   const query = useQuery(unclearPushQuery(run.id))
@@ -36,7 +36,7 @@ export function UnclearPush({ run }: { run: AgentRun }) {
         <h2 id="unclear-push" className={styles.noteTitle}>
           It is not known whether a push arrived
         </h2>
-        {canStillPush ? 'The run can’t push anything else until someone has looked at ' : 'The run is over and won’t push again. For its record, someone has to look at '}
+        {canStillPush ? 'The run can’t push anything else until someone has looked at ' : 'This run won’t push again. For its record, someone has to look at '}
         {push && push.branches.length > 1 ? 'these branches' : 'this branch'}
         {push ? ` in ${push.repository}` : ''}.
       </div>

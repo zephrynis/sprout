@@ -182,7 +182,8 @@ const findByRequest = async (auth: Auth, requestId: string) => {
 
 /**
  * Puts a run in the queue, and the issue in progress. `input` is the text the person saw and `accounts`
- * whose work it would be: if either would be another one by now, they have to look again. The same `requestId` is the same press of a button.
+ * whose work it would be: if either would be another one by now, they have to look again. The same
+ * `requestId` is the same press of a button.
  */
 export async function startRun(
   auth: Auth,
