@@ -11,6 +11,7 @@ import { lookup } from 'node:dns/promises'
 import { type IncomingMessage, type ServerResponse, createServer } from 'node:http'
 import { BlockList, connect } from 'node:net'
 import { createInterface } from 'node:readline'
+import { DropBox } from './drop-box.ts'
 
 export interface GatewayConfig {
   /** One for each container that may use the gateway. */
@@ -43,6 +44,9 @@ const maxConnectLines = 2000
 const pollMs = 25_000
 
 const config = JSON.parse(process.env.GATEWAY ?? '') as GatewayConfig
+
+/** Where commits wait to be checked. Only this container can write there. */
+const box = config.grants.some(({ dropBox }) => dropBox) ? new DropBox({ folder: '/drop' }) : null
 
 const print = (line: GatewayLine) => process.stdout.write(`${JSON.stringify(line)}\n`)
 
@@ -103,8 +107,11 @@ async function takeRequest(request: IncomingMessage, response: ServerResponse) {
   }
   if (requests.size >= maxRequests) return response.writeHead(429).end()
   const id = randomUUID()
+  // From here on the commits belong to this request, and what names them is of no more use to anyone.
+  const claimed = box?.claim(ask, id) ?? null
+  if (claimed === null) return response.writeHead(400).end()
   requests.set(id, { answer: null, waiting: new Set() })
-  print({ request: { id, ask } })
+  print({ request: { id, ask: claimed } })
   response.writeHead(201, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id }))
 }
 
@@ -143,6 +150,7 @@ const server = createServer((request, response) => {
   }
   const [, id] = /^\/requests\/([\w-]+)$/.exec(path) ?? []
   if (request.method === 'POST' && path === '/requests') takeRequest(request, response).catch(() => response.destroy())
+  else if (request.method === 'POST' && path === '/bundles' && box) void box.receive(request, response)
   else if (request.method === 'GET' && id) void giveAnswer(id, response)
   else response.writeHead(404).end()
 })
@@ -191,6 +199,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   const entry = requests.get(answer.id)
   if (!entry || entry.answer) return
   entry.answer = answer
+  box?.release(answer.id)
   for (const done of [...entry.waiting]) done()
 })
 

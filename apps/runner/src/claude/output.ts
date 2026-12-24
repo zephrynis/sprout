@@ -12,7 +12,7 @@ interface Block {
   text?: string
   id?: string
   name?: string
-  input?: { command?: unknown }
+  input?: { command?: unknown; branches?: unknown }
   tool_use_id?: string
   content?: string | { text?: string }[]
 }
@@ -30,6 +30,15 @@ interface Entry {
 }
 
 const runTool = 'mcp__sprout_tools__run'
+const publishTool = 'mcp__sprout_tools__publish'
+
+/** What the log shows for a use of a tool that has a result to show, or null. */
+function commandOf({ name, input }: Block) {
+  if (name === runTool) return String(input?.command ?? '')
+  if (name !== publishTool) return null
+  const branches = Array.isArray(input?.branches) ? (input.branches as ({ name?: unknown } | null)[]) : []
+  return ['publish', ...branches.map((branch) => String(branch?.name ?? ''))].join(' ')
+}
 
 /** A new one for each reading of the output from its start: a command and its result are on separate lines. */
 export function claudeReader() {
@@ -40,9 +49,8 @@ export function claudeReader() {
   function readBlock(block: Block, isAgent: boolean): AgentOutput[] {
     // Claude Code also puts words of its own in the user's mouth, such as that someone interrupted it.
     if (block.type === 'text' && isAgent && block.text?.trim()) return [{ event: { kind: 'message', text: block.text } }]
-    if (block.type === 'tool_use' && block.name === runTool && block.id) {
-      commands.set(block.id, String(block.input?.command ?? ''))
-    }
+    const used = block.type === 'tool_use' ? commandOf(block) : null
+    if (used !== null && block.id) commands.set(block.id, used)
     const command = block.type === 'tool_result' ? commands.get(block.tool_use_id ?? '') : undefined
     if (command === undefined) return []
     commands.delete(block.tool_use_id!)

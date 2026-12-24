@@ -1,6 +1,6 @@
 /**
- * Starts the runner with Docker. It can sign people in, fetch and work. Pushing comes with step 7 of
- * docs/agents-design.md, and a supported way to install all this with step 9.
+ * Starts the runner with Docker. A supported way to install all this comes with step 9 of
+ * docs/agents-design.md.
  */
 import { claudeHosts } from './claude/programs.ts'
 import { claudeReader } from './claude/output.ts'

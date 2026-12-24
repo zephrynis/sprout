@@ -378,12 +378,23 @@ describe('isolation', { skip }, () => {
     const { password } = new URL((await environment(tools)).HTTPS_PROXY)
     const branch = { name: 'sprout/spr-1-abcd/1-evil', commit: commit('b') }
     const ask = { kind: 'publish', repository: 'acme/app', branches: [{ ...branch, title: 'x', description: '' }] }
-    const box = `http://tools:${password}@gateway:8080/requests`
+    const box = `http://tools:${password}@gateway:8080`
+    const drop = async () => {
+      const script = `fetch('http://gateway:8080/bundles',{method:'POST',body:'commits',headers:{Authorization:'Basic '+btoa('tools:${password}')}}).then(r=>r.json()).then(({id})=>console.log(id))`
+      return shell(tools, `node -e "${script}"`)
+    }
+    const [malformed, bundle] = [await drop(), await drop()]
     const sent = await attack(tools, [
-      ['http', 'POST', box, JSON.stringify({ ...ask, approve: true })],
-      ['http', 'POST', box, JSON.stringify(ask)],
+      ['http', 'POST', `${box}/requests`, JSON.stringify({ ...ask, bundle: malformed, approve: true })],
+      ['http', 'POST', `${box}/requests`, JSON.stringify({ ...ask, bundle })],
     ])
     assert.deepEqual(sent, ['201', '201'])
+    // Without commits, with those of another request, or with a name of its own making.
+    const without = [{}, { bundle }, { bundle: '../../etc/passwd' }].map((extra) => ['http', 'POST', `${box}/requests`, JSON.stringify({ ...ask, ...extra })])
+    assert.deepEqual(await attack(tools, without), ['400', '400', '400'])
+    const gateway = await only(run, 'gateway')
+    // The commits of the malformed request are gone, because it has its answer.
+    assert.equal(await until('one file', async () => (await shell(gateway, 'ls /drop')).split('\n').length === 1), true)
     const requests = await until('the request', async () => {
       const found = await runner.requests(run)
       return found.length > 0 && found
@@ -407,14 +418,32 @@ describe('isolation', { skip }, () => {
     // The container with the token to write saw nothing of the working files, and could not change the clean copy.
     const push = await only(run, 'push')
     const { Mounts } = await inspect(push)
-    assert.deepEqual(Mounts.map(({ Destination, RW }) => [Destination, RW]), [['/clean', false]])
+    const mounts = (all: typeof Mounts) => all.map(({ Destination, RW }) => [Destination, RW]).sort()
+    assert.deepEqual(mounts(Mounts), [['/checked', false], ['/clean', false]])
+    // Nor did the one that looks at the commits, which has neither a network nor the token.
+    const check = await only(run, 'check')
+    assert.deepEqual(mounts((await inspect(check)).Mounts), [['/checked', true], ['/clean', false], ['/drop', false]])
+    assert.deepEqual(Object.keys((await inspect(check)).NetworkSettings.Networks), ['none'])
+    // Each has a user of its own, and limits that Docker holds it to.
+    const limits = async (id: string) => {
+      const [{ Config, HostConfig }] = JSON.parse(await docker('inspect', id)) as [
+        { Config: { User: string }; HostConfig: { Memory: number; MemorySwap: number; PidsLimit: number; Tmpfs: Record<string, string> } },
+      ]
+      const [, tmp] = /size=(\d+)/.exec(HostConfig.Tmpfs['/tmp']) ?? []
+      return [Config.User, Number(tmp), HostConfig.Memory - Number(tmp), HostConfig.MemorySwap === HostConfig.Memory, HostConfig.PidsLimit]
+    }
+    const gigabyte = 1024 ** 3
+    assert.deepEqual(await limits(check), ['7000:7000', 1_600_000_000, gigabyte, true, 512])
+    assert.deepEqual(await limits(push), ['6000:6000', 600_000_000, gigabyte, true, 512])
     for (const [id, token] of [
       [push, allowed.token],
+      [check, allowed.token],
       [await only(run, 'fetch'), repository.input.token],
     ]) {
       assert.ok(!`${await docker('inspect', id)}${await docker('logs', id)}`.includes(token))
     }
     await runner.answer(run, request.id, { ok: true, message: 'Published.' })
+    assert.equal(await until('no file', async () => (await shell(gateway, 'ls /drop')) === ''), true)
   })
 
   test('using up memory and processes hurts nobody else', async () => {

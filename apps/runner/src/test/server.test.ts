@@ -49,7 +49,7 @@ test('signs someone in and out', async () => {
 })
 
 test('offers only the calls the API needs, and passes on refusals', async () => {
-  for (const name of ['publish', 'requests', 'answer', 'close', 'constructor', 'toString', '__proto__', '', 'check/']) {
+  for (const name of ['close', 'constructor', 'toString', '__proto__', '', 'check/']) {
     assert.equal((await call(name)).status, 404, name)
   }
   assert.equal((await send('check', '', undefined, 'GET')).status, 404)
@@ -87,6 +87,42 @@ test('starts a run, hands over its events in parts, and ends and removes it', as
   assert.equal((await call('startStage', run, 'work', { account, prompt: 'x' })).body.error?.code, 'stopped')
   await call('remove', run)
   assert.equal((await call('status', run)).status, 404)
+})
+
+test('hands over one request at a time, and takes what is allowed for a tall stack', async () => {
+  const account = randomUUID()
+  await call('enterCode', (await call('startSignIn', account, 'subscription')).body.result, fakeSignInCode)
+  const run = randomUUID()
+  const prefix = 'sprout/spr-1-abcd'
+  const commit = (i: number) => String(i + 10).padStart(40, 'a')
+  const branches = Array.from({ length: 50 }, (_, i) => ({ name: `${prefix}/${'n'.repeat(80)}-${i}`, commit: commit(i) }))
+  const repository = 'acme/app'
+  steps = [
+    { do: 'ask', request: { kind: 'publish', repository, branches: branches.map((branch) => ({ ...branch, title: 'x', description: '' })) } },
+    { do: 'hang' },
+  ]
+  await call('startStage', run, 'work', { account, prompt: 'x', publish: { prefix, committerEmail: 'ada@example.com' } })
+  let requests: { id: string }[] = []
+  while (requests.length === 0) requests = (await call('requests', run)).body.result
+  assert.equal(requests.length, 1)
+  const [{ id }] = requests
+  const allowed = {
+    ...{ repository, url: 'https://code.example/acme/app.git', prefix, startingBranch: 'main', startingCommit: commit(0) },
+    ...{ committerEmail: 'ada@example.com', allowWorkflowChanges: false, token: 'push-token-value' },
+    branches: branches.map((branch, i) => ({
+      ...{ ...branch, expected: null, mayRewrite: true },
+      above: branches.slice(i + 1).map((upper) => ({ ...upper, base: branch.commit })),
+    })),
+  }
+  assert.ok(JSON.stringify(allowed).length > 200_000)
+  assert.equal((await call('published', run, id)).body.result, null)
+  // The code host knows no such repository.
+  const refused = { result: 'refused', reason: 'The repository could not be reached.' }
+  assert.deepEqual((await call('publish', run, id, allowed)).body.result, refused)
+  assert.deepEqual((await call('published', run, id)).body.result, refused)
+  assert.deepEqual((await call('answer', run, id, { ok: false, message: '\u0001'.repeat(10_000) })).body, { result: null })
+  assert.deepEqual((await call('requests', run)).body.result, [])
+  await call('remove', run)
 })
 
 test('repeats nothing of what it was sent, not in answers and not in the log', async () => {

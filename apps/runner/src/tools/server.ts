@@ -1,6 +1,6 @@
 /**
- * Runs commands for the agent, beside the code of the repository: an MCP server with one tool.
- * *open*, *publish* and *sync* come with later steps of docs/agents-design.md.
+ * Runs commands for the agent, beside the code of the repository, and hands over what it wants to
+ * publish: an MCP server with two tools. *open* and *sync* come with later steps of docs/agents-design.md.
  *
  * **Nothing here is trusted by anyone else.** The commands run as the same user, so repository code
  * can read all this process knows, end it, or answer in its place. It therefore only gets the hash
@@ -8,9 +8,10 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, openAsBlob, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { type IncomingMessage, createServer } from 'node:http'
 import { dirname, resolve } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 const maxBodyBytes = 1_000_000
 /** What the agent gets to read of a command's output: its end. */
@@ -19,30 +20,40 @@ const maxOutput = 30_000
 // The agent is another user in the same group, and has to be able to change what is made here.
 process.umask(0o002)
 
-const { TOOLS_TOKEN_SHA256 = '', COMMAND_SECONDS, DROP_BOX: _dropBox, ...commandEnv } = process.env
+const { TOOLS_TOKEN_SHA256 = '', COMMAND_SECONDS, DROP_BOX, BRANCH_PREFIX, COMMITTER_EMAIL, ...commandEnv } = process.env
 const maxSeconds = Number(COMMAND_SECONDS) || 300
 
+interface Copy {
+  repository: string
+  folder: string
+  /** The history as it was fetched. */
+  clean: string
+}
+
 /** Each repository that was fetched gets a working copy at /work/<owner>/<name>. */
-function prepareWorkingCopies() {
-  // Both folders belong to other users, which git would otherwise refuse. The name is for commits.
-  const config = '[safe]\n\tdirectory = *\n[user]\n\tname = Sprout agent\n\temail = agent@sprout.invalid\n[gc]\n\tauto = 0\n'
+function prepareWorkingCopies(): Copy[] {
+  // Both folders belong to other users, which git would otherwise refuse. The name is for commits, and
+  // only commits from this address can be published.
+  const email = JSON.stringify(COMMITTER_EMAIL ?? 'agent@sprout.invalid')
+  const config = `[safe]\n\tdirectory = *\n[user]\n\tname = Sprout agent\n\temail = ${email}\n[gc]\n\tauto = 0\n`
   writeFileSync(`${process.env.HOME}/.gitconfig`, config)
   return readdirSync('/clean')
     .filter((name) => name.endsWith('.git'))
     .map((name) => {
-      const folder = `/work/${decodeURIComponent(name.slice(0, -'.git'.length))}`
+      const repository = decodeURIComponent(name.slice(0, -'.git'.length))
+      const folder = `/work/${repository}`
       if (!existsSync(folder)) {
         mkdirSync(dirname(folder), { recursive: true })
         // The history stays where it is, because /clean never loses anything during a run.
         const { status } = spawnSync('git', ['clone', '--quiet', '--shared', `/clean/${name}`, folder], { stdio: 'inherit' })
         if (status !== 0) throw new Error('Could not make a working copy.')
       }
-      return folder
+      return { repository, folder, clean: `/clean/${name}` }
     })
 }
 
-const folders = prepareWorkingCopies()
-const home = folders.length === 1 ? folders[0] : '/work'
+const copies = prepareWorkingCopies()
+const home = copies.length === 1 ? copies[0].folder : '/work'
 const shell = existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh'
 
 function run(command: string, folder: string, seconds: number) {
@@ -82,6 +93,118 @@ function run(command: string, folder: string, seconds: number) {
   })
 }
 
+// Publishing
+
+interface Branch {
+  name: string
+  title: string
+  description: string
+  /** Where its commits are, if not on a local branch of that name. */
+  ref?: string
+}
+interface Outcome {
+  exitCode: number
+  output: string
+}
+
+/** What was published last under each name. Only for `publishRest`: Sprout goes by its own records. */
+const published = new Map<string, Branch & { commit: string }>()
+
+const git = (folder: string, ...args: string[]) => {
+  const { status, stdout, stderr } = spawnSync('git', args, { cwd: folder, env: commandEnv, encoding: 'utf8', maxBuffer: 50_000_000, timeout: 120_000 })
+  return { ok: status === 0, lines: (stdout ?? '').split('\n').filter(Boolean), stderr: stderr ?? '' }
+}
+const commitOf = ({ folder }: Copy, ref: string): string | undefined => git(folder, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`).lines[0]
+/** All that Sprout has already, as arguments that leave it out. */
+const withoutKnown = ({ folder, clean }: Copy) => git(folder, '--git-dir', clean, 'for-each-ref', '--format=^%(objectname)', 'refs/heads').lines
+/** The agent may leave out what comes before the last part of the name, or not. */
+const shortName = (name: string) => (name.startsWith(`${BRANCH_PREFIX}/`) ? name.slice(BRANCH_PREFIX!.length + 1) : name)
+
+function askGateway(path: string, init: RequestInit = {}) {
+  const { origin, username, password } = new URL(DROP_BOX!)
+  const authorization = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`
+  return fetch(`${origin}${path}`, { ...init, headers: { Authorization: authorization } })
+}
+
+/** Hands over the commits and then the request, and waits for what Sprout says about it. */
+async function publish(copy: Copy, branches: Branch[]): Promise<Outcome> {
+  const no = (output: string): Outcome => ({ exitCode: 1, output })
+  const deadline = Date.now() + maxSeconds * 1000
+  const found = branches.map((branch) => {
+    const refs = [...new Set([branch.name, shortName(branch.name)])].map((name) => `refs/heads/${name}`)
+    const ref = branch.ref ?? refs.find((one) => commitOf(copy, one))
+    return { ...branch, name: `${BRANCH_PREFIX}/${shortName(branch.name)}`, ref, commit: ref && commitOf(copy, ref) }
+  })
+  const missing = found.findIndex(({ commit }) => !commit)
+  if (missing !== -1) return no(`There is no local branch ${branches[missing].name}. Make it and commit to it first.`)
+
+  const file = `/tmp/publish-${Date.now()}.bundle`
+  try {
+    const bundle = git(copy.folder, 'bundle', 'create', '--quiet', file, ...found.map(({ ref }) => ref!), ...withoutKnown(copy))
+    if (!bundle.ok) return no(bundle.stderr.includes('empty bundle') ? 'There are no new commits on these branches.' : `git could not pack the commits:\n${bundle.stderr}`)
+    const sent = await askGateway('/bundles', { method: 'POST', body: await openAsBlob(file) }).catch(() => null)
+    if (sent?.status === 429) return no('Something else is being published right now. Try again.')
+    if (sent?.status !== 201) return no('The commits could not be handed over. They may be more than can be published at once.')
+    const { id: bundleId } = (await sent.json()) as { id: string }
+
+    const request = {
+      kind: 'publish',
+      repository: copy.repository,
+      bundle: bundleId,
+      // Longer ones would be turned down.
+      branches: found.map(({ name, commit, title, description }) => ({ name, commit, title: title.slice(0, 300), description: description.slice(0, 60_000) })),
+    }
+    const asked = await askGateway('/requests', { method: 'POST', body: JSON.stringify(request) })
+    if (asked.status !== 201) return no('The request was not accepted. This run may have made too many.')
+    const { id } = (await asked.json()) as { id: string }
+    while (Date.now() < deadline) {
+      // Each time, the gateway waits for a while before it says that there is no answer.
+      const answer = await askGateway(`/requests/${id}`).catch(() => null)
+      if (answer?.status !== 200) {
+        await sleep(200)
+        continue
+      }
+      const { ok, message } = (await answer.json()) as { ok: boolean; message: string }
+      if (ok) for (const { name, commit, title, description } of found) published.set(name, { name, commit: commit!, title, description })
+      return ok ? { exitCode: 0, output: message } : no(message)
+    }
+    return { exitCode: 124, output: 'It is taking long, and nobody knows yet how it ended. Publish again to find out.' }
+  } finally {
+    rmSync(file, { force: true })
+  }
+}
+
+/**
+ * Publishes what the agent committed and did not publish itself, once it is done. Each branch that
+ * nothing else is on top of gets a pull request, above those already published that it builds on.
+ */
+async function publishRest() {
+  const outputs: string[] = []
+  for (const copy of BRANCH_PREFIX && DROP_BOX ? copies : []) {
+    const known = withoutKnown(copy)
+    const count = (...revisions: string[]) => Number(git(copy.folder, 'rev-list', '--count', ...revisions).lines[0] ?? 0)
+    const contains = (upper: string, lower: string) => git(copy.folder, 'merge-base', '--is-ancestor', lower, upper).ok
+    const done = [...published.values()]
+    const tips = git(copy.folder, 'for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads').lines.map((line) => {
+      const [commit, ref] = line.split(' ')
+      return { commit, ref, name: shortName(ref.slice('refs/heads/'.length)) }
+    })
+    const head = commitOf(copy, 'HEAD')
+    // Commits that are on no branch.
+    if (head && !tips.some(({ commit }) => contains(commit, head))) tips.push({ commit: head, ref: 'HEAD', name: 'work' })
+    const left = tips.filter(({ commit }) => count(commit, ...known, ...done.map((branch) => `^${branch.commit}`)) > 0)
+    const highest = left.filter((tip, i) => !left.some((other, j) => i !== j && contains(other.commit, tip.commit) && (other.commit !== tip.commit || j < i)))
+    for (const { commit, ref, name } of highest) {
+      const full = `${BRANCH_PREFIX}/${name}`
+      const [subject = 'Changes by an agent', ...body] = git(copy.folder, 'log', '-1', '--format=%B', commit).lines
+      const own: Branch = { ...(published.get(full) ?? { name, title: subject, description: body.join('\n') }), ref }
+      const below = done.filter((branch) => branch.name !== full && contains(commit, branch.commit)).sort((a, b) => count(a.commit, ...known) - count(b.commit, ...known))
+      outputs.push((await publish(copy, [...below, own])).output)
+    }
+  }
+  return outputs.join('\n')
+}
+
 const tool = {
   name: 'run',
   description:
@@ -98,10 +221,44 @@ const tool = {
   },
 }
 
+const publishTool = {
+  name: 'publish',
+  description:
+    'Publishes commits and opens a draft pull request for each branch, or updates the one that is there. This is the only way ' +
+    'to push. First commit your work to a local branch with a short name. Call it once the work is ready, and again after ' +
+    `later commits. On the code host the branch is called ${BRANCH_PREFIX}/<name>. If something is refused, the answer says why.`,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      branches: {
+        type: 'array',
+        description: 'Usually one. If the work is split into several that build on each other, from the bottom to the top.',
+        items: {
+          type: 'object',
+          properties: {
+            name: { type: 'string', description: 'The local branch.' },
+            title: { type: 'string', description: 'Of the pull request.' },
+            description: { type: 'string', description: 'Of the pull request, in Markdown: what changed and why, and what you decided.' },
+          },
+          required: ['name', 'title', 'description'],
+        },
+      },
+      repository: { type: 'string', description: `One of: ${copies.map(({ repository }) => repository).join(', ')}. Can be left out if there is only one.` },
+    },
+    required: ['branches'],
+  },
+}
+const tools = BRANCH_PREFIX && DROP_BOX ? [tool, publishTool] : [tool]
+
+const isBranch = (value: unknown): value is Branch => {
+  const { name, title, description } = (value ?? {}) as Partial<Record<keyof Branch, unknown>>
+  return [name, title, description].every((text) => typeof text === 'string') && name !== '' && title !== ''
+}
+
 interface Message {
   id?: string | number
   method?: string
-  params?: { protocolVersion?: string; name?: string; arguments?: { command?: unknown; folder?: unknown; seconds?: unknown } }
+  params?: { protocolVersion?: string; name?: string; arguments?: Record<string, unknown> }
 }
 
 async function answer({ method, params }: Message): Promise<{ result: object } | { error: { code: number; message: string } }> {
@@ -110,16 +267,28 @@ async function answer({ method, params }: Message): Promise<{ result: object } |
     return { result: { protocolVersion: params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo } }
   }
   if (method === 'ping') return { result: {} }
-  if (method === 'tools/list') return { result: { tools: [tool] } }
-  if (method !== 'tools/call' || params?.name !== tool.name) return { error: { code: -32601, message: 'No such method or tool.' } }
+  if (method === 'tools/list') return { result: { tools } }
+  // Not a tool, so Claude Code never calls it. `src/claude/work.ts` does, once that has ended.
+  if (method === 'sprout/finish') return { result: { output: await publishRest() } }
+  if (method !== 'tools/call' || !tools.some(({ name }) => name === params?.name)) return { error: { code: -32601, message: 'No such method or tool.' } }
+  // `src/claude/output.ts` reads the code from here.
+  const say = ({ exitCode, output }: Outcome) => ({ result: { content: [{ type: 'text', text: `Exit code: ${exitCode}\n${output}` }], isError: exitCode !== 0 } })
 
-  const { command, folder = home, seconds = maxSeconds } = params.arguments ?? {}
+  if (params!.name === publishTool.name) {
+    const { branches, repository = copies[0]?.repository } = params!.arguments ?? {}
+    const copy = copies.find((one) => one.repository === repository)
+    if (!copy) return { error: { code: -32602, message: 'There is no such repository here.' } }
+    if (!Array.isArray(branches) || branches.length === 0 || !branches.every(isBranch)) {
+      return { error: { code: -32602, message: 'Each branch needs a name, a title and a description, as text.' } }
+    }
+    return say(await publish(copy, branches))
+  }
+
+  const { command, folder = home, seconds = maxSeconds } = params!.arguments ?? {}
   if (typeof command !== 'string' || typeof folder !== 'string' || typeof seconds !== 'number') {
     return { error: { code: -32602, message: 'The command and the folder must be text, and seconds a number.' } }
   }
-  const { exitCode, output } = await run(command, resolve(home, folder), Math.min(Math.max(seconds, 1), maxSeconds))
-  // `src/claude/output.ts` reads the code from here.
-  return { result: { content: [{ type: 'text', text: `Exit code: ${exitCode}\n${output}` }], isError: exitCode !== 0 } }
+  return say(await run(command, resolve(home, folder), Math.min(Math.max(seconds, 1), maxSeconds)))
 }
 
 async function readBody(request: IncomingMessage) {
@@ -153,7 +322,7 @@ const server = createServer(async (request, response) => {
   response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
   response.write(': started\n\n')
   const alive = setInterval(() => response.write(': still running\n\n'), 10_000)
-  const reply = await answer(message)
+  const reply = await answer(message).catch(() => ({ error: { code: -32603, message: 'That did not work.' } }))
   clearInterval(alive)
   response.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: message.id, ...reply })}\n\n`)
 })

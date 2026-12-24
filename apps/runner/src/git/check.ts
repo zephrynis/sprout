@@ -5,6 +5,7 @@
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { type CheckRules, checkCommits } from './check-commits.ts'
+import { limitedLog } from './git.ts'
 
 process.umask(0o022)
 const line = await new Promise<string>((resolve) => createInterface({ input: process.stdin }).once('line', resolve))
@@ -21,7 +22,7 @@ const result = checkCommits({
   pack: `/checked/${request}.pack`,
   temp: mkdtempSync('/tmp/check-'),
   limits: Number(process.env.MAX_BYTES) > 0 ? { maxBytes: Number(process.env.MAX_BYTES) } : {},
-  log: (text) => process.stderr.write(text),
+  log: limitedLog(),
 })
 // Ends only once all of it is written.
 process.stdout.write(`${JSON.stringify(result)}\n`, () => process.exit(0))

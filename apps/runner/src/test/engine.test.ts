@@ -127,7 +127,7 @@ test('nothing starts on a Docker Engine before 28, or one that does not say what
       name: id,
       socketPath,
       gatewayImage: 'none',
-      programs: { signIn: { subscription: program, console: program }, account: program, signOut: program, clear: program, changes: program, fetch: program, push: program, agent: program, tools: program },
+      programs: { signIn: { subscription: program, console: program }, account: program, signOut: program, clear: program, changes: program, fetch: program, check: program, push: program, agent: program, tools: program },
       agentReader: () => () => [],
       hosts: { agent: [], tools: [] },
       privateHosts: [],

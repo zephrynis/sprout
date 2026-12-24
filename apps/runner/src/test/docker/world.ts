@@ -72,6 +72,7 @@ export async function createWorld() {
       clear: standIn('clear'),
       changes: standIn('changes'),
       fetch: standIn('fetch'),
+      check: standIn('check'),
       push: standIn('push'),
       agent: standIn('agent'),
       tools: standIn('tools'),
