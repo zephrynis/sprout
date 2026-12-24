@@ -48,6 +48,33 @@
 @media (hover: hover) and (pointer: fine) {
   .clearFilters:hover { background: var(--surface-muted); color: var(--foreground); }
 }
+
+/* Sorting leaves nothing out, so its button stays quiet (the look of an unused filter) at the row's far end. */
+.sort {
+  display: inline-flex;
+  height: 36px;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 0 10px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.sort[data-state="open"] { border-color: var(--border-strong); background: var(--surface-muted); color: var(--foreground); }
+.sortChevron { flex: none; color: var(--text-muted); transition: transform var(--duration-fast) var(--ease-enter); }
+.sort[data-state="open"] .sortChevron { transform: rotate(180deg); }
+@media (hover: hover) and (pointer: fine) {
+  .sort:hover { border-color: var(--border-strong); background: var(--surface-muted); color: var(--foreground); }
+}
+.sort:focus-visible,
 .clearFilters:focus-visible { outline: 2px solid var(--link-accent); outline-offset: 1px; }
 @container (max-width: 560px) {
   .toolbar { --gutter: 16px; padding-block: 12px; }
@@ -60,6 +87,11 @@
   .search span:has(> button) { margin-right: 0; }
   .filters { width: 100%; flex-wrap: nowrap; }
   .clearFilters { width: 40px; height: 40px; flex: none; justify-content: center; padding: 0; }
+  /* Sorting is an icon beside the search field, which leaves the second row to the filters. */
+  .search:has(~ .sort) { flex: 1 1 0; }
+  .search:has(~ .sort) ~ .filters { order: 1; }
+  .sort { width: 40px; height: 40px; flex: none; justify-content: center; margin-left: 0; padding: 0; }
+  .sortText, .sortChevron { display: none; }
   .clearText { display: none; }
   .clearIcon { display: block; }
 }

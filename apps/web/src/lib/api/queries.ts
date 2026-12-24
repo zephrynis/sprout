@@ -513,7 +513,11 @@ export function useAddComment(key: string) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (comment: CommentBody) => api.addComment(key, comment),
-    onSuccess: (issue) => queryClient.setQueryData(issueQuery(key).queryKey, issue),
+    onSuccess: (issue) => {
+      queryClient.setQueryData(issueQuery(key).queryKey, issue)
+      // A comment updates the issue, which moves it in lists sorted by that.
+      void queryClient.invalidateQueries({ queryKey: ['issues', 'list'] })
+    },
   })
 }
 

@@ -593,6 +593,8 @@ function toIssue(issue: WireIssue): Issue {
     deadline: issue.deadline,
     project: issue.project,
     labels: issue.labels,
+    createdAt: issue.createdAt,
+    updatedAt: issue.updatedAt,
     linkedPullRequests: issue.pullRequests ?? [],
     // The backend does not store these relations yet.
     blockedBy: [],

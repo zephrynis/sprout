@@ -125,6 +125,30 @@ export function compareIssues(
   )
 }
 
+/** The orders a list can be put in, in menu order. */
+export const ISSUE_SORTS = ['priority', 'deadline', 'updated', 'created'] as const
+export type IssueSort = (typeof ISSUE_SORTS)[number]
+export const ISSUE_SORT_LABEL: Record<IssueSort, string> = {
+  priority: 'Priority',
+  deadline: 'Deadline',
+  updated: 'Updated',
+  created: 'Created',
+}
+
+const newestFirst = (a: string, b: string) => Date.parse(b) - Date.parse(a)
+
+/** Most urgent, soonest due, or most recent first. Issues without a deadline come last; ties go by priority. */
+export function sortIssues(issues: Issue[], sort: IssueSort) {
+  return [...issues].sort((a, b) => {
+    let order = 0
+    if (sort === 'deadline' && a.deadline !== b.deadline) {
+      order = a.deadline === null ? 1 : b.deadline === null ? -1 : a.deadline < b.deadline ? -1 : 1
+    } else if (sort === 'updated') order = newestFirst(a.updatedAt, b.updatedAt)
+    else if (sort === 'created') order = newestFirst(a.createdAt, b.createdAt)
+    return order || compareIssues(a, b)
+  })
+}
+
 /** How many issues there are for each key, e.g. each status; an issue can count towards several, e.g. its labels. */
 export function countBy(issues: Issue[], keyOf: (issue: Issue) => string[]) {
   const counts: Record<string, number> = {}
