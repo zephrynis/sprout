@@ -124,7 +124,13 @@ export function PullPreview({
                     {pull.data.issues.length > 0 && (
                       <div className={styles.metaItem}>
                         <dt>Issues</dt>
-                        <dd>{pull.data.issues.map(({ key }) => key).join(', ')}</dd>
+                        <dd className={styles.metaLinks}>
+                          {pull.data.issues.map((issue) => (
+                            <Link key={issue.key} to="/issues/$issueKey" params={{ issueKey: issue.key }} className={styles.metaLink} title={issue.title}>
+                              {issue.key}
+                            </Link>
+                          ))}
+                        </dd>
                       </div>
                     )}
                   </dl>

@@ -9,7 +9,7 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createSocket } from 'node:dgram'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { type IncomingMessage, createServer, request } from 'node:http'
 import type { Socket } from 'node:net'
 import { createInterface } from 'node:readline'
@@ -91,6 +91,38 @@ const programs: Record<string, () => Promise<void> | void> = {
     process.exit(0)
   },
 
+  /** Saves a sign-in and then does not end well: it fails, or hangs until something ends it. */
+  async signInSaved() {
+    print('Open https://claude.example/sign-in and paste the code here:')
+    const code = await firstLine()
+    writeFileSync(signInFile, '{}', { mode: 0o600 })
+    print('Saved.')
+    if (code === 'fail') process.exit(1)
+    await sleep(3_600_000)
+  },
+
+  /** Saves a sign-in only while it is being ended. */
+  async signInLate() {
+    process.on('SIGINT', async () => {
+      await sleep(700)
+      writeFileSync(signInFile, '{}', { mode: 0o600 })
+      process.exit(0)
+    })
+    print('Open https://claude.example/sign-in and paste the code here:')
+    await sleep(3_600_000)
+  },
+
+  accountBroken() {
+    process.exit(1)
+  },
+
+  async signOut() {
+    // As the real one: it needs the network to say that it has ended.
+    await tunnel('agent.test:443')
+    print(existsSync(signInFile) ? 'Signed out.' : 'Not signed in.')
+    process.exit(0)
+  },
+
   account() {
     print({ signedIn: existsSync(signInFile), kind: 'dummy', expiresAt: null })
   },
@@ -162,6 +194,47 @@ const programs: Record<string, () => Promise<void> | void> = {
       process.stdout.write('x'.repeat(200_000))
       await sleep(50)
     }
+  },
+
+  /**
+   * Anthropic's API, as far as Claude Code needs it. Each answer uses the next tool from STEPS, and
+   * the last one says that it is done. Prints every request. A step can first put a link in the
+   * place of something in /work, as repository code could at that moment.
+   */
+  anthropic() {
+    const steps = JSON.parse(process.env.STEPS!) as { name: string; input: object; link?: { at: string; to: string } }[]
+    createServer(async (call, response) => {
+      const text = await body(call)
+      if (call.method !== 'POST' || !call.url?.startsWith('/v1/messages') || call.url.includes('count_tokens')) {
+        return response.writeHead(404).end('{}')
+      }
+      const { messages, stream, model } = JSON.parse(text) as { messages: { content: unknown }[]; stream?: boolean; model: string }
+      print(text)
+      const done = messages.flatMap(({ content }) => (Array.isArray(content) ? (content as { type: string }[]) : []))
+      const at = done.filter(({ type }) => type === 'tool_result').length
+      const step = steps[at]
+      if (step?.link) {
+        rmSync(step.link.at, { recursive: true, force: true })
+        symlinkSync(step.link.to, step.link.at)
+      }
+      const block = step ? { type: 'tool_use', id: `toolu_${at}`, name: step.name, input: step.input } : { type: 'text', text: 'Done.' }
+      const stop = { stop_reason: step ? 'tool_use' : 'end_turn', stop_sequence: null }
+      const usage = { input_tokens: 1, output_tokens: 1 }
+      const message = { id: `msg_${at}`, type: 'message', role: 'assistant', model, usage }
+      if (!stream) {
+        return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ...message, content: [block], ...stop }))
+      }
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      const send = (type: string, data: object) => response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`)
+      send('message_start', { message: { ...message, content: [], stop_reason: null, stop_sequence: null } })
+      send('content_block_start', { index: 0, content_block: step ? { ...block, input: {} } : { type: 'text', text: '' } })
+      const delta = step ? { type: 'input_json_delta', partial_json: JSON.stringify(step.input) } : { type: 'text_delta', text: 'Done.' }
+      send('content_block_delta', { index: 0, delta })
+      send('content_block_stop', { index: 0 })
+      send('message_delta', { delta: stop, usage: { output_tokens: 1 } })
+      send('message_stop', {})
+      response.end()
+    }).listen(8080, () => print('ready'))
   },
 
   /** Prints every name it is asked for. Answers with an error that looks as if nothing had been reached. */

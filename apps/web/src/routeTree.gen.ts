@@ -20,6 +20,7 @@ import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as OauthAuthorizeRouteImport } from './routes/oauth.authorize'
 import { Route as AppAccountIndexRouteImport } from './routes/_app/account.index'
+import { Route as AppAccountAgentsRouteImport } from './routes/_app/account.agents'
 import { Route as AppAccountAppearanceRouteImport } from './routes/_app/account.appearance'
 import { Route as AppAccountConnectedAccountsRouteImport } from './routes/_app/account.connected-accounts'
 import { Route as AppAccountGeneralRouteImport } from './routes/_app/account.general'
@@ -100,6 +101,11 @@ const OauthAuthorizeRoute = OauthAuthorizeRouteImport.update({
 const AppAccountIndexRoute = AppAccountIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AppAccountRoute,
+} as any)
+const AppAccountAgentsRoute = AppAccountAgentsRouteImport.update({
+  id: '/agents',
+  path: '/agents',
   getParentRoute: () => AppAccountRoute,
 } as any)
 const AppAccountAppearanceRoute = AppAccountAppearanceRouteImport.update({
@@ -250,6 +256,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof AppSettingsRouteWithChildren
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
+  '/account/agents': typeof AppAccountAgentsRoute
   '/account/appearance': typeof AppAccountAppearanceRoute
   '/account/connected-accounts': typeof AppAccountConnectedAccountsRoute
   '/account/general': typeof AppAccountGeneralRoute
@@ -286,6 +293,7 @@ export interface FileRoutesByTo {
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/': typeof AppIndexRoute
+  '/account/agents': typeof AppAccountAgentsRoute
   '/account/appearance': typeof AppAccountAppearanceRoute
   '/account/connected-accounts': typeof AppAccountConnectedAccountsRoute
   '/account/general': typeof AppAccountGeneralRoute
@@ -326,6 +334,7 @@ export interface FileRoutesById {
   '/invite/$token': typeof InviteTokenRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/_app/': typeof AppIndexRoute
+  '/_app/account/agents': typeof AppAccountAgentsRoute
   '/_app/account/appearance': typeof AppAccountAppearanceRoute
   '/_app/account/connected-accounts': typeof AppAccountConnectedAccountsRoute
   '/_app/account/general': typeof AppAccountGeneralRoute
@@ -367,6 +376,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/invite/$token'
     | '/oauth/authorize'
+    | '/account/agents'
     | '/account/appearance'
     | '/account/connected-accounts'
     | '/account/general'
@@ -403,6 +413,7 @@ export interface FileRouteTypes {
     | '/invite/$token'
     | '/oauth/authorize'
     | '/'
+    | '/account/agents'
     | '/account/appearance'
     | '/account/connected-accounts'
     | '/account/general'
@@ -442,6 +453,7 @@ export interface FileRouteTypes {
     | '/invite/$token'
     | '/oauth/authorize'
     | '/_app/'
+    | '/_app/account/agents'
     | '/_app/account/appearance'
     | '/_app/account/connected-accounts'
     | '/_app/account/general'
@@ -557,6 +569,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/account/'
       preLoaderRoute: typeof AppAccountIndexRouteImport
+      parentRoute: typeof AppAccountRoute
+    }
+    '/_app/account/agents': {
+      id: '/_app/account/agents'
+      path: '/agents'
+      fullPath: '/account/agents'
+      preLoaderRoute: typeof AppAccountAgentsRouteImport
       parentRoute: typeof AppAccountRoute
     }
     '/_app/account/appearance': {
@@ -752,6 +771,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppAccountRouteChildren {
+  AppAccountAgentsRoute: typeof AppAccountAgentsRoute
   AppAccountAppearanceRoute: typeof AppAccountAppearanceRoute
   AppAccountConnectedAccountsRoute: typeof AppAccountConnectedAccountsRoute
   AppAccountGeneralRoute: typeof AppAccountGeneralRoute
@@ -762,6 +782,7 @@ interface AppAccountRouteChildren {
 }
 
 const AppAccountRouteChildren: AppAccountRouteChildren = {
+  AppAccountAgentsRoute: AppAccountAgentsRoute,
   AppAccountAppearanceRoute: AppAccountAppearanceRoute,
   AppAccountConnectedAccountsRoute: AppAccountConnectedAccountsRoute,
   AppAccountGeneralRoute: AppAccountGeneralRoute,

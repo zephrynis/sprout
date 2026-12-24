@@ -1,6 +1,6 @@
 # AI development in Sprout: design
 
-**Status: being built in the steps of section 12. So far there are the tables and settings of step 2, the runner interface of step 3, and the Docker containers and gateway of step 4. What runs in those containers is still a stand-in, so no agent can run.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
+**Status: being built in the steps of section 12. So far there are the tables and settings of step 2, the runner interface of step 3, the Docker containers and gateway of step 4, and signing in to Claude Code of step 5. What fetches, works and pushes in those containers is still a stand-in, so no agent can run.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
 
 First release: someone presses **Start work** on an issue. An agent works on it in isolated containers, with the browser closed if they like. It pushes to its own branches as often as it wants, in one or more repositories, and opens linked draft pull requests. They are reviewed and merged in Sprout by people. Claude Code comes first; GitHub's native stacks, Codex, triage and summaries come later.
 
@@ -72,11 +72,12 @@ Headless use on a plan is currently normal use: Anthropic's [help article](https
 ```ts
 interface Runner {
   check(): Promise<{ ready: boolean; problems: string[] }>        // includes a real network test
-  startSignIn(account: AccountId): Promise<SignInId>
+  startSignIn(account: AccountId, method: 'subscription' | 'console'): Promise<SignInId>
   signIn(id: SignInId): Promise<SignInStatus>                     // output so far, and how it ended
   enterCode(id: SignInId, code: string): Promise<void>
   cancelSignIn(id: SignInId): Promise<void>
-  removeAccount(account: AccountId): Promise<void>
+  account(account: AccountId): Promise<AccountDetails | null>     // who the program says is signed in
+  removeAccount(account: AccountId): Promise<{ output: string }>  // what the program said about signing out
   startStage(run: RunId, stage: 'fetch' | 'work', input: StageInput): Promise<void>
   requests(run: RunId): Promise<AgentRequest[]>                   // open, sync or publish; never trusted
   publish(run: RunId, request: RequestId, allowed: AllowedPush): Promise<PublishResult>
@@ -135,22 +136,22 @@ Claude Code 2.1.357 on Docker Desktop, with a fake Anthropic API, dummy credenti
 
 ## 4. Signing in to Claude
 
-**Account settings → Agents → Connect Claude Code.** For the trial now, and for release only once section 2 is settled.
+**Account settings → Agents → Connect Claude Code.** Shown only where a runner is set up.
 
 1. The runner starts a sign-in container with only that person's volume, and runs `claude auth login` (or `--console`, for API billing).
 2. The page shows the program's own output and its link. The person signs in on Anthropic's site.
-3. Anthropic shows a code. The person pastes it into an input labelled as going to Claude Code. Sprout passes it on without saving or logging it.
+3. Anthropic shows a code. The person pastes it into an input labelled as going to Claude Code. Sprout passes it on without saving or logging it. If it is not complete, the program says so and takes another.
 4. Claude Code writes its own credential file. The container ends.
-5. Sprout runs `claude auth status` and keeps only: connected or not, the kind of account, and when the sign-in ends.
+5. The runner runs `claude auth status` and passes on only: connected or not, the kind of account, and when the sign-in ends. The program also names the email address and organisation, which are dropped there. It does this however the attempt ended, because a sign-in can be saved just before a cancel or a timeout. If the program cannot be asked, the page says so instead of reporting a failure. After every attempt that did not succeed, the page offers to delete what is there.
 
-The page needs a browser session, allows one attempt at a time, and gives up after 10 minutes. It is plain text and an input, so it works on a phone.
+The page needs a browser session, allows one attempt at a time, and gives up after 10 minutes, or once the program has printed 1 MB. It is plain text and an input, so it works on a phone. The attempt carries on if the page is closed. Whatever the page changes, it sends the revision of the account it showed, so a tab that is out of date cannot replace, cancel or delete a sign-in that was made in another one. The revision also names the account's owner, so neither can a tab that was left open before someone else signed in to Sprout.
 
 **Storage**
 
 - One volume per person, named with a random ID. It is mounted only for that person's sign-in and Claude containers.
 - The file is **not encrypted by Sprout**. On Linux, Claude Code keeps it as `.credentials.json` with mode `0600`. Anyone with root on the server, or access to volume backups, can read it. Say so on the page and in the docs, and leave these volumes out of backups.
 - Before each run, everything in the volume except the sign-in and account files is deleted, so one run cannot leave settings behind for the next.
-- **Disconnect** runs `claude auth logout`, then deletes the volume. Deleting an account does the same.
+- **Disconnect** runs `claude auth logout`, then deletes the volume, also if signing out failed. The page shows what the program said, because it may not have reached Anthropic, and the sign-in then has to be revoked there. Deleting an account must do the same; Sprout cannot delete accounts yet.
 - Sign-ins end on a date, and "using Claude Code doesn't extend the login". Sprout warns ahead of it and refuses to start a run that would outlast it.
 - One run at a time per person, because two containers renewing the same sign-in is untested.
 
@@ -348,7 +349,7 @@ All new tables, so migrations stay additive.
 
 | Table | Main contents |
 | --- | --- |
-| `agent_accounts` | Person, provider, random volume ID, status, kind of account, end date. **No credential** |
+| `agent_accounts` | Person, provider, random volume ID, status, kind of account, end date, the runner's ID of an attempt under way. **No credential** |
 | `agent_settings` | Workspace, tools image, allowed hosts, branch prefix, whether private-to-public publishing is allowed, whether workflow files may be changed |
 | `agent_excluded_repositories` | Repository by its host's own ID, so that hiding and showing it again keeps it excluded; who excluded it |
 | `agent_runs` | Workspace, issue, starter, connection, account, state, stage, exact input, branch prefix, private mark, end of the permission to push, limits, reason for ending, request ID, times |
@@ -417,7 +418,7 @@ There is no ClusterRole and no `pods/exec`. A break-in to the runner therefore r
 
 - **Runner contract tests:** one set, run against an in-memory fake, real Docker in CI, and a throwaway `kind` cluster.
 - **Fake Claude program:** replays recorded event streams, including failure, usage limit, silence and an endless run.
-- **Real Claude Code, fake API:** as in section 3, with an API key that is not real. **The isolation checks there become permanent tests**, including every file `--restricted` still lets it touch, and must pass before the pinned version changes.
+- **Real Claude Code, fake API:** as in section 3, with an API key that is not real. **The isolation checks there become permanent tests**, including every file `--restricted` still lets it touch, and must pass before the pinned version changes. Those about the sign-in folder are in `apps/runner/src/test/claude.test.ts`.
 - **Hostile repository:** tries symlinks, git hooks and settings, planted Claude settings, direct network access, the other container's hosts and reading credentials.
 - **Hostile repository, real git:** fetching from it (step 6), and checking and pushing its commits (step 7), with the real programs. The tests of step 4 use stand-ins that run no git, so they only show that those containers never get the working files.
 - **Hostile publish requests:** one test for each refusal in section 6, sent straight to the drop box without going through the agent. They include `main`, another run's prefix, a branch someone else made first, a workflow change hidden in a middle commit or a merge, a repository that is read only, excluded or not tracked, tags, odd branch names, damaged bundles, a token that could not be narrowed, and a stopped run.
@@ -444,9 +445,9 @@ Each step is one pull request. There is no supported way to install agents until
 | 7 | Drop box, check and push, `actForRun`, freezing, draft pull request | Every refusal in section 6 holds. **Real git** checks and pushes hostile commits without running anything from them |
 | 8 | Issue section, start dialog, run page with log access, protection warnings, notifications | |
 | 9 | `compose.agents.yaml`, admin page, docs | **Usable with Compose**: one repository, one branch |
-| 10 | Several repositories in a run, with the private-to-public rule | Every public write is covered |
-| 11 | Linked draft pull requests and *sync* | |
-| 12 | Kubernetes backend and Helm values | **First release** |
+| 10 | Kubernetes backend and Helm values | **Usable with Kubernetes**, to the same extent. A standard setup, not specific to any cluster |
+| 11 | Several repositories in a run, with the private-to-public rule | Every public write is covered |
+| 12 | Linked draft pull requests and *sync* | **First release**: everything above, with Compose and with Kubernetes |
 | 13 | Follow-up runs that keep the same branches | |
 | 14 | GitHub's native stacks, after a trial of their API | |
 | 15+ | Forgejo, Codex, GitLab, triage and summaries | |
@@ -474,7 +475,16 @@ Not tested: sign-in renewal or sign-in through the gateway, stopping and restart
 - **The outer network is checked before each use.** The runner takes one that is already there only if it carries the runner's label and still keeps gateways apart. It also refuses Docker Engine before 28.
 - **Output is measured as it arrives**, in bytes and without waiting for the end of a line. An agent that prints too much is ended at once.
 
-Left to later steps: the real programs (5 to 7), real git against a hostile repository (6 and 7), the check before a push and the commits in the drop box (7), and a limit on disk space, which Docker cannot set for ordinary volumes.
+Left to later steps: the real programs (5 to 7; signing in is done), real git against a hostile repository (6 and 7), the check before a push and the commits in the drop box (7), and a limit on disk space, which Docker cannot set for ordinary volumes.
+
+### What step 5 settled
+
+- **Claude's file tools do not follow a planted link to the sign-in folder.** Tested with the real Claude Code 2.1.357, the flags of section 3, a dummy sign-in and a stand-in for Anthropic's API. Reading, writing, editing and searching were refused for links to the file, to the folder, through another link and through `/proc`, and also when the link took the place of a file it had just read. It says why: the path leads outside the working directory. Included files in `CLAUDE.md` and the repository's hooks and MCP servers brought nothing out either. These are permanent tests.
+- **A link swapped in the middle of a call** was tried by hand and is not a permanent test: 750 reads and 750 writes while another container kept exchanging the file and the link. None got through, and Claude Code reported that the path had changed after its check. That is good evidence, not proof.
+- **Claude Code keeps a record of each run in the sign-in volume**, including the text the agent wrote to files. So the clearing of that volume before each run (section 4) matters for private code too, and step 6 should also do it afterwards.
+- **`claude auth status` names the end of the sign-in**, so nothing has to read the credential file.
+- **Signing in uses two hosts:** `platform.claude.com` and `api.anthropic.com`. That was seen with a made-up code, which Anthropic refused. A sign-in that succeeds may need more, and what signing out uses was not looked at.
+- **The API reaches the runner over plain HTTP with a shared secret**, and only for the calls it needs so far. On another machine that connection has to be encrypted (section 10).
 
 ## 13. Decisions for the owner
 
@@ -497,7 +507,7 @@ SPR-57's other questions: credentials are **per person**, never per workspace. B
 
 ## 14. Not verified
 
-- A real sign-in: finishing it from a web page, keeping it across containers, renewing it, and doing so through the gateway.
+- A real sign-in: finishing it from the account page, keeping it across containers, renewing it, and doing so through the gateway. The page and the gateway were tried up to the point where Anthropic refuses a made-up code. The same goes for API billing, and for signing out with Anthropic's confirmation.
 - How well Claude works without its own shell tool.
 - Any of this on Kubernetes, on rootless Docker, or on Docker for Linux. Volume ownership between the two users needs care: files Claude created in my test were not writable by the other container's user. On Kubernetes, two pods sharing one volume on one node depends on the storage class.
 - The whole publish path: the clean copy, checking each commit, the fresh push repository, and GitHub accepting an all-or-nothing push with these conditions.

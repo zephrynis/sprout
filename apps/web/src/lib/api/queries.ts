@@ -1,6 +1,7 @@
 import { type QueryClient, queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { Issue } from '@/lib/types'
 import {
+  type AgentAccounts,
   type CommentBody,
   type ConnectionAccess,
   type ConnectionOwner,
@@ -43,6 +44,7 @@ export const integrationSettingsQuery = queryOptions({
 export const appStatusQuery = (id: string) =>
   queryOptions({ queryKey: ['admin', 'app-status', id], queryFn: () => api.getAppStatus(id), staleTime: 0, retry: false })
 export const notificationSettingsQuery = queryOptions({ queryKey: ['notification-settings'], queryFn: api.getNotificationSettings })
+export const agentAccountsQuery = queryOptions({ queryKey: ['agent-accounts'], queryFn: api.getAgentAccounts })
 export const availableIntegrationsQuery = queryOptions({
   queryKey: ['connections', 'integrations'],
   queryFn: api.listAvailableIntegrations,
@@ -91,6 +93,67 @@ export const issueQuery = (key: string) =>
 
 export const inviteQuery = (token: string) =>
   queryOptions({ queryKey: ['invite', token], queryFn: () => api.getInvite(token) })
+
+// ---------------------------------------------------------------------------
+// Signing in to Claude Code
+
+/**
+ * Shows what a change answered with. A request for the page that is still under way can have been
+ * answered before the change, so it is dropped first and cannot bring back what was there.
+ */
+async function showChanged(queryClient: QueryClient, accounts: AgentAccounts) {
+  await queryClient.cancelQueries({ queryKey: agentAccountsQuery.queryKey })
+  queryClient.setQueryData(agentAccountsQuery.queryKey, accounts)
+}
+
+export function useStartClaudeSignIn() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.startClaudeSignIn,
+    onSuccess: (accounts) => showChanged(queryClient, accounts),
+    // It may have been refused because the page is out of date.
+    onError: () => queryClient.invalidateQueries({ queryKey: agentAccountsQuery.queryKey }),
+  })
+}
+
+export function useEnterClaudeCode() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.enterClaudeCode,
+    // Otherwise the code would stay in the browser's memory with the mutation.
+    gcTime: 0,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: agentAccountsQuery.queryKey }),
+  })
+}
+
+export function useCancelClaudeSignIn() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.cancelClaudeSignIn,
+    onSuccess: (accounts) => showChanged(queryClient, accounts),
+    // It may have been refused because the page is out of date.
+    onError: () => queryClient.invalidateQueries({ queryKey: agentAccountsQuery.queryKey }),
+  })
+}
+
+export function useDismissClaudeSignIn() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.dismissClaudeSignIn,
+    onSuccess: (accounts) => showChanged(queryClient, accounts),
+    // It may have been refused because the page is out of date.
+    onError: () => queryClient.invalidateQueries({ queryKey: agentAccountsQuery.queryKey }),
+  })
+}
+
+export function useDisconnectClaude() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.disconnectClaude,
+    // Also after a refusal, which can mean that the page is out of date.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: agentAccountsQuery.queryKey }),
+  })
+}
 
 // ---------------------------------------------------------------------------
 // Teams, labels and projects

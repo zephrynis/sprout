@@ -140,6 +140,21 @@ See [Pull requests](pull-requests.md). Members can read those of the repositorie
 | `POST /pull-requests` | Open one, with the `connectionId` that `GET /repositories/:id/branches` gives as `account` (session) |
 | `GET /pull-requests/actions?scope=mine\|workspace` | What was done from Sprout; everyone's for owners (session) |
 
+### Your agent accounts
+
+Signing in to Claude Code with your own account, where a runner is set up. Only for browser sessions. See the [design](agents-design.md#4-signing-in-to-claude).
+
+Everything that changes the account needs the `revision` from the `GET` that the person was looking at: in the body of a `POST`, or as `?revision=<revision>` for a `DELETE`. It is a string to send back as it is, and also names whose account it is. If the account has changed since, for example in another tab, or someone else has signed in to Sprout in that browser, the answer is 409 and nothing is done.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /account/agents` | Whether agents are `installed`, and `claude`: its `revision`, `status`, `kind` of account, `expiresAt`, and the latest `signIn` attempt with its `id`, `state` and the program's `output`, unless it succeeded. The state `unknown` means that it has ended, but a sign-in may have been saved |
+| `POST /account/agents/claude/sign-in` | Start signing in (`method`: `subscription` or `console`, which is API billing; `revision`) |
+| `POST /account/agents/claude/sign-in/code` | Hand over the `code` that Anthropic shows, with the `revision`. It goes to Claude Code and is not stored |
+| `POST /account/agents/claude/sign-in/cancel` | Cancel the attempt (`revision`). 409 if it has already ended without connecting the account |
+| `DELETE /account/agents/claude/sign-in?revision=<revision>` | Clear away an attempt that has ended. One whose state is `unknown` stays, and one that is under way is refused with 409 |
+| `DELETE /account/agents/claude?revision=<revision>` | Sign out and delete the sign-in. Answers with what the program said (`output`) |
+
 ### Agents
 
 Settings for [agents](agents-design.md), which are off by default. Agents cannot run yet: turning them on only saves the choice. For workspace owners, from a browser session.

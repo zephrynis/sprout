@@ -90,5 +90,8 @@ export const LIMITS = {
   /** Opening pull requests, which reads them from the host. */
   /** Changing something at a host through a person's own account. */
   pullRequestActionPerUser: { name: 'pull-request-action', limit: 60, windowMs: 10 * MINUTE },
+  /** Starting a sign-in to Claude Code, each of which starts containers. */
+  agentSignInPerUser: { name: 'agent-sign-in', limit: 20, windowMs: 10 * MINUTE },
+  agentCodePerUser: { name: 'agent-code', limit: 30, windowMs: 10 * MINUTE },
   readPullRequestPerUser: { name: 'pull-request-read', limit: 600, windowMs: 10 * MINUTE },
 } satisfies Record<string, Limit>
