@@ -406,20 +406,22 @@ describe('a run', () => {
   test('one that was signed out does not end a newer sign-in, if that is only heard later', async () => {
     const key = await createIssue()
     steps[key] = [{ do: 'fail', end: { outcome: 'failed', reason: 'signed_out', message: 'Signed out.' } }]
-    // The work has already failed at the runner, but that has not been read yet.
-    let hasWorked = () => {}
-    const worked = new Promise<void>((resolve) => (hasWorked = resolve))
-    beforeAnswer = (name) => (name === 'work' ? hasWorked() : undefined)
-    const { id } = (await start(adaClient, key)).body
-    await becomes(id, 'working')
-    await worked
-    assert.equal((await row(id)).state, 'working')
-    await db.update(agentAccounts).set({ revision: sql`${agentAccounts.revision} + 1` }).where(eq(agentAccounts.userId, adaId))
-    const { revision } = (await adaClient.get('/account/agents')).body.claude
-
-    await becomes(id, 'failed')
+    // The runner has the work by then, but how it ended has not been read yet.
+    let renewed: number | undefined
+    beforeAnswer = async (name) => {
+      if (name !== 'work') return
+      const [account] = await db
+        .update(agentAccounts)
+        .set({ revision: sql`${agentAccounts.revision} + 1` })
+        .where(eq(agentAccounts.userId, adaId))
+        .returning({ revision: agentAccounts.revision })
+      renewed = account.revision
+    }
+    const run = await becomes((await start(adaClient, key)).body.id, 'failed')
+    assert.match(run.endReason!, /^Signed out\./)
+    assert.equal(renewed, run.accountRevision! + 1)
     const { claude } = (await adaClient.get('/account/agents')).body
-    assert.deepEqual([claude.status, claude.revision], ['connected', revision])
+    assert.deepEqual([claude.status, claude.revision], ['connected', `${adaId}.${renewed}`])
   })
 
   test('one that waited does not use a sign-in that was replaced meanwhile', async () => {
