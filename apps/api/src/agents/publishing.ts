@@ -140,13 +140,22 @@ export function layersOf(facts: RunFacts, request: PublishRequest) {
   )
 }
 
+/** See `findFrozen`. Nothing at all is written there, not even a draft for commits that are pushed already. */
+function refuseForks({ name, mayHaveForks }: { name: string; mayHaveForks: boolean }) {
+  if (mayHaveForks) {
+    throw new PublishRefusal(`${name} is a fork or has forks, so its branches could have pull requests in other repositories, which Sprout cannot find. Agents cannot publish there yet.`)
+  }
+}
+
 /** Whether Sprout may write anything to this repository now. Asked again before each write. */
 async function checkRepository(host: PublishingHost, client: ProviderClient, repo: RepoRef, facts: RunFacts) {
-  const { name, canWrite, isPublic } = await host.repository(client, repo)
+  const repository = await host.repository(client, repo)
+  const { name, canWrite, isPublic } = repository
   if (!canWrite) throw new PublishRefusal(`The person who started this run cannot change ${name}.`)
   if (isPublic && facts.openedPrivate && !facts.allowPrivateToPublic) {
     throw new PublishRefusal(`${name} is public, and this run has opened a private repository. This workspace does not allow publishing from one to the other.`)
   }
+  refuseForks(repository)
   return name
 }
 
@@ -160,10 +169,7 @@ async function checkRepository(host: PublishingHost, client: ProviderClient, rep
  * those reliably, and some can be invisible to the starter, so a repository with forks is refused.
  */
 export async function findFrozen(host: PublishingHost, client: ProviderClient, repo: RepoRef, branch: string): Promise<AgentPull | null> {
-  const { name: repository, mayHaveForks } = await host.repository(client, repo)
-  if (mayHaveForks) {
-    throw new PublishRefusal(`${repository} is a fork or has forks, so ${branch} could have pull requests in other repositories, which Sprout cannot find. Agents cannot publish there yet.`)
-  }
+  refuseForks(await host.repository(client, repo))
   const seen = new Set<string>()
   const waiting = [branch]
   const isFrozen = (pull: AgentPull) => pull.state === 'open' && (!pull.isDraft || pull.autoMerge || pull.isQueued)
@@ -359,6 +365,8 @@ async function open(
   facts: RunFacts,
   input: Parameters<PublishingHost['openDraft']>[2],
 ): Promise<number | null> {
+  // Once more, because looking for an existing one took time.
+  await checkRepository(host, actor, repo, facts)
   try {
     return await host.openDraft(actor, repo, input)
   } catch (error) {

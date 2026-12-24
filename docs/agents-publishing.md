@@ -21,7 +21,7 @@ The core of step 7 in [the design](agents-design.md#12-delivery): the drop box, 
 | --- | --- |
 | Everything, at a code host that has not been tried | Decision and token |
 | Everything, while it is not known how an earlier push ended | Decision |
-| A repository that is a fork or has forks | Decision, and again before a pull request is edited |
+| A repository that is a fork or has forks | Decision, also when no commit is new, and again before a pull request is opened or edited |
 | A run that ended, a starter who lost access, a repository that is excluded, not opened or read only | Decision |
 | A branch outside the prefix | Decision, input check of the runner, check and push |
 | A tag, or deleting a branch | Input check of the runner, check and push. Only full `refs/heads/` names and commits are ever pushed |
@@ -86,6 +86,7 @@ Memory is not limited here. That, a hard limit on `/tmp` and an end to the whole
 4. Git can push with it, with `--atomic` and leases, also to a branch that does not exist yet.
 5. Cancelling it ends it, and leaves the person's own sign-in and its renewal working. How long it lasts if it is not cancelled.
 6. With and without `workflows`, also for a push that brings in workflow changes which are already on the main branch.
+7. `forks_count` includes forks that the person cannot see. This takes a second account, which makes a private fork of a private repository that both can read. Read with the first account, which must get 404 for the fork itself, the count has to go from 0 to 1. Also how long that takes. If the fork is not counted, [the refusal of repositories with forks](#pull-requests-in-other-repositories) does not hold, and the host must not be added.
 
 ## Left to connect, once step 6 is in
 
@@ -104,6 +105,6 @@ Memory is not limited here. That, a hard limit on `/tmp` and an end to the whole
 
 - **Anything on the real GitHub.** Pushes went to real git behind a local web server, and the API was a stand-in made from GitHub's documentation. Publishing stays off until [the trial](#the-provider-trial).
 - **That a token is always cancelled.** Sprout asks once. If that fails, or Sprout is ended before, the token works until GitHub ends it.
-- Whether `forks_count` includes forks that the starter cannot see.
+- Whether `forks_count` includes forks that the starter cannot see. [The trial](#the-provider-trial) has to show it.
 - Large repositories, and pushes near the size limit.
 - The limit on the size of one file on Windows, where only the tests run. There it does not exist.

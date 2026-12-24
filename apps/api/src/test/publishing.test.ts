@@ -418,6 +418,44 @@ describe('publishing', () => {
     }
   })
 
+  test('opens no missing draft for commits that are pushed already once there may be forks', async () => {
+    const changes: Partial<typeof github.state.repo>[] = [{ fork: true }, { forks_count: 1 }, { fork: undefined }, { forks_count: undefined }]
+    for (const change of changes) {
+      github.reset()
+      const { publish: go, pushes, log } = run({ branches: there(branch(one, sha('b'))) })
+      Object.assign(github.state.repo, change)
+      const { answer } = await go(ask({ name: one, commit: sha('b') }))
+      assert.equal(answer.ok, false, JSON.stringify(change))
+      assert.match(answer.message, /is a fork or has forks/)
+      assert.match(log.join(), /^refused/)
+      assert.deepEqual(pushes, [])
+      assert.deepEqual(github.writes(), [])
+    }
+  })
+
+  test('opens and edits nothing when a fork appears after the push was decided', async () => {
+    // A new branch, one whose draft is missing, and one whose draft would get another title.
+    for (const start of ['new', 'missing', 'open']) {
+      for (const moment of ['during the push', 'while looking for the pull request']) {
+        github.reset()
+        const branches = start === 'new' ? [] : there(branch(one, sha('b'), { pullNumber: start === 'open' ? 1 : null }))
+        if (start === 'open') github.state.pulls = [hostPull({ number: 1, head: one })]
+        const { publish: go, move } = run({ branches }, async (allowed) => {
+          if (moment === 'during the push') github.state.repo.forks_count = 1
+          else github.state.before = (_method, path) => void (path === '/api/graphql' && (github.state.repo.forks_count = 1))
+          return move(allowed)
+        })
+        const { answer, pulls } = await go(ask({ name: one, commit: sha('b'), title: 'New title' }, { name: two, commit: sha('c') }))
+        const what = `${start}, ${moment}`
+        assert.equal(answer.ok, true, what)
+        // The branch on top gets none either.
+        assert.deepEqual(pulls.map(({ branch: name, result }) => [name, result]), [[one, 'skipped']], what)
+        assert.match(pulls[0].note!, /is a fork or has forks/, what)
+        assert.deepEqual(github.writes(), [], what)
+      }
+    }
+  })
+
   test('passes on why the runner refused, and which branches moved', async () => {
     const refusing = run({}, async () => ({ result: 'refused', reason: 'Because.' }))
     assert.deepEqual((await refusing.publish(ask({ name: one, commit: sha('b') }))).answer, { ok: false, message: 'Because.' })
