@@ -26,17 +26,17 @@ import { RunPullLink } from './run-pull-link'
 import styles from './runs.module.css'
 import { elapsed, reasonText, stateOf, summaryOf, useNow } from './runs'
 import { StartDialog } from './start-dialog'
-import { StopDialog } from './stop-dialog'
+import { StopDialog, useStopQuestion } from './stop-dialog'
 import { UnclearPush } from './unclear-push'
 
 /** One run of an agent: its state and what to do about it, then everything it said and did. */
 export function RunPage({ runId, onOpenNavigation }: { runId: string; onOpenNavigation: () => void }) {
   const query = useQuery(agentRunQuery(runId))
   const run = query.data
-  const [isStopping, setIsStopping] = useState(false)
+  const stopping = useStopQuestion(run)
   const canStop = run !== undefined && isActive(run) && run.canManage
   const stop = canStop && (
-    <Button size="sm" variant="secondary" className={page.button} disabled={run.isStopping} onClick={() => setIsStopping(true)}>
+    <Button size="sm" variant="secondary" className={page.button} disabled={run.isStopping} onClick={stopping.ask}>
       <Icon icon={StopGlyph} size={16} />
       {run.isStopping ? 'Stopping…' : 'Stop'}
     </Button>
@@ -93,7 +93,7 @@ export function RunPage({ runId, onOpenNavigation }: { runId: string; onOpenNavi
         />
       )}
       {stop && <div className={page.bottomBar}>{stop}</div>}
-      {run && <StopDialog runId={run.id} open={isStopping} onOpenChange={setIsStopping} />}
+      <StopDialog {...stopping.dialog} />
     </div>
   )
 }

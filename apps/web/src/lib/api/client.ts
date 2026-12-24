@@ -37,10 +37,10 @@ export class NotFoundError extends ApiError {}
 export class UnauthorizedError extends ApiError {}
 
 /** Calls one endpoint. Also used by `pull-requests.ts`, which holds that feature's endpoints. */
-export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function request<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
   const response = await fetch(`/api${path}`, {
     method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    headers: body === undefined ? headers : { 'Content-Type': 'application/json', ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
 

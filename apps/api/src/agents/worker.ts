@@ -317,6 +317,10 @@ async function fetch(run: Claimed) {
 async function work(run: Claimed, proven?: readonly string[]) {
   const [account] = run.accountId ? await db.select().from(agentAccounts).where(eq(agentAccounts.id, run.accountId)) : []
   if (!account || account.status !== 'connected') throw new RunProblem('Claude Code is no longer connected.', 'sign_in')
+  // It waited, and someone signed in anew meanwhile, perhaps to another Claude account than the starter agreed to.
+  if (run.accountRevision !== null && account.revision !== run.accountRevision) {
+    throw new RunProblem('The sign-in to Claude Code has changed since this run was started, so it was not used. Start it again.')
+  }
   const publish = (await preparePublishing(run, proven)) ?? undefined
   await startStage(run, () => runner.startWork(run.id, { account: account.volumeId, prompt: run.input, publish }), {
     not_found: 'Claude Code is no longer connected.',

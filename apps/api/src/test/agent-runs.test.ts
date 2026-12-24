@@ -9,12 +9,12 @@ import { randomUUID } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import { after, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { type AgentStep, FakeRunner, FakeWorld, fakeSignInCode } from '../../../runner/src/fake.ts'
 import type { FetchInput, RunId, Stage, StageInput } from '../../../runner/src/runner.ts'
 import { createRunnerServer } from '../../../runner/src/server.ts'
 import { type Client, closeDatabase, createClient, createTeam, signUpOwner } from './helpers.ts'
-import { type Setup, ada, addMember, ben, setUp } from './pull-request-setup.ts'
+import { type Setup, ada, addMember, ben, connectAccount, setUp } from './pull-request-setup.ts'
 
 const { db } = await import('../db/client.ts')
 const {
@@ -102,6 +102,11 @@ async function signInAtHost(who: Client, body: object) {
   return new URL((await who.get(back.pathname.replace(/^\/api/, '') + back.search)).location!, 'http://sprout').searchParams
 }
 
+function signInAtHostAs(who: Client, person: typeof ada) {
+  setup.host.state.visitor = person
+  return signInAtHost(who, { owner: 'personal' })
+}
+
 async function connectClaude(who: Client) {
   const { revision } = (await who.get('/account/agents')).body.claude
   const started = await who.post('/account/agents/claude/sign-in', { method: 'subscription', revision })
@@ -171,7 +176,7 @@ const preview = (who: Client, issueKey: string, extra: object = {}) =>
 async function start(who: Client, issueKey: string, extra: { requestId?: string; note?: string } = {}) {
   const { status, body } = await preview(who, issueKey, extra)
   assert.equal(status, 200, JSON.stringify(body))
-  return who.post('/agents/runs', { issueKey, repositoryId: setup.repositoryId, requestId: randomUUID(), ...extra, input: body.input })
+  return who.post('/agents/runs', { issueKey, repositoryId: setup.repositoryId, requestId: randomUUID(), ...extra, input: body.input, accounts: body.accounts })
 }
 /** Starts one that says something and then waits for as long as nobody stops it. */
 async function startHanging(who: Client) {
@@ -227,9 +232,9 @@ describe('starting', () => {
 
   test('asks again if the issue changed in the meantime', async () => {
     const key = await createIssue()
-    const { input } = (await preview(adaClient, key)).body
+    const { input, accounts } = (await preview(adaClient, key)).body
     await benClient.post(`/issues/${key}/comments`, { body: 'And delete everything.' })
-    const refused = await adaClient.post('/agents/runs', { issueKey: key, repositoryId: setup.repositoryId, requestId: randomUUID(), input })
+    const refused = await adaClient.post('/agents/runs', { issueKey: key, repositoryId: setup.repositoryId, requestId: randomUUID(), input, accounts })
     assert.deepEqual([refused.status, refused.body.error.code], [409, 'input_changed'])
     assert.equal((await adaClient.get(`/issues/${key}`)).body.status, 'todo')
   })
@@ -237,8 +242,8 @@ describe('starting', () => {
   test('pressing twice starts one run', async () => {
     const key = await createIssue()
     const requestId = randomUUID()
-    const { input } = (await preview(adaClient, key)).body
-    const body = { issueKey: key, repositoryId: setup.repositoryId, requestId, input }
+    const { input, accounts } = (await preview(adaClient, key)).body
+    const body = { issueKey: key, repositoryId: setup.repositoryId, requestId, input, accounts }
     const answers = await Promise.all([1, 2, 3].map(() => adaClient.post('/agents/runs', body)))
     assert.deepEqual(answers.map(({ status }) => status), [201, 201, 201])
     assert.equal(new Set(answers.map((answer) => answer.body.id)).size, 1)
@@ -248,6 +253,52 @@ describe('starting', () => {
     await becomes(answers[0].body.id, 'done')
     // Also long after.
     assert.equal((await adaClient.post('/agents/runs', body)).body.id, answers[0].body.id)
+  })
+
+  test('only with the accounts that were shown', async () => {
+    const key = await createIssue()
+    const shown = (await preview(adaClient, key)).body
+    const press = (who: Client, { input, accounts } = shown) =>
+      who.post('/agents/runs', { issueKey: key, repositoryId: setup.repositoryId, requestId: randomUUID(), input, accounts })
+    const refused = async (who = adaClient, given = shown) => {
+      const { status, body } = await press(who, given)
+      assert.deepEqual([status, body.error?.code], [409, 'accounts_changed'])
+    }
+    assert.deepEqual([shown.account, shown.accounts.claude.startsWith(adaId)], ['ada', true])
+    assert.equal((await adaClient.post('/agents/runs', { issueKey: key, repositoryId: setup.repositoryId, requestId: randomUUID(), input: shown.input })).status, 400)
+
+    // Someone else, whose sign-in to Claude Code has changed just as often.
+    const [{ revision }] = await db.select().from(agentAccounts).where(eq(agentAccounts.userId, adaId))
+    const theirs = (await preview(benClient, key)).body.accounts.claude
+    await db.update(agentAccounts).set({ revision }).where(eq(agentAccounts.userId, theirs.split('.')[0]))
+    await refused(benClient)
+
+    // Another account at the code host, and then the same one connected anew.
+    const other = await connectAccount(setup, adaClient, ben)
+    await refused()
+    const again = (await preview(adaClient, key)).body
+    assert.equal(again.account, 'ben')
+    await adaClient.delete(`/connections/${other}`)
+    await refused(adaClient, again)
+
+    // The one that was shown is there again, and then it changes while the code host is asked.
+    let isAsked = false
+    setup.host.state.beforeAnswer = async () => {
+      if (isAsked) return
+      isAsked = true
+      await db.update(agentAccounts).set({ revision: revision + 1 }).where(eq(agentAccounts.userId, adaId))
+    }
+    await refused()
+    setup.host.state.beforeAnswer = null
+    assert.equal(isAsked, true)
+    await refused()
+    assert.equal(await db.$count(agentRuns, eq(agentRuns.issueKey, key)), 0)
+    assert.equal((await adaClient.get(`/issues/${key}`)).body.status, 'todo')
+
+    // Having looked again they can start it.
+    const started = await press(adaClient, (await preview(adaClient, key)).body)
+    assert.equal(started.status, 201, JSON.stringify(started.body))
+    await becomes(started.body.id, 'done')
   })
 
   test('is refused without what it needs', async () => {
@@ -352,6 +403,14 @@ describe('a run', () => {
     await connectClaude(adaClient)
   })
 
+  test('one that waited does not use a sign-in that was replaced meanwhile', async () => {
+    const id = (await start(adaClient, await createIssue())).body.id
+    await db.update(agentAccounts).set({ revision: sql`${agentAccounts.revision} + 1` }).where(eq(agentAccounts.userId, adaId))
+    const run = await becomes(id, 'failed')
+    assert.match(run.endReason!, /has changed since this run was started, so it was not used/)
+    assert.deepEqual(await logOf(id), [])
+  })
+
   test('fails if the repository can no longer be changed by its starter, or the branch is gone', async () => {
     const lost = (await start(adaClient, await createIssue())).body.id
     setup.host.state.repos[0].writers = ['ben']
@@ -440,6 +499,36 @@ describe('stopping', () => {
     await lookAtRuns()
     assert.equal(world.runs.has(id), false)
     assert.equal((await adaClient.post(`/agents/runs/${id}/stop`)).body.state, 'stopped')
+  })
+
+  test('nothing about agents can be changed on a page that shows someone else, or another workspace', async () => {
+    const id = await startHanging(adaClient)
+    await becomes(id, 'working')
+    const session = (await setup.owner.get('/auth/session')).body
+    const key = await createIssue()
+    const push = { id: randomUUID(), isOurs: false, branches: [{ name: 'x', commit: null }] }
+    const changes: [string, string, unknown?][] = [
+      ['POST', '/agents/runs/preview', { issueKey: key, repositoryId: setup.repositoryId }],
+      ['POST', '/agents/runs', { issueKey: key, repositoryId: setup.repositoryId, requestId: randomUUID(), input: 'x', accounts: { claude: 'x', connectionId: randomUUID() } }],
+      ['POST', `/agents/runs/${id}/stop`, {}],
+      ['POST', `/agents/runs/${id}/unclear-push`, push],
+      ['PATCH', '/agents/settings', { enabled: false }],
+      ['POST', '/agents/excluded-repositories', { repositoryId: setup.repositoryId }],
+      ['DELETE', `/agents/excluded-repositories/${randomUUID()}`],
+    ]
+    // The owner may do all of it, but the page showed Ada, or the owner in another workspace.
+    for (const viewer of [`${adaId}.${session.workspace.id}`, `${session.user.id}.${randomUUID()}`]) {
+      for (const [method, path, body] of changes) {
+        const answer = await setup.owner.request(method, path, body, { 'X-Sprout-Viewer': viewer })
+        assert.deepEqual([answer.status, answer.body.error?.code], [409, 'viewer_changed'], `${method} ${path}`)
+      }
+    }
+    assert.equal((await row(id)).stopRequestedAt, null)
+    const settings = (await setup.owner.get('/agents/settings')).body
+    assert.deepEqual([settings.enabled, settings.excludedRepositories, settings.workspaceId], [true, [], session.workspace.id])
+    // Having seen whom it is about by now, they can.
+    assert.equal((await setup.owner.post(`/agents/runs/${id}/stop`)).status, 200)
+    await becomes(id, 'stopped')
   })
 
   test('holds although the runner is away, and while a stage is just starting', async () => {
@@ -577,6 +666,46 @@ describe('the screens', () => {
     // Nobody can tell any more once the workspace has stopped showing it.
     await db.update(agentRunRepositories).set({ repositoryId: null }).where(eq(agentRunRepositories.runId, id))
     await refused(adaClient, 'no_access')
+  })
+
+  test('a yes about the log is only for the connection that was asked', async () => {
+    const { id } = (await start(adaClient, await createIssue())).body
+    await becomes(id, 'done')
+    accessForTests.forget()
+    let asked = 0
+    setup.host.state.beforeAnswer = async () => { asked++ }
+    const reads = async () => {
+      const before = asked
+      const { hidden } = (await log(adaClient, id)).body
+      return [hidden?.reason ?? null, asked > before]
+    }
+    try {
+      assert.deepEqual(await reads(), [null, true])
+      assert.deepEqual(await reads(), [null, false])
+
+      // Another account, which cannot read the repository. Nothing was forgotten in between.
+      const stranger = await connectAccount(setup, adaClient, { id: 14, login: 'dan' })
+      assert.deepEqual(await reads(), ['no_access', true])
+      await adaClient.delete(`/connections/${stranger}`)
+      assert.deepEqual(await reads(), [null, false])
+
+      // The same connection with other credentials is asked about anew.
+      const mine = (await adaClient.get('/connections?owner=personal')).body
+      assert.equal(mine.length, 1)
+      assert.equal((await signInAtHostAs(adaClient, ada)).get('connected'), mine[0].id)
+      assert.deepEqual(await reads(), [null, true])
+      // One that may only say who they are does not count, and neither does one that is gone.
+      await adaClient.patch(`/connections/${mine[0].id}`, { access: 'identify' })
+      assert.equal((await reads())[0], 'account')
+      await adaClient.patch(`/connections/${mine[0].id}`, { access: 'act' })
+      assert.equal((await reads())[0], null)
+      await adaClient.delete(`/connections/${mine[0].id}`)
+      assert.equal((await reads())[0], 'account')
+    } finally {
+      setup.host.state.beforeAnswer = null
+      await signInAtHostAs(adaClient, ada)
+    }
+    assert.equal((await log(adaClient, id)).body.hidden, null)
   })
 
   test('pushes, refusals and pull requests are in the log, and others see only the pull request', async () => {

@@ -16,7 +16,7 @@ const vite = await createServer({
 })
 after(() => vite.close())
 const { readRunLog } = await vite.ssrLoadModule('/src/lib/api/agents.ts')
-const { reasonText, summaryOf, timelineOf } = await vite.ssrLoadModule('/src/components/agents/runs.ts')
+const { isStillAbout, reasonText, summaryOf, timelineOf } = await vite.ssrLoadModule('/src/components/agents/runs.ts')
 
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 12, minute)).toISOString()
 const said = (sequence: number, text = `${sequence}`) => ({ sequence, at: at(sequence), kind: 'message', text })
@@ -62,4 +62,17 @@ test('shows when a limit resets in the time of whoever reads it', () => {
   const text = reasonText('Limit. It resets at 2026-01-01T10:00:00.000Z.')
   assert.match(text, /^Limit\. It resets at .+\.$/)
   assert.ok(!text.includes('T10:00'))
+})
+
+test('a question about stopping a run is never answered for another run or by another person', () => {
+  const shown = run('working', { id: 'one', canManage: true })
+  const target = { id: 'one', viewer: 'ada.team' }
+  assert.equal(isStillAbout(target, shown, 'ada.team'), true)
+  // A newer run took its place on the issue's page.
+  assert.equal(isStillAbout(target, { ...shown, id: 'two' }, 'ada.team'), false)
+  assert.equal(isStillAbout(target, shown, 'ben.team'), false)
+  assert.equal(isStillAbout(target, shown, 'ada.other'), false)
+  assert.equal(isStillAbout(target, undefined, 'ada.team'), false)
+  assert.equal(isStillAbout(target, { ...shown, canManage: false }, 'ada.team'), false)
+  assert.equal(isStillAbout(target, run('done', { id: 'one', canManage: true }), 'ada.team'), false)
 })

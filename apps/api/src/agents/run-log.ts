@@ -3,13 +3,14 @@
  * starter and the workspace's owners may, and only while the code host lets them read every
  * repository the run opened. See docs/agents-design.md, section 7.
  */
+import { createHash } from 'node:crypto'
 import { and, asc, eq, gt } from 'drizzle-orm'
 import type { Auth } from '../auth.ts'
-import { actAs } from '../connections/actor.ts'
+import { actAs, actingAccounts } from '../connections/actor.ts'
 import { ProviderError } from '../connections/client.ts'
 import { findProvider } from '../connections/registry.ts'
 import { db } from '../db/client.ts'
-import { agentRunBranches, agentRunEvents, agentRunPushes, agentRunRepositories, agentRuns } from '../db/schema.ts'
+import { agentRunBranches, agentRunEvents, agentRunPushes, agentRunRepositories, agentRuns, type integrations, connections } from '../db/schema.ts'
 import { ApiError } from '../http.ts'
 import { findRepository } from '../pulls/repositories.ts'
 import { findRun, isActive, mayManage } from './runs.ts'
@@ -19,7 +20,10 @@ const PAGE = 500
 
 /**
  * The page asks every 2 seconds, which is too often to ask the host each time. A yes holds this long,
- * so losing access takes effect within it. A no is never kept.
+ * so losing access at the host takes effect within it. A no is never kept.
+ *
+ * It is only about the account that was asked: see `askedWith`. Disconnecting it or using another one
+ * takes effect at once.
  */
 const YES_HOLDS = 30_000
 const readable = new Map<string, number>()
@@ -34,6 +38,19 @@ const noAccess: Hidden = {
   message: 'It can quote code from a repository that your account at the code host can’t read. Being an owner of the workspace is not enough.',
 }
 
+/**
+ * The connection the host would be asked with now, and its credentials, as one value that no other has.
+ * Null if there is none that can be used, so that nothing from before counts.
+ */
+async function askedWith(auth: Auth, integration: typeof integrations.$inferSelect, repositoryId: string) {
+  const [acting] = await actingAccounts(auth, integration, repositoryId)
+  if (!integration.enabled || !acting || acting.isExpired || acting.isIdentityOnly) return null
+  const [connection] = await db.select({ secrets: connections.secrets }).from(connections).where(eq(connections.id, acting.connectionId))
+  if (!connection?.secrets) return null
+  // A renewed token only means asking once more.
+  return `${acting.connectionId}:${createHash('sha256').update(connection.secrets).digest('hex')}`
+}
+
 async function whyHidden(auth: Auth, opened: (typeof agentRunRepositories.$inferSelect)[]): Promise<Hidden | null> {
   const now = Date.now()
   for (const [key, until] of readable) if (until <= now) readable.delete(key)
@@ -41,9 +58,10 @@ async function whyHidden(auth: Auth, opened: (typeof agentRunRepositories.$infer
     if (!repositoryId) {
       return { reason: 'no_access', message: 'It can quote code from a repository that this workspace no longer shows, so Sprout can’t check whether you may read it.' }
     }
-    const key = `${auth.user.id}:${auth.workspace.id}:${repositoryId}`
-    if (readable.has(key)) continue
     const { repository, integration } = await findRepository(auth, repositoryId)
+    const connection = await askedWith(auth, integration, repositoryId)
+    const keyFor = (asked: string) => `${auth.user.id}:${auth.workspace.id}:${repositoryId}:${asked}`
+    if (connection && readable.has(keyFor(connection))) continue
     const host = findProvider(integration.provider).code?.agents
     if (!host) return noAccess
     try {
@@ -57,7 +75,8 @@ async function whyHidden(auth: Auth, opened: (typeof agentRunRepositories.$infer
       if (error instanceof ProviderError) throw new ApiError(400, 'provider_failed', `Sprout could not check whether you may read this. ${error.message}`)
       throw error
     }
-    readable.set(key, now + YES_HOLDS)
+    // Not if it was changed while the host was asked: then it is not known which of them the answer is about.
+    if (connection && connection === (await askedWith(auth, integration, repositoryId))) readable.set(keyFor(connection), now + YES_HOLDS)
   }
   return null
 }

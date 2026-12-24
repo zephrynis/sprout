@@ -30,6 +30,7 @@ import { ApiError, notFound } from '../http.ts'
 import { notify } from '../notify.ts'
 import { findRepository } from '../pulls/repositories.ts'
 import type { Run } from './claim.ts'
+import { claudeRevision } from './identity.ts'
 import { BEFORE_NOTE, promptFor } from './prompt.ts'
 import { protectionOf, unknownIfRefused } from './protection.ts'
 import { unclearMessage } from './publishing.ts'
@@ -103,8 +104,20 @@ interface Wanted {
   note: string
 }
 
-/** Everything a run needs, checked as the person who is about to start it. */
-async function prepare(auth: Auth, { issueKey, repositoryId, note }: Wanted) {
+/** Which accounts a run uses, exactly: the sign-in to Claude Code and the connection to the code host. */
+export interface RunAccounts {
+  claude: string
+  connectionId: string
+}
+
+const accountsChanged = () =>
+  refuse('accounts_changed', 'The accounts this would use have changed since you opened this. Look at them again, then start it.')
+
+/**
+ * Everything a run needs, checked as the person who is about to start it. `shown` are the accounts they
+ * agreed to. They never choose one: if Sprout would use others by now, nothing is started.
+ */
+async function prepare(auth: Auth, { issueKey, repositoryId, note }: Wanted, shown?: RunAccounts) {
   requireSession(auth)
   if (!runnerInstalled()) throw new ApiError(404, 'agents_not_installed', 'Agents are not installed here.')
   const [issue] = await db.select().from(issues).where(and(eq(issues.workspaceId, auth.workspace.id), eq(issues.key, issueKey)))
@@ -119,23 +132,26 @@ async function prepare(auth: Auth, { issueKey, repositoryId, note }: Wanted) {
     .select()
     .from(agentAccounts)
     .where(and(eq(agentAccounts.userId, auth.user.id), eq(agentAccounts.provider, 'claude')))
+  // First, so that whoever signed out or in again since is shown that, and not only what is missing now.
+  if (shown && shown.claude !== claudeRevision(auth.user.id, account)) throw accountsChanged()
+  const [acting] = await actingAccounts(auth, integration, repository.id)
+  if (shown && shown.connectionId !== acting?.connectionId) throw accountsChanged()
   if (account?.status !== 'connected') throw refuse('not_signed_in', 'Connect Claude Code in your account settings first.')
   if (account.expiresAt && account.expiresAt.getTime() < Date.now() + USUAL_RUN_MS) {
     throw refuse('expires_soon', 'Your sign-in to Claude Code ends before the work could be done. Connect it again first.')
   }
 
   // As themselves, so that nobody gets an agent to read what they cannot.
-  const seen = await actAs(auth, integration, repository.id, (actor) => host.repository(actor, repository)).catch(asApiError)
+  const seen = await actAs(auth, integration, repository.id, (actor) => host.repository(actor, repository), acting?.connectionId).catch(asApiError)
   if (!seen.canWrite) throw refuse('read_only', `Your ${integration.name} account cannot change ${seen.name}.`)
   if (!seen.defaultBranch) throw refuse('empty', `${seen.name} has no branch to start from.`)
-  const [acting] = await actingAccounts(auth, integration, repository.id)
   const { input, authors } = await promptFor(db, issue, { name: seen.name, branch: seen.defaultBranch }, note)
   return { issue, repository, integration, host, account, acting, seen: { ...seen, defaultBranch: seen.defaultBranch }, input, authors }
 }
 
 /** What a run would be sent, and everything else its starter agrees to. */
 export async function previewRun(auth: Auth, wanted: Wanted) {
-  const { input, authors, seen, repository, integration, host, acting } = await prepare(auth, wanted)
+  const { input, authors, seen, repository, integration, host, account, acting } = await prepare(auth, wanted)
   const protection = await actAs(auth, integration, repository.id, (actor) => host.protection(actor, repository, seen.defaultBranch)).catch(unknownIfRefused)
   return {
     input,
@@ -146,6 +162,10 @@ export async function previewRun(auth: Auth, wanted: Wanted) {
     branch: seen.defaultBranch,
     /** Whose name its pushes and pull requests carry. */
     account: acting.name,
+    /** The kind of Claude account, as Claude Code names it. */
+    claudeKind: account.kind,
+    /** To be sent back with the start. */
+    accounts: { claude: claudeRevision(auth.user.id, account), connectionId: acting.connectionId } satisfies RunAccounts,
     protection,
     canPublish: isProven(integration.baseUrl),
     usualMinutes: USUAL_RUN_MS / 60_000,
@@ -161,14 +181,17 @@ const findByRequest = async (auth: Auth, requestId: string) => {
 }
 
 /**
- * Puts a run in the queue, and the issue in progress. `input` is the text the person saw: if it would
- * be another one by now, they have to look again. The same `requestId` is the same press of a button.
+ * Puts a run in the queue, and the issue in progress. `input` is the text the person saw and `accounts`
+ * whose work it would be: if either would be another one by now, they have to look again. The same `requestId` is the same press of a button.
  */
-export async function startRun(auth: Auth, { input, requestId, ...wanted }: Wanted & { input: string; requestId: string }): Promise<Run> {
+export async function startRun(
+  auth: Auth,
+  { input, requestId, accounts, ...wanted }: Wanted & { input: string; requestId: string; accounts: RunAccounts },
+): Promise<Run> {
   requireSession(auth)
   const earlier = await findByRequest(auth, requestId)
   if (earlier) return earlier
-  const ready = await prepare(auth, wanted)
+  const ready = await prepare(auth, wanted, accounts)
   if (ready.input !== input) {
     throw refuse('input_changed', 'The issue has changed since you opened this. Look at what will be sent again, then start it.')
   }
@@ -180,6 +203,18 @@ export async function startRun(auth: Auth, { input, requestId, ...wanted }: Want
   const prefix = settings.branchPrefix.replaceAll('{user}', acting.name)
 
   return db.transaction(async (tx) => {
+    // Asking the code host took a while. From here on neither can change until the run is saved with them.
+    const [stillSignedIn] = await tx
+      .select({ id: agentAccounts.id })
+      .from(agentAccounts)
+      .where(and(eq(agentAccounts.id, account.id), eq(agentAccounts.revision, account.revision), eq(agentAccounts.status, 'connected')))
+      .for('share')
+    const [stillConnected] = await tx
+      .select({ config: connections.config })
+      .from(connections)
+      .where(and(eq(connections.id, acting.connectionId), eq(connections.userId, auth.user.id)))
+      .for('share')
+    if (!stillSignedIn || !stillConnected || stillConnected.config.access === 'identify') throw accountsChanged()
     const [run] = await tx
       .insert(agentRuns)
       .values({
@@ -189,6 +224,7 @@ export async function startRun(auth: Auth, { input, requestId, ...wanted }: Want
         starterId: auth.user.id,
         connectionId: acting.connectionId,
         accountId: account.id,
+        accountRevision: account.revision,
         input,
         branchPrefix: `${prefix}/${issue.key.toLowerCase()}-${shortId()}`,
         requestId,

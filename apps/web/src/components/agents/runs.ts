@@ -13,6 +13,16 @@ export const RUN_STATE: Record<RunState, { label: string; tone: 'neutral' | 'inf
 }
 export const stateOf = (run: AgentRun) => (run.isStopping ? { label: 'Stopping', tone: 'neutral' as const } : RUN_STATE[run.state])
 
+/** The run that someone was asked about, and whom the page showed then. */
+export interface StopTarget {
+  id: string
+  viewer: string
+}
+
+/** Whether a question about stopping a run is still about what the page shows. If not, it must not be answered. */
+export const isStillAbout = (target: StopTarget, run: AgentRun | undefined, viewer: string) =>
+  run !== undefined && run.id === target.id && target.viewer === viewer && run.canManage && isActive(run)
+
 const MINUTE = 60_000
 /** "12 min". */
 export function minutes(from: string, to: string | number) {

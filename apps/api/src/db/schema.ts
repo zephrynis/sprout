@@ -893,6 +893,8 @@ export const agentRuns = pgTable(
     /** The starter's own account at the code host, which pushes are made with. */
     connectionId: uuid().references(() => connections.id, { onDelete: 'set null' }),
     accountId: uuid().references(() => agentAccounts.id, { onDelete: 'set null' }),
+    /** The account's `revision` that the starter agreed to. With another one it can be someone else's Claude account. */
+    accountRevision: integer(),
     state: agentRunState().notNull().default('queued'),
     /** The runner's stage: `fetch` or `work`. Null while there is none. */
     stage: text(),

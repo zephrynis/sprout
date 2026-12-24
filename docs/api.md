@@ -159,16 +159,18 @@ Everything that changes the account needs the `revision` from the `GET` that the
 
 [Agents](agents-design.md) are off by default. They can work on an issue, but publishing what they do is [switched off](agents-publishing.md#the-provider-trial) for now. Only for browser sessions. The settings are for workspace owners.
 
+Every request here that is not a `GET` needs the header `X-Sprout-Viewer: <user id>.<workspace id>`: whom the page showed as signed in when the person was asked. If that is not who is signed in by now, the answer is 409 `viewer_changed` and nothing is done. It never gives anyone a permission.
+
 | Method and path | Purpose |
 | --- | --- |
-| `GET /agents/settings` | Whether agents are installed (`isInstalled`) and `enabled` in the workspace, the two risky switches (`allowPrivateToPublic`, `allowWorkflowChanges`), its `excludedRepositories`, and all `repositories` it shows, with the `problem` if agents cannot use one |
+| `GET /agents/settings` | Whose settings they are (`workspaceId`), whether agents are installed (`isInstalled`) and `enabled` in the workspace, the two risky switches (`allowPrivateToPublic`, `allowWorkflowChanges`), its `excludedRepositories`, and all `repositories` it shows, with the `problem` if agents cannot use one |
 | `PATCH /agents/settings` | Change any of `enabled`, `allowPrivateToPublic` and `allowWorkflowChanges` |
 | `GET /agents/protection` | For each repository that agents may use, by its id, whether its main branch only changes through pull requests: `protected`, `missing` or `unknown` |
 | `POST /agents/excluded-repositories` | Keep agents out of a repository the workspace shows (`repositoryId`). It stays excluded if it is hidden and shown again |
 | `DELETE /agents/excluded-repositories/:id` | Let them use it again. `:id` is that of the exclusion, not the repository |
 | `GET /agents/runs?issueKey=<key>` | What an issue's page shows: whether agents are on (`isOn`), the `repositories` they may use, and the `run` that matters most now |
-| `POST /agents/runs/preview` | The exact text (`input`) that an agent would be sent about an issue (`issueKey`, `repositoryId`, optional `note`), its `authors`, what comes between it and a note (`beforeNote`), whose `account` it would publish with, whether it can (`canPublish`), and the branch's `protection`. Starts nothing |
-| `POST /agents/runs` | Start work: the same fields, the `input` that was shown, and a new `requestId` for each press of the button. 409 `input_changed` if the issue has changed since |
+| `POST /agents/runs/preview` | The exact text (`input`) that an agent would be sent about an issue (`issueKey`, `repositoryId`, optional `note`), its `authors`, what comes between it and a note (`beforeNote`), whose `account` it would publish with, whether it can (`canPublish`), and the branch's `protection`. `accounts` names exactly which sign-in to Claude Code (`claude`) and which connection (`connectionId`) it would use. Starts nothing |
+| `POST /agents/runs` | Start work: the same fields, the `input` and the `accounts` that were shown, and a new `requestId` for each press of the button. 409 `input_changed` if the issue has changed since, and `accounts_changed` if it would use other accounts by now |
 | `GET /agents/runs/:id` | Its `state` (`queued`, `preparing`, `working`, `done`, `failed`, `stopped` or `timed_out`), whether it `isStopping`, who started it and when. Also its `issue`, and its `repositories` with the pull requests that the workspace shows. `endReason` and `hasUnclearPush` are only for the starter and owners, and `warnings` and `needs` (`sign_in`) only for the starter |
 | `GET /agents/runs/:id/log?after=<sequence>` | What the agent said and did since an entry (`events`), and its `pushes` and `branches`. `isOver` once there will be no more. For the starter and owners whose own account at the code host can read every repository the run opened. Everyone else gets only `hidden`, with the `reason` |
 | `GET /agents/runs/:id/protection` | The `protection` of the branches it started from. Empty for people who cannot manage it |

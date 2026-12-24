@@ -28,7 +28,8 @@ const ADVICE = [
 
 /** Workspace settings for agents, for its owners. */
 export function WorkspaceAgentsPage() {
-  const isOwner = useSession()?.role === 'owner'
+  const session = useSession()
+  const isOwner = session?.role === 'owner'
   const settings = useQuery({ ...agentSettingsQuery, enabled: isOwner })
   if (!isOwner) {
     return (
@@ -44,6 +45,11 @@ export function WorkspaceAgentsPage() {
   }
   if (settings.isPending) return <SkeletonBlock label="Loading agents" className="h-60" />
   if (!settings.data) return <ErrorState title="Agents could not be loaded" onRetry={() => settings.refetch()} />
+  // Another workspace was opened in another tab. Its switches must not be shown, or pressed, as this one's.
+  if (settings.data.workspaceId !== session.workspace.id) {
+    if (settings.isFetching) return <SkeletonBlock label="Loading agents" className="h-60" />
+    return <ErrorState title="Another workspace was opened in this browser" onRetry={() => window.location.reload()} />
+  }
   if (!settings.data.isInstalled) {
     return (
       <SettingsPlaceholder

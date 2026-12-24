@@ -1,6 +1,7 @@
 /** Starting and stopping an agent's work on an issue. Browser sessions only: an API token must not start one. */
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { requireShownViewer } from '../agents/identity.ts'
 import { readLog } from '../agents/run-log.ts'
 import { previewRun, settleUnclearPush, showForIssue, showProtection, showRun, showUnclearPush, startRun, stopRun } from '../agents/runs.ts'
 import { type AppEnv, requireSession } from '../auth.ts'
@@ -20,6 +21,8 @@ const startBody = z.object({
   input: z.string().min(1).max(200_000),
   /** Made anew for each press of the button. */
   requestId: z.uuid(),
+  /** The accounts it would use, as the preview named them. */
+  accounts: z.object({ claude: z.string().min(1).max(100), connectionId: z.uuid() }),
 })
 
 const cursor = z.coerce.number().int().min(0).max(2_147_483_647).catch(0)
@@ -38,6 +41,7 @@ export const agentRunRoutes = new Hono<AppEnv>()
     requireSession(c.var.auth)
     await next()
   })
+  .use(requireShownViewer)
 
   /** What an issue's page shows about agents. */
   .get('/', async (c) => c.json(await showForIssue(c.var.auth, c.req.query('issueKey') ?? '')))

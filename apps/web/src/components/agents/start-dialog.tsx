@@ -12,7 +12,7 @@ import { Textarea } from '@/components/ui/textarea/textarea'
 import { type AgentRun, type IssueAgents, type RunPreview, agentsApi, useStartRun } from '@/lib/api/agents'
 import { ApiError } from '@/lib/api/client'
 import { randomId } from '@/lib/random-id'
-import { useSession } from '@/lib/session'
+import { useSession, useViewer } from '@/lib/session'
 import { ProtectionNote } from './protection-note'
 import styles from './runs.module.css'
 
@@ -53,12 +53,15 @@ interface ContentProps extends Pick<Props, 'issueKey' | 'repositories'> {
 }
 
 /** Only there while the dialog is open, so each time it is opened it reads the issue anew. */
-function Content({ issueKey, repositories, onClose, onStarted }: ContentProps) {
+function Content({ issueKey, repositories: current, onClose, onStarted }: ContentProps) {
   const isOwner = useSession()?.role === 'owner'
+  // Those of the moment it was opened. The page behind it goes on reading, and nothing here may follow that.
+  const [viewer] = useState(useViewer())
+  const [repositories] = useState(current)
   const repositoryId = repositories.length === 1 ? repositories[0].id : null
   const preview = useQuery({
     queryKey: ['agent-preview', issueKey, repositoryId],
-    queryFn: () => agentsApi.preview({ issueKey, repositoryId: repositoryId! }),
+    queryFn: () => agentsApi.preview({ issueKey, repositoryId: repositoryId! }, viewer),
     enabled: repositoryId !== null,
     // What someone is reading must not change by itself: they agree to the text they saw.
     staleTime: Infinity,
@@ -86,6 +89,7 @@ function Content({ issueKey, repositories, onClose, onStarted }: ContentProps) {
       <Form
         issueKey={issueKey}
         repositoryId={repositoryId}
+        viewer={viewer}
         preview={preview.data}
         isReading={preview.isFetching}
         readError={preview.isError ? messageOf(preview.error, 'The issue could not be read again. Try again.') : null}
@@ -168,11 +172,27 @@ function Blocked({
   )
 }
 
+/** `account_changed` is the same as `accounts_changed`, noticed a moment later. */
+const OUTDATED = ['input_changed', 'accounts_changed', 'account_changed']
+const isOutdated = (error: unknown): error is ApiError => error instanceof ApiError && OUTDATED.includes(error.code)
+
+const ISSUE_CHANGED = 'The issue has changed'
+
+/** The API names one reason, but by the time it is read again more can be different. */
+function whatChanged({ preview: before, code }: { preview: RunPreview; code: string }, now: RunPreview) {
+  const isIssue = code === 'input_changed' || before.input !== now.input
+  const isAccounts =
+    code !== 'input_changed' || before.accounts.claude !== now.accounts.claude || before.accounts.connectionId !== now.accounts.connectionId
+  if (isIssue && isAccounts) return 'The issue and the accounts this uses have changed'
+  return isAccounts ? 'The accounts this uses have changed' : ISSUE_CHANGED
+}
+
 const names = new Intl.ListFormat('en', { type: 'conjunction' })
 
 function Form({
   issueKey,
   repositoryId,
+  viewer,
   preview,
   isReading,
   readError,
@@ -182,6 +202,7 @@ function Form({
 }: {
   issueKey: string
   repositoryId: string
+  viewer: string
   preview: RunPreview
   isReading: boolean
   readError: string | null
@@ -193,7 +214,10 @@ function Form({
   // The same for as long as the dialog is open, so that a press whose answer was lost does not start a second run.
   const [requestId] = useState(randomId)
   const [note, setNote] = useState('')
-  const [hasChanged, setHasChanged] = useState(false)
+  /** What was on the screen when the last press was refused, because that is no longer how it is. */
+  const [refused, setRefused] = useState<{ preview: RunPreview; code: string } | null>(null)
+  const hasChanged = refused !== null
+  const changed = refused && whatChanged(refused, preview)
   const top = useRef<HTMLDivElement>(null)
   const sent = useRef<HTMLPreElement>(null)
   const trimmed = note.trim()
@@ -205,24 +229,29 @@ function Form({
   }, [hasChanged, trimmed, text])
   useEffect(() => {
     if (hasChanged) top.current?.scrollIntoView({ block: 'start' })
-  }, [hasChanged])
+  }, [hasChanged, changed])
 
   function submit(event: FormEvent) {
     event.preventDefault()
     if (start.isPending || isReading || readError) return
     start.mutate(
-      { issueKey, repositoryId, note: trimmed, input: text, requestId },
+      { viewer, issueKey, repositoryId, note: trimmed, input: text, requestId, accounts: preview.accounts },
       {
         onSuccess: onStarted,
         onError: (error) => {
-          if (!(error instanceof ApiError) || error.code !== 'input_changed') return
-          setHasChanged(true)
+          if (!isOutdated(error)) return
+          setRefused({ preview, code: error.code })
           onRead()
         },
       },
     )
   }
-  const isChange = start.error instanceof ApiError && start.error.code === 'input_changed'
+  const isChange = isOutdated(start.error)
+  const claude = (
+    <>
+      your Claude account{preview.claudeKind && <> (<strong>{preview.claudeKind}</strong>)</>}
+    </>
+  )
   const protection = <ProtectionNote protection={preview.protection} repository={preview.repository} branch={preview.branch} />
 
   return (
@@ -231,7 +260,7 @@ function Form({
         // The warning about the branch comes along, so that neither has to be scrolled to.
         <div ref={top} className={styles.notes}>
           <p role="alert" className={noteStyles.note} data-tone="warning">
-            The issue has changed since you opened this. Look at what will be sent again, then start it.
+            {changed} since you opened this. {changed === ISSUE_CHANGED ? 'Look at what will be sent again' : 'Look at everything below again'}, then start it.
           </p>
           {protection}
         </div>
@@ -260,12 +289,12 @@ function Form({
         {preview.canPublish ? (
           <p className={styles.may}>
             Can work in <strong>{preview.repository}</strong>, push to its own branches and open draft pull requests as{' '}
-            <strong>{preview.account}</strong>, without asking again. It uses your Claude account, for up to {preview.usualMinutes} minutes. Sprout never
-            merges for it.
+            <strong>{preview.account}</strong>, without asking again. It uses {claude}, for up to {preview.usualMinutes} minutes. Sprout never merges for it.
           </p>
         ) : (
           <p className={styles.may}>
-            Can work in a copy of <strong>{preview.repository}</strong>, with your Claude account, for up to {preview.usualMinutes} minutes.{' '}
+            Can work in a copy of <strong>{preview.repository}</strong>, which you can change as <strong>{preview.account}</strong>. It uses {claude}, for up to{' '}
+            {preview.usualMinutes} minutes.{' '}
             <strong>It can’t push or open pull requests yet</strong>, so you can read what it did in its log, but the changes themselves are deleted.
           </p>
         )}

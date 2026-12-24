@@ -1,7 +1,8 @@
 /** Agents: working on issues, their runs and logs, and a workspace's settings for them. */
 import { type QueryClient, queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { PullRequestRef } from '@/lib/types'
-import { request } from './client'
+import { useViewer } from '@/lib/session'
+import { ApiError, request } from './client'
 
 const segment = encodeURIComponent
 
@@ -62,6 +63,10 @@ export interface RunPreview {
   branch: string
   /** The person's account at the code host. */
   account: string
+  /** The kind of Claude account, e.g. "Claude Max". */
+  claudeKind: string | null
+  /** Exactly which accounts these are. Sent back with the start, which is refused if they have changed. */
+  accounts: { claude: string; connectionId: string }
   protection: Protection
   canPublish: boolean
   usualMinutes: number
@@ -104,6 +109,8 @@ export interface UnclearPush {
 }
 
 export interface AgentSettings {
+  /** Whose they are. */
+  workspaceId: string
   isInstalled: boolean
   enabled: boolean
   allowPrivateToPublic: boolean
@@ -132,23 +139,32 @@ type Switches = Pick<AgentSettings, 'enabled' | 'allowPrivateToPublic' | 'allowW
 // ---------------------------------------------------------------------------
 // Endpoints
 
+/** Whatever changes something names whom the page showed (see `useViewer`), and is refused if that is not who is signed in. */
+const as = (viewer: string) => ({ 'X-Sprout-Viewer': viewer })
+
 export const agentsApi = {
   forIssue: (issueKey: string) => request<IssueAgents>('GET', `/agents/runs?issueKey=${segment(issueKey)}`),
-  preview: (input: { issueKey: string; repositoryId: string }) => request<RunPreview>('POST', '/agents/runs/preview', input),
-  start: (input: { issueKey: string; repositoryId: string; note: string; input: string; requestId: string }) =>
-    request<AgentRun>('POST', '/agents/runs', input),
-  stop: (id: string) => request<AgentRun>('POST', `/agents/runs/${segment(id)}/stop`, {}),
+  preview: (input: { issueKey: string; repositoryId: string }, viewer: string) =>
+    request<RunPreview>('POST', '/agents/runs/preview', input, as(viewer)),
+  start: ({
+    viewer,
+    ...input
+  }: { viewer: string; issueKey: string; repositoryId: string; note: string; input: string; requestId: string } & Pick<RunPreview, 'accounts'>) =>
+    request<AgentRun>('POST', '/agents/runs', input, as(viewer)),
+  stop: ({ id, viewer }: { id: string; viewer: string }) => request<AgentRun>('POST', `/agents/runs/${segment(id)}/stop`, {}, as(viewer)),
   run: (id: string) => request<AgentRun>('GET', `/agents/runs/${segment(id)}`),
   unclearPush: (id: string) => request<UnclearPush>('GET', `/agents/runs/${segment(id)}/unclear-push`),
-  settlePush: (id: string, input: { id: string; isOurs: boolean; branches: { name: string; commit: string | null }[] }) =>
-    request<AgentRun>('POST', `/agents/runs/${segment(id)}/unclear-push`, input),
+  settlePush: (id: string, { viewer, ...input }: { viewer: string; id: string; isOurs: boolean; branches: { name: string; commit: string | null }[] }) =>
+    request<AgentRun>('POST', `/agents/runs/${segment(id)}/unclear-push`, input, as(viewer)),
   log: (id: string, after: number) => request<RunLog>('GET', `/agents/runs/${segment(id)}/log?after=${after}`),
   runProtection: (id: string) =>
     request<{ repositoryId: string; branch: string; protection: Protection }[]>('GET', `/agents/runs/${segment(id)}/protection`),
   settings: () => request<AgentSettings>('GET', '/agents/settings'),
-  updateSettings: (changes: Partial<Switches>) => request<AgentSettings>('PATCH', '/agents/settings', changes),
-  exclude: (repositoryId: string) => request<AgentSettings>('POST', '/agents/excluded-repositories', { repositoryId }),
-  letIn: (exclusionId: string) => request<void>('DELETE', `/agents/excluded-repositories/${segment(exclusionId)}`),
+  updateSettings: (changes: Partial<Switches>, viewer: string) => request<AgentSettings>('PATCH', '/agents/settings', changes, as(viewer)),
+  exclude: (repositoryId: string, viewer: string) =>
+    request<AgentSettings>('POST', '/agents/excluded-repositories', { repositoryId }, as(viewer)),
+  letIn: (exclusionId: string, viewer: string) =>
+    request<void>('DELETE', `/agents/excluded-repositories/${segment(exclusionId)}`, undefined, as(viewer)),
   /** By repository. */
   protection: () => request<Record<string, Protection>>('GET', '/agents/protection'),
 }
@@ -253,8 +269,10 @@ export function useSettlePush(runId: string) {
       showRunChange(queryClient, run)
       void queryClient.invalidateQueries({ queryKey: runLogQuery(runId).queryKey })
     },
-    // The branches may have moved, or someone else was faster.
-    onError: () => {
+    // The branches may have moved, or someone else was faster. For another person nothing is read anew: they
+    // would be asked about what they have not looked at, on a page that shows someone else.
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === 'viewer_changed') return
       void queryClient.invalidateQueries({ queryKey: unclearPushQuery(runId).queryKey })
       void queryClient.invalidateQueries({ queryKey: agentRunQuery(runId).queryKey })
     },
@@ -262,9 +280,10 @@ export function useSettlePush(runId: string) {
 }
 
 /** For anything an owner changes: what issues show, and which rules have to be read, follows from it. */
-function useSettingsMutation<TInput>(mutationFn: (input: TInput) => Promise<unknown>) {
+function useSettingsMutation<TInput>(change: (input: TInput, viewer: string) => Promise<unknown>) {
   const queryClient = useQueryClient()
-  return useMutation({ mutationFn, onSettled: () => queryClient.invalidateQueries({ queryKey: ['agents'] }) })
+  const viewer = useViewer()
+  return useMutation({ mutationFn: (input: TInput) => change(input, viewer), onSettled: () => queryClient.invalidateQueries({ queryKey: ['agents'] }) })
 }
 export const useUpdateAgentSettings = () => useSettingsMutation(agentsApi.updateSettings)
 export const useExcludeRepository = () => useSettingsMutation(agentsApi.exclude)

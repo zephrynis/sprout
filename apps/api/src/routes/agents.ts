@@ -2,6 +2,7 @@
 import { and, asc, eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { requireShownViewer } from '../agents/identity.ts'
 import { protectionOfAll } from '../agents/protection.ts'
 import { runnerInstalled } from '../agents/runner.ts'
 import { shownToAgents } from '../agents/usable.ts'
@@ -53,6 +54,8 @@ async function settingsOf(workspaceId: string) {
     .orderBy(asc(agentExcludedRepositories.name), asc(agentExcludedRepositories.id))
   const shown = await shownToAgents(workspaceId)
   return {
+    /** Whose settings these are, so that a page never shows one workspace's switches as another's. */
+    workspaceId,
     isInstalled: runnerInstalled(),
     ...(settings ?? { enabled: false, allowPrivateToPublic: false, allowWorkflowChanges: false }),
     excludedRepositories,
@@ -75,6 +78,7 @@ export const agentRoutes = new Hono<AppEnv>()
     await next()
   })
   .use(requireOwner)
+  .use(requireShownViewer)
 
   .get('/settings', async (c) => c.json(await settingsOf(c.var.auth.workspace.id)))
 

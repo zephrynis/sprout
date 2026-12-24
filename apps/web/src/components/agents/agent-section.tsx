@@ -13,7 +13,7 @@ import { RunPullLink } from './run-pull-link'
 import styles from './runs.module.css'
 import { elapsed, reasonText, stateOf, useNow } from './runs'
 import { StartDialog } from './start-dialog'
-import { StopDialog } from './stop-dialog'
+import { StopDialog, useStopQuestion } from './stop-dialog'
 
 /** What an agent does on an issue: a way to start one, or how it is going. Absent where none could work. */
 export function AgentSection({ issueKey }: { issueKey: string }) {
@@ -48,7 +48,7 @@ function StartButton({ label, onClick }: { label: string; onClick: () => void })
 }
 
 function RunSummary({ run, canStart, onStart }: { run: AgentRun; canStart: boolean; onStart: () => void }) {
-  const [isStopping, setIsStopping] = useState(false)
+  const stopping = useStopQuestion(run)
   const needsSignIn = useNeedsSignIn(run)
   const active = isActive(run)
   const now = useNow(active)
@@ -71,14 +71,14 @@ function RunSummary({ run, canStart, onStart }: { run: AgentRun; canStart: boole
       {run.endReason && !active && <p className={styles.reason}>{reasonText(run.endReason)}</p>}
       <div className={styles.row}>
         {active && run.canManage && (
-          <Button size="sm" variant="secondary" className={styles.button} disabled={run.isStopping} onClick={() => setIsStopping(true)}>
+          <Button size="sm" variant="secondary" className={styles.button} disabled={run.isStopping} onClick={stopping.ask}>
             <Icon icon={StopGlyph} size={16} />
             {run.isStopping ? 'Stopping…' : 'Stop'}
           </Button>
         )}
         {needsSignIn ? <ConnectClaude /> : !active && canStart && <StartButton label="Start again" onClick={onStart} />}
       </div>
-      <StopDialog runId={run.id} open={isStopping} onOpenChange={setIsStopping} />
+      <StopDialog {...stopping.dialog} />
     </div>
   )
 }
