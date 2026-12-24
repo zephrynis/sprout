@@ -302,7 +302,7 @@ function Form({
           <p className={styles.may}>
             Can work in a copy of <strong>{preview.repository}</strong>, which you can change as <strong>{preview.account}</strong>. It uses {claude}, for up to{' '}
             {preview.usualMinutes} minutes.{' '}
-            <strong>It can’t push or open pull requests yet</strong>, so you can read what it did in its log, but the changes themselves are deleted.
+            <strong>It can’t push or open pull requests here</strong>, so you can read what it did in its log, but the changes themselves are deleted. {preview.publishProblem}
           </p>
         )}
       </div>

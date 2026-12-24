@@ -630,6 +630,7 @@ describe('the screens', () => {
     await benClient.post(`/issues/${key}/comments`, { body: 'Two.' })
     const { body } = await preview(adaClient, key)
     assert.deepEqual([body.authors, body.account, body.protection, body.canPublish], [['Olga Owner', 'Ben'], 'ada', 'missing', false])
+    assert.match(body.publishProblem, /cannot publish to this code host yet/)
     const withNote = (await preview(adaClient, key, { note: 'Be quick.' })).body.input
     assert.equal(`${body.input}${body.beforeNote}Be quick.`, withNote)
   })

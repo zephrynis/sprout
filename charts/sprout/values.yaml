@@ -120,7 +120,8 @@ externalDatabase:
   existingSecret: ""
   existingSecretKey: database-url
 
-# -- Agents that work on issues, in pods of their own. Off by default. Publishing remains disabled.
+# -- Agents that work on issues, in pods of their own. Off by default. They open draft pull requests,
+# in public repositories on github.com only.
 # Read "Agents" in the chart README before turning this on.
 agents:
   enabled: false

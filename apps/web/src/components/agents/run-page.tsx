@@ -189,6 +189,8 @@ function Outcome({ run, log }: { run: AgentRun; log: Log | undefined }) {
         : pushes?.some(({ result }) => result === 'done')
           ? 'What it had pushed stays, for you to use or delete.'
           : pushes && 'It had not pushed anything.'
+  // Why there is no pull request, where there is a reason.
+  const refusal = pushes?.at(-1)?.result === 'refused' ? pushes.at(-1)!.reason : null
   const stays = whatStays && <Line mark={branch}>{whatStays}</Line>
 
   let lines: ReactNode
@@ -232,8 +234,8 @@ function Outcome({ run, log }: { run: AgentRun; log: Log | undefined }) {
       ) : (
         <Line mark={branch}>
           {run.canPublish
-            ? 'It finished without opening a pull request.'
-            : 'It finished. Agents can’t push or open pull requests yet, so the changes themselves were deleted.'}
+            ? `It finished without opening a pull request.${refusal ? ` Its last push was refused: ${refusal}` : ''}`
+            : 'It finished. Agents can’t push or open pull requests here, only in public repositories on github.com, so the changes themselves were deleted.'}
         </Line>
       )
   } else return null

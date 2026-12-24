@@ -35,6 +35,7 @@ import { BEFORE_NOTE, promptFor } from './prompt.ts'
 import { protectionOf, unknownIfRefused } from './protection.ts'
 import { unclearMessage } from './publishing.ts'
 import { isProven } from './provider-trial.ts'
+import { publishProblem } from './publish-preview.ts'
 import { type Settling, hasUnclearPush, settleUnclear, showUnclear } from './run-publishing.ts'
 import { runner, runnerInstalled } from './runner.ts'
 import { shownToAgents } from './usable.ts'
@@ -154,7 +155,10 @@ async function prepare(auth: Auth, { issueKey, repositoryId, note }: Wanted, sho
 /** What a run would be sent, and everything else its starter agrees to. */
 export async function previewRun(auth: Auth, wanted: Wanted) {
   const { input, authors, seen, repository, integration, host, account, acting } = await prepare(auth, wanted)
-  const protection = await actAs(auth, integration, repository.id, (actor) => host.protection(actor, repository, seen.defaultBranch)).catch(unknownIfRefused)
+  const [protection, problem] = await Promise.all([
+    actAs(auth, integration, repository.id, (actor) => host.protection(actor, repository, seen.defaultBranch)).catch(unknownIfRefused),
+    publishProblem(auth, integration, repository),
+  ])
   return {
     input,
     /** Goes between `input` and a note, when there is one that is not in it yet. */
@@ -169,7 +173,9 @@ export async function previewRun(auth: Auth, wanted: Wanted) {
     /** To be sent back with the start. */
     accounts: { claude: claudeRevision(auth.user.id, account), connectionId: acting.connectionId } satisfies RunAccounts,
     protection,
-    canPublish: isProven(integration.baseUrl),
+    canPublish: problem === null,
+    /** Why not. */
+    publishProblem: problem,
     usualMinutes: USUAL_RUN_MS / 60_000,
   }
 }
@@ -320,7 +326,7 @@ async function aboutRun(run: Run) {
   ])
   return {
     issue: issue ?? null,
-    canPublish: opened.some(({ canPublishAt }) => isProven(canPublishAt)),
+    canPublish: opened.some(({ canPublishAt, visibility }) => visibility === 'public' && isProven(canPublishAt)),
     repositories: opened.map(({ id, name, visibility }) => ({
       id,
       name,

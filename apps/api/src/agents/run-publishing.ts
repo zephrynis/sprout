@@ -73,6 +73,8 @@ export async function preparePublishing(run: Claimed, proven?: readonly string[]
   if (!loaded?.connection.accountId || !loaded.connection.accountName) return null
   const { connection, integration, provider } = loaded
   if (!provider.code?.publishing || !isProven(integration.baseUrl, proven)) return null
+  // As read when the run began. It is read again for every request.
+  if ((await openedBy(db, run.id))?.visibility !== 'public') return null
   const email = run.committerEmail ?? committerEmail({ id: connection.accountId!, name: connection.accountName! }, integration.baseUrl)
   if (!run.committerEmail) await save(run, { committerEmail: email })
   return { prefix: run.branchPrefix, committerEmail: email }
@@ -86,6 +88,9 @@ async function factsOf(run: Claimed): Promise<RunFacts> {
   const [now] = await db.select().from(agentRuns).where(mine(run))
   if (!now) throw new ClaimLost()
   const opened = await openedBy(db, run.id)
+  if (opened && opened.visibility !== 'public') {
+    throw new PublishRefusal(`${opened.name} was not public when this run began, or GitHub did not say that it was. Agents publish only to public repositories.`)
+  }
   if (!opened?.baseSha || !now.committerEmail) throw new PublishRefusal('This run cannot publish.')
   const [problem, [settings], branches, unclear] = await Promise.all([
     problemWith(db, { workspaceId: now.workspaceId, userId: now.starterId }, opened.repositoryId),
@@ -263,14 +268,21 @@ async function publishAs(run: Claimed, request: Extract<AgentRequest, { kind: 'p
     if ((await pushesOf(db, run.id, 'started')).length > 0) throw error
     const saved = await earlierResult(run, request.id)
     // The commits are there, and only the pull requests are missing.
-    if (saved?.result === 'pushed') return { answer: pushedOnly(error.message), warnings: [] }
+    if (saved?.result === 'pushed') {
+      const answer = pushedOnly(error.message)
+      return { answer, warnings: [answer.message] }
+    }
     if (!saved) await saveRefusal(run, request, error.message, [])
     return { answer: { ok: false, message: error.message }, warnings: [] }
   }
 }
 
+/** Also for whoever runs Sprout: the run's page shows it to its starter and the workspace's owners only. */
+const logRefusal = (run: Run, reason: string) => console.warn(`Run ${run.id} could not publish: ${reason}`)
+
 /** A request that never got as far as a push. */
 async function saveRefusal(run: Claimed, request: AgentRequest & PublishRequest, reason: string, changed: string[]) {
+  logRefusal(run, reason)
   await whileMine(run, async (tx) => {
     const opened = await openedBy(tx, run.id)
     await tx.insert(agentRunPushes).values(
@@ -331,7 +343,11 @@ function recordsOf(run: Claimed, request: AgentRequest & PublishRequest): Omit<P
       }
     },
     pushed: (branches) => saveResult(run, request.id, { result: 'pushed', branches }),
-    refused: (reason, changed, endsPush) => (endsPush ? saveResult(run, request.id, { result: 'refused', reason }) : saveRefusal(run, request, reason, changed)),
+    async refused(reason, changed, endsPush) {
+      if (!endsPush) return saveRefusal(run, request, reason, changed)
+      logRefusal(run, reason)
+      await saveResult(run, request.id, { result: 'refused', reason })
+    },
     unclear: () => saveResult(run, request.id, { result: 'unknown' }),
     pullStarting: (name, attempt) => changeBranch(name, { pullAttempt: attempt }),
     pullOpened: (name, number) => changeBranch(name, { pullRequestNumber: number }),

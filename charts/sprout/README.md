@@ -89,7 +89,7 @@ Setting `encryption.key` (and `encryption.previousKey`) works too, but keeps the
 
 ## Agents
 
-**Off by default, and not finished.** With `agents.enabled` people can sign in to Claude Code from their account settings. The runner can also work on issues where a workspace owner allows it. Publishing remains switched off pending the [provider trial](../../docs/agents-publishing.md#the-provider-trial). What it is meant to become, and what it protects against, is in the [design](../../docs/agents-design.md).
+**Off by default, and not finished.** With `agents.enabled` people can sign in to Claude Code from their account settings. The runner can also work on issues where a workspace owner allows it. It opens draft pull requests, only in [public repositories on github.com](../../docs/agents-publishing.md). What it is meant to become, and what it protects against, is in the [design](../../docs/agents-design.md).
 
 **[Installing agents on Kubernetes](../../docs/agents-kubernetes.md) goes through it step by step**: what the cluster needs, the image with Claude Code that you have to build, and how to see that it works. In short, you need a network plugin that enforces NetworkPolicy, `podPidsLimit` on the nodes, and that image:
 

@@ -31,6 +31,7 @@ export async function shownToAgents(workspaceId: string) {
         : method !== 'app'
           ? 'Agents need it to be connected through an installed GitHub App.'
           : null
-    return { repository, integration, exclusionId, problem, isUsable: problem === null && exclusionId === null, canPublish: isProven(integration.baseUrl) }
+    const canPublish = !repository.private && isProven(integration.baseUrl)
+    return { repository, integration, exclusionId, problem, isUsable: problem === null && exclusionId === null, canPublish }
   })
 }

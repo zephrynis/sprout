@@ -34,7 +34,7 @@ export interface AgentRun {
   hasUnclearPush: boolean
   /** What the starter has to know about its pushes. */
   warnings: string[]
-  /** False while Sprout does not publish to the code host yet. */
+  /** False where agents do not publish: at other code hosts than github.com, and to repositories that are not public. */
   canPublish: boolean
   /** How long a run may take, unless the operator changed that. */
   usualMinutes: number
@@ -69,6 +69,8 @@ export interface RunPreview {
   accounts: { claude: string; connectionId: string }
   protection: Protection
   canPublish: boolean
+  /** Why not. */
+  publishProblem: string | null
   usualMinutes: number
 }
 
