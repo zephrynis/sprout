@@ -206,7 +206,7 @@ Sprout's rule today is that the workspace's connection only reads, and every cha
 
 | | Fetch (read) | Push (write) | When |
 | --- | --- | --- | --- |
-| **GitHub** | The app's installation token, limited to one repository and reading contents. Lasts an hour | The person's own sign-in, narrowed by GitHub's [scoped token endpoint](https://docs.github.com/en/rest/apps/apps#create-a-scoped-access-token) to one repository and *Contents: write*. Made for each push and cancelled after it | First release |
+| **GitHub** | The app's installation token, limited to one repository and reading contents. Lasts an hour | The person's own sign-in, narrowed by GitHub's [scoped token endpoint](https://docs.github.com/en/rest/apps/apps#create-a-scoped-access-token) to one repository and *Contents: write*. Made for each push. Sprout asks GitHub to cancel it afterwards, which can fail | First release |
 | **Forgejo** | The workspace's token | A token the person makes, limited to one repository. Forgejo's own sign-in gives full account access, so it is refused here | Later |
 | **GitLab** | The workspace's token | Needs the `write_repository` scope, which Sprout does not request. It covers every project the person can reach, and cannot be narrowed to one | Later; its actions are off by default today anyway |
 
@@ -231,7 +231,7 @@ The owner asked for one branch that the agent alone may push to. A stack needs s
 5. **Push** (token, reaches only the code host) builds a fresh repository with its own fixed settings from the clean copy and that pack, and confirms the commit IDs. It then sends each exact commit to its full branch name, all or nothing: `--atomic`, with `--force-with-lease=<branch>:<expected commit>` for each. An empty expected commit means the branch [must not already exist](https://git-scm.com/docs/git-push).
 6. The **API** opens or updates the pull requests, reads them once more, and tells the agent how it went. If one left draft in the meantime, the starter is told that a late push may have got in. Otherwise the agent can carry on and publish again.
 
-There is no approval and no limit on how often. Requests of one run are handled one at a time. A refusal goes back to the agent as a message, and appears in the log.
+There is no approval, and only a generous limit on [how often and how much](agents-publishing.md#limits). Requests of one run are handled one at a time. A refusal goes back to the agent as a message, and appears in the log.
 
 **A push is refused if it would:**
 
@@ -243,9 +243,10 @@ There is no approval and no limit on how often. Requests of one run are handled 
 - start from older history than the run's starting commit, which could bring back an old, unsafe workflow;
 - change files in `.github/workflows` in any of its commits, unless the workspace allows it (below). Each commit's folder must match one of its parents';
 - break the private-to-public rule (below);
-- carry commits under someone else's name as committer, or more than a set size (100 MB by default).
+- carry commits with another committer email than the starter's. The name is free text and is not checked;
+- add submodules or Git LFS, which fetching refuses too, or more than a set size (100 MB by default).
 
-**When a pull request is frozen.** Publishing to a branch stops once a pull request that contains it is no longer a draft, has auto-merge on, is in a merge queue or has a merge under way. Sprout looks at **every** open pull request from that branch, and at those built on top of it, whether or not the run made them. In a stack, auto-merge on an upper layer covers the ones below. To let the agent continue, a person turns automation off and makes it a draft again.
+**When a pull request is frozen.** Publishing to a branch stops once a pull request that contains it is no longer a draft, has auto-merge on, is in a merge queue or has a merge under way. Sprout looks at **every** open pull request from that branch, and at those built on top of it, whether or not the run made them. In a stack, auto-merge on an upper layer covers the ones below. To let the agent continue, a person turns automation off and makes it a draft again. A pull request into another repository cannot be found reliably, so [repositories that are forks or have forks are refused](agents-publishing.md#pull-requests-in-other-repositories) for now.
 
 This matters because GitHub [turns auto-merge off](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/automatically-merging-a-pull-request) only when someone *without* write access pushes. The commit check in step 5 cannot cover it: it compares the branch, not the state of the pull request. The branch rules in section 5 are the backstop.
 

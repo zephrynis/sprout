@@ -13,7 +13,11 @@ export const stageSchema = z.enum(['fetch', 'work'])
 
 export const cursorSchema = z.int().min(0)
 
-const commit = z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/, 'Must be a full commit ID')
+const commit = z
+  .string()
+  .regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/, 'Must be a full commit ID')
+  // To git this means "nothing", and pushing nothing to a branch deletes it.
+  .refine((id) => !/^0+$/.test(id), { message: 'Must be a full commit ID' })
 
 /** `owner/name`, with more levels on GitLab. It also names the repository's folder. */
 const repositoryName = z
@@ -129,11 +133,18 @@ export const allowedPushSchema = z
           expected: commit.nullable(),
           /** False once anyone else has changed the branch. */
           mayRewrite: z.boolean(),
+          /**
+           * The run's branches above this one as Sprout last knew them, whether or not they move now.
+           * `base` is the one right below. What is between the two must not end up in this branch.
+           */
+          above: z.array(z.strictObject({ name: branchName, commit, base: commit.nullable() })).max(50).optional(),
         }),
       )
       .min(1)
       .max(50)
       .refine((branches) => unique(branches, (branch) => branch.name), { message: 'Names a branch twice' }),
+    /** Where the stack goes in the end. What it has belongs to no layer. */
+    startingBranch: branchName,
     /** The run's starting commit. Older history is refused. */
     startingCommit: commit,
     /** The only committer the new commits may have. */

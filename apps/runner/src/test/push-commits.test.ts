@@ -1,0 +1,255 @@
+/** Pushing with real git over HTTP: what may move, that all moves together, and what is said when it does not. */
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, test } from 'node:test'
+import { GitWorld, prefix, reasonOf, token } from './git-world.ts'
+
+let world: GitWorld
+const one = `${prefix}/1-schema`
+const two = `${prefix}/2-api`
+const ref = (name: string) => `refs/heads/${name}`
+
+beforeEach(async () => {
+  world = await GitWorld.open()
+})
+afterEach(() => world.close())
+
+/** The code host has exactly what it had before, but for these. */
+function onlyChanged(before: Record<string, string>, changes: Record<string, string>) {
+  assert.deepEqual(world.refs(), { ...before, ...Object.fromEntries(Object.entries(changes).map(([name, commit]) => [ref(name), commit])) })
+}
+
+test('creates a branch, adds to it and rewrites it, and touches nothing else', () => {
+  const before = world.refs()
+  const first = world.commit({ a: '1' })
+  assert.deepEqual(world.publish([{ name: one, commit: first }]), {
+    result: 'pushed',
+    branches: [{ name: one, before: null, after: first, rewritten: false }],
+  })
+  onlyChanged(before, { [one]: first })
+
+  // The clean copy never gets what was pushed. The second check knows it from the first one's pack.
+  const second = world.commit({ a: '2' })
+  assert.deepEqual(world.publish([{ name: one, commit: second, expected: first, mayRewrite: false }]), {
+    result: 'pushed',
+    branches: [{ name: one, before: first, after: second, rewritten: false }],
+  })
+  world.checkout(world.start)
+  const other = world.commit({ a: '3' })
+  assert.deepEqual(world.publish([{ name: one, commit: other, expected: second }]), {
+    result: 'pushed',
+    branches: [{ name: one, before: second, after: other, rewritten: true }],
+  })
+  onlyChanged(before, { [one]: other })
+  // Nothing new is fine too.
+  assert.equal(world.publish([{ name: one, commit: other, expected: other }]).result, 'pushed')
+})
+
+test('gives the token to the code host and to nobody else', () => {
+  world.publish([{ name: one, commit: world.commit({ a: '1' }) }])
+  const requests = world.requests()
+  assert.ok(requests.some(({ path }) => path.includes('git-receive-pack')))
+  const encoded = Buffer.from(`x-access-token:${token}`).toString('base64')
+  assert.ok(requests.every(({ authorization }) => authorization === `Basic ${encoded}`))
+  assert.ok(!world.log.includes(token) && !world.log.includes(encoded))
+})
+
+test('does not follow the code host to another address', async () => {
+  const elsewhere = await GitWorld.open()
+  try {
+    world.plan({ when: 'list', redirect: new URL(elsewhere.url).origin })
+    assert.match(reasonOf(world.publish([{ name: one, commit: world.commit({ a: '1' }) }])), /could not be reached/)
+    assert.deepEqual(elsewhere.requests(), [])
+  } finally {
+    elsewhere.close()
+  }
+})
+
+test('pushes nothing without a working token, or to an address that is not https', () => {
+  const before = world.refs()
+  const allowed = world.allowed([{ name: one, commit: world.commit({ a: '1' }) }], { token: 'ghu_ended' })
+  const { pack } = world.check(allowed)
+  assert.match(reasonOf(world.push(allowed, pack)), /did not accept the sign-in/)
+  assert.match(reasonOf(world.push({ ...allowed, url: world.host }, pack)), /could not be reached/)
+  assert.deepEqual(world.refs(), before)
+})
+
+test('refuses a branch that is already there, even at the very same commit', () => {
+  const commit = world.commit({ a: '1' })
+  const theirs = world.someoneElse(one, world.start)
+  assert.match(reasonOf(world.publish([{ name: one, commit }])), /not where Sprout left it/)
+  assert.equal(world.refs()[ref(one)], theirs)
+  world.git(world.work, ['push', '--quiet', '--force', world.host, `${commit}:${ref(one)}`])
+  assert.match(reasonOf(world.publish([{ name: one, commit }])), /not where Sprout left it/)
+})
+
+test('refuses a branch that moved, or is gone', () => {
+  const first = world.commit({ a: '1' })
+  world.publish([{ name: one, commit: first }])
+  const next = { name: one, commit: world.commit({ a: '2' }), expected: first }
+  const theirs = world.someoneElse(one, first)
+  assert.match(reasonOf(world.publish([next])), /Sync first/)
+  assert.equal(world.refs()[ref(one)], theirs)
+  world.git(world.host, ['update-ref', '-d', ref(one)])
+  assert.match(reasonOf(world.publish([next])), /Sync first/)
+  assert.equal(world.refs()[ref(one)], undefined)
+})
+
+/** Two branches that are there, and where both should go next. */
+function stack() {
+  const lower = world.commit({ lower: '1' })
+  const upper = world.commit({ upper: '1' })
+  assert.equal(world.publish([{ name: one, commit: lower }, { name: two, commit: upper }]).result, 'pushed')
+  world.checkout(world.start)
+  const newLower = world.commit({ lower: '2' })
+  const newUpper = world.commit({ upper: '2' })
+  return { lower, upper, next: [{ name: one, commit: newLower, expected: lower }, { name: two, commit: newUpper, expected: upper }], newLower, newUpper }
+}
+
+test('moves a stack together', () => {
+  const { next, newLower, newUpper } = stack()
+  const before = world.refs()
+  assert.equal(world.publish(next).result, 'pushed')
+  onlyChanged(before, { [one]: newLower, [two]: newUpper })
+})
+
+test('moves nothing if one branch moves while the push is on its way', () => {
+  const { next } = stack()
+  // Between Sprout's own look and git's: only the lease can notice.
+  world.plan({ when: 'list', run: [['update-ref', ref(two), world.start]] })
+  const before = world.refs()
+  assert.match(reasonOf(world.publish(next)), /2-api is not where Sprout left it/)
+  onlyChanged(before, { [two]: world.start })
+})
+
+test('moves nothing if one branch moves after git has looked', () => {
+  const { next } = stack()
+  world.plan({ when: 'receive', run: [['update-ref', ref(two), world.start]] })
+  const before = world.refs()
+  assert.match(reasonOf(world.publish(next)), /turned the push down/)
+  onlyChanged(before, { [two]: world.start })
+})
+
+test('does not take a branch for its own that someone makes at that moment', () => {
+  const commit = world.commit({ a: '1' })
+  world.git(world.work, ['push', '--quiet', world.host, `${commit}:refs/heads/elsewhere`])
+  world.plan({ when: 'list', run: [['update-ref', ref(one), commit]] })
+  assert.deepEqual(world.publish([{ name: one, commit }]), { result: 'unknown' })
+})
+
+test('moves nothing if the code host has a rule against one of them', () => {
+  const { next } = stack()
+  writeFileSync(join(world.host, 'hooks', 'update'), '#!/bin/sh\ncase "$1" in *2-api) echo "no: <script>" >&2; exit 1;; esac\n', { mode: 0o755 })
+  const before = world.refs()
+  const reason = reasonOf(world.publish(next))
+  assert.match(reason, /turned the push down/)
+  assert.ok(!reason.includes('script'))
+  assert.deepEqual(world.refs(), before)
+})
+
+test('says that it does not know when the answer is lost', () => {
+  const commit = world.commit({ a: '1' })
+  world.plan({ when: 'receive', loseAnswer: true })
+  assert.deepEqual(world.publish([{ name: one, commit }]), { result: 'unknown' })
+  assert.equal(world.refs()[ref(one)], commit)
+})
+
+test('ends a push that gets no answer, and says that it does not know', () => {
+  const commit = world.commit({ a: '1' })
+  const allowed = world.allowed([{ name: one, commit }])
+  const { pack } = world.check(allowed)
+  world.plan({ when: 'receive', hang: true })
+  const started = performance.now()
+  assert.deepEqual(world.push(allowed, pack, [], 8000), { result: 'unknown' })
+  assert.ok(performance.now() - started < 20_000)
+  assert.equal(world.refs()[ref(one)], commit)
+})
+
+test('says that nothing was sent if time runs out before', () => {
+  const allowed = world.allowed([{ name: one, commit: world.commit({ a: '1' }) }])
+  const { pack } = world.check(allowed)
+  assert.match(reasonOf(world.push(allowed, pack, [], 0)), /nothing was sent/)
+  assert.deepEqual(world.requests(), [])
+})
+
+test('keeps the token out of the log when the code host repeats it', () => {
+  const encoded = Buffer.from(`x-access-token:${token}`).toString('base64')
+  writeFileSync(join(world.host, 'hooks', 'pre-receive'), `#!/bin/sh\necho "got ${token}" >&2\necho "header ${encoded}" >&2\nexit 1\n`, { mode: 0o755 })
+  const reason = reasonOf(world.publish([{ name: one, commit: world.commit({ a: '1' }) }]))
+  assert.match(world.log, /got \[hidden\]/)
+  assert.match(world.log, /header \[hidden\]/)
+  for (const text of [world.log, reason]) assert.ok(!text.includes(token) && !text.includes(encoded))
+})
+
+test('does not call it refused if the branch is where it was meant to go', () => {
+  const commit = world.commit({ a: '1' })
+  world.git(world.work, ['push', '--quiet', world.host, `${commit}:refs/heads/elsewhere`])
+  world.plan({ when: 'receive', run: [['update-ref', ref(one), commit]] })
+  assert.deepEqual(world.publish([{ name: one, commit }]), { result: 'unknown' })
+})
+
+test('sends a push only once', () => {
+  world.plan({ when: 'receive', loseAnswer: true })
+  world.publish([{ name: one, commit: world.commit({ a: '1' }) }])
+  assert.equal(world.requests().filter(({ path }) => path.endsWith('/git-receive-pack')).length, 1)
+})
+
+test('works out the commits again, whatever the check handed over', () => {
+  const before = world.refs()
+  const allowed = world.allowed([{ name: one, commit: world.commit({ a: '1' }) }])
+  const { pack } = world.check(allowed)
+  const bytes = readFileSync(pack)
+  bytes[bytes.length - 25] ^= 0xff
+  writeFileSync(`${pack}-damaged`, bytes)
+  assert.match(reasonOf(world.push(allowed, `${pack}-damaged`)), /did not arrive complete/)
+  world.checkout(world.start)
+  const other = world.allowed([{ name: one, commit: world.commit({ a: '2' }) }])
+  assert.match(reasonOf(world.push(other, pack)), /did not arrive complete/)
+  assert.match(reasonOf(world.push(allowed, pack, ['ab'.repeat(20)])), /did not arrive complete/)
+  assert.match(reasonOf(world.push({ ...allowed, branches: [{ ...allowed.branches[0], name: 'main' }] }, pack)), /Only branches under/)
+  assert.match(reasonOf(world.push({ ...allowed, branches: [{ ...allowed.branches[0], commit: '0'.repeat(40) }] }, pack)), /Only branches under/)
+  assert.deepEqual(world.refs(), before)
+})
+
+test('refuses to rewrite what others have changed, also without the check', () => {
+  const mine = world.commit({ a: '1' })
+  world.publish([{ name: one, commit: mine }])
+  const theirs = world.someoneElse(one, mine)
+  world.fetch(one)
+  world.checkout(mine)
+  const allowed = world.allowed([{ name: one, commit: world.commit({ a: '2' }), expected: theirs }])
+  const { pack } = world.check(allowed)
+  const strict = { ...allowed, branches: [{ ...allowed.branches[0], mayRewrite: false }] }
+  assert.match(reasonOf(world.push(strict, pack)), /can only be added to/)
+  assert.equal(world.refs()[ref(one)], theirs)
+})
+
+test('runs nothing that the agent left in its repository or its files', () => {
+  const marker = join(world.folder, 'hacked').replaceAll('\\', '/')
+  const command = `touch '${marker}'`
+  const commit = world.commit({
+    '.gitattributes': '* filter=evil diff=evil merge=evil\n',
+    '.gitconfig': `[core]\n\tfsmonitor = ${command}\n`,
+    'hooks/pre-push': `#!/bin/sh\n${command}\n`,
+    config: `[core]\n\tsshCommand = ${command}\n`,
+  })
+  const bundle = world.bundle(commit)
+  for (const [key, value] of [
+    ['core.fsmonitor', command],
+    ['core.hooksPath', join(world.work, 'hooks').replaceAll('\\', '/')],
+    ['filter.evil.clean', command],
+    ['diff.evil.textconv', command],
+    ['credential.helper', `!${command}`],
+    [`url.http://127.0.0.1:9/.insteadOf`, world.url],
+  ]) {
+    world.git(world.work, ['config', key, value])
+  }
+  const allowed = world.allowed([{ name: one, commit }])
+  const { pack } = world.check(allowed, bundle)
+  assert.equal(world.push(allowed, pack).result, 'pushed')
+  assert.ok(!existsSync(marker))
+  // To show that these settings are not harmless.
+  world.try(world.work, ['status'])
+  assert.ok(existsSync(marker))
+})

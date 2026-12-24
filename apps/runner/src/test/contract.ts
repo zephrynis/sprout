@@ -166,6 +166,7 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
       url: setup.repository.url,
       prefix,
       branches: names.map((branch, i) => ({ name: branch, commit: commits[i], expected: null, mayRewrite: true })),
+      startingBranch: 'main',
       startingCommit: setup.repository.branches[0].commit,
       committerEmail: 'ada@example.com',
       allowWorkflowChanges: false,
