@@ -9,7 +9,7 @@ import { useUpdateListedIssue } from '@/lib/api/queries'
 import { formatDeadline } from '@/lib/dates'
 import type { Issue, IssueStatus } from '@/lib/types'
 import styles from './issue-list.module.css'
-import { ISSUE_GROUP_ORDER, ISSUE_STATUS_LABEL, StatusGlyph, compareIssues, isOverdue } from './issue-meta'
+import { ISSUE_GROUP_ORDER, ISSUE_STATUS_LABEL, StatusGlyph, type IssueSort, isOverdue, sortIssues } from './issue-meta'
 import { AssigneePicker, PriorityPicker, StatusPicker } from './issue-pickers'
 
 /**
@@ -136,13 +136,16 @@ function Group({
   )
 }
 
-/** Issues in status groups: active work first, and the most urgent first within a group. */
+/** Issues in status groups: active work first, and by default the most urgent first within a group. */
 export function IssueList({
   issues,
   heading = 'h2',
+  sort = 'priority',
   onCreate,
 }: {
   issues: Issue[]
+  /** The order within each group. */
+  sort?: IssueSort
   /** Level of the group headings, to suit the page around the list. */
   heading?: 'h2' | 'h3'
   /** Called by a group's "+" button. */
@@ -150,7 +153,7 @@ export function IssueList({
 }) {
   const groups = ISSUE_GROUP_ORDER.map((status) => ({
     status,
-    issues: issues.filter((issue) => issue.status === status).sort(compareIssues),
+    issues: sortIssues(issues.filter((issue) => issue.status === status), sort),
   })).filter((group) => group.issues.length > 0)
   return (
     <div className={styles.groups}>

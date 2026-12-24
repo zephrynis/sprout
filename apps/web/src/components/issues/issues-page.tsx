@@ -9,12 +9,24 @@ import type { Team } from '@/lib/api/client'
 import { issuesQuery } from '@/lib/api/queries'
 import type { IssueStatus } from '@/lib/types'
 import { CreateIssueDialog } from './create-issue-dialog'
-import { IssueToolbar, useIssueFilters } from './issue-filters'
+import { IssueToolbar, useIssueFiltersInAddress } from './issue-filters'
 import { IssueList, IssueListLoading } from './issue-list'
+import type { IssueSearch } from './issue-search'
 import styles from './issues-page.module.css'
 
-/** Every issue in the workspace, or in one team, grouped by status, with search and filters. */
-export function IssuesPage({ onOpenNavigation, team }: { onOpenNavigation?: () => void; team?: Team }) {
+/** Every issue in the workspace, or in one team, grouped by status, with search, filters and sorting. */
+export function IssuesPage({
+  search,
+  onSearch,
+  onOpenNavigation,
+  team,
+}: {
+  search: IssueSearch
+  /** Changes part of the address. */
+  onSearch: (change: IssueSearch) => void
+  onOpenNavigation?: () => void
+  team?: Team
+}) {
   const issues = useQuery(issuesQuery(team?.id))
   const [creating, setCreating] = useState<{ status?: IssueStatus } | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -33,7 +45,7 @@ export function IssuesPage({ onOpenNavigation, team }: { onOpenNavigation?: () =
   }, [])
 
   const all = useMemo(() => issues.data ?? [], [issues.data])
-  const filters = useIssueFilters(all)
+  const filters = useIssueFiltersInAddress(all, search, onSearch)
 
   const newIssue = (
     <>
@@ -103,7 +115,7 @@ export function IssuesPage({ onOpenNavigation, team }: { onOpenNavigation?: () =
       />
     )
   } else {
-    body = <IssueList issues={filters.visible} onCreate={(status) => setCreating({ status })} />
+    body = <IssueList issues={filters.visible} sort={filters.sorting?.sort} onCreate={(status) => setCreating({ status })} />
   }
 
   return (

@@ -47,6 +47,9 @@ export interface Issue {
   /** The project this issue belongs to, if any. */
   project: Named | null
   labels: Named[]
+  /** ISO times. A comment counts as an update. */
+  createdAt: string
+  updatedAt: string
   linkedPullRequests: PullRequestRef[]
   /** Issues that must be finished before this one can be. */
   blockedBy: IssueRef[]

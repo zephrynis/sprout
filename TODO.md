@@ -47,9 +47,9 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 ## Issues
 
 - [x] Team issues list (`/teams/<team>/issues`) — **REQUIRED**
-  - Grouped by status, with search, filters for status, assignee and label, a "+" per group and a New issue button.
+  - Grouped by status, with search, filters for status, assignee and label, sorting, a "+" per group and a New issue button.
   - Priority, status and assignee can be changed from a row.
-  - Still missing: sorting options, keeping filters in the URL.
+  - Search, filters and sorting are kept in the address, so they survive a reload and can be shared.
 - [x] Issue page as a standalone route (`/issues/<key>`) — **REQUIRED**
   - Editable, with a delete action behind a confirmation. Labels and projects can be created from their pickers.
   - Still missing: moving an issue to another team, editing blockers and related issues.
