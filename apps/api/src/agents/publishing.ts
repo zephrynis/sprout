@@ -99,7 +99,7 @@ export class PublishRefusal extends Error {
 export const committerEmail = (account: { id: string; name: string }, baseUrl: string) =>
   `${account.id}+${account.name}@users.noreply.${new URL(baseUrl).hostname}`
 
-const unclearMessage =
+export const unclearMessage =
   'It is not known whether an earlier push arrived, or whether what is on the code host now is from this run. A person has to look at the branches before anything else can be published.'
 
 /** What can be said without asking the code host. */
@@ -426,8 +426,11 @@ export interface PublishSteps {
   withToken<T>(workflows: boolean, use: (token: string) => Promise<T>): Promise<T>
   /** The runner's `publish`. */
   push(allowed: AllowedPush): Promise<PushResult>
-  /** Before the push, so that a restart in the middle can tell that there was one. */
-  started(allowed: Omit<AllowedPush, 'token'>): Promise<void>
+  /**
+   * Before the push, so that a restart in the middle can tell that there was one, and what for. Throws a
+   * `PublishRefusal` if the run may not begin one any more.
+   */
+  started(allowed: Omit<AllowedPush, 'token'>, layers: Map<string, string | null>): Promise<void>
   /** Saves the new commits as the run's own, so that `facts` has them from here on. */
   pushed(branches: Extract<PushResult, { result: 'pushed' }>['branches'], layers: Map<string, string | null>): Promise<void>
   /**
@@ -456,22 +459,34 @@ export interface PublishOutcome {
  * Handles one request from beginning to end. The caller makes sure that a run handles one at a time,
  * and opens no repository in the meantime.
  */
-export async function publish(steps: PublishSteps, request: PublishRequest): Promise<PublishOutcome> {
+export async function publish(
+  steps: PublishSteps,
+  request: PublishRequest,
+  /**
+   * How this very request ended before, if its push is over and saved, but maybe not all that follows.
+   * Nothing is pushed then.
+   */
+  earlier: PushResult | null = null,
+): Promise<PublishOutcome> {
   const { host, actor, repo } = steps
   let result: PushResult
   let layers: Map<string, string | null>
+  if (earlier?.result === 'refused') return { answer: { ok: false, message: earlier.reason }, pulls: [], warnings: [] }
+  if (earlier?.result === 'unknown') return { answer: { ok: false, message: unclearMessage }, pulls: [], warnings: [unclearMessage] }
+  if (earlier) return afterPush(steps, request, earlier.branches)
   try {
     if (!isProven(actor.baseUrl, steps.proven)) throw new PublishRefusal(notProven)
     const before = await steps.facts()
     // Without this a request that makes no sense would cost a token.
     checkRequest(before, request)
-    layers = layersOf(before, request)
+    const wanted = layersOf(before, request)
+    layers = wanted
     result = await steps.withToken(before.allowWorkflowChanges, async (token) => {
       const facts = await steps.facts()
       const allowed = await decidePush(host, actor, repo, facts, request)
       // The token was made for what the setting said a moment ago.
       if (facts.allowWorkflowChanges && !before.allowWorkflowChanges) allowed.allowWorkflowChanges = false
-      await steps.started(allowed)
+      await steps.started(allowed, wanted)
       const pushed = await steps.push({ ...allowed, token })
       return pushed.result === 'unknown' ? settlePush(host, actor, repo, allowed).catch(() => pushed) : pushed
     })
@@ -490,9 +505,19 @@ export async function publish(steps: PublishSteps, request: PublishRequest): Pro
   }
 
   await steps.pushed(result.branches, layers)
+  return afterPush(steps, request, result.branches)
+}
+
+/** The pull requests, once the commits are there and saved as the run's own. Doing it again does no harm. */
+async function afterPush(
+  steps: PublishSteps,
+  request: PublishRequest,
+  branches: Extract<PushResult, { result: 'pushed' }>['branches'],
+): Promise<PublishOutcome> {
+  const { host, actor, repo } = steps
   const pulls = await updatePulls(host, actor, repo, steps.facts, request, steps.pullStarting, steps.pullOpened)
   const warnings: string[] = []
-  for (const { name, before, after } of result.branches) {
+  for (const { name, before, after } of branches) {
     if (before === after) continue
     let frozen: AgentPull | null
     try {

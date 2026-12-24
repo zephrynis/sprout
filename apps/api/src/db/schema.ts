@@ -785,7 +785,7 @@ export const syncJobs = pgTable(
 )
 
 // ---------------------------------------------------------------------------
-// Agents. See docs/agents-design.md. Branches and pushes are not used yet.
+// Agents. See docs/agents-design.md.
 
 /** What a workspace's owners chose for agents. Without a row: off, and every default below. */
 export const agentSettings = pgTable('agent_settings', {
@@ -901,8 +901,12 @@ export const agentRuns = pgTable(
     branchPrefix: text().notNull(),
     /** When it was first allowed to open a private repository. Never cleared. */
     openedPrivateAt: timestamp({ withTimezone: true }),
-    /** When the permission to push ends. Null before there is one. */
+    /** When the permission to push ended. Null as long as the run may go on. */
     pushUntil: timestamp({ withTimezone: true }),
+    /** Who the agent's commits are from, fixed when the work starts. Null: this run cannot publish. */
+    committerEmail: text(),
+    /** What the starter has to know about its pushes, such as that one may have come too late. */
+    warnings: jsonb().$type<string[]>().notNull().default([]),
     limits: jsonb().$type<AgentRunLimits>().notNull().default({}),
     /** Why it ended, in words for the starter. */
     endReason: text(),
@@ -989,13 +993,15 @@ export const agentRunBranches = pgTable(
     name: text().notNull(),
     /** The branch below it, in the same repository. Null: it is based on the starting branch. */
     parentId: uuid().references((): AnyPgColumn => agentRunBranches.id, { onDelete: 'cascade' }),
-    /** The exact commit Sprout last pushed. The branch is the run's only while this is its tip. */
+    /** Where Sprout last knew it: as pushed, or as a person confirmed it. The branch is the run's only while this is its tip. */
     pushedSha: text(),
     /** Someone else has changed it, so it may be added to but never rewritten. */
     changedByOthers: boolean().notNull().default(false),
     pullRequestId: uuid().references(() => pullRequests.id, { onDelete: 'set null' }),
     /** Known as soon as the host has opened it, before Sprout has read it. */
     pullRequestNumber: integer(),
+    /** Saved before a draft is asked for, and part of its description, so that it can be found if its number is lost. */
+    pullAttempt: text(),
     createdAt: createdAt(),
   },
   (table) => [unique().on(table.runRepositoryId, table.name), index().on(table.pullRequestId)],
@@ -1021,10 +1027,18 @@ export const agentRunPushes = pgTable(
     beforeSha: text(),
     afterSha: text(),
     rewritten: boolean().notNull().default(false),
-    /** `started`, `done`, `refused`, `failed` or `unknown`. */
+    /** The branch it goes on top of. Null: the starting branch. */
+    below: text(),
+    /**
+     * `started`, `done`, `refused`, `failed` or `unknown`. While a run has one that is `started` or
+     * `unknown`, it can publish nothing else. Only a person can settle an `unknown` one.
+     */
     result: text().notNull(),
     /** Why it was refused or failed. */
     reason: text(),
+    /** Who said whether the branch is the run's, when nobody knew. */
+    settledById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    settledAt: timestamp({ withTimezone: true }),
     createdAt: createdAt(),
   },
   (table) => [index().on(table.runId, table.createdAt), index().on(table.branchId)],

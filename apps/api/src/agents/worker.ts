@@ -14,9 +14,11 @@ import { loadConnection, repositoryToken, useConnection } from '../connections/c
 import { db } from '../db/client.ts'
 import { agentAccounts, agentRunEvents, agentRunRepositories, agentRuns, agentRunsAtRunner, repositories } from '../db/schema.ts'
 import { ApiError } from '../http.ts'
+import { type Claimed, ClaimLost, type Run, mine, mustHoldClaim, save, whileMine } from './claim.ts'
 import { textOf } from './log.ts'
+import { finishStarted, giveUpStarted, handleRequest, preparePublishing } from './run-publishing.ts'
 import { RunnerRefusal, type StageEnd, runner, runnerInstalled } from './runner.ts'
-import { type Run, isActive, problemWith } from './runs.ts'
+import { isActive, problemWith } from './runs.ts'
 
 const SECOND = 1000
 const MINUTE = 60 * SECOND
@@ -45,8 +47,6 @@ function runsAtOnce() {
 class RunProblem extends Error {}
 /** All the time a run may take went by before its next stage could start. */
 class OutOfTime extends Error {}
-/** Another instance has taken over. */
-class ClaimLost extends Error {}
 
 // ---------------------------------------------------------------------------
 // The queue
@@ -86,8 +86,6 @@ export async function admit() {
   })
 }
 
-type Claimed = Run & { claimId: string }
-
 async function claim(): Promise<Claimed | null> {
   const now = new Date()
   const claimId = randomUUID()
@@ -114,23 +112,8 @@ async function claim(): Promise<Claimed | null> {
   })
 }
 
-const mine = (run: Claimed) => and(eq(agentRuns.id, run.id), eq(agentRuns.claimId, run.claimId))
-
-/** Saves something about the run, unless another instance has taken over by now. */
-async function save(run: Claimed, changes: Partial<Run>) {
-  const [saved] = await db.update(agentRuns).set(changes).where(mine(run)).returning({ id: agentRuns.id })
-  if (!saved) throw new ClaimLost()
-  Object.assign(run, changes)
-}
-
-/** For right before something that cannot be taken back. The runner itself refuses what still comes too late. */
-async function mustHoldClaim(run: Claimed) {
-  const [held] = await db.select({ id: agentRuns.id }).from(agentRuns).where(mine(run))
-  if (!held) throw new ClaimLost()
-}
-
 /** Looks at one run and does what is next. */
-async function look(run: Claimed) {
+async function look(run: Claimed, proven?: readonly string[]) {
   const renew = setInterval(() => {
     db.update(agentRuns)
       .set({ dueAt: new Date(Date.now() + CLAIM_FOR) })
@@ -139,7 +122,7 @@ async function look(run: Claimed) {
   }, RENEW_EVERY)
   let wait = LOOK_AGAIN_AFTER
   try {
-    if (isActive(run)) await advance(run)
+    if (isActive(run)) await advance(run, proven)
     else await clearUp(run)
     if (run.failingSince) await save(run, { failingSince: null })
     // It has just ended and nothing of it is to be kept.
@@ -207,7 +190,7 @@ async function repositoryOf(run: Run) {
   return row ?? null
 }
 
-async function advance(run: Claimed) {
+async function advance(run: Claimed, proven?: readonly string[]) {
   if (!run.stopRequestedAt) {
     const opened = await repositoryOf(run)
     const problem = await problemWith(db, { workspaceId: run.workspaceId, userId: run.starterId }, opened?.repositoryId ?? null)
@@ -219,10 +202,14 @@ async function advance(run: Claimed) {
 
   // Before the events, so that once it says that the work has ended, no more of them can come.
   const status = await statusOf(run)
+  // Also of a run that is stopped, because what a push has moved stays moved.
+  if (status) await finishStarted(run)
   if (status && status.work.state !== 'not_started') {
     if (run.state !== 'working') await save(run, { state: 'working', stage: 'work' })
     const isRead = await readEvents(run)
-    if (status.work.state === 'ended' && isRead) await end(run, status.work.end)
+    if (status.work.state === 'ended' && isRead) return end(run, status.work.end)
+    // The agent waits for this, and what it leaves unpublished at its end comes the same way.
+    if (status.work.state === 'running' && !run.stopRequestedAt) await handleRequest(run, proven)
     return
   }
   if (run.stopRequestedAt) return finish(run, 'stopped', run.endReason)
@@ -231,7 +218,7 @@ async function advance(run: Claimed) {
   if (run.stage !== 'fetch') await save(run, { stage: 'fetch' })
   if (status.fetch.state === 'running') return
   if (status.fetch.end.outcome !== 'done') return end(run, status.fetch.end)
-  await work(run)
+  await work(run, proven)
 }
 
 /** What the runner refuses while something is only in the way for now is tried again. */
@@ -263,12 +250,9 @@ async function ask<T>(question: Promise<T>): Promise<T> {
 
 /**
  * Fixes the commit the run starts from, and returns it: the one that was fixed first, if there is one.
- * The run stays locked meanwhile, so nobody can take it over between the check of the claim and the change.
  */
 async function pinCommit(run: Claimed, openedId: string, visibility: string, commit: string) {
-  return db.transaction(async (tx) => {
-    const [still] = await tx.select({ id: agentRuns.id }).from(agentRuns).where(mine(run)).for('update')
-    if (!still) throw new ClaimLost()
+  return whileMine(run, async (tx) => {
     const [{ baseSha }] = await tx
       .update(agentRunRepositories)
       .set({ visibility, baseSha: sql`coalesce(${agentRunRepositories.baseSha}, ${commit})` })
@@ -285,7 +269,7 @@ async function fetch(run: Claimed) {
   if (!run.connectionId) throw new RunProblem('The code host account it was started with has been disconnected.')
 
   // Whether the starter can still change it is asked as themselves, and only read: this client is not one
-  // that can act, which takes their browser.
+  // that can act.
   const seen = await ask(
     useConnection(
       run.connectionId,
@@ -318,10 +302,11 @@ async function fetch(run: Claimed) {
   )
 }
 
-async function work(run: Claimed) {
+async function work(run: Claimed, proven?: readonly string[]) {
   const [account] = run.accountId ? await db.select().from(agentAccounts).where(eq(agentAccounts.id, run.accountId)) : []
   if (!account || account.status !== 'connected') throw new RunProblem('Claude Code is no longer connected.')
-  await startStage(run, () => runner.startWork(run.id, { account: account.volumeId, prompt: run.input }), {
+  const publish = (await preparePublishing(run, proven)) ?? undefined
+  await startStage(run, () => runner.startWork(run.id, { account: account.volumeId, prompt: run.input, publish }), {
     not_found: 'Claude Code is no longer connected.',
     expires_soon: 'The sign-in to Claude Code ends before the work could be done. Connect it again.',
   })
@@ -373,6 +358,8 @@ async function end(run: Claimed, how: StageEnd) {
 }
 
 async function finish(run: Claimed, state: 'done' | 'failed' | 'stopped' | 'timed_out', endReason: string | null, removeAt?: Date) {
+  // Those the runner could be asked about are over by now.
+  await giveUpStarted(run)
   const now = new Date()
   const isFailure = state === 'failed' || state === 'timed_out'
   // Its files stay for a while, but an instance that was replaced must not start anything in them. All
@@ -442,11 +429,14 @@ export async function tidy() {
   for (const result of results) if (result.status === 'rejected') throw result.reason
 }
 
-/** Lets runs start, looks at each one that is due and removes deleted ones. Resolves once all that is over. */
-export async function lookAtRuns() {
+/**
+ * Lets runs start, looks at each one that is due and removes deleted ones. Resolves once all that is
+ * over. `proven` is only for tests: see `provider-trial.ts`.
+ */
+export async function lookAtRuns(proven?: readonly string[]) {
   await admit()
   const looks: Promise<void>[] = []
-  for (let run = await claim(); run; run = await claim()) looks.push(look(run))
+  for (let run = await claim(); run; run = await claim()) looks.push(look(run, proven))
   await Promise.all([...looks, removeDeleted()])
 }
 

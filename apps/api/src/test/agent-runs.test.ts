@@ -52,6 +52,8 @@ let fetches: FetchInput[] = []
 let beforeAnswer: ((name: string) => Promise<void> | void) | null = null
 /** Runs before a start reaches the runner, as if it were held up on the way. */
 let beforeStart: ((stage: Stage) => Promise<void> | void) | null = null
+/** As if the agent had not asked for anything yet. */
+let hidesRequests = false
 /** Runs before a stop reaches the runner. If it throws, the stop is lost. */
 let beforeStop: ((id: RunId) => Promise<void> | void) | null = null
 
@@ -67,6 +69,10 @@ class Runner extends FakeRunner {
     }
     await super.startStage(id, stage, given)
     await beforeAnswer?.(stage)
+  }
+
+  override async requests(id: RunId) {
+    return hidesRequests ? [] : super.requests(id)
   }
 
   override async stop(id: RunId) {
@@ -140,6 +146,7 @@ beforeEach(async () => {
   beforeAnswer = null
   beforeStart = null
   beforeStop = null
+  hidesRequests = false
   limitsForTests.clear()
   world.repositories.set('https://code.test/acme/website.git', new Map([['main', commit]]))
   setup.host.state.heads = { main: commit }
@@ -843,6 +850,7 @@ describe('recovery', () => {
     const repository = 'acme/website'
     steps[key] = [{ do: 'say', text: 'before' }, { do: 'ask', request: { kind: 'open', repository } }, { do: 'say', text: 'after' }]
     const { id } = (await start(adaClient, key)).body
+    hidesRequests = true
     let api = await startApi()
     try {
       for (const stage of ['fetch', 'work']) {
@@ -861,13 +869,14 @@ describe('recovery', () => {
       for (let tries = 0; tries < 200 && (await logOf(id)).length === 0; tries++) await new Promise((resolve) => setTimeout(resolve, 50))
       assert.deepEqual(await logOf(id), ['before'])
       await kill(api)
-      // The agent goes on meanwhile.
-      const [entry] = world.runs.get(id)!.requests.values()
-      await new FakeRunner(world).answer(id, entry.request.id, { ok: true, message: 'Opened.' })
+      hidesRequests = false
       await skipAhead()
       api = await startApi()
       await becomes(id, 'done', false)
-      assert.deepEqual(await logOf(id), ['before', 'Opened.', 'after'])
+      // The next one also answers what the agent asked for meanwhile.
+      const [before, answer, after] = await logOf(id)
+      assert.deepEqual([before, after], ['before', 'after'])
+      assert.match(answer, /not possible yet/)
       assert.equal(fetches.length, 1)
     } finally {
       await kill(api)

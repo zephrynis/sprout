@@ -4,7 +4,7 @@
  */
 import { z } from 'zod'
 import type { ActorClient } from '../actor.ts'
-import { type ProviderClient, ProviderError } from '../client.ts'
+import { type ProviderClient, ProviderError, type RequestOptions } from '../client.ts'
 import type { RepoRef } from '../code-host.ts'
 import { graphql, ownerAndName, parsed, repoPath, requireSame } from './github-pulls.ts'
 
@@ -43,6 +43,11 @@ export interface PublishingHost {
   edit(actor: ActorClient, repo: RepoRef, number: number, changes: { title?: string; description?: string; target?: string }): Promise<void>
   /** Where git pushes to. */
   gitUrl(client: ProviderClient, name: string): string
+  /**
+   * Whether this is one of the two requests above that change something. `actForRun` sends no other, so
+   * nothing else that takes an actor, such as merging, works with the one it gives.
+   */
+  isWrite(client: ProviderClient, repo: RepoRef, address: string, options: RequestOptions): boolean
 }
 
 const pull = z.object({
@@ -154,4 +159,13 @@ export const githubPublishing: PublishingHost = {
   },
 
   gitUrl: (client, name) => `${client.baseUrl}/${name}.git`,
+
+  isWrite(client, repo, address, { method, json, form, query, authorization }) {
+    const pulls = `${client.apiUrl}${repoPath(repo)}/pulls`
+    if (form || query || authorization !== undefined || typeof json !== 'object' || json === null) return false
+    const has = (...names: string[]) => Object.keys(json).every((name) => names.includes(name))
+    if (method === 'POST') return address === pulls && has('title', 'body', 'head', 'base', 'draft') && (json as { draft?: unknown }).draft === true
+    // Nothing about its state, which closes it or opens it again.
+    return method === 'PATCH' && address.startsWith(`${pulls}/`) && /^\d+$/.test(address.slice(pulls.length + 1)) && has('title', 'body', 'base')
+  },
 }

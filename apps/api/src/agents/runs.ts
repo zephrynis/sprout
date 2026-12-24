@@ -27,10 +27,10 @@ import {
 import { ApiError, notFound } from '../http.ts'
 import { notify } from '../notify.ts'
 import { findRepository } from '../pulls/repositories.ts'
+import type { Run } from './claim.ts'
 import { promptFor } from './prompt.ts'
+import { type Settling, hasUnclearPush, settleUnclear, showUnclear } from './run-publishing.ts'
 import { runner, runnerInstalled } from './runner.ts'
-
-export type Run = typeof agentRuns.$inferSelect
 
 export const ACTIVE = ['queued', 'preparing', 'working'] as const
 export const isActive = ({ state }: Pick<Run, 'state'>) => ACTIVE.some((active) => active === state)
@@ -233,18 +233,34 @@ const mayManage = (auth: Auth, run: Run) => run.starterId === auth.user.id || au
  */
 export async function showRun(auth: Auth, id: string) {
   const { run, starterName } = await find(auth, id)
+  const isManager = mayManage(auth, run)
   return {
     id: run.id,
     issueKey: run.issueKey,
     state: run.state,
     isStopping: isActive(run) && run.stopRequestedAt !== null,
     starter: run.starterId && starterName ? { id: run.starterId, name: starterName } : null,
-    endReason: mayManage(auth, run) ? run.endReason : null,
+    endReason: isManager ? run.endReason : null,
+    /** Someone has to look at its branches before it can publish again. See `showUnclearPush`. */
+    hasUnclearPush: isManager && (await hasUnclearPush(id)),
+    // They name branches, which the agent named.
+    warnings: run.starterId === auth.user.id ? run.warnings : [],
     createdAt: run.createdAt,
     startedAt: run.startedAt,
     endedAt: run.endedAt,
   }
 }
+
+async function findManaged(auth: Auth, id: string) {
+  const { run } = await find(auth, id)
+  if (!mayManage(auth, run)) throw new ApiError(403, 'forbidden', 'Only whoever started it and workspace owners can do this.')
+  return run
+}
+
+/** The push of which nobody knows how it ended, and where its branches are now. */
+export const showUnclearPush = async (auth: Auth, id: string) => showUnclear(auth, await findManaged(auth, id))
+
+export const settleUnclearPush = async (auth: Auth, id: string, settling: Settling) => settleUnclear(auth, await findManaged(auth, id), settling)
 
 export async function stopRun(auth: Auth, id: string) {
   const { run } = await find(auth, id)
