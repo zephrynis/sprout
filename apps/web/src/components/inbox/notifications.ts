@@ -1,4 +1,4 @@
-import type { InboxNotification, IssueNotification, PullRequestEvent, PullRequestNotification } from '@/lib/api/client'
+import type { AgentNotification, InboxNotification, IssueNotification, PullRequestEvent, PullRequestNotification } from '@/lib/api/client'
 import type { Issue, IssueStatus, PullRequestState } from '@/lib/types'
 
 export const NOTIFICATION_TYPES: { value: InboxNotification['type']; label: string }[] = [
@@ -6,6 +6,7 @@ export const NOTIFICATION_TYPES: { value: InboxNotification['type']; label: stri
   { value: 'comment', label: 'Comments' },
   { value: 'status', label: 'Status changes' },
   { value: 'pull_request', label: 'Pull requests' },
+  { value: 'agent', label: 'Agents' },
 ]
 
 /** One row in the list: a notification from the API, shaped for display. */
@@ -23,6 +24,8 @@ export interface InboxItem {
   status?: IssueStatus
   /** Set for pull requests. */
   pull?: { id: string; state: PullRequestState }
+  /** Set for agents: the run it is about. */
+  runId?: string
   /** Text written by the actor, when there is some (comments): the row's preview line. */
   excerpt?: string
 }
@@ -44,6 +47,13 @@ const PULL_VERB: Record<PullRequestEvent, { by: string; alone: [subject: string,
 export function describePullEvent({ event, actor }: Pick<PullRequestNotification, 'event' | 'actor'>) {
   const words = PULL_VERB[event]
   return actor === null ? { actor: words.alone[0], verb: words.alone[1] } : { actor, verb: words.by }
+}
+
+/** What happened, after "Your agent". */
+export const AGENT_VERB: Record<AgentNotification['event'], string> = {
+  finished: 'finished its work',
+  failed: 'could not finish',
+  needs_you: 'needs you',
 }
 
 export function verbFor(notification: IssueNotification) {

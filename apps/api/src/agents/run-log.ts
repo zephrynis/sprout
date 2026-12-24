@@ -54,7 +54,7 @@ async function whyHidden(auth: Auth, opened: (typeof agentRunRepositories.$infer
       }
       // A clear no. Anything else says nothing about this person, and is shown as what it is.
       if (error instanceof ProviderError && error.isAnswer) return noAccess
-      if (error instanceof ProviderError) throw new ApiError(503, 'not_checked', `Sprout could not check whether you may read this. ${error.message}`)
+      if (error instanceof ProviderError) throw new ApiError(400, 'provider_failed', `Sprout could not check whether you may read this. ${error.message}`)
       throw error
     }
     readable.set(key, now + YES_HOLDS)

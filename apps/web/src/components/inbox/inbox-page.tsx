@@ -13,6 +13,7 @@ import {
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { Suspense, lazy, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { reasonText } from '@/components/agents/runs'
 import { CreateIssueDialog } from '@/components/issues/create-issue-dialog'
 import { Button } from '@/components/ui/button/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
@@ -36,7 +37,8 @@ import { ActionItem, ActionMenu, ActionSeparator } from './action-menu'
 import styles from './inbox-page.module.css'
 import { IssuePreview } from './issue-preview'
 import { NotificationList, NotificationListLoading } from './notification-list'
-import { NOTIFICATION_TYPES, describePullEvent, findComment, verbFor, type InboxItem } from './notifications'
+import { AGENT_VERB, NOTIFICATION_TYPES, describePullEvent, findComment, verbFor, type InboxItem } from './notifications'
+import { RunPreview } from './run-preview'
 
 // It brings what is needed to show Markdown, which is a third of this page and often not needed at all.
 const PullPreview = lazy(() => import('./pull-preview').then((module) => ({ default: module.PullPreview })))
@@ -75,7 +77,7 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
   })
 
   const all = useMemo(() => notifications.data ?? [], [notifications.data])
-  const issueNotifications = useMemo(() => all.filter((item) => item.type !== 'pull_request'), [all])
+  const issueNotifications = useMemo(() => all.filter((item) => item.type !== 'pull_request' && item.type !== 'agent'), [all])
 
   // Comment text for the list's preview lines comes from each issue's activity. Shares the cache with the preview pane
   // and the issue page, so opening one of these is instant.
@@ -100,6 +102,19 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
   // The API's own order (newest first).
   const items: InboxItem[] = all.map((notification) => {
     const common = { id: notification.id, type: notification.type, time: notification.time, unread: !notification.read }
+    if (notification.type === 'agent') {
+      const { run, issue, event } = notification
+      return {
+        ...common,
+        actor: 'Your agent',
+        verb: AGENT_VERB[event],
+        ref: run.issueKey,
+        title: issue?.title ?? 'Deleted issue',
+        status: issue?.status,
+        runId: run.id,
+        excerpt: run.endReason ? reasonText(run.endReason) : run.pullRequest ? `Opened draft pull request #${run.pullRequest.number}.` : undefined,
+      }
+    }
     if (notification.type === 'pull_request') {
       const { id, state, number, title } = notification.pullRequest
       return { ...common, ...describePullEvent(notification), ref: `#${number}`, title, pull: { id, state } }
@@ -131,6 +146,7 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
 
   function openIssue(item: InboxItem) {
     if (item.unread) setUnread(item.id, false)
+    if (item.runId) return void navigate({ to: '/runs/$runId', params: { runId: item.runId } })
     if (item.pull) return void navigate({ to: '/pull-requests/$pullRequestId', params: { pullRequestId: item.pull.id } })
     void navigate({
       to: '/issues/$issueKey',
@@ -249,7 +265,17 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
   }
 
   let preview: ReactNode
-  if (selected?.type === 'pull_request') {
+  if (selected?.type === 'agent') {
+    preview = (
+      <RunPreview
+        key={selected.id}
+        notification={selected}
+        onBack={() => setSelectedId(null)}
+        onMarkUnread={() => setUnread(selected.id, true)}
+        onDelete={() => remove(selected.id)}
+      />
+    )
+  } else if (selected?.type === 'pull_request') {
     preview = (
       <Suspense
         fallback={
