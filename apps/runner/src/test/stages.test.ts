@@ -348,7 +348,7 @@ git add -A && git commit -qm evil`,
       await runner.remove(id)
       const filter = ['--filter', `label=sprout.run=${id}`]
       assert.equal(await docker('ps', '-aq', ...filter), '')
-      assert.equal(await docker('volume', 'ls', '-q', ...filter), '')
+      assert.equal(await docker('volume', 'ls', '-q', ...filter), `${world.config.name}-note-stop-${id}`)
     })
   })
 })

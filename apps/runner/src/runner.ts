@@ -40,6 +40,7 @@ export interface Runner {
   /**
    * Returns once the stage has started. A run has one work stage, ever. It can fetch any number
    * of times, one after the other, also while work goes on: that is how `open` and `sync` are met.
+   * Refused once the run was stopped or removed, or its time is over, also if that happens on the way.
    */
   startStage<S extends Stage>(run: RunId, stage: S, input: StageInput[S]): Promise<void>
 
@@ -63,10 +64,11 @@ export interface Runner {
 
   /**
    * From this call on nothing more starts or is published, and then the containers are ended.
-   * A push already under way may still finish. Does nothing if the run is unknown.
+   * A push already under way may still finish. An unknown run can never start after this, because
+   * its first start may only be late.
    */
   stop(run: RunId): Promise<void>
-  /** Stops the run and deletes all that is left of it. Does nothing if the run is unknown. */
+  /** Stops the run and deletes all that is left of it, except that it was stopped: it can never start again. */
   remove(run: RunId): Promise<void>
   /** Every run that has not been removed, for tidying up after a restart. */
   list(): Promise<RunId[]>

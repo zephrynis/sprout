@@ -84,7 +84,6 @@ interface FakeRun {
   began: number
   status: RunStatus
   account: AccountId | null
-  stopped: boolean
   events: RunnerEvent[]
   requests: Map<RequestId, FakeRequest>
   /** Emits `change` after every change to the run. */
@@ -102,6 +101,8 @@ export class FakeWorld {
   readonly options: FakeOptions
   readonly limits: Limits
   readonly runs = new Map<RunId, FakeRun>()
+  /** Every run that was ever stopped, also if it is removed or was never there. */
+  readonly stopped = new Set<RunId>()
   readonly accounts = new Map<AccountId, AccountDetails>()
   readonly signIns = new Map<SignInId, FakeSignIn>()
   /** The code host: the commit of each branch, by the repository's address. */
@@ -216,12 +217,11 @@ export class FakeRunner implements Runner {
       began: Date.now(),
       status: { fetch: { state: 'not_started' }, work: { state: 'not_started' } },
       account: null,
-      stopped: false,
       events: [],
       requests: new Map(),
       changes: new EventEmitter().setMaxListeners(0),
     }
-    if (run.stopped) throw new RunnerError('stopped', 'This run was stopped.')
+    if (this.#world.stopped.has(id)) throw new RunnerError('stopped', 'This run was stopped.')
     if (isRunning(run, stage)) throw new RunnerError('conflict', `This run's ${stage} stage is already running.`)
     if (stage === 'work' && run.status.work.state === 'ended') throw new RunnerError('conflict', 'This run has already worked.')
     if (Date.now() >= run.began + this.#world.limits.totalMs) throw new RunnerError('timed_out', 'This run has taken as long as it may.')
@@ -231,7 +231,7 @@ export class FakeRunner implements Runner {
 
   async requests(id: RunId) {
     const run = this.#run(id)
-    if (run.stopped) return []
+    if (this.#world.stopped.has(id)) return []
     return [...run.requests.values()].filter(({ answer }) => !answer).map(({ request }) => structuredClone(request))
   }
 
@@ -240,7 +240,7 @@ export class FakeRunner implements Runner {
     const allowed = parse(allowedPushSchema, input)
     const entry = this.#request(run, requestId)
     if (entry.push) return structuredClone(await entry.push)
-    if (run.stopped) throw new RunnerError('stopped', 'This run was stopped.')
+    if (this.#world.stopped.has(id)) throw new RunnerError('stopped', 'This run was stopped.')
 
     const { request } = entry
     if (request.kind !== 'publish') throw new RunnerError('invalid', 'The agent did not ask to publish.')
@@ -283,9 +283,9 @@ export class FakeRunner implements Runner {
 
   async stop(id: RunId) {
     parse(idSchema, id)
+    this.#world.stopped.add(id)
     const run = this.#world.runs.get(id)
     if (!run) return
-    run.stopped = true
     end(run, 'fetch', { outcome: 'stopped' })
     end(run, 'work', { outcome: 'stopped' })
   }

@@ -381,6 +381,126 @@ describe('Docker', { skip }, () => {
       await assert.rejects(runner.startStage(endless, 'work', { account, prompt: say([]) }), { code: 'timed_out' })
     })
 
+    /** Lets the runner's calls to Docker take longer, until what this returns is called. */
+    function interfere(changes: Partial<Pick<Engine, 'attach' | 'createContainer' | 'startContainer'>>) {
+      const { attach, createContainer, startContainer } = Engine.prototype
+      Object.assign(Engine.prototype, changes)
+      return () => void Object.assign(Engine.prototype, { attach, createContainer, startContainer })
+    }
+
+    test('starts nothing and hands over no input if the time ends while a stage is being set up', async () => {
+      const totalMs = 20_000
+      runner = await world.open({ limits: { ...defaultLimits, totalMs } })
+      const { input } = await world.createRepository()
+      const { attach, createContainer, startContainer } = Engine.prototype
+      const cases = [
+        // What has to be done before, the container itself, and Docker taking its time to start it.
+        { stage: 'work', slow: 'clear', starts: false },
+        { stage: 'work', slow: 'tools', starts: false },
+        { stage: 'work', slow: 'agent', starts: false },
+        { stage: 'work', slow: 'agent', starts: true },
+        { stage: 'fetch', slow: 'gateway', starts: false },
+        { stage: 'fetch', slow: 'fetch', starts: false },
+        { stage: 'fetch', slow: 'fetch', starts: true },
+      ] as const
+      for (const { stage, slow, starts } of cases) {
+        const what = `${stage}, slow ${slow}, ${starts ? 'after' : 'before'} the start`
+        const account = await connect(runner)
+        const run = randomUUID()
+        await runner.startStage(run, 'fetch', input)
+        const { startedAt } = await until('the fetch', async () => {
+          const { fetch } = await runner.status(run)
+          return fetch.state === 'ended' && fetch
+        })
+        const kinds = new Map<string, string>()
+        const started: string[] = []
+        const given: string[] = []
+        // The run began before its first container did, so by then its time is over.
+        const late = () => new Promise((resolve) => setTimeout(resolve, Date.parse(startedAt) + totalMs + 100 - Date.now()))
+        const restore = interfere({
+          async createContainer(name, spec) {
+            const id = await createContainer.call(this, name, spec)
+            const kind = (spec as { Labels: Record<string, string> }).Labels['sprout.kind']
+            kinds.set(id, kind)
+            if (kind === slow && !starts) await late()
+            return id
+          },
+          async startContainer(id) {
+            await startContainer.call(this, id)
+            started.push(kinds.get(id)!)
+            if (kinds.get(id) === slow && starts) await late()
+          },
+          // Its end without a value is Node's own, when the other side has closed.
+          async attach(id) {
+            const stream = await attach.call(this, id)
+            const write = stream.write
+            stream.write = function (this: typeof stream, ...values: unknown[]) {
+              if (values[0] !== undefined) given.push(kinds.get(id)!)
+              return (write as (...all: unknown[]) => boolean).apply(this, values)
+            } as typeof write
+            const end = stream.end
+            stream.end = function (this: typeof stream, ...values: unknown[]) {
+              if (values[0] !== undefined) given.push(kinds.get(id)!)
+              return (end as (...all: unknown[]) => typeof stream).apply(this, values)
+            } as typeof end
+            return stream
+          },
+        })
+        try {
+          const start = stage === 'fetch' ? runner.startStage(run, 'fetch', input) : runner.startStage(run, 'work', { account, prompt: say([]) })
+          await assert.rejects(start, { code: 'timed_out' }, what)
+        } finally {
+          restore()
+        }
+        const main = stage === 'fetch' ? 'fetch' : 'agent'
+        assert.ok([...kinds.values()].includes(slow), what)
+        assert.equal(started.includes(main), starts, what)
+        assert.ok(!given.includes(main), what)
+        // It is as if this start had never been tried, and the account is free.
+        const status = await runner.status(run)
+        assert.equal(status.work.state, 'not_started', what)
+        assert.ok(status.fetch.state === 'ended' && status.fetch.startedAt === startedAt, what)
+        for (const kind of ['agent', 'tools', 'gateway']) assert.deepEqual(await world.containers(run, kind), [], what)
+        assert.equal(await docker('network', 'ls', '-q', '--filter', `label=sprout.run=${run}`), '', what)
+        assert.notEqual(await runner.account(account), null)
+        await runner.remove(run)
+      }
+    })
+
+    test('a stop counts for a run whose first stage is still being set up', async () => {
+      runner = await world.open()
+      const account = await connect(runner)
+      const { createContainer } = Engine.prototype
+      let release = () => {}
+      const held = new Promise<void>((resolve) => (release = resolve))
+      let arrived = () => {}
+      const isThere = new Promise<void>((resolve) => (arrived = resolve))
+      const restore = interfere({
+        async createContainer(name, spec) {
+          if ((spec as { Labels: Record<string, string> }).Labels['sprout.kind'] === 'clear') {
+            arrived()
+            await held
+          }
+          return createContainer.call(this, name, spec)
+        },
+      })
+      const run = randomUUID()
+      try {
+        const starting = runner.startStage(run, 'work', { account, prompt: say([{ do: 'hang' }]) })
+        await isThere
+        // Nothing of the run exists yet.
+        assert.deepEqual(await runner.list(), [])
+        const stopping = runner.stop(run)
+        release()
+        await starting
+        await stopping
+      } finally {
+        release()
+        restore()
+      }
+      assert.deepEqual(await ended(runner, run), { outcome: 'stopped' })
+    })
+
     test('passes on an answer that was given while the gateway could not hear it', async () => {
       runner = await world.open()
       const run = await work(runner, [{ do: 'ask', request: { kind: 'open', repository: 'acme/app' } }])
@@ -422,7 +542,7 @@ describe('Docker', { skip }, () => {
       assert.equal(await docker('volume', 'ls', '-q', '--filter', `name=${account}`), '')
     })
 
-    test('a removed run leaves no container, network or volume', async () => {
+    test('a removed run leaves nothing but the note that it was stopped', async () => {
       runner = await world.open()
       const run = await work(runner, [{ do: 'hang' }])
       await runner.startStage(run, 'fetch', (await world.createRepository()).input)
@@ -430,7 +550,7 @@ describe('Docker', { skip }, () => {
       const filter = ['--filter', `label=sprout.run=${run}`]
       assert.equal(await docker('ps', '-aq', ...filter), '')
       assert.equal(await docker('network', 'ls', '-q', ...filter), '')
-      assert.equal(await docker('volume', 'ls', '-q', ...filter), '')
+      assert.equal(await docker('volume', 'ls', '-q', ...filter), `${world.config.name}-note-stop-${run}`)
     })
 
     test('nothing starts if an image is missing or Docker is not there', async () => {

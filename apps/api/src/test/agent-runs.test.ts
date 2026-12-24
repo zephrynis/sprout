@@ -40,10 +40,13 @@ let steps: Record<string, AgentStep[]> = {}
 let fetches: FetchInput[] = []
 /** Runs after the runner has done what it was asked and before it says so. */
 let beforeAnswer: ((name: string) => Promise<void> | void) | null = null
+/** Runs before a start reaches the runner, as if it were held up on the way. */
+let beforeStart: ((stage: Stage) => Promise<void> | void) | null = null
 
 /** The stand-in host speaks plain http, which the runner rightly refuses. */
 class Runner extends FakeRunner {
   override async startStage<S extends Stage>(id: RunId, stage: S, input: StageInput[S]) {
+    await beforeStart?.(stage)
     let given = input
     if (stage === 'fetch') {
       const fetch = input as FetchInput
@@ -118,6 +121,7 @@ beforeEach(async () => {
   steps = {}
   fetches = []
   beforeAnswer = null
+  beforeStart = null
   limitsForTests.clear()
   world.repositories.set('https://code.test/acme/website.git', new Map([['main', commit]]))
   setup.host.state.heads = { main: commit }
@@ -517,6 +521,91 @@ describe('recovery', () => {
     await slow
     assert.deepEqual((await row(id)).dueAt, taken.dueAt)
     await stopAll()
+  })
+
+  /** Holds back whoever comes here until it is released. */
+  function gate() {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    let arrive = () => {}
+    const arrived = new Promise<void>((resolve) => (arrive = resolve))
+    return { arrived, release, pass: () => (arrive(), held) }
+  }
+
+  test('a start that was held up starts nothing once its run was stopped and removed by another instance', async () => {
+    for (const stage of ['fetch', 'work']) {
+      const id = await startHanging(adaClient)
+      if (stage === 'work') await lookAtRuns()
+      const { arrived, release, pass } = gate()
+      beforeStart = (name) => {
+        if (name !== stage) return
+        beforeStart = null
+        return pass()
+      }
+      await skipAhead()
+      const stale = lookAtRuns()
+      await arrived
+      assert.equal(world.runs.has(id), stage === 'work')
+      await adaClient.post(`/agents/runs/${id}/stop`)
+      await becomes(id, 'stopped')
+      await lookAtRuns()
+      const removed = await row(id)
+      assert.equal(removed.removeAt, null)
+      assert.equal(world.runs.has(id), false)
+
+      release()
+      await stale
+      assert.equal(world.runs.has(id), false, stage)
+      assert.deepEqual(await row(id), removed)
+    }
+  })
+
+  test('a start that was held up starts nothing in the files of a run that has failed', async () => {
+    const id = await startHanging(adaClient)
+    await lookAtRuns()
+    const { arrived, release, pass } = gate()
+    beforeStart = () => {
+      beforeStart = null
+      return pass()
+    }
+    await skipAhead()
+    const stale = lookAtRuns()
+    await arrived
+    const mine = eq(agentAccounts.userId, adaId)
+    await db.update(agentAccounts).set({ status: 'expired' }).where(mine)
+    try {
+      await becomes(id, 'failed')
+    } finally {
+      await db.update(agentAccounts).set({ status: 'connected' }).where(mine)
+    }
+    release()
+    await stale
+    assert.equal(world.runs.get(id)!.status.work.state, 'not_started')
+    assert.equal((await row(id)).state, 'failed')
+  })
+
+  test('an instance that was replaced while it got its token does not ask the runner to start', async () => {
+    const id = await startHanging(adaClient)
+    const { arrived, release, pass } = gate()
+    const { state } = setup.host
+    state.beforeAnswer = async (path) => {
+      if (!path.endsWith('/access_tokens')) return
+      state.beforeAnswer = null
+      await pass()
+    }
+    try {
+      const stale = lookAtRuns()
+      await arrived
+      await adaClient.post(`/agents/runs/${id}/stop`)
+      await becomes(id, 'stopped')
+      release()
+      await stale
+    } finally {
+      state.beforeAnswer = null
+      release()
+    }
+    assert.deepEqual(fetches, [])
+    assert.equal(world.runs.has(id), false)
   })
 
   const moved = 'b'.repeat(40)

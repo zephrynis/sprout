@@ -218,6 +218,8 @@ interface CreateOptions {
   stdin?: 'once' | 'open'
   capabilities?: string[]
   maxFileBytes?: number
+  /** When the run has to be over. From then on it is not started, and gets no input. */
+  deadline?: number
 }
 
 interface Cell {
@@ -239,6 +241,12 @@ async function ifThere(work: Promise<unknown>) {
   } catch (error) {
     if (!hasStatus(error, 404, 409)) throw error
   }
+}
+
+const stopKey = (run: RunId) => `stop-${run}`
+
+function mustBeInTime(deadline: number) {
+  if (Date.now() >= deadline) throw new RunnerError('timed_out', 'This run has taken as long as it may.')
 }
 
 const hostOf = (url: string) => {
@@ -381,13 +389,15 @@ export class DockerRunner implements Runner {
       stage === 'fetch' ? this.#prepareFetch(run, parse(fetchInputSchema, input)) : this.#prepareWork(run, parse(workInputSchema, input))
     await this.#mustBeReady()
     await this.#lock(run, async () => {
+      // Also for one that is not there: it may have been removed while this call was on its way.
+      await this.#mustNotBeStopped(run)
       const isNew = !(await this.#hasVolume(this.#workVolume(run)))
       if (!isNew) {
-        await this.#mustNotBeStopped(run)
         const { state } = await this.#stageStatus(run, stage)
         if (state === 'running') throw new RunnerError('conflict', `This run's ${stage} stage is already running.`)
         if (stage === 'work' && state === 'ended') throw new RunnerError('conflict', 'This run has already worked.')
-        if (Date.now() >= (await this.#deadline(run))) throw new RunnerError('timed_out', 'This run has taken as long as it may.')
+        // Again right before each container starts, because getting there takes time.
+        mustBeInTime(await this.#deadline(run))
       }
       await start(isNew)
     })
@@ -480,11 +490,11 @@ export class DockerRunner implements Runner {
 
   async stop(run: RunId) {
     parse(idSchema, run)
-    if (!(await this.#hasVolume(this.#workVolume(run)))) return
-    // Under the lock, so that whatever was just starting is seen here and nothing starts after it.
+    // Under the lock, so that whatever was just starting is seen here and nothing starts after it. The
+    // note is also left for a run that is not there, because its first start may still be on its way.
     const running = await this.#lock(run, async () => {
       const mine = { [label.run]: run }
-      await this.#note(`stop-${run}`, mine, true)
+      await this.#note(stopKey(run), mine, true)
       return [
         ...(await this.#running({ ...mine, [label.kind]: 'agent' })),
         ...(await this.#running({ ...mine, [label.kind]: 'fetch' })),
@@ -509,8 +519,11 @@ export class DockerRunner implements Runner {
       }
       // The working files go last: as long as they are there, the run is listed and can be removed again.
       const last = this.#workVolume(run)
+      // That it was stopped is never forgotten. A start that was held up somewhere, for however long,
+      // would otherwise be taken for a new run with all its time ahead.
+      const stopped = this.#noteName(stopKey(run))
       for (const { Name } of await this.#engine.volumes(this.#own(mine))) {
-        if (Name !== last) await ifThere(this.#engine.removeVolume(Name))
+        if (Name !== last && Name !== stopped) await ifThere(this.#engine.removeVolume(Name))
       }
       await ifThere(this.#engine.removeVolume(last))
     })
@@ -527,6 +540,7 @@ export class DockerRunner implements Runner {
     return (isNew: boolean) =>
       this.#newRun(run, isNew, async () => {
         const labels = { [label.run]: run }
+        const deadline = await this.#deadline(run)
         const old = await this.#containers({ ...labels, [label.kind]: 'fetch' })
         const cell = await this.#openCell(labels, [{ name: 'fetch', hosts: [hostOf(input.url)] }])
         const container = await this.#inCell(cell, () =>
@@ -540,6 +554,7 @@ export class DockerRunner implements Runner {
               volumes: { '/clean': { name: this.#cleanVolume(run) } },
               maxFileBytes: this.#config.maxRepositoryBytes,
               stdin: 'once',
+              deadline,
             },
             input,
           ),
@@ -571,6 +586,7 @@ export class DockerRunner implements Runner {
     const commandLimit = { COMMAND_SECONDS: String(Math.max(1, Math.floor((limits.silenceMs * 0.9) / 1000))) }
     // The request label tells this gateway from those that take no requests.
     const labels = { [label.run]: run }
+    const deadline = await this.#deadline(run)
     const cell = await this.#openCell(
       labels,
       [
@@ -594,6 +610,7 @@ export class DockerRunner implements Runner {
         },
         volumes: { '/work': { name: this.#workVolume(run) }, '/clean': { name: this.#cleanVolume(run), readOnly: true } },
         resources: resources.tools,
+        deadline,
       })
       // If the container is gone later, this still says that the run has worked.
       const began = `began-${run}`
@@ -609,6 +626,7 @@ export class DockerRunner implements Runner {
             volumes: { '/work': { name: this.#workVolume(run) }, '/claude': { name: this.#accountVolume(account) } },
             resources: resources.agent,
             stdin: 'once',
+            deadline,
           },
           { prompt, turns: limits.turns },
         )
@@ -1229,18 +1247,25 @@ export class DockerRunner implements Runner {
   }
 
   async #start(kind: Kind, options: CreateOptions, input?: object) {
+    const { deadline = Infinity } = options
     const id = await this.#create(kind, options)
     if (!input) {
+      mustBeInTime(deadline)
       await this.#engine.startContainer(id)
       return id
     }
     // Attached before the start, so a secret in the input is only ever in this stream.
     const stream = await this.#engine.attach(id)
     try {
+      mustBeInTime(deadline)
       await this.#engine.startContainer(id)
+      // Starting can take long, too. Without its input it has done nothing yet.
+      mustBeInTime(deadline)
       stream.end(`${JSON.stringify(input)}\n`)
       return id
     } catch (error) {
+      // First, or it would see its input end and could go on without any.
+      await this.#engine.removeContainer(id).catch(() => {})
       stream.destroy()
       throw error
     }
@@ -1453,7 +1478,7 @@ export class DockerRunner implements Runner {
   }
 
   #isStopped(run: RunId) {
-    return this.#hasVolume(this.#noteName(`stop-${run}`))
+    return this.#hasVolume(this.#noteName(stopKey(run)))
   }
 
   async #mustNotBeStopped(run: RunId) {

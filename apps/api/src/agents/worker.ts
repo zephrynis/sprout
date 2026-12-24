@@ -115,6 +115,12 @@ async function save(run: Claimed, changes: Partial<Run>) {
   Object.assign(run, changes)
 }
 
+/** For right before something that cannot be taken back. The runner itself refuses what still comes too late. */
+async function mustHoldClaim(run: Claimed) {
+  const [held] = await db.select({ id: agentRuns.id }).from(agentRuns).where(mine(run))
+  if (!held) throw new ClaimLost()
+}
+
 /** Looks at one run and does what is next. */
 async function look(run: Claimed) {
   const renew = setInterval(() => {
@@ -204,13 +210,17 @@ async function advance(run: Claimed) {
 }
 
 /** What the runner refuses while something is only in the way for now is tried again. */
-async function startStage(start: Promise<unknown>, reasons: Partial<Record<string, string>>) {
+async function startStage(run: Claimed, start: () => Promise<unknown>, reasons: Partial<Record<string, string>>) {
+  await mustHoldClaim(run)
   try {
-    await start
+    await start()
   } catch (error) {
     if (!(error instanceof RunnerRefusal)) throw error
     // Also when it had started already and that answer was lost. Then the next look sees it.
-    if (error.code === 'conflict' || error.code === 'stopped') return
+    if (error.code === 'conflict') return
+    // Whoever holds the claim starts nothing once a stop was asked for, so this is an instance that was
+    // replaced, and then this is not saved. Otherwise there is nothing to wait for.
+    if (error.code === 'stopped') throw new RunProblem('The runner had already stopped this run.')
     if (error.code === 'timed_out') throw new OutOfTime()
     throw new RunProblem(reasons[error.code] ?? 'The runner did not accept this run.')
   }
@@ -276,8 +286,9 @@ async function fetch(run: Claimed) {
   if (!connection) throw new RunProblem('This workspace no longer shows the repository.')
   const token = await ask(repositoryToken(connection, repository.hostId))
   await startStage(
+    run,
     // Under the name in the text that the starter saw, which says where the files are.
-    runner.startFetch(run.id, { repository: opened.name, url: seen.url, branches: [{ name: opened.baseBranch, commit }], token }),
+    () => runner.startFetch(run.id, { repository: opened.name, url: seen.url, branches: [{ name: opened.baseBranch, commit }], token }),
     { invalid: 'The runner cannot fetch this repository. Its address has to start with https://, and its branch needs an ordinary name.' },
   )
 }
@@ -285,7 +296,7 @@ async function fetch(run: Claimed) {
 async function work(run: Claimed) {
   const [account] = run.accountId ? await db.select().from(agentAccounts).where(eq(agentAccounts.id, run.accountId)) : []
   if (!account || account.status !== 'connected') throw new RunProblem('Claude Code is no longer connected.')
-  await startStage(runner.startWork(run.id, { account: account.volumeId, prompt: run.input }), {
+  await startStage(run, () => runner.startWork(run.id, { account: account.volumeId, prompt: run.input }), {
     not_found: 'Claude Code is no longer connected.',
     expires_soon: 'The sign-in to Claude Code ends before the work could be done. Connect it again.',
   })
@@ -336,10 +347,10 @@ async function end(run: Claimed, how: StageEnd) {
   }
 }
 
-function finish(run: Claimed, state: 'done' | 'failed' | 'stopped' | 'timed_out', endReason: string | null, removeAt?: Date) {
+async function finish(run: Claimed, state: 'done' | 'failed' | 'stopped' | 'timed_out', endReason: string | null, removeAt?: Date) {
   const now = new Date()
   const isFailure = state === 'failed' || state === 'timed_out'
-  return save(run, {
+  await save(run, {
     state,
     stage: null,
     endReason,
@@ -348,6 +359,9 @@ function finish(run: Claimed, state: 'done' | 'failed' | 'stopped' | 'timed_out'
     failingSince: null,
     removeAt: removeAt ?? (isFailure ? new Date(now.getTime() + KEEP_FILES) : now),
   })
+  // Its files stay for a while, but an instance that was replaced must not start anything in them. Only
+  // after saving, which shows that this one was not. If it fails, removing the files does the same later.
+  if (isFailure && !removeAt) await runner.stop(run.id).catch(() => {})
 }
 
 // ---------------------------------------------------------------------------

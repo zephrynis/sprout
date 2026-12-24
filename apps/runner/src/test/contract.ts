@@ -554,9 +554,29 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
         await ended(await work([], account))
       })
 
-      test('stopping a run it does not know does nothing', async () => {
-        await runner.stop(randomUUID())
+      test('a start that arrives after the run was removed is refused, also after a restart', async () => {
+        const account = await connect()
+        const fetched = randomUUID()
+        await runner.startStage(fetched, 'fetch', setup.repository)
+        await ended(fetched, 'fetch')
+        // Never seen here, as if its first start had been held up on the way.
+        const unseen = randomUUID()
+        const stopped = randomUUID()
+        await runner.remove(fetched)
+        await runner.remove(unseen)
+        await runner.stop(stopped)
+        for (const restarts of [false, true]) {
+          if (restarts) runner = await setup.restart()
+          for (const run of [fetched, unseen, stopped]) {
+            await refuses(runner.startStage(run, 'fetch', setup.repository), 'stopped')
+            await refuses(runner.startStage(run, 'work', { account, prompt: setup.prompt([]) }), 'stopped')
+            await runner.remove(run)
+            await refuses(runner.status(run), 'not_found')
+          }
+        }
         assert.deepEqual(await runner.list(), [])
+        // The account is not held by any of that.
+        assert.deepEqual(await ended(await work([], account)), { outcome: 'done' })
       })
     })
 
