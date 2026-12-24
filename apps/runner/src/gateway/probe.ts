@@ -15,8 +15,13 @@ export interface ProbeConfig {
   forbidden: string[]
   /** The gateway's address on the outer network. Unlike the internet, it is certainly up. */
   outside: string
+  /** More addresses that must not be reached, as `address:port`. */
+  alsoOutside?: string[]
+  /** Whether the operator accepts that containers can get out directly. */
+  unrestricted?: boolean
   memory: number
-  pids: number
+  /** Left out if nothing limits them. */
+  pids?: number
 }
 
 const config = JSON.parse(process.env.PROBE ?? '') as ProbeConfig
@@ -54,10 +59,15 @@ const outside: [string, string, number][] = [
   ['the internet', '1.1.1.1', 443],
   ['the internet', '8.8.8.8', 53],
   ['the cloud metadata address', '169.254.169.254', 80],
+  ...(config.alsoOutside ?? []).map((target): [string, string, number] => {
+    const colon = target.lastIndexOf(':')
+    return ['the cluster', target.slice(0, colon), Number(target.slice(colon + 1))]
+  }),
 ]
-for (const [what, host, port] of outside) {
+const attempts = (config.unrestricted ? [] : outside).map(async ([what, host, port]) => {
   if (await reaches(host, port)) problems.push(`reached ${what} (${host}) without the gateway`)
-}
+})
+await Promise.all(attempts)
 
 const resolver = new Resolver({ timeout: 2000, tries: 1 })
 // An answer proves that names can be looked up, also the answer that there is no such name. These
@@ -65,7 +75,7 @@ const resolver = new Resolver({ timeout: 2000, tries: 1 })
 // Whether questions leave can only be seen where they would arrive, as isolation.test.ts does.
 const noAnswer = ['ESERVFAIL', 'EREFUSED', 'ECONNREFUSED', 'ETIMEOUT']
 const failure = await resolver.resolve4('example.com').then(() => '', (error: NodeJS.ErrnoException) => error.code ?? '')
-if (!noAnswer.includes(failure)) problems.push('could look up names on the internet')
+if (!config.unrestricted && !noAnswer.includes(failure)) problems.push('could look up names on the internet')
 
 // First that the gateway is there at all, or the refusals after it would mean nothing.
 if ((await askGateway('not-allowed.invalid:443', 'wrong')) !== 407) problems.push('did not reach the gateway')
@@ -94,7 +104,10 @@ const limit = (...paths: string[]) => {
 if (limit('/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes') !== config.memory) {
   problems.push('had no working memory limit')
 }
-if (limit('/sys/fs/cgroup/pids.max', '/sys/fs/cgroup/pids/pids.max') !== config.pids) {
+// Kubernetes has no such limit for a pod, so there it is one of the user's.
+const userLimit = Number(/^Max processes\s+(\d+)/m.exec(readFileSync('/proc/self/limits', 'utf8'))?.[1])
+const pids = [limit('/sys/fs/cgroup/pids.max', '/sys/fs/cgroup/pids/pids.max'), userLimit]
+if (config.pids !== undefined && !pids.includes(config.pids)) {
   problems.push('had no working limit on processes')
 }
 

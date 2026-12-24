@@ -1,6 +1,6 @@
 # AI development in Sprout: design
 
-**Status: being built in the steps of section 12. So far there are the tables and settings of step 2, the runner interface of step 3, the Docker containers and gateway of step 4, and signing in to Claude Code of step 5. What fetches, works and pushes in those containers is still a stand-in, so no agent can run.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
+**Status: being built in the steps of section 12. So far there are the tables and settings of step 2, the runner interface of step 3, the Docker containers and gateway of step 4, signing in to Claude Code of step 5, and the Kubernetes backend and Helm values of step 10. What fetches, works and pushes in those containers is still a stand-in, so no agent can run.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
 
 First release: someone presses **Start work** on an issue. An agent works on it in isolated containers, with the browser closed if they like. It pushes to its own branches as often as it wants, in one or more repositories, and opens linked draft pull requests. They are reviewed and merged in Sprout by people. Claude Code comes first; GitHub's native stacks, Codex, triage and summaries come later.
 
@@ -99,7 +99,7 @@ The exact types and promises are in `apps/runner/src/runner.ts`, and what a call
 | Working files | Named volume per run | Volume claim per run, default storage class |
 | Claude sign-in | Named volume per person | Volume claim per person |
 | Fetch and push tokens | Sent over standard input | Short-lived Secret, mounted only by that container |
-| Network limits | `internal` network in `isolated` mode, which has no address on the host either; only the gateway is also outside. Needs Docker Engine 28 | A NetworkPolicy per kind of pod. All direct exits are blocked, including DNS, the cluster API and cloud metadata addresses |
+| Network limits | `internal` network in `isolated` mode, which has no address on the host either; only the gateway is also outside. Needs Docker Engine 28 | NetworkPolicies: one shuts every pod in, one lets the gateways out, and one for each private network lets its own pods reach each other. All direct exits are blocked, including DNS, the cluster API and cloud metadata addresses |
 
 Containers in one Kubernetes pod share a network address, so a NetworkPolicy cannot tell them apart. That is why nothing with different network limits shares a pod. The gateway also asks for a password that differs per container, and the MCP server accepts only its own run's Claude container. It is given a hash of that token and not the token, because repository code beside it can read all it has.
 
@@ -398,10 +398,12 @@ Only the runner mounts the Docker socket, but **whoever controls that socket [co
 
 | The runner's Role, in that namespace only | |
 | --- | --- |
-| `pods` | create, get, list, watch, delete |
+| `pods` | create, get, list, watch, delete, and patch to end one without deleting its output |
 | `pods/log` | get |
-| `pods/attach` | create, for signing in |
-| `persistentvolumeclaims` | create, get, list, delete |
+| `pods/attach` | create and get, for signing in and for answers to an agent. Which of the two is asked for depends on the version of Kubernetes |
+| `persistentvolumeclaims` | create, get, list, watch, delete |
+| `configmaps` | create, get, list, delete. What the runner has to remember |
+| `networkpolicies` | create, list, delete. One for each private network |
 | `secrets` | create, delete. No direct read, but creating pods gives the same access |
 
 There is no ClusterRole and no `pods/exec`. A break-in to the runner therefore reaches the Claude sign-ins and any push token in use, but not Sprout's own secrets, which stay in another namespace. The API keeps having no service account token. The namespace uses the standard *restricted* Pod Security level. Images, limits, storage class and `runtimeClassName` are optional values.
@@ -486,6 +488,17 @@ Left to later steps: the real programs (5 to 7; signing in is done), real git ag
 - **Signing in uses two hosts:** `platform.claude.com` and `api.anthropic.com`. That was seen with a made-up code, which Anthropic refused. A sign-in that succeeds may need more, and what signing out uses was not looked at.
 - **The API reaches the runner over plain HTTP with a shared secret**, and only for the calls it needs so far. On another machine that connection has to be encrypted (section 10).
 
+### What step 10 settled
+
+- **A new pod is not shut in at once.** In the test cluster a pod could reach the internet, the cluster's API and its name server for the first tenths of a second, although a policy forbade it. So an init container holds each program back until known addresses in the cluster can no longer be reached and its gateway can. If that does not happen, the program never starts.
+- **Policies by run, not only by kind.** Fixed policies cannot tell the pods of one run from those of another, so the runner adds one for each private network. That is why its Role covers `networkpolicies`. It gains nothing by it: whoever can create pods there can already make one that counts as a gateway. The policy that shuts everything in belongs to the chart, so one that is missing or late never opens anything.
+- **Pods end without being deleted**, by moving their deadline, because deleting one deletes its output. The same deadline ends a run that is over its time while there is no runner.
+- **Pods can vanish at any time**, for example when a node is emptied. How a stage ended, and what a push did, is therefore kept in ConfigMaps. A push whose token may have been handed over is never tried again: if its pod is lost, the result is *unknown*.
+- **Output is kept only to a size**, 10 MB for each container unless a node is set up otherwise. A cursor is therefore a time and not a count.
+- **No lookup of names in the cluster.** Each pod is told the addresses of its gateway and tools.
+- **Kubernetes cannot limit the processes of one pod.** Operators can for a node, with `podPidsLimit`. The runner limits the user that runs repository code, which all runs on a node share. It also ends a whole container that runs out of memory, so a command that does so ends the run.
+- **Errors that programs print are dropped** where their output is read by the runner, because Kubernetes mixes the two.
+
 ## 13. Decisions for the owner
 
 **3, 4, 10 and 11 are decided.** The others are recommendations and still open; 12 is new.
@@ -509,7 +522,8 @@ SPR-57's other questions: credentials are **per person**, never per workspace. B
 
 - A real sign-in: finishing it from the account page, keeping it across containers, renewing it, and doing so through the gateway. The page and the gateway were tried up to the point where Anthropic refuses a made-up code. The same goes for API billing, and for signing out with Anthropic's confirmation.
 - How well Claude works without its own shell tool.
-- Any of this on Kubernetes, on rootless Docker, or on Docker for Linux. Volume ownership between the two users needs care: files Claude created in my test were not writable by the other container's user. On Kubernetes, two pods sharing one volume on one node depends on the storage class.
+- Rootless Docker, and Docker for Linux outside CI. Volume ownership between the two users needs care: files Claude created in my test were not writable by the other container's user.
+- Kubernetes beyond one local `kind` cluster with a single node and stand-in programs: other network plugins, several nodes, storage that is attached over the network or sets the group of its files, gVisor, and how long output lasts on a busy node. The runner's own network check runs on every installation.
 - The whole publish path: the clean copy, checking each commit, the fresh push repository, and GitHub accepting an all-or-nothing push with these conditions.
 - Finding every pull request that contains a branch, including one opened from a fork's branch into its parent repository.
 - What Sprout can read about a repository's protection with the permissions it has. "Can't tell" is shown as a warning.

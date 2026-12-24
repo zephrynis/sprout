@@ -1,0 +1,14 @@
+{{- if and .Values.agents.enabled .Values.agents.namespace.create }}
+# Nothing else belongs in here: whoever can create pods in a namespace can use every Secret and
+# volume in it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "sprout.agentsNamespace" . }}
+  labels:
+    {{- include "sprout.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+  annotations:
+    # Deleting it would delete everyone's sign-in to Claude Code. See the chart README.
+    helm.sh/resource-policy: keep
+{{- end }}

@@ -87,6 +87,48 @@ To change the key, put the old one in the same Secret as `secret-key-previous` a
 
 Setting `encryption.key` (and `encryption.previousKey`) works too, but keeps the key in your values.
 
+## Agents
+
+**Off by default, and not finished.** With `agents.enabled` people can sign in to Claude Code from their account settings. Working on issues comes later. What it is meant to become, and what it protects against, is in the [design](../../docs/agents-design.md).
+
+You need:
+
+- **A network plugin that enforces NetworkPolicy**, such as Calico, Cilium or kube-router. Many clusters accept these policies and ignore them. The runner tests this before anything starts, and each pod waits until its limits work. If they don't, nothing starts and the runner's log says why.
+- **An image with Claude Code**, which Sprout does not publish. Build it, and push it where your cluster can pull it:
+
+  ```sh
+  docker build --target claude -t registry.example.com/sprout-claude:2.1.357 apps/runner
+  ```
+
+- **The runner and gateway images.** They are not published yet either:
+
+  ```sh
+  docker build --target runner-prod -t registry.example.com/sprout-runner:0.1.0 .
+  docker build --target gateway -t registry.example.com/sprout-agents-gateway:0.1.0 apps/runner
+  ```
+
+```yaml
+agents:
+  enabled: true
+  claudeImage: registry.example.com/sprout-claude:2.1.357
+  runner:
+    image: { repository: registry.example.com/sprout-runner, tag: 0.1.0 }
+  gateway:
+    image: { repository: registry.example.com/sprout-agents-gateway, tag: 0.1.0 }
+```
+
+Pull secrets named in `imagePullSecrets` have to exist in the agents' namespace as well.
+
+**What it adds.** A namespace, `<release namespace>-agents`, with the runner and one pod for each part of a run. Keep everything else out of it: whoever can create pods there can use every volume and Secret in it, and the runner can. It has a Role in that namespace and nothing outside it. The API still has no access to the cluster.
+
+**Sign-ins are kept unencrypted** in a volume for each person. Whoever can read those volumes, or create pods in that namespace, can use them. Leave them out of backups. Uninstalling or turning agents off keeps the namespace; `kubectl delete namespace <release namespace>-agents` deletes the sign-ins with it, without telling Anthropic. **Disconnect** in the account settings does tell them.
+
+**Storage.** The pods of a run share a volume and go to the same node. If your storage exists on one node or in one zone only, set `agents.pods.nodeSelector` to keep everything there, or a run can need two volumes that are apart.
+
+**Limits Kubernetes does not have.** There is no limit on processes for a single pod, so set `podPidsLimit` on your nodes. Repository code is held to 1024 processes for all runs on a node together. A command that uses up its memory ends the whole run.
+
+**The API reaches the runner over plain HTTP** inside the cluster, with a shared secret. If others can read the traffic between your nodes, turn on your network plugin's encryption.
+
 ## Values
 
 | Key | Default | Purpose |
@@ -107,6 +149,17 @@ Setting `encryption.key` (and `encryption.previousKey`) works too, but keeps the
 | `postgresql.auth.username`, `.database`, `.password` | `sprout`, `sprout`, generated | Bundled database credentials |
 | `postgresql.persistence.size`, `.storageClass` | `8Gi`, cluster default | Bundled database volume |
 | `externalDatabase.url`, `.existingSecret`, `.existingSecretKey` | empty, empty, `database-url` | External database connection |
+| `agents.enabled` | `false` | Install the runner. See [Agents](#agents) |
+| `agents.claudeImage` | empty | Your image with Claude Code. Required for agents |
+| `agents.namespace.name`, `.create` | release namespace with `-agents`, `true` | Where the runner and its pods live |
+| `agents.existingSecret` | empty, generated | Secret with the key `runner-secret`, in both namespaces |
+| `agents.runner.*`, `agents.gateway.image.*` | see `values.yaml` | Images, and where the runner is placed |
+| `agents.network.allowUnrestrictedNetwork` | `false` | Start even where network limits don't work. Repository code can then reach your network |
+| `agents.network.toolsHosts`, `.privateHosts`, `.extraGatewayEgress` | `[]` | What commands may reach, such as a package mirror |
+| `agents.network.kubernetesApiPorts` | `[443, 6443]` | Ports on which the runner reaches the cluster's API |
+| `agents.storage.className`, `.work`, `.clean`, `.account` | cluster default, `10Gi`, `5Gi`, `1Gi` | Volumes of a run and of a sign-in |
+| `agents.limits.*`, `agents.resources.*` | 60 and 10 minutes, 4 GB and 2 CPUs | Limits of a run |
+| `agents.pods.*` | see `values.yaml` | Pull policy, `runtimeClassName`, node selector and tolerations of the pods |
 
 See `values.yaml` for the full list, including node selectors, tolerations and affinity for each component.
 
@@ -115,11 +168,12 @@ See `values.yaml` for the full list, including node selectors, tolerations and a
 - **Upgrades and migrations.** The API applies database migrations as it starts, taking a database lock so that several API pods starting together take turns. Upgrading is therefore just rolling out the new image. To run migrations as a separate step instead, run `node src/db/migrate.ts` in the API image before the rollout.
 - **Changing the bundled database password** after the first install does not change it inside PostgreSQL, which only reads it when the data directory is created. Change it in the database first, then in the values.
 - **Demo data.** `kubectl -n sprout exec deploy/sprout-api -- node src/seed.ts` adds the demo workspace.
-- **Pods run without root**, with a read-only filesystem and no service account token.
+- **Pods run without root**, with a read-only filesystem and no service account token. Only the runner for agents has one.
 
 ## Checking changes to the chart
 
 ```sh
 helm lint charts/sprout
 helm template sprout charts/sprout | kubeconform -strict -summary -
+helm template sprout charts/sprout --set agents.enabled=true --set agents.claudeImage=x | kubeconform -strict -summary -
 ```

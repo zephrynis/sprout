@@ -45,6 +45,19 @@ The web app only has a few tests, in `apps/web/test`, for the order and address 
 
 Some runner tests start real containers, with stand-ins for Claude Code and the code host. Those in `claude.test.ts` install the real Claude Code and give it dummy credentials and a stand-in for Anthropic's API. They all need Docker Engine 28 or newer, take a few minutes and remove what they started. Without Docker they are skipped, except in CI, where they fail.
 
+### Tests with Kubernetes
+
+`kubernetes.test.ts` and `kubernetes-isolation.test.ts` need a throwaway cluster made with [kind](https://kind.sigs.k8s.io), and `kubectl` and `helm`. They are skipped unless `SPROUT_TEST_KUBECONFIG` names its kubeconfig file. They read no other one, and refuse a cluster that is not kind's on this machine. The namespaces and images they make are removed at the end, but not after a crash.
+
+```sh
+kind create cluster --name sprout-test --kubeconfig /tmp/sprout-test.kubeconfig
+cd apps/runner
+SPROUT_TEST_KUBECONFIG=/tmp/sprout-test.kubeconfig node --test --test-concurrency=1 "src/test/kubernetes*.test.ts"
+kind delete cluster --name sprout-test --kubeconfig /tmp/sprout-test.kubeconfig
+```
+
+Current versions of kind enforce NetworkPolicy. The tests check that: whatever they find blocked, they also reach from a pod without limits.
+
 ## Signing in to Claude Code
 
 There is no supported way to install [agents](agents-design.md) yet. To work on the sign-in, build the two images and start the runner next to an API that runs without containers:
@@ -88,11 +101,12 @@ apps/runner              Runs agents in containers. So far it only signs people 
   src/runner.ts          What every backend does
   src/input.ts           What it accepts, and the checks on it
   src/docker             The backend for Docker
+  src/kubernetes         The backend for Kubernetes; its index.ts starts the runner in a cluster, set up by charts/sprout
   src/claude             How Claude Code signs in and out, and what is asked about the account
   src/gateway            The containers' only way out, and the test that this is so. Runs in its own image
   src/fake.ts            Stand-in that only exists in memory, for tests
   src/test/contract.ts   Tests that every backend must pass
-  src/test/isolation.test.ts  What a hostile repository can reach
+  src/test/isolation.test.ts  What a hostile repository can reach; kubernetes-isolation.test.ts asks the same in a cluster
   src/test/claude.test.ts     The real Claude Code: its sign-in, and whether its file tools stay in their folder
 charts/sprout            Helm chart
 Dockerfile               One file with a build stage per service and environment

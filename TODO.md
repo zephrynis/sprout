@@ -159,6 +159,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [~] Agents that work on issues ([docs/agents-design.md](docs/agents-design.md))
   - Database tables, and endpoints for owners to turn agents on and exclude repositories. Off by default.
   - The runner (`apps/runner`) with its Docker backend, and signing in to Claude Code from the account settings. That was tested with stand-ins and refused codes, not yet with a real account.
+  - A Kubernetes backend for the runner, and values for it in the Helm chart, off by default. Tested in a local cluster with stand-ins.
   - Still missing: everything that runs an agent, its screens, and a supported way to install it.
 - [ ] Issue relations: blocked by / blocking, related issues (the API returns these empty)
 - [x] Deleting issues

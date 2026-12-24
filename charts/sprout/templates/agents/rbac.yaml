@@ -1,0 +1,64 @@
+{{- if .Values.agents.enabled }}
+{{- $namespace := include "sprout.agentsNamespace" . }}
+{{- $name := include "sprout.runnerName" . }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "sprout.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# All in one namespace. There is no ClusterRole.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "sprout.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    # `patch` ends a pod without deleting what it printed.
+    verbs: [create, get, list, watch, patch, delete]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  # For signing in, and for answers to an agent. Which verb is asked for depends on the version of Kubernetes.
+  - apiGroups: [""]
+    resources: [pods/attach]
+    verbs: [create, get]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [create, get, list, watch, delete]
+  # What the runner has to remember. Nothing secret.
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create, get, list, delete]
+  # Not to read them, but creating pods gives the same access.
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, delete]
+  # Lets the pods of one run reach each other and no others.
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [create, list, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "sprout.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $namespace }}
+{{- end }}

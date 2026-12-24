@@ -115,3 +115,51 @@ through OAuth. Taken from `publicUrl`, or else from the ingress host.
 {{- printf "%s://%s" (ternary "https" "http" (gt (len .Values.ingress.tls) 0)) .Values.ingress.host -}}
 {{- end -}}
 {{- end }}
+
+{{/* Name of the runner and all that belongs to it. */}}
+{{- define "sprout.runnerName" -}}
+{{- include "sprout.fullname" . }}-runner
+{{- end }}
+
+{{/* Where the runner and the pods of agents live, apart from the rest. */}}
+{{- define "sprout.agentsNamespace" -}}
+{{- $namespace := .Values.agents.namespace.name | default (printf "%s-agents" (.Release.Namespace | trunc 56 | trimSuffix "-")) }}
+{{- if eq $namespace .Release.Namespace }}
+{{- fail "agents.namespace.name must not be the release's own namespace: the runner could then read Sprout's secrets." }}
+{{- end }}
+{{- $namespace }}
+{{- end }}
+
+{{/* What the API and the runner share: the one already in the cluster, otherwise a new random one. */}}
+{{- define "sprout.runnerSecret" -}}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace (include "sprout.runnerName" .) }}
+{{- if and $existing $existing.data (index $existing.data "runner-secret") }}
+{{- index $existing.data "runner-secret" | b64dec }}
+{{- else }}
+{{- randAlphaNum 48 }}
+{{- end }}
+{{- end }}
+
+{{/* What apps/runner/src/kubernetes/index.ts reads. */}}
+{{- define "sprout.runnerSettings" -}}
+{{- $agents := .Values.agents }}
+{{- if not $agents.claudeImage }}
+{{- fail "agents.claudeImage is empty. Sprout does not publish an image with Claude Code: build it as the chart README describes." }}
+{{- end }}
+{{- dict
+  "gatewayImage" (include "sprout.image" (dict "root" . "image" $agents.gateway.image))
+  "claudeImage" $agents.claudeImage
+  "allowUnrestrictedNetwork" $agents.network.allowUnrestrictedNetwork
+  "storage" (dict "className" $agents.storage.className "work" $agents.storage.work "clean" $agents.storage.clean "account" $agents.storage.account)
+  "limits" $agents.limits
+  "resources" $agents.resources
+  "toolsHosts" $agents.network.toolsHosts
+  "privateHosts" $agents.network.privateHosts
+  "pods" (dict
+    "imagePullPolicy" $agents.pods.imagePullPolicy
+    "imagePullSecrets" (.Values.imagePullSecrets | default list)
+    "runtimeClassName" $agents.pods.runtimeClassName
+    "nodeSelector" $agents.pods.nodeSelector
+    "tolerations" $agents.pods.tolerations)
+  | toJson }}
+{{- end }}
