@@ -8,11 +8,11 @@
  * if it was done before and only the answer was lost.
  */
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, inArray, isNotNull, lt, lte, max, or, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, lt, lte, max, notExists, or, sql } from 'drizzle-orm'
 import { ProviderError } from '../connections/client.ts'
 import { loadConnection, repositoryToken, useConnection } from '../connections/credentials.ts'
 import { db } from '../db/client.ts'
-import { agentAccounts, agentRunEvents, agentRunRepositories, agentRuns, repositories } from '../db/schema.ts'
+import { agentAccounts, agentRunEvents, agentRunRepositories, agentRuns, agentRunsAtRunner, repositories } from '../db/schema.ts'
 import { ApiError } from '../http.ts'
 import { textOf } from './log.ts'
 import { RunnerRefusal, type StageEnd, runner, runnerInstalled } from './runner.ts'
@@ -78,7 +78,10 @@ export async function admit() {
         // Someone may be stopping it right now.
         .where(and(eq(agentRuns.id, run.id), eq(agentRuns.state, 'queued')))
         .returning({ id: agentRuns.id })
-      if (started) active.push(run)
+      if (!started) continue
+      // From here on the runner may hear of it.
+      await tx.insert(agentRunsAtRunner).values({ runId: run.id }).onConflictDoNothing()
+      active.push(run)
     }
   })
 }
@@ -161,9 +164,15 @@ async function look(run: Claimed) {
 async function clearUp(run: Claimed) {
   if (run.removeAt && run.removeAt <= new Date()) {
     // This stops it, too.
-    await runner.remove(run.id)
+    await remove(run.id)
     await save(run, { removeAt: null, stopPending: false })
   } else if (run.stopPending) await passOnStop(run)
+}
+
+/** The runner never starts anything for it again after this, so nothing has to be remembered here either. */
+async function remove(id: string) {
+  await runner.remove(id)
+  await db.delete(agentRunsAtRunner).where(eq(agentRunsAtRunner.runId, id))
 }
 
 async function passOnStop(run: Claimed) {
@@ -387,7 +396,37 @@ async function finish(run: Claimed, state: 'done' | 'failed' | 'stopped' | 'time
 // ---------------------------------------------------------------------------
 // Tidying up
 
-/** Has the runner remove what no run here needs, such as after a workspace was deleted. Deletes old logs. */
+/**
+ * Has the runner remove runs that were deleted here, such as with their workspace. Also those it does not
+ * know, because their first start may still be on its way. Each is tried again until the runner confirms it.
+ */
+async function removeDeleted() {
+  const now = Date.now()
+  const deleted = await db
+    .update(agentRunsAtRunner)
+    // In case this process ends. Another instance doing the same at once would do no harm.
+    .set({ dueAt: new Date(now + CLAIM_FOR) })
+    .where(
+      and(
+        lte(agentRunsAtRunner.dueAt, new Date(now)),
+        notExists(db.select({ id: agentRuns.id }).from(agentRuns).where(eq(agentRuns.id, agentRunsAtRunner.runId))),
+      ),
+    )
+    .returning({ id: agentRunsAtRunner.runId })
+  await Promise.all(
+    deleted.map(({ id }) =>
+      remove(id).catch(async (error: unknown) => {
+        if (!(error instanceof ApiError)) console.error(`Removing the deleted run ${id} failed:`, error)
+        await db
+          .update(agentRunsAtRunner)
+          .set({ dueAt: new Date(Date.now() + RETRY_AFTER) })
+          .where(eq(agentRunsAtRunner.runId, id))
+      }),
+    ),
+  )
+}
+
+/** Has the runner remove whatever else is there that no run here needs. Deletes old logs. */
 export async function tidy() {
   await db.delete(agentRunEvents).where(lt(agentRunEvents.createdAt, new Date(Date.now() - KEEP_LOG)))
   const there = await runner.list()
@@ -397,15 +436,18 @@ export async function tidy() {
     .from(agentRuns)
     .where(and(inArray(agentRuns.id, there), or(inArray(agentRuns.state, ['preparing', 'working']), isNotNull(agentRuns.removeAt))))
   const ids = new Set(needed.map(({ id }) => id))
-  for (const id of there) if (!ids.has(id)) await runner.remove(id)
+  const unneeded = there.filter((id) => !ids.has(id))
+  // One that cannot be removed must not keep the others there.
+  const results = await Promise.allSettled(unneeded.map(remove))
+  for (const result of results) if (result.status === 'rejected') throw result.reason
 }
 
-/** Lets runs start and looks at each one that is due. Resolves once those looks are over. */
+/** Lets runs start, looks at each one that is due and removes deleted ones. Resolves once all that is over. */
 export async function lookAtRuns() {
   await admit()
   const looks: Promise<void>[] = []
   for (let run = await claim(); run; run = await claim()) looks.push(look(run))
-  await Promise.all(looks)
+  await Promise.all([...looks, removeDeleted()])
 }
 
 export function startAgentWorker() {

@@ -17,8 +17,18 @@ import { type Client, closeDatabase, createClient, createTeam, signUpOwner } fro
 import { type Setup, ada, addMember, ben, setUp } from './pull-request-setup.ts'
 
 const { db } = await import('../db/client.ts')
-const { agentAccounts, agentRunEvents, agentRunRepositories, agentRuns, agentSettings, integrations, issues, workspaceMembers, workspaces } =
-  await import('../db/schema.ts')
+const {
+  agentAccounts,
+  agentRunEvents,
+  agentRunRepositories,
+  agentRuns,
+  agentRunsAtRunner,
+  agentSettings,
+  integrations,
+  issues,
+  workspaceMembers,
+  workspaces,
+} = await import('../db/schema.ts')
 const { sealIntegration } = await import('../connections/credentials.ts')
 const { limitsForTests } = await import('../rate-limit.ts')
 const { lookAtRuns, tidy } = await import('../agents/worker.ts')
@@ -298,6 +308,7 @@ describe('a run', () => {
     await lookAtRuns()
     assert.equal((await row(run.id)).removeAt, null)
     assert.deepEqual([...world.runs.keys()], [])
+    assert.equal(await db.$count(agentRunsAtRunner, eq(agentRunsAtRunner.runId, run.id)), 0)
   })
 
   test('says why it failed, and keeps its files for a day', async () => {
@@ -863,7 +874,71 @@ describe('recovery', () => {
     }
   })
 
-  test('deleting the workspace ends its runs', async () => {
+  test('a run deleted with its workspace is stopped, although its start was held up and its removal is lost', async () => {
+    const atRunner = (id: string) => db.$count(agentRunsAtRunner, eq(agentRunsAtRunner.runId, id))
+    const lookAtDeleted = async (id: string) => {
+      await db.update(agentRunsAtRunner).set({ dueAt: new Date(0) }).where(eq(agentRunsAtRunner.runId, id))
+      await lookAtRuns()
+    }
+    // The start arrives before the removal does, or only after it.
+    for (const stage of ['fetch', 'work']) {
+      for (const first of ['start', 'removal']) {
+        const what = `${stage}, ${first} first`
+        const id = await startHanging(adaClient)
+        if (stage === 'work') await lookAtRuns()
+        const { arrived, release, pass } = gate()
+        beforeStart = (name) => {
+          if (name !== stage) return
+          beforeStart = null
+          return pass()
+        }
+        await skipAhead()
+        const stale = lookAtRuns()
+        await arrived
+        // Into a workspace of its own, because the other tests need theirs.
+        const [{ id: workspaceId }] = await db.insert(workspaces).values({ name: 'Short', slug: `short-${id}` }).returning()
+        await db.update(agentRuns).set({ workspaceId }).where(eq(agentRuns.id, id))
+        await db.delete(workspaces).where(eq(workspaces.id, workspaceId))
+        assert.equal(await row(id), undefined)
+
+        let lost = 0
+        beforeStop = (stopped) => {
+          if (stopped !== id) return
+          lost++
+          throw new Error('This removal is lost.')
+        }
+        await lookAtDeleted(id)
+        assert.deepEqual([lost, await atRunner(id)], [1, 1], what)
+        if (first === 'start') {
+          release()
+          await stale
+          assert.equal(world.runs.get(id)!.status[stage as Stage].state === 'not_started', false, what)
+        }
+        beforeStop = null
+        await lookAtDeleted(id)
+        assert.deepEqual([world.stopped.has(id), world.runs.has(id), await atRunner(id)], [true, false, 0], what)
+        release()
+        await stale
+        assert.equal(world.runs.has(id), false, what)
+      }
+    }
+  })
+
+  test('one run that cannot be removed does not keep others at the runner', async () => {
+    const ids = [randomUUID(), randomUUID(), randomUUID()]
+    const fetch = { repository: 'acme/website', url: 'https://code.test/acme/website.git', branches: [{ name: 'main', commit }], token: 'token' }
+    for (const id of ids) await new FakeRunner(world).startStage(id, 'fetch', fetch)
+    beforeStop = (id) => {
+      if (id === ids[0]) throw new Error('This removal is lost.')
+    }
+    await assert.rejects(tidy())
+    assert.deepEqual(ids.map((id) => world.runs.has(id)), [true, false, false])
+    beforeStop = null
+    await tidy()
+    assert.equal(world.runs.has(ids[0]), false)
+  })
+
+  test('deleting the workspace deletes its runs', async () => {
     const id = await startHanging(adaClient)
     await becomes(id, 'working')
     // In a transaction that is taken back, because the other tests need the workspace.

@@ -936,6 +936,21 @@ export const agentRuns = pgTable(
   ],
 )
 
+/**
+ * Runs the runner may know of, from before it first hears of one until it has confirmed its removal. This
+ * refers to no other table on purpose: a run can be deleted, such as with its workspace, and still has to
+ * be stopped and removed there.
+ */
+export const agentRunsAtRunner = pgTable(
+  'agent_runs_at_runner',
+  {
+    runId: uuid().primaryKey(),
+    /** When to try to remove it next, once the run itself is gone. */
+    dueAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index().on(table.dueAt)],
+)
+
 /** A repository a run opened, as it was at that moment. Written before the run is given access. */
 export const agentRunRepositories = pgTable(
   'agent_run_repositories',
