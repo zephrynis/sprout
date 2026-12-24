@@ -159,9 +159,10 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [~] Agents that work on issues ([docs/agents-design.md](docs/agents-design.md))
   - Database tables, and endpoints for owners to turn agents on and exclude repositories. Off by default.
   - The runner (`apps/runner`) with its Docker backend, and signing in to Claude Code from the account settings. That was tested with stand-ins and refused codes, not yet with a real account.
-  - Fetching a repository and working on an issue in containers, with a queue, limits, stopping and going on after restarts. Tested with the real git and Claude Code, but only with a stand-in for Anthropic's API. Only through the API so far.
+  - Fetching a repository and working on an issue in containers, with a queue, limits, stopping and going on after restarts. Tested with the real git and Claude Code, but only with a stand-in for Anthropic's API.
   - Publishing what an agent did as draft pull requests: checks, push, recovery, and settling a push of which nobody knows how it ended. Switched off until [a trial with the real GitHub](docs/agents-publishing.md#the-provider-trial).
-  - Still missing: that trial, the screens, and a supported way to install it.
+  - Screens: starting an agent from an issue, following and stopping its run, its log for people who can read the code, warnings about unprotected branches, workspace settings, and news in the inbox.
+  - Still missing: that trial, and a supported way to install it.
 - [ ] Issue relations: blocked by / blocking, related issues (the API returns these empty)
 - [x] Deleting issues
 - [ ] Renaming and deleting labels and projects; removing teams

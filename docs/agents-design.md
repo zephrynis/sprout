@@ -1,6 +1,6 @@
 # AI development in Sprout: design
 
-**Status: being built in the steps of section 12. So far there are the tables and settings of step 2, the runner interface of step 3, the Docker containers and gateway of step 4, signing in to Claude Code of step 5, fetching and working of step 6, and publishing of step 7. An agent can work on an issue through the API, but nothing it does leaves its containers yet: publishing is switched off until [a trial with the real GitHub](agents-publishing.md#the-provider-trial). The screens are step 8 and a supported way to install it is step 9.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
+**Status: being built in the steps of section 12. So far there are the tables and settings of step 2, the runner interface of step 3, the Docker containers and gateway of step 4, signing in to Claude Code of step 5, fetching and working of step 6, publishing of step 7, and the screens of step 8. An agent can work on an issue, but nothing it does leaves its containers yet: publishing is switched off until [a trial with the real GitHub](agents-publishing.md#the-provider-trial). The screens are step 8 and a supported way to install it is step 9.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
 
 First release: someone presses **Start work** on an issue. An agent works on it in isolated containers, with the browser closed if they like. It pushes to its own branches as often as it wants, in one or more repositories, and opens linked draft pull requests. They are reviewed and merged in Sprout by people. Claude Code comes first; GitHub's native stacks, Codex, triage and summaries come later.
 
@@ -509,7 +509,7 @@ Left to later steps: the real programs (5 to 7; signing in is done), real git ag
 - **Submodules and Git LFS are refused when fetching.** So is history with damaged objects, except for three mistakes that old programs made often.
 - **The reason a run ended is in Sprout's own words**, because everyone who can manage the run sees it. What Claude Code said about it is in the log.
 
-Left to later steps: reading the log (8), and a tools image chosen by the workspace, which the setting of step 2 has room for but nothing uses.
+Left to later steps: a tools image chosen by the workspace, which the setting of step 2 has room for but nothing uses.
 
 ### What step 7 settled
 
@@ -521,6 +521,18 @@ The details are in [agents-publishing.md](agents-publishing.md).
 - **Commits have GitHub's private address of the starter as committer**, fixed when the work starts. A name that changes later does not matter then.
 - **A push can outlive the API, the runner and the run.** Each of them can find out later how it ended, and none makes it again. Where nobody can, a person has to look (see [Settling an unclear push](agents-publishing.md#settling-an-unclear-push)).
 - **Checking needs memory.** Its working space is limited by Docker only where it is kept in memory, so the host needs up to 2.6 GB for a moment.
+
+### What step 8 settled
+
+- **Access to a log is asked of the code host again and again**, as the person who reads, for every repository the run opened. A yes holds for 30 seconds, because the page asks every 2. A no is never kept, and takes away what the page had already shown. A repository that the workspace no longer shows cannot be checked, so nobody can read that log any more.
+- **Names of branches count as log**, because the agent chose them. Everyone else in the workspace sees the state, times, starter, repository and those pull requests that Sprout shows them anyway.
+- **What is not known about a branch's rules is a warning, too.** GitHub shows rulesets to whoever can read the repository, but the older branch protection in detail only to administrators. So only a ruleset that asks for pull requests counts as protected. Bypasses and what CI may do are not looked at, and the settings page says so.
+- **The text that is sent does not change while someone reads it.** The page asks for it once. If the issue has changed when they press Start, they see the new text, and the warning about the branch stays beside the news.
+- **A stop cannot interrupt a push that is under way**, and the dialog, the page and the log say that.
+- **The starter hears of a run that ended**, unless they or an owner stopped it. It *needs you* if the sign-in has ended or a push is unclear. There is no news yet while a run is still going on.
+- **With several repositories that agents may use, nobody can start one** until *open* exists (step 11). The dialog says so and sends owners to the settings.
+
+Left to later steps: settings for the branch prefix, the tools image and the allowed hosts, which have columns but no page; the operator's own limit on time, which the runner does not tell, so the page names the usual 60 minutes; and saying on a pull request's page that it is frozen.
 
 ## 13. Decisions for the owner
 

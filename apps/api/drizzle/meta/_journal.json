@@ -155,6 +155,20 @@
       "when": 1798127417609,
       "tag": "0021_agent_publishing",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798128542236,
+      "tag": "0022_agent_screens",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798136551173,
+      "tag": "0023_agent_run_account_revision",
+      "breakpoints": true
     }
   ]
 }

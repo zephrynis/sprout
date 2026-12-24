@@ -31,7 +31,7 @@ export const issueEventType = pgEnum('issue_event_type', [
 ])
 
 export const workspaceRole = pgEnum('workspace_role', ['owner', 'member'])
-export const notificationType = pgEnum('notification_type', ['assignment', 'comment', 'status', 'pull_request'])
+export const notificationType = pgEnum('notification_type', ['assignment', 'comment', 'status', 'pull_request', 'agent'])
 
 export const users = pgTable('users', {
   id: id(),
@@ -530,7 +530,7 @@ export const issueEvents = pgTable(
   (table) => [index().on(table.issueId)],
 )
 
-/** One entry in a person's inbox, pointing at what caused it: an issue's timeline event, or a pull request's. */
+/** One entry in a person's inbox, pointing at what caused it: an issue's timeline event, a pull request's, or a run that ended. */
 export const notifications = pgTable(
   'notifications',
   {
@@ -545,6 +545,7 @@ export const notifications = pgTable(
     issueId: uuid().references(() => issues.id, { onDelete: 'cascade' }),
     eventId: uuid().references(() => issueEvents.id, { onDelete: 'cascade' }),
     pullRequestEventId: uuid().references((): AnyPgColumn => pullRequestEvents.id, { onDelete: 'cascade' }),
+    agentRunId: uuid().references((): AnyPgColumn => agentRuns.id, { onDelete: 'cascade' }),
     type: notificationType().notNull(),
     /** Null while unread. */
     readAt: timestamp({ withTimezone: true }),
@@ -554,9 +555,9 @@ export const notifications = pgTable(
     index().on(table.userId, table.createdAt),
     check(
       'notifications_subject_check',
-      sql`case when ${table.pullRequestEventId} is null
+      sql`case when ${table.pullRequestEventId} is null and ${table.agentRunId} is null
         then ${table.issueId} is not null and ${table.eventId} is not null
-        else ${table.issueId} is null and ${table.eventId} is null
+        else ${table.issueId} is null and ${table.eventId} is null and num_nonnulls(${table.pullRequestEventId}, ${table.agentRunId}) = 1
       end`,
     ),
   ],
@@ -892,6 +893,8 @@ export const agentRuns = pgTable(
     /** The starter's own account at the code host, which pushes are made with. */
     connectionId: uuid().references(() => connections.id, { onDelete: 'set null' }),
     accountId: uuid().references(() => agentAccounts.id, { onDelete: 'set null' }),
+    /** The account's `revision` that the starter agreed to. With another one it can be someone else's Claude account. */
+    accountRevision: integer(),
     state: agentRunState().notNull().default('queued'),
     /** The runner's stage: `fetch` or `work`. Null while there is none. */
     stage: text(),
@@ -910,6 +913,8 @@ export const agentRuns = pgTable(
     limits: jsonb().$type<AgentRunLimits>().notNull().default({}),
     /** Why it ended, in words for the starter. */
     endReason: text(),
+    /** What the starter has to do before another run can work: `sign_in`, or null. */
+    needs: text(),
     /** Chosen by the browser for each press of Start, so that sending it twice starts one run. */
     requestId: uuid().notNull(),
     /** Someone stopped it, or it may no longer go on. It ends once the runner has ended its containers. */

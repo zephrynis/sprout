@@ -11,6 +11,10 @@ const MAX_COMMENTS = 100_000
 
 type Issue = typeof issues.$inferSelect
 
+/** What comes between the rest and the starter's own note, so that the page can show the whole text while they type. */
+export const BEFORE_NOTE = '\n\nNote from the person who started this:\n\n'
+
+/** `authors`: who wrote the parts that are not Sprout's, each once. */
 export async function promptFor(database: Database, issue: Issue, repository: { name: string; branch: string }, note: string) {
   const [author] = issue.createdById ? await database.select({ name: users.name }).from(users).where(eq(users.id, issue.createdById)) : []
   const rows = await database
@@ -21,11 +25,12 @@ export async function promptFor(database: Database, issue: Issue, repository: { 
     .orderBy(asc(issueEvents.createdAt), asc(issueEvents.id))
 
   const by = (name?: string | null) => name ?? 'someone who has left'
-  const comments = rows.filter(({ body }) => body).map(({ name, body }) => `Comment by ${by(name)}:\n\n${body}`)
+  const written = rows.filter(({ body }) => body)
+  const comments = written.map(({ name, body }) => `Comment by ${by(name)}:\n\n${body}`)
   // The latest say most about what is wanted now.
   let left = MAX_COMMENTS
   const from = comments.findLastIndex((comment) => (left -= comment.length) < 0) + 1
-  return [
+  const input = [
     `Work on the issue below, in the repository ${repository.name}. Its files are in /work/${repository.name}, on the branch ${repository.branch}.`,
     [
       'Use your file tools to read and change files, and the tool `run` for commands, including git and the tests. Commands reach a package registry at most, and nothing else outside.',
@@ -35,6 +40,9 @@ export async function promptFor(database: Database, issue: Issue, repository: { 
     `# ${issue.key}: ${issue.title}\n\nWritten by ${by(author?.name)}:\n\n${issue.description || '(No description.)'}`,
     ...(from > 0 ? [`(${from} earlier comments are left out.)`] : []),
     ...comments.slice(from),
-    ...(note ? [`Note from the person who started this:\n\n${note}`] : []),
   ].join('\n\n')
+  return {
+    input: note ? input + BEFORE_NOTE + note : input,
+    authors: [...new Set([author, ...written.slice(from)].map((one) => by(one?.name)))],
+  }
 }

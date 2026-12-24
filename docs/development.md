@@ -41,7 +41,7 @@ The API tests run against a separate `<database>_test` database, which they crea
 docker compose exec api pnpm test
 ```
 
-The web app only has a few tests, in `apps/web/test`, for the order and address of issue lists, for what happens when a code host refuses something, and for when an old answer arrives after a change to an agent account. The [CI workflow](../.github/workflows/ci.yaml) runs the typecheck, lint and all three sets of tests on every pull request.
+The web app only has a few tests, in `apps/web/test`, for the order and address of issue lists, for what happens when a code host refuses something, for when an old answer arrives after a change to an agent account, and for the log of an agent's run. The [CI workflow](../.github/workflows/ci.yaml) runs the typecheck, lint and all three sets of tests on every pull request.
 
 Some runner tests start real containers, with stand-ins for Claude Code and the code host. Those in `claude.test.ts` and `stages.test.ts` install the real Claude Code and give it dummy credentials and a stand-in for Anthropic's API. The latter also fetch from a server of their own and push to it, with real git. They all need Docker Engine 28 or newer, take a few minutes and remove what they started. Without Docker they are skipped, except in CI, where they fail.
 

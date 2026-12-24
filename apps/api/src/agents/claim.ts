@@ -17,8 +17,8 @@ export class ClaimLost extends Error {}
 export const mine = (run: Claimed) => and(eq(agentRuns.id, run.id), eq(agentRuns.claimId, run.claimId))
 
 /** Saves something about the run, unless another instance has taken over by now. */
-export async function save(run: Claimed, changes: Partial<Run>) {
-  const [saved] = await db.update(agentRuns).set(changes).where(mine(run)).returning({ id: agentRuns.id })
+export async function save(run: Claimed, changes: Partial<Run>, database: Pick<Transaction, 'update'> = db) {
+  const [saved] = await database.update(agentRuns).set(changes).where(mine(run)).returning({ id: agentRuns.id })
   if (!saved) throw new ClaimLost()
   Object.assign(run, changes)
 }

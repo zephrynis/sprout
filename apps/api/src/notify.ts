@@ -1,5 +1,14 @@
 import type { Database } from './db/client.ts'
-import { notifications } from './db/schema.ts'
+import { type agentRuns, notifications } from './db/schema.ts'
+
+/** Tells the person who started a run that it has ended. What is said about it is read from the run. */
+export async function notifyOfRun(
+  database: Pick<Database, 'insert'>,
+  run: Pick<typeof agentRuns.$inferSelect, 'id' | 'workspaceId' | 'starterId'>,
+) {
+  if (!run.starterId) return
+  await database.insert(notifications).values({ workspaceId: run.workspaceId, userId: run.starterId, agentRunId: run.id, type: 'agent' })
+}
 
 /**
  * Puts a timeline event in people's inboxes. The person who caused the event

@@ -6,6 +6,7 @@
 import { and, eq, isNull, lt, or, sql } from 'drizzle-orm'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
+import { claudeRevision as revisionOf } from '../agents/identity.ts'
 import { RunnerRefusal, TIMEOUT_MS, runner, runnerInstalled } from '../agents/runner.ts'
 import { type AppEnv, requireSession } from '../auth.ts'
 import { db } from '../db/client.ts'
@@ -19,7 +20,6 @@ import { LIMITS, countAttempt } from '../rate-limit.ts'
  * whoever signed in after that, whose account can have changed just as often.
  */
 const revision = z.string().regex(/^[\da-f-]{36}\.\d+$/, 'Must be the revision that was shown')
-const revisionOf = (userId: string, account: Account | null) => `${userId}.${account?.revision ?? 0}`
 const startBody = z.object({
   revision,
   /** A Claude plan, or API billing through Anthropic's Console. */

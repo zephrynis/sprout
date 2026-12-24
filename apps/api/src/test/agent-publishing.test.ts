@@ -647,6 +647,14 @@ describe('a push of which nobody knows how it ended', () => {
     assert.deepEqual(await pushRows(), ['unknown schema'])
     assert.equal((await ada.get(`/agents/runs/${run.id}`)).body.hasUnclearPush, true)
     assert.equal((await show(ada, run.id)).body.branches[0].now, sha('b'))
+
+    // The starter hears of it, until it is settled.
+    const news = async () => (await ada.get('/notifications?include=agents')).body.find((item: any) => item.run?.id === run.id)
+    assert.deepEqual([(await news()).event, (await news()).run.hasUnclearPush], ['needs_you', true])
+    const { body } = await show(ada, run.id)
+    await settle(ada, run.id, { id: body.id, isOurs: false, branches: body.branches.map(({ name, now }: any) => ({ name, commit: now })) })
+    assert.equal((await news()).event, 'failed')
+    assert.deepEqual((await ada.get(`/agents/runs/${run.id}`)).body.warnings, [])
   })
 
   test('can be settled before the agent has its answer, which then goes by what the person said', async () => {

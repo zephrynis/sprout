@@ -14,9 +14,10 @@ import { loadConnection, repositoryToken, useConnection } from '../connections/c
 import { db } from '../db/client.ts'
 import { agentAccounts, agentRunEvents, agentRunRepositories, agentRuns, agentRunsAtRunner, repositories } from '../db/schema.ts'
 import { ApiError } from '../http.ts'
+import { notifyOfRun } from '../notify.ts'
 import { type Claimed, ClaimLost, type Run, mine, mustHoldClaim, save, whileMine } from './claim.ts'
 import { textOf } from './log.ts'
-import { finishStarted, giveUpStarted, handleRequest, preparePublishing } from './run-publishing.ts'
+import { finishStarted, giveUpStarted, handleRequest, hasUnclearPush, preparePublishing } from './run-publishing.ts'
 import { RunnerRefusal, type StageEnd, runner, runnerInstalled } from './runner.ts'
 import { isActive, problemWith } from './runs.ts'
 
@@ -44,7 +45,15 @@ function runsAtOnce() {
 }
 
 /** Ends the run at once, for a reason that will not go away. The message is for the starter. */
-class RunProblem extends Error {}
+class RunProblem extends Error {
+  /** See `needs` of a run. */
+  readonly needs: 'sign_in' | null
+
+  constructor(message: string, needs: RunProblem['needs'] = null) {
+    super(message)
+    this.needs = needs
+  }
+}
 /** All the time a run may take went by before its next stage could start. */
 class OutOfTime extends Error {}
 
@@ -165,14 +174,14 @@ async function passOnStop(run: Claimed) {
 
 async function failed(run: Claimed, error: unknown) {
   if (isActive(run) && error instanceof OutOfTime) return finish(run, 'timed_out', LIMITS.total)
-  if (isActive(run) && error instanceof RunProblem) return finish(run, 'failed', error.message)
+  if (isActive(run) && error instanceof RunProblem) return finish(run, 'failed', error.message, { needs: error.needs })
   const known = error instanceof ProviderError || error instanceof ApiError || error instanceof RunnerRefusal
   if (!known) console.error(`Looking at run ${run.id} failed:`, error)
   if (!run.failingSince) return save(run, { failingSince: new Date() })
   if (!isActive(run) || run.failingSince.getTime() > Date.now() - GIVE_UP_AFTER) return
   const what = error instanceof ProviderError ? error.message : 'The runner could not be reached or did not answer as expected.'
   // It is removed as soon as the runner can be reached again, which also ends whatever still runs.
-  await finish(run, run.stopRequestedAt ? 'stopped' : 'failed', run.endReason ?? what, new Date())
+  await finish(run, run.stopRequestedAt ? 'stopped' : 'failed', run.endReason ?? what, { removeAt: new Date() })
 }
 
 // ---------------------------------------------------------------------------
@@ -234,7 +243,10 @@ async function startStage(run: Claimed, start: () => Promise<unknown>, reasons: 
     // replaced, and then this is not saved. Otherwise there is nothing to wait for.
     if (error.code === 'stopped') throw new RunProblem('The runner had already stopped this run.')
     if (error.code === 'timed_out') throw new OutOfTime()
-    throw new RunProblem(reasons[error.code] ?? 'The runner did not accept this run.')
+    const reason = reasons[error.code]
+    // Only the work uses the sign-in, and gives reasons for these.
+    const isAboutSignIn = reason !== undefined && (error.code === 'not_found' || error.code === 'expires_soon')
+    throw new RunProblem(reason ?? 'The runner did not accept this run.', isAboutSignIn ? 'sign_in' : null)
   }
 }
 
@@ -304,7 +316,11 @@ async function fetch(run: Claimed) {
 
 async function work(run: Claimed, proven?: readonly string[]) {
   const [account] = run.accountId ? await db.select().from(agentAccounts).where(eq(agentAccounts.id, run.accountId)) : []
-  if (!account || account.status !== 'connected') throw new RunProblem('Claude Code is no longer connected.')
+  if (!account || account.status !== 'connected') throw new RunProblem('Claude Code is no longer connected.', 'sign_in')
+  // It waited, and someone signed in anew meanwhile, perhaps to another Claude account than the starter agreed to.
+  if (run.accountRevision !== null && account.revision !== run.accountRevision) {
+    throw new RunProblem('The sign-in to Claude Code has changed since this run was started, so it was not used. Start it again.')
+  }
   const publish = (await preparePublishing(run, proven)) ?? undefined
   await startStage(run, () => runner.startWork(run.id, { account: account.volumeId, prompt: run.input, publish }), {
     not_found: 'Claude Code is no longer connected.',
@@ -349,7 +365,7 @@ async function end(run: Claimed, how: StageEnd) {
           .set({ status: 'expired', revision: sql`${agentAccounts.revision} + 1` })
           .where(and(eq(agentAccounts.id, run.accountId), eq(agentAccounts.status, 'connected')))
       }
-      return finish(run, 'failed', `${how.message} Connect it again.`)
+      return finish(run, 'failed', `${how.message} Connect it again.`, { needs: 'sign_in' })
     case 'lost':
       return finish(run, 'failed', 'Its containers are gone, perhaps because their host restarted. It can be started again.')
     case 'error':
@@ -357,24 +373,37 @@ async function end(run: Claimed, how: StageEnd) {
   }
 }
 
-async function finish(run: Claimed, state: 'done' | 'failed' | 'stopped' | 'timed_out', endReason: string | null, removeAt?: Date) {
+async function finish(
+  run: Claimed,
+  state: 'done' | 'failed' | 'stopped' | 'timed_out',
+  endReason: string | null,
+  { removeAt, needs = null }: { removeAt?: Date; needs?: RunProblem['needs'] } = {},
+) {
   // Those the runner could be asked about are over by now.
   await giveUpStarted(run)
+  const isUnclear = await hasUnclearPush(run.id)
   const now = new Date()
   const isFailure = state === 'failed' || state === 'timed_out'
   // Its files stay for a while, but an instance that was replaced must not start anything in them. All
   // other runs are removed at once, which does the same. Saved together with the end, so that it is
   // still done if this instance ends right after, or if the runner cannot be told now.
   const stopPending = isFailure && !removeAt
-  await save(run, {
+  const changes = {
     stopPending,
     state,
     stage: null,
     endReason,
+    needs,
     endedAt: now,
     pushUntil: now,
     failingSince: null,
     removeAt: removeAt ?? (isFailure ? new Date(now.getTime() + KEEP_FILES) : now),
+  }
+  // Together, so that an end is told once, and only by the instance that saved it.
+  await db.transaction(async (tx) => {
+    await save(run, changes, tx)
+    // Whoever stopped it knows, unless there is something left to do. Without anyone having done so, there is a reason.
+    if (state !== 'stopped' || endReason || isUnclear) await notifyOfRun(tx, run)
   })
   // Only after saving, which shows that this instance was not replaced. If it fails, `clearUp` does it.
   if (stopPending) await passOnStop(run).catch(() => {})
