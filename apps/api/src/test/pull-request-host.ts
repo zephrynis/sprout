@@ -324,6 +324,13 @@ export function answerPulls(state: PullState, call: Call): boolean {
     else refuse(404)
     return true
   }
+  const [, oneRef] = (method === 'GET' && kind === 'github' && /^\/git\/ref\/heads\/(.+)$/.exec(rest)) || []
+  if (oneRef) {
+    const sha = state.heads[decodeURIComponent(oneRef)]
+    if (sha) json({ ref: `refs/heads/${decodeURIComponent(oneRef)}`, object: { type: 'commit', sha } })
+    else refuse(404)
+    return true
+  }
   if (method === 'GET' && kind === 'github' && rest.startsWith('/rules/branches/')) {
     if (state.branchRules) json(state.branchRules.map((type) => ({ type })))
     else refuse(403)

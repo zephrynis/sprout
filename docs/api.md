@@ -161,13 +161,17 @@ Everything that changes the account needs the `revision` from the `GET` that the
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /agents/settings` | Whether agents are `enabled` in the workspace, and its `excludedRepositories` |
-| `PATCH /agents/settings` | Turn them on or off (`enabled`) |
+| `GET /agents/settings` | Whether agents are installed (`isInstalled`) and `enabled` in the workspace, the two risky switches (`allowPrivateToPublic`, `allowWorkflowChanges`), its `excludedRepositories`, and all `repositories` it shows, with the `problem` if agents cannot use one |
+| `PATCH /agents/settings` | Change any of `enabled`, `allowPrivateToPublic` and `allowWorkflowChanges` |
+| `GET /agents/protection` | For each repository that agents may use, by its id, whether its main branch only changes through pull requests: `protected`, `missing` or `unknown` |
 | `POST /agents/excluded-repositories` | Keep agents out of a repository the workspace shows (`repositoryId`). It stays excluded if it is hidden and shown again |
 | `DELETE /agents/excluded-repositories/:id` | Let them use it again. `:id` is that of the exclusion, not the repository |
-| `POST /agents/runs/preview` | The exact text (`input`) that an agent would be sent about an issue (`issueKey`, `repositoryId`, optional `note`). Starts nothing |
+| `GET /agents/runs?issueKey=<key>` | What an issue's page shows: whether agents are on (`isOn`), the `repositories` they may use, and the `run` that matters most now |
+| `POST /agents/runs/preview` | The exact text (`input`) that an agent would be sent about an issue (`issueKey`, `repositoryId`, optional `note`), its `authors`, what comes between it and a note (`beforeNote`), whose `account` it would publish with, whether it can (`canPublish`), and the branch's `protection`. Starts nothing |
 | `POST /agents/runs` | Start work: the same fields, the `input` that was shown, and a new `requestId` for each press of the button. 409 `input_changed` if the issue has changed since |
-| `GET /agents/runs/:id` | Its `state` (`queued`, `preparing`, `working`, `done`, `failed`, `stopped` or `timed_out`), whether it `isStopping`, who started it and when. `endReason` and `hasUnclearPush` are only for the starter and owners, and `warnings` only for the starter |
+| `GET /agents/runs/:id` | Its `state` (`queued`, `preparing`, `working`, `done`, `failed`, `stopped` or `timed_out`), whether it `isStopping`, who started it and when. Also its `issue`, and its `repositories` with the pull requests that the workspace shows. `endReason` and `hasUnclearPush` are only for the starter and owners, and `warnings` and `needs` (`sign_in`) only for the starter |
+| `GET /agents/runs/:id/log?after=<sequence>` | What the agent said and did since an entry (`events`), and its `pushes` and `branches`. `isOver` once there will be no more. For the starter and owners whose own account at the code host can read every repository the run opened. Everyone else gets only `hidden`, with the `reason` |
+| `GET /agents/runs/:id/protection` | The `protection` of the branches it started from. Empty for people who cannot manage it |
 | `POST /agents/runs/:id/stop` | Stop it. For the starter and owners |
 | `GET /agents/runs/:id/unclear-push` | The push of which nobody knows how it ended: its `id`, the `repository`, whether you `canSettle` it, and for each branch where the run had left it (`before`), where it was to go (`pushed`) and where it is (`now`). For the starter and owners, read with their own account at the code host. 404 `nothing_unclear` if there is none |
 | `POST /agents/runs/:id/unclear-push` | [Settle it](agents-publishing.md#settling-an-unclear-push): its `id`, whether the branches are from this run (`isOurs`), and the `branches` as they were shown (`name`, `commit`). 409 `branches_changed` if one has moved since |
@@ -176,7 +180,7 @@ Everything that changes the account needs the `revision` from the `GET` that the
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /notifications` | The signed-in user's inbox, newest first. With `?include=pull_requests` also those about pull requests, which have `pullRequest` and `event` instead of `issue` |
+| `GET /notifications` | The signed-in user's inbox, newest first. With `?include=pull_requests` also those about pull requests, which have `pullRequest` and `event` instead of `issue`, and with `?include=pull_requests,agents` those about agents' runs you started, which have `run` and `event` (`finished`, `failed` or `needs_you`) |
 | `PATCH /notifications/:id` | Mark one read or unread |
 | `POST /notifications/read-all` | Mark all read |
 | `DELETE /notifications/:id` | Delete one |

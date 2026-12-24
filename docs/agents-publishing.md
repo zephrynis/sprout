@@ -38,7 +38,7 @@ If nobody knows how a push ended and a branch has moved, or cannot be read, the 
 - **They are.** The run goes on from where the branches are now. They count as changed by others, so it can add to them and never rewrite them.
 - **They are not.** New branches stay someone else's, and the agent has to choose other names. A branch the run had before stays recorded where it was, and has to be synced if it has moved.
 
-If a branch has moved since it was shown, nothing is saved and they have to look again. It takes someone who can change the repository. Who settled it and when is kept with the push. The page for this comes with step 8.
+If a branch has moved since it was shown, nothing is saved and they have to look again. It takes someone who can change the repository. Who settled it and when is kept with the push. The page of the run has a box for this.
 
 ## Which part refuses what
 
@@ -120,10 +120,9 @@ Docker keeps `/tmp` in memory. So while it checks, **a host needs up to 2.6 GB m
 
 1. **The provider trial**, and then adding the host to the list.
 2. **Kubernetes:** its backend needs the check, the two volumes, `published`, and the same limits. The tests in `contract.ts` cover the calls.
-3. **Screens** for warnings, pushes and an unclear push (step 8).
-4. ***sync*** (step 12). Until then, a branch that someone else has moved stays refused for the rest of the run, also after a person has confirmed a branch that is at another commit than the one that was pushed.
-5. **GitHub App:** the `workflows` permission, for workspaces that let agents change workflow files. Until the app has it, their pushes are refused.
-6. **The link to Sprout's own copy of a pull request:** a run saves the number, and not yet `pull_request_id`.
+3. ***sync*** (step 12). Until then, a branch that someone else has moved stays refused for the rest of the run, also after a person has confirmed a branch that is at another commit than the one that was pushed.
+4. **GitHub App:** the `workflows` permission, for workspaces that let agents change workflow files. Until the app has it, their pushes are refused.
+5. **The link to Sprout's own copy of a pull request:** a run saves the number, and not yet `pull_request_id`.
 
 ## Not verified
 

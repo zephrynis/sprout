@@ -37,7 +37,9 @@
 .may strong { color: var(--foreground); font-weight: 500; }
 .noteTitle { display: block; margin-bottom: 2px; color: var(--foreground); font-weight: 500; overflow-wrap: anywhere; }
 .footerLink { min-height: 32px; border-radius: 10px !important; }
+.stopActions { padding-top: 12px; }
 @media (max-width: 560px) {
+  .stopActions button { min-height: 44px !important; }
   /* Fills the screen. Repeated, because the dialog's own sizes are set in other files. */
   .startDialog.startDialog.startDialog:has(form) { width: 100vw; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; }
   .footerLink { min-height: 44px; }

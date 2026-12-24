@@ -25,7 +25,7 @@ export function StopDialog({ runId, open, onOpenChange }: { runId: string; open:
             {messageOf(stop.error, 'It could not be stopped. Try again.')}
           </p>
         )}
-        <div className={pageStyles.confirmActions}>
+        <div className={`${pageStyles.confirmActions} ${styles.stopActions}`}>
           <Button type="button" variant="ghost" size="sm" onClick={close}>
             Let it work
           </Button>

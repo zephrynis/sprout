@@ -295,7 +295,8 @@ function Side({ run, log }: { run: AgentRun; log: Log | undefined }) {
   const now = useNow(active)
   const protection = useQuery({ ...runProtectionQuery(run.id), enabled: run.canManage })
   const branches = log && !log.hidden ? log.branches : []
-  const hasPushed = branches.length > 0
+  // Not said while a push is under way, or nobody knows how one ended.
+  const hasPushedNothing = log !== undefined && !log.hidden && branches.length === 0 && log.pushes.every(({ result }) => result === 'refused' || result === 'failed')
   return (
     <div className={pullStyles.sections}>
       <PropertySection id="run-facts" title="Run">
@@ -341,7 +342,7 @@ function Side({ run, log }: { run: AgentRun; log: Log | undefined }) {
                       <RunPullLink pull={pull} />
                     </li>
                   ))}
-                  {log && !log.hidden && !hasPushed && repository.pullRequests.length === 0 && <li className={issueStyles.muted}>Nothing pushed{active ? ' yet' : ''}.</li>}
+                  {hasPushedNothing && repository.pullRequests.length === 0 && <li className={issueStyles.muted}>Nothing pushed{active ? ' yet' : ''}.</li>}
                 </ul>
                 {rules && isWarned(rules.protection) && (
                   <p className={styles.warn}>

@@ -5,7 +5,11 @@ import { Button } from '@/components/ui/button/button'
 import { type AgentRun, unclearPushQuery, useSettlePush } from '@/lib/api/agents'
 import styles from './runs.module.css'
 
-const short = (commit: string | null) => (commit ? <code>{commit.slice(0, 7)}</code> : 'no branch')
+const at = (words: string, commit: string) => (
+  <>
+    {words} <code>{commit.slice(0, 7)}</code>.
+  </>
+)
 
 /**
  * A push of which nobody knows how it ended. Until someone has said whether its branches are the run's,
@@ -44,14 +48,19 @@ export function UnclearPush({ run }: { run: AgentRun }) {
               <li key={name}>
                 <code>{name}</code>
                 <span>
-                  Was at {short(before)}, was to move to {short(pushed)}, is now at {short(now)}
+                  {before ? at('It was at', before) : 'It did not exist before.'} {pushed && at('The push was to move it to', pushed)}{' '}
+                  {now ? at('Now it is at', now) : 'It does not exist now.'}
                 </span>
               </li>
             ))}
           </ul>
           {push.canSettle ? (
             <>
-              <p>Is what is there now this run’s work? If you say yes, it can add to it, but never rewrite it.</p>
+              <p>
+                {isMissing
+                  ? 'What does not exist can’t be this run’s work, so all you can say is no.'
+                  : 'Is what is there now this run’s work? If you say yes, the run can add to it, but never rewrite it.'}
+              </p>
               <div className={styles.row}>
                 <Button size="sm" variant="secondary" className={styles.button} disabled={isBusy || isMissing} onClick={answer(true)}>
                   Yes, it is
