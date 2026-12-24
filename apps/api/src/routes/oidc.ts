@@ -22,7 +22,7 @@ import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { z } from 'zod'
 import { createSession, findInvite, hashToken, readAuth } from '../auth.ts'
 import { readClientSecret } from '../client-secrets.ts'
-import { db } from '../db/client.ts'
+import { type Database, db } from '../db/client.ts'
 import { oidcLogins, oidcProviders, userIdentities, users, workspaceMembers } from '../db/schema.ts'
 import { LIMITS, addressOf, countAttempt } from '../rate-limit.ts'
 import { getSettings } from '../settings.ts'
@@ -209,6 +209,19 @@ async function redeemCode(
 // ---------------------------------------------------------------------------
 // Matching the identity to an account
 
+/** Links an identity to an account unless it is already linked. Returns the account it belongs to. */
+async function addIdentity(database: Database, provider: Provider, identity: Identity, userId: string) {
+  await database
+    .insert(userIdentities)
+    .values({ userId, providerId: provider.id, subject: identity.subject })
+    .onConflictDoNothing()
+  const [linked] = await database
+    .select({ userId: userIdentities.userId })
+    .from(userIdentities)
+    .where(and(eq(userIdentities.providerId, provider.id), eq(userIdentities.subject, identity.subject)))
+  return linked?.userId
+}
+
 /** Finds or creates the account for an identity and returns its id and the workspace to open. */
 async function resolveAccount(provider: Provider, identity: Identity, inviteToken: string | null) {
   // Read before the transaction: inside, it would need a second connection while holding one,
@@ -225,13 +238,14 @@ async function resolveAccount(provider: Provider, identity: Identity, inviteToke
 
     if (!userId) {
       if (!identity.email) throw new OidcError('email_missing')
-      // Locked here because adding the identity below takes a weaker lock on the same row, and two
-      // sign-ins that both held that one would each wait for the other to let go.
+      // Locked before adding the identity below, so two sign-ins cannot each add something the
+      // other waits for. Not the stronger 'update': adding a row that refers to this account, as
+      // linking does, would wait for that while holding the identity this needs.
       const [existing] = await tx
         .select({ id: users.id })
         .from(users)
         .where(eq(users.email, identity.email))
-        .for('update')
+        .for('no key update')
       if (existing) {
         // Only take the provider's word for who owns an address if it has checked. Otherwise
         // anyone could register someone else's email there and walk into their account.
@@ -248,7 +262,9 @@ async function resolveAccount(provider: Provider, identity: Identity, inviteToke
         userId = created.id
         if (!invite) await createWorkspace(tx, userId, defaultWorkspaceName(name))
       }
-      await tx.insert(userIdentities).values({ userId, providerId: provider.id, subject: identity.subject })
+      // Someone may have linked the identity since it was looked up. That is fine if it was to this account.
+      const owner = await addIdentity(tx, provider, identity, userId)
+      if (owner !== userId) throw new OidcError('sign_in_failed', 'The identity was just linked to another account.')
     }
 
     // Following an invite link through single sign-on joins that workspace, new account or not.
@@ -258,7 +274,7 @@ async function resolveAccount(provider: Provider, identity: Identity, inviteToke
     }
     // One at a time for each account, as for passwords, so signing in twice at once does not
     // create two workspaces.
-    const [user] = await tx.select({ name: users.name }).from(users).where(eq(users.id, userId)).for('update')
+    const [user] = await tx.select({ name: users.name }).from(users).where(eq(users.id, userId)).for('no key update')
     const membership = await firstMembership(tx, userId)
     if (membership) return { userId, workspaceId: membership.workspace.id }
 
@@ -271,15 +287,7 @@ async function resolveAccount(provider: Provider, identity: Identity, inviteToke
 
 /** Links an identity to the account of someone already signed in, who has just proved it is theirs. */
 async function linkIdentity(provider: Provider, identity: Identity, userId: string) {
-  await db
-    .insert(userIdentities)
-    .values({ userId, providerId: provider.id, subject: identity.subject })
-    .onConflictDoNothing()
-  const [linked] = await db
-    .select({ userId: userIdentities.userId })
-    .from(userIdentities)
-    .where(and(eq(userIdentities.providerId, provider.id), eq(userIdentities.subject, identity.subject)))
-  if (linked?.userId !== userId) throw new OidcError('identity_taken')
+  if ((await addIdentity(db, provider, identity, userId)) !== userId) throw new OidcError('identity_taken')
 }
 
 // ---------------------------------------------------------------------------

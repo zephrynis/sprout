@@ -116,14 +116,17 @@ async function workspaceToOpen(userId: string, choice: { workspaceName?: string;
   const { allowSignUp } = await getSettings()
   return db.transaction(async (tx) => {
     // One at a time for each account, so sending the form twice does not create two workspaces.
-    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update')
+    // Not the stronger 'update': joining a workspace elsewhere would wait for that while holding
+    // the membership added below.
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('no key update')
     const membership = await firstMembership(tx, userId)
     if (membership) return membership
 
     if (choice.inviteToken !== undefined) {
       const invite = await findInvite(tx, choice.inviteToken)
       if (!invite) throw new ApiError(400, 'invite_invalid', 'This invite link is no longer valid.')
-      await tx.insert(workspaceMembers).values({ workspaceId: invite.workspace.id, userId })
+      // They may have joined through single sign-on since the check above.
+      await tx.insert(workspaceMembers).values({ workspaceId: invite.workspace.id, userId }).onConflictDoNothing()
       return { workspace: invite.workspace, role: 'member' as const }
     }
     if (choice.workspaceName !== undefined) {
