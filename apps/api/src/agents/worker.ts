@@ -92,7 +92,12 @@ async function claim(): Promise<Claimed | null> {
     const [next] = await tx
       .select({ id: agentRuns.id })
       .from(agentRuns)
-      .where(and(lte(agentRuns.dueAt, now), or(inArray(agentRuns.state, ['preparing', 'working']), lte(agentRuns.removeAt, now))))
+      .where(
+        and(
+          lte(agentRuns.dueAt, now),
+          or(inArray(agentRuns.state, ['preparing', 'working']), eq(agentRuns.stopPending, true), lte(agentRuns.removeAt, now)),
+        ),
+      )
       .orderBy(asc(agentRuns.dueAt))
       .limit(1)
       .for('update', { skipLocked: true })
@@ -132,10 +137,7 @@ async function look(run: Claimed) {
   let wait = LOOK_AGAIN_AFTER
   try {
     if (isActive(run)) await advance(run)
-    else {
-      await runner.remove(run.id)
-      await save(run, { removeAt: null })
-    }
+    else await clearUp(run)
     if (run.failingSince) await save(run, { failingSince: null })
     // It has just ended and nothing of it is to be kept.
     if (run.removeAt && run.removeAt <= new Date()) wait = 0
@@ -153,6 +155,20 @@ async function look(run: Claimed) {
       .where(mine(run))
       .catch(() => {})
   }
+}
+
+/** What is left to do at the runner after a run has ended. Tried again until the runner has confirmed it. */
+async function clearUp(run: Claimed) {
+  if (run.removeAt && run.removeAt <= new Date()) {
+    // This stops it, too.
+    await runner.remove(run.id)
+    await save(run, { removeAt: null, stopPending: false })
+  } else if (run.stopPending) await passOnStop(run)
+}
+
+async function passOnStop(run: Claimed) {
+  await runner.stop(run.id)
+  await save(run, { stopPending: false })
 }
 
 async function failed(run: Claimed, error: unknown) {
@@ -350,7 +366,12 @@ async function end(run: Claimed, how: StageEnd) {
 async function finish(run: Claimed, state: 'done' | 'failed' | 'stopped' | 'timed_out', endReason: string | null, removeAt?: Date) {
   const now = new Date()
   const isFailure = state === 'failed' || state === 'timed_out'
+  // Its files stay for a while, but an instance that was replaced must not start anything in them. All
+  // other runs are removed at once, which does the same. Saved together with the end, so that it is
+  // still done if this instance ends right after, or if the runner cannot be told now.
+  const stopPending = isFailure && !removeAt
   await save(run, {
+    stopPending,
     state,
     stage: null,
     endReason,
@@ -359,9 +380,8 @@ async function finish(run: Claimed, state: 'done' | 'failed' | 'stopped' | 'time
     failingSince: null,
     removeAt: removeAt ?? (isFailure ? new Date(now.getTime() + KEEP_FILES) : now),
   })
-  // Its files stay for a while, but an instance that was replaced must not start anything in them. Only
-  // after saving, which shows that this one was not. If it fails, removing the files does the same later.
-  if (isFailure && !removeAt) await runner.stop(run.id).catch(() => {})
+  // Only after saving, which shows that this instance was not replaced. If it fails, `clearUp` does it.
+  if (stopPending) await passOnStop(run).catch(() => {})
 }
 
 // ---------------------------------------------------------------------------

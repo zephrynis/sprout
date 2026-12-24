@@ -134,6 +134,13 @@
       "when": 1798080266087,
       "tag": "0018_agent_run_progress",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798121742929,
+      "tag": "0019_agent_stop_pending",
+      "breakpoints": true
     }
   ]
 }

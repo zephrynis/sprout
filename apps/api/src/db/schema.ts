@@ -916,6 +916,8 @@ export const agentRuns = pgTable(
     claimId: uuid(),
     /** Since when looking at it has failed. Null while that works. */
     failingSince: timestamp({ withTimezone: true }),
+    /** It has ended and its files are kept, but the runner has not confirmed yet that nothing more can start in them. */
+    stopPending: boolean().notNull().default(false),
     /** When the runner is to delete what is left of it. Null before it has ended and once that is done. */
     removeAt: timestamp({ withTimezone: true }),
     createdAt: createdAt(),

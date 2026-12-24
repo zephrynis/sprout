@@ -62,7 +62,7 @@ Set `SPROUT_RUNNER_URL=http://127.0.0.1:3100` and the same secret in `apps/api/.
 
 The runner's limits can be changed with `RUN_MINUTES` (60), `SILENT_MINUTES` (10), `MAX_TURNS` (200), `AGENT_MEMORY_MB`, `AGENT_CPUS`, `TOOLS_MEMORY_MB` and `TOOLS_CPUS`. `TOOLS_HOSTS` lists what commands may reach, as `name:port` with commas in between, by default the npm registry, and `PRIVATE_HOSTS` which hosts may have a private address. For the API, `SPROUT_AGENTS_AT_ONCE` is how many runs there may be at once (2).
 
-Signing in keeps a real credential in a Docker volume. **Disconnect** on the page removes it. `docker volume ls --filter label=sprout.agents` lists what is there.
+Signing in keeps a real credential in a Docker volume. **Disconnect** on the page removes it. `docker volume ls --filter label=sprout.agents` lists what is there. Every run that got as far as the runner leaves one small empty volume for good, which keeps it from ever starting again. Do not prune these (see [the design](agents-design.md#what-step-6-settled)).
 
 ## Project layout
 

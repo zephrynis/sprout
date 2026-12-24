@@ -42,6 +42,8 @@ let fetches: FetchInput[] = []
 let beforeAnswer: ((name: string) => Promise<void> | void) | null = null
 /** Runs before a start reaches the runner, as if it were held up on the way. */
 let beforeStart: ((stage: Stage) => Promise<void> | void) | null = null
+/** Runs before a stop reaches the runner. If it throws, the stop is lost. */
+let beforeStop: ((id: RunId) => Promise<void> | void) | null = null
 
 /** The stand-in host speaks plain http, which the runner rightly refuses. */
 class Runner extends FakeRunner {
@@ -55,6 +57,11 @@ class Runner extends FakeRunner {
     }
     await super.startStage(id, stage, given)
     await beforeAnswer?.(stage)
+  }
+
+  override async stop(id: RunId) {
+    await beforeStop?.(id)
+    await super.stop(id)
   }
 }
 
@@ -122,6 +129,7 @@ beforeEach(async () => {
   fetches = []
   beforeAnswer = null
   beforeStart = null
+  beforeStop = null
   limitsForTests.clear()
   world.repositories.set('https://code.test/acme/website.git', new Map([['main', commit]]))
   setup.host.state.heads = { main: commit }
@@ -582,6 +590,104 @@ describe('recovery', () => {
     await stale
     assert.equal(world.runs.get(id)!.status.work.state, 'not_started')
     assert.equal((await row(id)).state, 'failed')
+  })
+
+  /** As if the time until the next look at a run that has ended had passed. */
+  const lookAgain = async (id: string) => {
+    await db.update(agentRuns).set({ dueAt: new Date(0) }).where(eq(agentRuns.id, id))
+    await lookAtRuns()
+  }
+
+  test('a stop that is lost after a failure is sent again until it arrives, while the files are kept', async () => {
+    const id = await startHanging(adaClient)
+    await lookAtRuns()
+    const { arrived, release, pass } = gate()
+    beforeStart = () => {
+      beforeStart = null
+      return pass()
+    }
+    let lost = 0
+    beforeStop = () => {
+      lost++
+      throw new Error('This stop is lost.')
+    }
+    await skipAhead()
+    const stale = lookAtRuns()
+    await arrived
+    const mine = eq(agentAccounts.userId, adaId)
+    await db.update(agentAccounts).set({ status: 'expired' }).where(mine)
+    try {
+      await becomes(id, 'failed')
+    } finally {
+      await db.update(agentAccounts).set({ status: 'connected' }).where(mine)
+    }
+    const failed = await row(id)
+    assert.deepEqual([lost, failed.stopPending], [1, true])
+    // The start that was held up comes first, so the agent works although its run has failed.
+    release()
+    await stale
+    assert.equal(world.runs.get(id)!.status.work.state, 'running')
+
+    await lookAgain(id)
+    assert.deepEqual([lost, (await row(id)).stopPending], [2, true])
+    beforeStop = null
+    await lookAgain(id)
+    const { work } = world.runs.get(id)!.status
+    assert.ok(work.state === 'ended' && work.end.outcome === 'stopped')
+    const stopped = await row(id)
+    assert.deepEqual([stopped.stopPending, stopped.failingSince], [false, null])
+    // Nothing else about it has changed, and its files are still there.
+    assert.deepEqual([stopped.state, stopped.endReason, stopped.removeAt], ['failed', failed.endReason, failed.removeAt])
+    assert.ok(stopped.removeAt!.getTime() > Date.now() + 23 * 3_600_000)
+  })
+
+  test('an instance that is killed between saving a failure and stopping the run leaves the stop to the next', async () => {
+    const key = await createIssue()
+    steps[key] = [{ do: 'fail', end: { outcome: 'failed', reason: 'error', message: 'It broke.' } }]
+    const { id } = (await start(adaClient, key)).body
+    let api = await startApi()
+    try {
+      await new Promise<void>((resolve) => {
+        beforeStop = async () => {
+          beforeStop = null
+          await kill(api)
+          resolve()
+          throw new Error('This stop is lost.')
+        }
+      })
+      const failed = await row(id)
+      assert.deepEqual([failed.state, failed.stopPending, world.stopped.has(id)], ['failed', true, false])
+      await db.update(agentRuns).set({ dueAt: new Date(0) }).where(eq(agentRuns.id, id))
+      api = await startApi()
+      for (let tries = 0; tries < 200 && (await row(id)).stopPending; tries++) await new Promise((resolve) => setTimeout(resolve, 50))
+      assert.equal((await row(id)).stopPending, false)
+      assert.deepEqual([world.stopped.has(id), world.runs.has(id)], [true, true])
+    } finally {
+      await kill(api)
+    }
+  })
+
+  test('a removal that is lost after a run was done or stopped is sent again, too', async () => {
+    for (const state of ['done', 'stopped']) {
+      const key = await createIssue()
+      if (state === 'stopped') steps[key] = [{ do: 'hang' }]
+      const { id } = (await start(adaClient, key)).body
+      if (state === 'stopped') {
+        await becomes(id, 'working')
+        await adaClient.post(`/agents/runs/${id}/stop`)
+      }
+      await becomes(id, state)
+      // Removing starts with a stop.
+      beforeStop = () => {
+        throw new Error('This removal is lost.')
+      }
+      await lookAgain(id)
+      assert.ok((await row(id)).removeAt, state)
+      beforeStop = null
+      await lookAgain(id)
+      assert.equal((await row(id)).removeAt, null)
+      assert.deepEqual([world.stopped.has(id), world.runs.has(id)], [true, false])
+    }
   })
 
   test('an instance that was replaced while it got its token does not ask the runner to start', async () => {
