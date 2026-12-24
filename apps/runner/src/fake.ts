@@ -80,9 +80,10 @@ interface FakeRequest {
 }
 
 interface FakeRun {
+  /** When its first stage started, in milliseconds. */
+  began: number
   status: RunStatus
   account: AccountId | null
-  stopped: boolean
   events: RunnerEvent[]
   requests: Map<RequestId, FakeRequest>
   /** Emits `change` after every change to the run. */
@@ -100,6 +101,8 @@ export class FakeWorld {
   readonly options: FakeOptions
   readonly limits: Limits
   readonly runs = new Map<RunId, FakeRun>()
+  /** Every run that was ever stopped, also if it is removed or was never there. */
+  readonly stopped = new Set<RunId>()
   readonly accounts = new Map<AccountId, AccountDetails>()
   readonly signIns = new Map<SignInId, FakeSignIn>()
   /** The code host: the commit of each branch, by the repository's address. */
@@ -211,23 +214,24 @@ export class FakeRunner implements Runner {
       stage === 'fetch' ? this.#prepareFetch(parse(fetchInputSchema, input)) : this.#prepareWork(parse(workInputSchema, input))
     this.#mustBeReady()
     const run = this.#world.runs.get(id) ?? {
+      began: Date.now(),
       status: { fetch: { state: 'not_started' }, work: { state: 'not_started' } },
       account: null,
-      stopped: false,
       events: [],
       requests: new Map(),
       changes: new EventEmitter().setMaxListeners(0),
     }
-    if (run.stopped) throw new RunnerError('stopped', 'This run was stopped.')
+    if (this.#world.stopped.has(id)) throw new RunnerError('stopped', 'This run was stopped.')
     if (isRunning(run, stage)) throw new RunnerError('conflict', `This run's ${stage} stage is already running.`)
     if (stage === 'work' && run.status.work.state === 'ended') throw new RunnerError('conflict', 'This run has already worked.')
+    if (Date.now() >= run.began + this.#world.limits.totalMs) throw new RunnerError('timed_out', 'This run has taken as long as it may.')
     start(run)
     this.#world.runs.set(id, run)
   }
 
   async requests(id: RunId) {
     const run = this.#run(id)
-    if (run.stopped) return []
+    if (this.#world.stopped.has(id)) return []
     return [...run.requests.values()].filter(({ answer }) => !answer).map(({ request }) => structuredClone(request))
   }
 
@@ -236,7 +240,7 @@ export class FakeRunner implements Runner {
     const allowed = parse(allowedPushSchema, input)
     const entry = this.#request(run, requestId)
     if (entry.push) return structuredClone(await entry.push)
-    if (run.stopped) throw new RunnerError('stopped', 'This run was stopped.')
+    if (this.#world.stopped.has(id)) throw new RunnerError('stopped', 'This run was stopped.')
 
     const { request } = entry
     if (request.kind !== 'publish') throw new RunnerError('invalid', 'The agent did not ask to publish.')
@@ -255,6 +259,11 @@ export class FakeRunner implements Runner {
     return structuredClone(await entry.push)
   }
 
+  async published(id: RunId, requestId: RequestId) {
+    const { push } = this.#request(this.#run(id), requestId)
+    return push && structuredClone(await push)
+  }
+
   async answer(id: RunId, requestId: RequestId, input: Answer) {
     const run = this.#run(id)
     const entry = this.#request(run, requestId)
@@ -267,21 +276,21 @@ export class FakeRunner implements Runner {
     return structuredClone(this.#run(id).status)
   }
 
-  async *events(id: RunId, after: Cursor) {
+  async *events(id: RunId, after: Cursor, { follow = true }: { follow?: boolean } = {}) {
     const run = this.#run(id)
     let next = parse(cursorSchema, after)
     while (true) {
       while (next < run.events.length) yield structuredClone(run.events[next++])
-      if (!isRunning(run, 'fetch') && !isRunning(run, 'work')) return
+      if (!follow || (!isRunning(run, 'fetch') && !isRunning(run, 'work'))) return
       await once(run.changes, 'change')
     }
   }
 
   async stop(id: RunId) {
     parse(idSchema, id)
+    this.#world.stopped.add(id)
     const run = this.#world.runs.get(id)
     if (!run) return
-    run.stopped = true
     end(run, 'fetch', { outcome: 'stopped' })
     end(run, 'work', { outcome: 'stopped' })
   }
@@ -372,7 +381,7 @@ export class FakeRunner implements Runner {
 
   async #work(run: FakeRun, steps: AgentStep[]) {
     const { totalMs, silenceMs } = this.#world.limits
-    const total = setTimeout(() => end(run, 'work', { outcome: 'timed_out', limit: 'total' }), totalMs)
+    const total = setTimeout(() => end(run, 'work', { outcome: 'timed_out', limit: 'total' }), run.began + totalMs - Date.now())
     const silence = setTimeout(() => end(run, 'work', { outcome: 'timed_out', limit: 'silence' }), silenceMs)
     const log = (body: RunnerEventBody) => {
       silence.refresh()
@@ -395,7 +404,7 @@ export class FakeRunner implements Runner {
           log({ kind: 'command', command: cutText(step.command), exitCode: step.exitCode, output: cutText(step.output) })
           break
         case 'change':
-          log({ kind: 'files', repository: step.repository, files: [...step.files] })
+          log({ kind: 'files', repository: step.repository, files: [...step.files], total: step.files.length })
           break
         case 'ask': {
           const asked = agentAskSchema.safeParse(step.request)

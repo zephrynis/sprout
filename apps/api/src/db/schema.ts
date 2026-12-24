@@ -31,7 +31,7 @@ export const issueEventType = pgEnum('issue_event_type', [
 ])
 
 export const workspaceRole = pgEnum('workspace_role', ['owner', 'member'])
-export const notificationType = pgEnum('notification_type', ['assignment', 'comment', 'status', 'pull_request'])
+export const notificationType = pgEnum('notification_type', ['assignment', 'comment', 'status', 'pull_request', 'agent'])
 
 export const users = pgTable('users', {
   id: id(),
@@ -530,7 +530,7 @@ export const issueEvents = pgTable(
   (table) => [index().on(table.issueId)],
 )
 
-/** One entry in a person's inbox, pointing at what caused it: an issue's timeline event, or a pull request's. */
+/** One entry in a person's inbox, pointing at what caused it: an issue's timeline event, a pull request's, or a run that ended. */
 export const notifications = pgTable(
   'notifications',
   {
@@ -545,6 +545,7 @@ export const notifications = pgTable(
     issueId: uuid().references(() => issues.id, { onDelete: 'cascade' }),
     eventId: uuid().references(() => issueEvents.id, { onDelete: 'cascade' }),
     pullRequestEventId: uuid().references((): AnyPgColumn => pullRequestEvents.id, { onDelete: 'cascade' }),
+    agentRunId: uuid().references((): AnyPgColumn => agentRuns.id, { onDelete: 'cascade' }),
     type: notificationType().notNull(),
     /** Null while unread. */
     readAt: timestamp({ withTimezone: true }),
@@ -554,9 +555,9 @@ export const notifications = pgTable(
     index().on(table.userId, table.createdAt),
     check(
       'notifications_subject_check',
-      sql`case when ${table.pullRequestEventId} is null
+      sql`case when ${table.pullRequestEventId} is null and ${table.agentRunId} is null
         then ${table.issueId} is not null and ${table.eventId} is not null
-        else ${table.issueId} is null and ${table.eventId} is null
+        else ${table.issueId} is null and ${table.eventId} is null and num_nonnulls(${table.pullRequestEventId}, ${table.agentRunId}) = 1
       end`,
     ),
   ],
@@ -785,7 +786,7 @@ export const syncJobs = pgTable(
 )
 
 // ---------------------------------------------------------------------------
-// Agents. See docs/agents-design.md. Only the settings, exclusions and accounts are used so far.
+// Agents. See docs/agents-design.md.
 
 /** What a workspace's owners chose for agents. Without a row: off, and every default below. */
 export const agentSettings = pgTable('agent_settings', {
@@ -892,6 +893,8 @@ export const agentRuns = pgTable(
     /** The starter's own account at the code host, which pushes are made with. */
     connectionId: uuid().references(() => connections.id, { onDelete: 'set null' }),
     accountId: uuid().references(() => agentAccounts.id, { onDelete: 'set null' }),
+    /** The account's `revision` that the starter agreed to. With another one it can be someone else's Claude account. */
+    accountRevision: integer(),
     state: agentRunState().notNull().default('queued'),
     /** The runner's stage: `fetch` or `work`. Null while there is none. */
     stage: text(),
@@ -901,13 +904,31 @@ export const agentRuns = pgTable(
     branchPrefix: text().notNull(),
     /** When it was first allowed to open a private repository. Never cleared. */
     openedPrivateAt: timestamp({ withTimezone: true }),
-    /** When the permission to push ends. Null before there is one. */
+    /** When the permission to push ended. Null as long as the run may go on. */
     pushUntil: timestamp({ withTimezone: true }),
+    /** Who the agent's commits are from, fixed when the work starts. Null: this run cannot publish. */
+    committerEmail: text(),
+    /** What the starter has to know about its pushes, such as that one may have come too late. */
+    warnings: jsonb().$type<string[]>().notNull().default([]),
     limits: jsonb().$type<AgentRunLimits>().notNull().default({}),
     /** Why it ended, in words for the starter. */
     endReason: text(),
+    /** What the starter has to do before another run can work: `sign_in`, or null. */
+    needs: text(),
     /** Chosen by the browser for each press of Start, so that sending it twice starts one run. */
     requestId: uuid().notNull(),
+    /** Someone stopped it, or it may no longer go on. It ends once the runner has ended its containers. */
+    stopRequestedAt: timestamp({ withTimezone: true }),
+    /** When an API instance has to look at it next. While one does, a moment after which another may take over. */
+    dueAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    /** Whoever is looking at it now. Nobody else may save anything about it. */
+    claimId: uuid(),
+    /** Since when looking at it has failed. Null while that works. */
+    failingSince: timestamp({ withTimezone: true }),
+    /** It has ended and its files are kept, but the runner has not confirmed yet that nothing more can start in them. */
+    stopPending: boolean().notNull().default(false),
+    /** When the runner is to delete what is left of it. Null before it has ended and once that is done. */
+    removeAt: timestamp({ withTimezone: true }),
     createdAt: createdAt(),
     startedAt: timestamp({ withTimezone: true }),
     endedAt: timestamp({ withTimezone: true }),
@@ -922,6 +943,21 @@ export const agentRuns = pgTable(
     index().on(table.issueId),
     index().on(table.state, table.createdAt),
   ],
+)
+
+/**
+ * Runs the runner may know of, from before it first hears of one until it has confirmed its removal. This
+ * refers to no other table on purpose: a run can be deleted, such as with its workspace, and still has to
+ * be stopped and removed there.
+ */
+export const agentRunsAtRunner = pgTable(
+  'agent_runs_at_runner',
+  {
+    runId: uuid().primaryKey(),
+    /** When to try to remove it next, once the run itself is gone. */
+    dueAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index().on(table.dueAt)],
 )
 
 /** A repository a run opened, as it was at that moment. Written before the run is given access. */
@@ -942,7 +978,7 @@ export const agentRunRepositories = pgTable(
     /** `public`, `private`, `internal` or `unknown`. All but the first count as private. */
     visibility: text().notNull(),
     baseBranch: text().notNull(),
-    /** The commit it started from. Null until it has been fetched. */
+    /** The commit it started from. Null until it is about to be fetched. */
     baseSha: text(),
     createdAt: createdAt(),
   },
@@ -962,13 +998,15 @@ export const agentRunBranches = pgTable(
     name: text().notNull(),
     /** The branch below it, in the same repository. Null: it is based on the starting branch. */
     parentId: uuid().references((): AnyPgColumn => agentRunBranches.id, { onDelete: 'cascade' }),
-    /** The exact commit Sprout last pushed. The branch is the run's only while this is its tip. */
+    /** Where Sprout last knew it: as pushed, or as a person confirmed it. The branch is the run's only while this is its tip. */
     pushedSha: text(),
     /** Someone else has changed it, so it may be added to but never rewritten. */
     changedByOthers: boolean().notNull().default(false),
     pullRequestId: uuid().references(() => pullRequests.id, { onDelete: 'set null' }),
     /** Known as soon as the host has opened it, before Sprout has read it. */
     pullRequestNumber: integer(),
+    /** Saved before a draft is asked for, and part of its description, so that it can be found if its number is lost. */
+    pullAttempt: text(),
     createdAt: createdAt(),
   },
   (table) => [unique().on(table.runRepositoryId, table.name), index().on(table.pullRequestId)],
@@ -994,10 +1032,18 @@ export const agentRunPushes = pgTable(
     beforeSha: text(),
     afterSha: text(),
     rewritten: boolean().notNull().default(false),
-    /** `started`, `done`, `refused`, `failed` or `unknown`. */
+    /** The branch it goes on top of. Null: the starting branch. */
+    below: text(),
+    /**
+     * `started`, `done`, `refused`, `failed` or `unknown`. While a run has one that is `started` or
+     * `unknown`, it can publish nothing else. Only a person can settle an `unknown` one.
+     */
     result: text().notNull(),
     /** Why it was refused or failed. */
     reason: text(),
+    /** Who said whether the branch is the run's, when nobody knew. */
+    settledById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    settledAt: timestamp({ withTimezone: true }),
     createdAt: createdAt(),
   },
   (table) => [index().on(table.runId, table.createdAt), index().on(table.branchId)],
@@ -1010,9 +1056,11 @@ export const agentRunEvents = pgTable(
     runId: uuid()
       .notNull()
       .references(() => agentRuns.id, { onDelete: 'cascade' }),
-    /** Counts up from 1 within the run. */
+    /** Counts up from 1 within the run. The runner's cursor. */
     sequence: integer().notNull(),
+    /** `message`, `command` or `files`. */
     kind: text().notNull(),
+    /** What the agent said. For the others JSON: see `textOf` in `agents/log.ts`. */
     text: text().notNull(),
     createdAt: createdAt(),
   },

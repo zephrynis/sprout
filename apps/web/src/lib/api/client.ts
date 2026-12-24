@@ -37,10 +37,10 @@ export class NotFoundError extends ApiError {}
 export class UnauthorizedError extends ApiError {}
 
 /** Calls one endpoint. Also used by `pull-requests.ts`, which holds that feature's endpoints. */
-export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function request<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
   const response = await fetch(`/api${path}`, {
     method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    headers: body === undefined ? headers : { 'Content-Type': 'application/json', ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
 
@@ -455,7 +455,32 @@ export interface PullRequestNotification {
   pullRequest: { id: string; number: number; title: string; state: PullRequestState; repository: string }
 }
 
-export type InboxNotification = IssueNotification | PullRequestNotification
+/** One entry in the inbox about a run you started, which has ended. */
+export interface AgentNotification {
+  id: string
+  type: 'agent'
+  /** `needs_you`: another run cannot work until you have done something. */
+  event: 'finished' | 'failed' | 'needs_you'
+  read: boolean
+  time: string
+  run: {
+    id: string
+    issueKey: string
+    state: 'done' | 'failed' | 'stopped' | 'timed_out'
+    endReason: string | null
+    /** Someone has to say whether its branches are the run's. */
+    hasUnclearPush: boolean
+    startedAt: string | null
+    endedAt: string | null
+    /** Null once the workspace no longer shows it. */
+    repository: string | null
+    pullRequest: { id: string; number: number } | null
+  }
+  /** Null once it was deleted. */
+  issue: { key: string; title: string; status: IssueStatus } | null
+}
+
+export type InboxNotification = IssueNotification | PullRequestNotification | AgentNotification
 
 /** Which news about pull requests reaches someone's inbox. */
 export interface NotificationSettings {
@@ -540,6 +565,8 @@ type WireNotification = Omit<IssueNotification, 'time' | 'actor'> & {
   createdAt: string
   actor: Named | null
 }
+
+type WireAgentNotification = Omit<AgentNotification, 'time'> & { createdAt: string }
 
 // ---------------------------------------------------------------------------
 // Converting between API and UI shapes
@@ -806,9 +833,12 @@ export const api = {
     toIssue(await request<WireIssue>('POST', `/issues/${segment(key)}/comments`, body)),
 
   listNotifications: async (): Promise<InboxNotification[]> =>
-    (await request<(WireNotification | WirePullRequestNotification)[]>('GET', '/notifications?include=pull_requests')).map(
+    (
+      await request<(WireNotification | WirePullRequestNotification | WireAgentNotification)[]>('GET', '/notifications?include=pull_requests,agents')
+    ).map(
       (wire): InboxNotification => {
         const time = relativeTime(wire.createdAt)
+        if (wire.type === 'agent') return { ...wire, time }
         if (wire.type === 'pull_request') return { ...wire, time, actor: wire.actor?.name ?? null }
         return { ...wire, time, actor: actorName(wire.actor) }
       },

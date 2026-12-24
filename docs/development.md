@@ -41,9 +41,9 @@ The API tests run against a separate `<database>_test` database, which they crea
 docker compose exec api pnpm test
 ```
 
-The web app only has a few tests, in `apps/web/test`, for the order and address of issue lists, for what happens when a code host refuses something, and for when an old answer arrives after a change to an agent account. The [CI workflow](../.github/workflows/ci.yaml) runs the typecheck, lint and all three sets of tests on every pull request.
+The web app only has a few tests, in `apps/web/test`, for the order and address of issue lists, for what happens when a code host refuses something, for when an old answer arrives after a change to an agent account, and for the log of an agent's run. The [CI workflow](../.github/workflows/ci.yaml) runs the typecheck, lint and all three sets of tests on every pull request.
 
-Some runner tests start real containers, with stand-ins for Claude Code and the code host. Those in `claude.test.ts` install the real Claude Code and give it dummy credentials and a stand-in for Anthropic's API. They all need Docker Engine 28 or newer, take a few minutes and remove what they started. Without Docker they are skipped, except in CI, where they fail.
+Some runner tests start real containers, with stand-ins for Claude Code and the code host. Those in `claude.test.ts` and `stages.test.ts` install the real Claude Code and give it dummy credentials and a stand-in for Anthropic's API. The latter also fetch from a server of their own and push to it, with real git. They all need Docker Engine 28 or newer, take a few minutes and remove what they started. Without Docker they are skipped, except in CI, where they fail.
 
 ### Tests with Kubernetes
 
@@ -70,18 +70,22 @@ Current versions of kind enforce NetworkPolicy. The tests check that: whatever t
 
 ## Signing in to Claude Code
 
-There is no supported way to install [agents](agents-design.md) yet. To work on the sign-in, build the two images and start the runner next to an API that runs without containers:
+There is no supported way to install [agents](agents-design.md) yet. To work on them, build the images and start the runner next to an API that runs without containers:
 
 ```sh
 cd apps/runner
 docker build -t sprout-agents-gateway --target gateway .
 docker build -t sprout-agents-claude --target claude .
+docker build -t sprout-agents-git --target git .
+docker build -t sprout-agents-tools --target tools .
 SPROUT_RUNNER_SECRET=<at least 32 characters> node src/index.ts   # on 127.0.0.1:3100
 ```
 
 Set `SPROUT_RUNNER_URL=http://127.0.0.1:3100` and the same secret in `apps/api/.env`, and **Agents** appears in the account settings. With Docker Desktop on Windows, also set `DOCKER_SOCKET=//./pipe/dockerDesktopLinuxEngine` for the runner. Whoever has the secret can use every sign-in, and the runner controls Docker, so keep its port off the network.
 
-Signing in keeps a real credential in a Docker volume. **Disconnect** on the page removes it. `docker volume ls --filter label=sprout.agents` lists what is there.
+The runner's limits can be changed with `RUN_MINUTES` (60), `SILENT_MINUTES` (10), `MAX_TURNS` (200), `AGENT_MEMORY_MB`, `AGENT_CPUS`, `TOOLS_MEMORY_MB` and `TOOLS_CPUS`. `TOOLS_HOSTS` lists what commands may reach, as `name:port` with commas in between, by default the npm registry, and `PRIVATE_HOSTS` which hosts may have a private address. For the API, `SPROUT_AGENTS_AT_ONCE` is how many runs there may be at once (2).
+
+Signing in keeps a real credential in a Docker volume. **Disconnect** on the page removes it. `docker volume ls --filter label=sprout.agents` lists what is there. Every run that got as far as the runner leaves one small empty volume for good, which keeps it from ever starting again. Do not prune these (see [the design](agents-design.md#what-step-6-settled)).
 
 ## Project layout
 
@@ -100,13 +104,13 @@ apps/api                 HTTP API
   src/secrets.ts         Encrypts secrets before they are stored
   src/outbound.ts        Guarded client for calling servers whose address someone entered
   src/connections/       Connections to outside services: registry.ts lists the providers, one file each
-  src/agents/            Calls the runner
+  src/agents/            Starts runs, sees them through, publishes and calls the runner
   src/pulls/             Pull requests: sync, links, notifications, and acting.ts, which every action passes through
   src/test/code-host.ts  Stand-in GitHub, GitLab and Forgejo for the tests; pull-request-host.ts is its larger half
   src/db/schema.ts       Database tables
   drizzle/               SQL migrations, applied automatically when the API starts
   src/seed.ts            Demo data for local development
-apps/runner              Runs agents in containers. So far it only signs people in (see agents-design.md)
+apps/runner              Runs agents in containers. Signs people in, fetches, works and publishes (see agents-design.md)
   src/index.ts           Starts it with Docker; server.ts is what the API calls
   src/runner.ts          What every backend does
   src/input.ts           What it accepts, and the checks on it

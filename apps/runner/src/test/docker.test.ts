@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { after, afterEach, before, describe, test } from 'node:test'
 import type { DockerRunner } from '../docker/docker.ts'
 import { Engine } from '../docker/engine.ts'
-import { defaultLimits, maxEventText } from '../runner.ts'
+import { type AllowedPush, type RunId, defaultLimits, maxEventText } from '../runner.ts'
 import { testRunner } from './contract.ts'
-import { type World, commit, connect, createWorld, docker, ended, say, signInCode, skip, standIn, until, work } from './docker/world.ts'
+import { type World, commit, connect, createWorld, docker, ended, readAll, say, signInCode, skip, standIn, until, work } from './docker/world.ts'
 
 describe('Docker', { skip }, () => {
   let world: World
@@ -100,6 +100,77 @@ describe('Docker', { skip }, () => {
       // It ignores being asked to stop, so more than this would mean that it was given time to go on.
       const { length } = await docker('logs', agent)
       assert.ok(length > 1_900_000 && length < 20_000_000, `${length} bytes`)
+    })
+
+    test('ends a fetch when the code host sends messages without end', async () => {
+      const { programs } = world.config
+      runner = await world.open({ programs: { ...programs, fetch: standIn('flood') } })
+      const run = randomUUID()
+      await runner.startStage(run, 'fetch', (await world.createRepository()).input)
+      const end = await until('the fetch to end', async () => {
+        const { fetch } = await runner.status(run)
+        return fetch.state === 'ended' && fetch.end
+      })
+      assert.ok(end.outcome === 'failed' && end.reason === 'error' && end.message.includes('too many'), JSON.stringify(end))
+      const [container] = await world.containers(run, 'fetch')
+      const { length } = await docker('logs', container)
+      assert.ok(length > 900_000 && length < 20_000_000, `${length} bytes`)
+    })
+
+    test('clears up beside the sign-in after a run, however it ended, and before one', async () => {
+      runner = await world.open()
+      const account = await connect(runner)
+      const volume = `${world.config.name}-account-${account}`
+      const inVolume = (command: string) =>
+        docker('run', '--rm', '--network', 'none', '-u', '1000:3000', '-v', `${volume}:/claude`, world.config.gatewayImage, 'sh', '-c', command)
+      const leave = () => inVolume('mkdir -p /claude/projects && echo private-code > /claude/projects/record && echo {} > /claude/settings.json')
+      const isClear = () => until('the volume to be clear', async () => (await inVolume('ls -A /claude')) === '.credentials.json')
+
+      const stopped = await work(runner, [{ do: 'hang' }], account)
+      await leave()
+      await runner.stop(stopped)
+      await isClear()
+
+      const killed = await work(runner, [{ do: 'hang' }], account)
+      await leave()
+      await docker('kill', ...(await world.containers(killed, 'agent')))
+      await isClear()
+
+      // It ends while there is no runner to see it.
+      const unseen = await work(runner, [{ do: 'hang' }], account)
+      await leave()
+      await runner.close()
+      await docker('kill', ...(await world.containers(unseen, 'agent')))
+      runner = await world.open()
+      await isClear()
+
+      // Nothing starts beside what could not be cleared.
+      await leave()
+      await runner.close()
+      const { programs } = world.config
+      runner = await world.open({ programs: { ...programs, clear: standIn('accountBroken') } })
+      await assert.rejects(work(runner, [], account), /clear container/)
+      await runner.close()
+      runner = await world.open()
+      const next = await work(runner, [{ do: 'hang' }], account)
+      assert.equal(await inVolume('ls -A /claude'), '.credentials.json')
+      await runner.stop(next)
+    })
+
+    test('says that a run is lost if all its containers ended while there was no runner, as after a restart of the host', async () => {
+      runner = await world.open()
+      const account = await connect(runner)
+      const run = await work(runner, [{ do: 'say', text: 'before' }, { do: 'hang' }], account)
+      await until('the first event', async () => (await readAll(runner, run, { follow: false })).length > 0)
+      await runner.close()
+      await docker('kill', ...(await docker('ps', '-q', '--filter', `label=sprout.run=${run}`)).split('\n'))
+      runner = await world.open()
+      const end = await ended(runner, run)
+      assert.ok(end.outcome === 'failed' && end.reason === 'lost', JSON.stringify(end))
+      // What it said is still there, its network is not, and the account is free.
+      assert.deepEqual((await readAll(runner, run)).map((event) => event.kind === 'message' && event.text), ['before'])
+      await until('the network to go', async () => (await docker('network', 'ls', '-q', '--filter', `label=sprout.run=${run}`)) === '')
+      await ended(runner, await work(runner, [], account))
     })
 
     test('ends a sign-in that prints without end', async () => {
@@ -273,6 +344,163 @@ describe('Docker', { skip }, () => {
       assert.deepEqual(await ended(runner, run), { outcome: 'timed_out', limit: 'total' })
     })
 
+    test('a slow fetch takes its time from the work, also when the runner restarts during each', async () => {
+      const totalMs = 36_000
+      const changes = { programs: { ...world.config.programs, fetch: standIn('fetchSlow') }, limits: { ...defaultLimits, totalMs } }
+      runner = await world.open(changes)
+      const account = await connect(runner)
+      const { input } = await world.createRepository()
+      const fetched = (run: string) =>
+        until('the fetch to end', async () => {
+          const { fetch } = await runner.status(run)
+          return fetch.state === 'ended' && fetch
+        })
+      const restart = async () => {
+        await runner.close()
+        runner = await world.open(changes)
+      }
+
+      const run = randomUUID()
+      await runner.startStage(run, 'fetch', { ...input, token: '18000' })
+      await restart()
+      const fetch = await fetched(run)
+      assert.deepEqual(fetch.end, { outcome: 'done' })
+      await runner.startStage(run, 'work', { account, prompt: say([{ do: 'hang' }]) })
+      await restart()
+      assert.deepEqual(await ended(runner, run), { outcome: 'timed_out', limit: 'total' })
+      const { work: worked } = await runner.status(run)
+      assert.ok(worked.state === 'ended')
+      const took = Date.parse(worked.endedAt) - Date.parse(fetch.startedAt)
+      assert.ok(took < totalMs + 9000, `${took} ms`)
+
+      // One that never ends is ended itself, and nothing can follow it.
+      const endless = randomUUID()
+      await runner.startStage(endless, 'fetch', { ...input, token: '3600000' })
+      await restart()
+      assert.deepEqual((await fetched(endless)).end, { outcome: 'timed_out', limit: 'total' })
+      await assert.rejects(runner.startStage(endless, 'work', { account, prompt: say([]) }), { code: 'timed_out' })
+    })
+
+    /** Lets the runner's calls to Docker take longer, until what this returns is called. */
+    function interfere(changes: Partial<Pick<Engine, 'attach' | 'createContainer' | 'startContainer'>>) {
+      const { attach, createContainer, startContainer } = Engine.prototype
+      Object.assign(Engine.prototype, changes)
+      return () => void Object.assign(Engine.prototype, { attach, createContainer, startContainer })
+    }
+
+    test('starts nothing and hands over no input if the time ends while a stage is being set up', async () => {
+      const totalMs = 20_000
+      runner = await world.open({ limits: { ...defaultLimits, totalMs } })
+      const { input } = await world.createRepository()
+      const { attach, createContainer, startContainer } = Engine.prototype
+      const cases = [
+        // What has to be done before, the container itself, and Docker taking its time to start it.
+        { stage: 'work', slow: 'clear', starts: false },
+        { stage: 'work', slow: 'tools', starts: false },
+        { stage: 'work', slow: 'agent', starts: false },
+        { stage: 'work', slow: 'agent', starts: true },
+        { stage: 'fetch', slow: 'gateway', starts: false },
+        { stage: 'fetch', slow: 'fetch', starts: false },
+        { stage: 'fetch', slow: 'fetch', starts: true },
+      ] as const
+      for (const { stage, slow, starts } of cases) {
+        const what = `${stage}, slow ${slow}, ${starts ? 'after' : 'before'} the start`
+        const account = await connect(runner)
+        const run = randomUUID()
+        await runner.startStage(run, 'fetch', input)
+        const { startedAt } = await until('the fetch', async () => {
+          const { fetch } = await runner.status(run)
+          return fetch.state === 'ended' && fetch
+        })
+        const kinds = new Map<string, string>()
+        const started: string[] = []
+        const given: string[] = []
+        // The run began before its first container did, so by then its time is over.
+        const late = () => new Promise((resolve) => setTimeout(resolve, Date.parse(startedAt) + totalMs + 100 - Date.now()))
+        const restore = interfere({
+          async createContainer(name, spec) {
+            const id = await createContainer.call(this, name, spec)
+            const kind = (spec as { Labels: Record<string, string> }).Labels['sprout.kind']
+            kinds.set(id, kind)
+            if (kind === slow && !starts) await late()
+            return id
+          },
+          async startContainer(id) {
+            await startContainer.call(this, id)
+            started.push(kinds.get(id)!)
+            if (kinds.get(id) === slow && starts) await late()
+          },
+          // Its end without a value is Node's own, when the other side has closed.
+          async attach(id) {
+            const stream = await attach.call(this, id)
+            const write = stream.write
+            stream.write = function (this: typeof stream, ...values: unknown[]) {
+              if (values[0] !== undefined) given.push(kinds.get(id)!)
+              return (write as (...all: unknown[]) => boolean).apply(this, values)
+            } as typeof write
+            const end = stream.end
+            stream.end = function (this: typeof stream, ...values: unknown[]) {
+              if (values[0] !== undefined) given.push(kinds.get(id)!)
+              return (end as (...all: unknown[]) => typeof stream).apply(this, values)
+            } as typeof end
+            return stream
+          },
+        })
+        try {
+          const start = stage === 'fetch' ? runner.startStage(run, 'fetch', input) : runner.startStage(run, 'work', { account, prompt: say([]) })
+          await assert.rejects(start, { code: 'timed_out' }, what)
+        } finally {
+          restore()
+        }
+        const main = stage === 'fetch' ? 'fetch' : 'agent'
+        assert.ok([...kinds.values()].includes(slow), what)
+        assert.equal(started.includes(main), starts, what)
+        assert.ok(!given.includes(main), what)
+        // It is as if this start had never been tried, and the account is free.
+        const status = await runner.status(run)
+        assert.equal(status.work.state, 'not_started', what)
+        assert.ok(status.fetch.state === 'ended' && status.fetch.startedAt === startedAt, what)
+        for (const kind of ['agent', 'tools', 'gateway']) assert.deepEqual(await world.containers(run, kind), [], what)
+        assert.equal(await docker('network', 'ls', '-q', '--filter', `label=sprout.run=${run}`), '', what)
+        assert.notEqual(await runner.account(account), null)
+        await runner.remove(run)
+      }
+    })
+
+    test('a stop counts for a run whose first stage is still being set up', async () => {
+      runner = await world.open()
+      const account = await connect(runner)
+      const { createContainer } = Engine.prototype
+      let release = () => {}
+      const held = new Promise<void>((resolve) => (release = resolve))
+      let arrived = () => {}
+      const isThere = new Promise<void>((resolve) => (arrived = resolve))
+      const restore = interfere({
+        async createContainer(name, spec) {
+          if ((spec as { Labels: Record<string, string> }).Labels['sprout.kind'] === 'clear') {
+            arrived()
+            await held
+          }
+          return createContainer.call(this, name, spec)
+        },
+      })
+      const run = randomUUID()
+      try {
+        const starting = runner.startStage(run, 'work', { account, prompt: say([{ do: 'hang' }]) })
+        await isThere
+        // Nothing of the run exists yet.
+        assert.deepEqual(await runner.list(), [])
+        const stopping = runner.stop(run)
+        release()
+        await starting
+        await stopping
+      } finally {
+        release()
+        restore()
+      }
+      assert.deepEqual(await ended(runner, run), { outcome: 'stopped' })
+    })
+
     test('passes on an answer that was given while the gateway could not hear it', async () => {
       runner = await world.open()
       const run = await work(runner, [{ do: 'ask', request: { kind: 'open', repository: 'acme/app' } }])
@@ -288,6 +516,107 @@ describe('Docker', { skip }, () => {
       await world.engine.createVolume(`${name}-note-answer-${request.id}`, { 'sprout.agents': name, ...labels, 'sprout.value': value })
       runner = await world.open()
       assert.deepEqual(await ended(runner, run), { outcome: 'done' })
+    })
+
+    describe('publishing', () => {
+      const name = 'sprout/spr-1-abcd/1-first'
+      let repository: Awaited<ReturnType<World['createRepository']>>
+      const allowed = (): AllowedPush => ({
+        ...{ repository: 'acme/app', url: repository.input.url, prefix: 'sprout/spr-1-abcd', startingBranch: 'main', startingCommit: commit('a') },
+        ...{ committerEmail: 'ada@example.com', allowWorkflowChanges: false, token: 'push-token-value' },
+        branches: [{ name, commit: commit('b'), expected: null, mayRewrite: true }],
+      })
+      const branch = async () => (await repository.branches())[name] ?? null
+      const isRunning = async (run: RunId, kind: string) => {
+        const [id] = await world.containers(run, kind)
+        return Boolean(id) && (await docker('inspect', '-f', '{{.State.Running}}', id)) === 'true'
+      }
+
+      /** With `stuck` in the place of one of the programs. */
+      async function ask(changes: Parameters<World['open']>[0], stuck?: 'check' | 'push') {
+        const { programs } = world.config
+        runner = await world.open({ ...changes, ...(stuck && { programs: { ...programs, [stuck]: standIn('stuck') } }) })
+        repository = await world.createRepository()
+        const branches = [{ name, commit: commit('b'), title: 'x', description: '' }]
+        const run = await work(runner, [{ do: 'ask', request: { kind: 'publish', repository: 'acme/app', branches } }, { do: 'hang' }])
+        const [{ id }] = await until('the request', async () => {
+          const found = await runner.requests(run)
+          return found.length > 0 && found
+        })
+        return { run, id }
+      }
+
+      test('ends a check that hangs, which is a refusal, and sends nothing', async () => {
+        const { run, id } = await ask({ checkMs: 3000 }, 'check')
+        const result = await runner.publish(run, id, allowed())
+        assert.ok(result.result === 'refused' && result.reason.includes('took too long'), JSON.stringify(result))
+        assert.equal(await isRunning(run, 'check'), false)
+        assert.deepEqual(await world.containers(run, 'push'), [])
+        assert.deepEqual(await runner.published(run, id), result)
+        assert.equal(await branch(), null)
+        // The run itself goes on.
+        assert.equal((await runner.status(run)).work.state, 'running')
+      })
+
+      test('ends a push that hangs, and does not know how that went', async () => {
+        const { run, id } = await ask({ pushMs: 3000 }, 'push')
+        assert.deepEqual(await runner.publish(run, id, allowed()), { result: 'unknown' })
+        assert.equal(await isRunning(run, 'push'), false)
+        // Never a second one, not even if the container is gone or another runner is asked.
+        await docker('rm', '-f', ...(await world.containers(run, 'push')))
+        await runner.close()
+        runner = await world.open()
+        assert.deepEqual(await runner.publish(run, id, allowed()), { result: 'unknown' })
+        assert.deepEqual(await runner.published(run, id), { result: 'unknown' })
+        assert.deepEqual(await world.containers(run, 'push'), [])
+      })
+
+      test('a stop gets through during a check, and nothing is pushed after it', async () => {
+        const { run, id } = await ask({}, 'check')
+        const publishing = runner.publish(run, id, allowed())
+        await until('the check', () => isRunning(run, 'check'))
+        await runner.stop(run)
+        assert.equal((await publishing).result, 'refused')
+        assert.equal((await runner.published(run, id))?.result, 'refused')
+        assert.equal(await isRunning(run, 'check'), false)
+        assert.deepEqual(await world.containers(run, 'push'), [])
+      })
+
+      test('goes on after a restart in the middle of a check, whose limit still holds', async () => {
+        const { run, id } = await ask({}, 'check')
+        const publishing = assert.rejects(runner.publish(run, id, allowed()), { code: 'not_ready' })
+        await until('the check', () => isRunning(run, 'check'))
+        await runner.close()
+        await publishing
+        runner = await world.open({ checkMs: 1000 })
+        const result = await runner.published(run, id)
+        assert.ok(result?.result === 'refused', JSON.stringify(result))
+      })
+
+      test('a check counts only for the rules it went by', async () => {
+        const { run, id } = await ask({})
+        const { createContainer } = Engine.prototype
+        const checks: string[] = []
+        Engine.prototype.createContainer = async function (container, spec) {
+          const kind = (spec as { Labels: Record<string, string> }).Labels['sprout.kind']
+          if (kind === 'check') checks.push(container)
+          // The commits pass, but at first nothing can be pushed.
+          if (kind === 'push' && checks.length < 2) throw new Error('Docker has a bad moment.')
+          return createContainer.call(this, container, spec)
+        }
+        try {
+          await assert.rejects(runner.publish(run, id, allowed()), /bad moment/)
+          assert.equal(await runner.published(run, id), null)
+          // The same rules need no second check.
+          await assert.rejects(runner.publish(run, id, allowed()), /bad moment/)
+          assert.equal(checks.length, 1)
+          assert.equal((await runner.publish(run, id, { ...allowed(), allowWorkflowChanges: true })).result, 'pushed')
+          assert.equal(checks.length, 2)
+          assert.equal(await branch(), commit('b'))
+        } finally {
+          Engine.prototype.createContainer = createContainer
+        }
+      })
     })
 
     test('takes away what was half set up when an earlier runner stopped', async () => {
@@ -314,7 +643,7 @@ describe('Docker', { skip }, () => {
       assert.equal(await docker('volume', 'ls', '-q', '--filter', `name=${account}`), '')
     })
 
-    test('a removed run leaves no container, network or volume', async () => {
+    test('a removed run leaves nothing but the note that it was stopped', async () => {
       runner = await world.open()
       const run = await work(runner, [{ do: 'hang' }])
       await runner.startStage(run, 'fetch', (await world.createRepository()).input)
@@ -322,7 +651,7 @@ describe('Docker', { skip }, () => {
       const filter = ['--filter', `label=sprout.run=${run}`]
       assert.equal(await docker('ps', '-aq', ...filter), '')
       assert.equal(await docker('network', 'ls', '-q', ...filter), '')
-      assert.equal(await docker('volume', 'ls', '-q', ...filter), '')
+      assert.equal(await docker('volume', 'ls', '-q', ...filter), `${world.config.name}-note-stop-${run}`)
     })
 
     test('nothing starts if an image is missing or Docker is not there', async () => {

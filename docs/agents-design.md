@@ -1,6 +1,6 @@
 # AI development in Sprout: design
 
-**Status: being built in the steps of section 12. So far there are the tables and settings of step 2, the runner interface of step 3, the Docker containers and gateway of step 4, signing in to Claude Code of step 5, and the Kubernetes backend and Helm values of step 10. What fetches, works and pushes in those containers is still a stand-in, so no agent can run.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
+**Status: being built in the steps of section 12. So far there are the tables and settings of step 2, the runner interface of step 3, the Docker containers and gateway of step 4, signing in to Claude Code of step 5, fetching and working of step 6, publishing of step 7, the screens of step 8, and the Kubernetes backend and Helm values of step 10. An agent can work on an issue, but nothing it does leaves its containers yet: publishing is switched off until [a trial with the real GitHub](agents-publishing.md#the-provider-trial). The screens are step 8 and a supported way to install it is step 9.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
 
 First release: someone presses **Start work** on an issue. An agent works on it in isolated containers, with the browser closed if they like. It pushes to its own branches as often as it wants, in one or more repositories, and opens linked draft pull requests. They are reviewed and merged in Sprout by people. Claude Code comes first; GitHub's native stacks, Codex, triage and summaries come later.
 
@@ -81,9 +81,10 @@ interface Runner {
   startStage(run: RunId, stage: 'fetch' | 'work', input: StageInput): Promise<void>
   requests(run: RunId): Promise<AgentRequest[]>                   // open, sync or publish; never trusted
   publish(run: RunId, request: RequestId, allowed: AllowedPush): Promise<PublishResult>
+  published(run: RunId, request: RequestId): Promise<PublishResult | null>  // how that ended; begins nothing
   answer(run: RunId, request: RequestId, answer: Answer): Promise<void>
   status(run: RunId): Promise<RunStatus>                          // of both stages
-  events(run: RunId, after: Cursor): AsyncIterable<RunnerEvent>
+  events(run: RunId, after: Cursor, options?: { follow?: boolean }): AsyncIterable<RunnerEvent>
   stop(run: RunId): Promise<void>
   remove(run: RunId): Promise<void>
   list(): Promise<RunId[]>                                        // for tidying up after a restart
@@ -116,7 +117,8 @@ Claude edits files directly and runs commands, including git, through the MCP se
 ```
 claude --restricted -p … --tools Read,Edit,Write,Glob,Grep
        --strict-mcp-config --mcp-config <ours> --permission-mode dontAsk
-       --allowedTools Read,Edit,Write,mcp__sprout_tools__run,…open,…publish,…sync --output-format stream-json --verbose
+       --allowedTools Read,Edit,Write,mcp__sprout_tools__run,…open,…publish,…sync
+       --no-session-persistence --max-turns … --output-format stream-json --verbose
 ```
 
 `--restricted` removes tools that run commands, keeps file tools inside the working directory and some of Claude Code's own files, and ignores the repository's own Claude settings. That last point matters: without it, `claude -p` "runs the hooks in a project's `.claude/settings.json`", which would be repository code beside the sign-in. Because some of Claude Code's own files stay reachable, the flag is not trusted alone: the tests below run again for every version. `bypassPermissions` is never used. The repository's `CLAUDE.md` or `AGENTS.md` is passed in as text instead.
@@ -206,7 +208,7 @@ Sprout's rule today is that the workspace's connection only reads, and every cha
 
 | | Fetch (read) | Push (write) | When |
 | --- | --- | --- | --- |
-| **GitHub** | The app's installation token, limited to one repository and reading contents. Lasts an hour | The person's own sign-in, narrowed by GitHub's [scoped token endpoint](https://docs.github.com/en/rest/apps/apps#create-a-scoped-access-token) to one repository and *Contents: write*. Made for each push and cancelled after it | First release |
+| **GitHub** | The app's installation token, limited to one repository and reading contents. Lasts an hour | The person's own sign-in, narrowed by GitHub's [scoped token endpoint](https://docs.github.com/en/rest/apps/apps#create-a-scoped-access-token) to one repository and *Contents: write*. Made for each push. Sprout asks GitHub to cancel it afterwards, which can fail | First release |
 | **Forgejo** | The workspace's token | A token the person makes, limited to one repository. Forgejo's own sign-in gives full account access, so it is refused here | Later |
 | **GitLab** | The workspace's token | Needs the `write_repository` scope, which Sprout does not request. It covers every project the person can reach, and cannot be narrowed to one | Later; its actions are off by default today anyway |
 
@@ -231,7 +233,7 @@ The owner asked for one branch that the agent alone may push to. A stack needs s
 5. **Push** (token, reaches only the code host) builds a fresh repository with its own fixed settings from the clean copy and that pack, and confirms the commit IDs. It then sends each exact commit to its full branch name, all or nothing: `--atomic`, with `--force-with-lease=<branch>:<expected commit>` for each. An empty expected commit means the branch [must not already exist](https://git-scm.com/docs/git-push).
 6. The **API** opens or updates the pull requests, reads them once more, and tells the agent how it went. If one left draft in the meantime, the starter is told that a late push may have got in. Otherwise the agent can carry on and publish again.
 
-There is no approval and no limit on how often. Requests of one run are handled one at a time. A refusal goes back to the agent as a message, and appears in the log.
+There is no approval, and only a generous limit on [how often and how much](agents-publishing.md#limits). Requests of one run are handled one at a time. A refusal goes back to the agent as a message, and appears in the log.
 
 **A push is refused if it would:**
 
@@ -243,9 +245,10 @@ There is no approval and no limit on how often. Requests of one run are handled 
 - start from older history than the run's starting commit, which could bring back an old, unsafe workflow;
 - change files in `.github/workflows` in any of its commits, unless the workspace allows it (below). Each commit's folder must match one of its parents';
 - break the private-to-public rule (below);
-- carry commits under someone else's name as committer, or more than a set size (100 MB by default).
+- carry commits with another committer email than the starter's. The name is free text and is not checked;
+- add submodules or Git LFS, which fetching refuses too, or more than a set size (100 MB by default).
 
-**When a pull request is frozen.** Publishing to a branch stops once a pull request that contains it is no longer a draft, has auto-merge on, is in a merge queue or has a merge under way. Sprout looks at **every** open pull request from that branch, and at those built on top of it, whether or not the run made them. In a stack, auto-merge on an upper layer covers the ones below. To let the agent continue, a person turns automation off and makes it a draft again.
+**When a pull request is frozen.** Publishing to a branch stops once a pull request that contains it is no longer a draft, has auto-merge on, is in a merge queue or has a merge under way. Sprout looks at **every** open pull request from that branch, and at those built on top of it, whether or not the run made them. In a stack, auto-merge on an upper layer covers the ones below. To let the agent continue, a person turns automation off and makes it a draft again. A pull request into another repository cannot be found reliably, so [repositories that are forks or have forks are refused](agents-publishing.md#pull-requests-in-other-repositories) for now.
 
 This matters because GitHub [turns auto-merge off](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/automatically-merging-a-pull-request) only when someone *without* write access pushes. The commit check in step 5 cannot cover it: it compares the branch, not the state of the pull request. The branch rules in section 5 are the backstop.
 
@@ -353,10 +356,10 @@ All new tables, so migrations stay additive.
 | `agent_accounts` | Person, provider, random volume ID, status, kind of account, end date, the runner's ID of an attempt under way. **No credential** |
 | `agent_settings` | Workspace, tools image, allowed hosts, branch prefix, whether private-to-public publishing is allowed, whether workflow files may be changed |
 | `agent_excluded_repositories` | Repository by its host's own ID, so that hiding and showing it again keeps it excluded; who excluded it |
-| `agent_runs` | Workspace, issue, starter, connection, account, state, stage, exact input, branch prefix, private mark, end of the permission to push, limits, reason for ending, request ID, times |
+| `agent_runs` | Workspace, issue, starter, connection, account, state, stage, exact input, branch prefix, private mark, end of the permission to push, limits, committer address of its commits, warnings for the starter, reason for ending, request ID, times |
 | `agent_run_repositories` | Each repository the run opened: access and visibility at that moment, starting branch and commit |
 | `agent_run_branches` | Run and repository, name, the branch below it, exact last commit pushed, whether anyone else has changed it, pull request |
-| `agent_run_pushes` | Run, branch, commit before and after, rewritten or not, result or reason for refusal, time |
+| `agent_run_pushes` | Run, branch, commit before and after, the branch below it, rewritten or not, result or reason for refusal, who settled an unclear one, time |
 | `agent_run_events` | Run, sequence number, kind, short text, time |
 
 Together these keep the audit trail: who started what, where it could push, and every push and refusal. Stacks need little storage: pull requests already record their source and target branches, and gain a nullable stack number from GitHub. Notifications gain a link to a run for *finished*, *failed* and *needs you*, which means relaxing one existing check on that table.
@@ -489,6 +492,51 @@ Left to later steps: the real programs (5 to 7; signing in is done), real git ag
 - **Signing in uses two hosts:** `platform.claude.com` and `api.anthropic.com`. That was seen with a made-up code, which Anthropic refused. A sign-in that succeeds may need more, and what signing out uses was not looked at.
 - **The API reaches the runner over plain HTTP with a shared secret**, and only for the calls it needs so far. On another machine that connection has to be encrypted (section 10).
 
+### What step 6 settled
+
+- **A run names one repository when it starts**, until *open* exists (step 11). It has to be on GitHub, connected through the installed app, and the starter has to be able to change it. The token to fetch with is made for that repository alone and can only read its contents. A workspace that is connected with a pasted token cannot use agents, because that token cannot be narrowed.
+- **The API remembers nothing outside Postgres.** Each look at a run asks the runner how things are and takes the next step from there, so a step whose answer was lost is not done twice. An instance claims a run for half a minute at a time and keeps renewing that. If it is killed, another goes on after that.
+- **The limit on total time is for the whole run**: fetching, working and whatever lies between them, from the start of the first stage. That moment is kept in a label of the working files' volume, so neither a restart nor a new stage starts it again. A stage that would start after it is refused, and the run has then timed out. Waiting for the account and setting up take time too, so it is checked again right before each of the containers that do the work starts: the one that fetches, the command server and the agent. The one that fetches and the agent are also checked before they get their input. Helpers are not checked: the gateway, and the short jobs that prepare volumes, clear the sign-in or list the changed files. They can still start after the limit, but do none of the agent's work.
+- **A run that was stopped or removed can never start again.** The note that says so, an empty volume, is the one thing that stays after a run is removed, and it stays for good: an instance of the API that hung can send its start at any later time, and without the note that would be a new run with a full hour. It is also left for a run the runner has never seen, whose first start may still be on its way. **So these volumes grow without limit**, by one for each run that got as far as the runner. They hold no data, only labels, but Docker lists them all. Do not prune them, for example with `docker volume prune --all`: without its note, a late start counts as a new run again. Clearing them up safely is not solved yet.
+- **A stop after a failure is not left to chance.** The files of a failed run are kept, so its end is saved together with the fact that the runner still has to be told to start nothing more in them. That is tried again, also by another instance, until the runner confirms it, however long the files are kept. Until then a start that was held up can still get through, and the stop then ends it. All other runs are removed at once, which includes the stop and is tried again in the same way. So is a run that was deleted, such as with its workspace: which runs the runner may know is kept in a table of its own, `agent_runs_at_runner`, from before the first start until the runner has confirmed the removal.
+- **The starting commit is fixed once**, by whoever holds the claim at that moment. An instance that hung and was replaced can no longer change it.
+- **If the runner or the code host stays away for 15 minutes, the run is given up.** The runner removes it, and ends what still runs, once it can be reached again.
+- **A run also ends when its reason to exist does**: the starter leaves the workspace, agents are turned off there, or the repository is excluded or no longer shown. That is checked every few seconds.
+- **The list of changed files comes from a container of its own, after the work has ended.** It has no network and no credential, and can change nothing. It uses the settings and history of the clean copy and never looks at the agent's `.git` folder, whose settings can name programs to run. There is no list while the work goes on.
+- **The command server runs as the same user as the commands.** Without privileges it cannot be another one, so repository code can take its place, as the trial warned. It then can lie about what commands did and nothing else: Claude Code uses only the one tool it was allowed, and the server's token opens only that server.
+- **Claude Code is not silent while a command runs**: it prints a sign of life every 30 seconds. So the limit on silence does not catch a command that hangs. Commands therefore have a limit of their own, nine tenths of the one on silence.
+- **Claude Code does not end during a command when interrupted**, or not always. The kill after 10 seconds is what ends it.
+- **The sign-in volume is cleared by a container before and after each run**, also after a kill or a restart of the runner. `.claude.json` is not simply kept, because it mixes who is signed in with records of what was done: only five named fields stay. No conversation is saved in the first place.
+- **The gateway has to say how it wants its password.** Git sends one only after an answer that names the method. The stand-ins had not needed that.
+- **A fetch is limited in what it prints and in the size of the repository**, 2 GB by default. All of it arrives as one file, and that is a limit Docker can set. The working files still have none.
+- **Submodules and Git LFS are refused when fetching.** So is history with damaged objects, except for three mistakes that old programs made often.
+- **The reason a run ended is in Sprout's own words**, because everyone who can manage the run sees it. What Claude Code said about it is in the log.
+
+Left to later steps: a tools image chosen by the workspace, which the setting of step 2 has room for but nothing uses.
+
+### What step 7 settled
+
+The details are in [agents-publishing.md](agents-publishing.md).
+
+- **Publishing is switched off in the code, not by a setting.** Nothing is sent until a trial with the real GitHub has shown what its documentation does not promise. Until then agents are not offered to publish, and a request that repository code makes up is refused.
+- **`actForRun` gives an actor that can change two things:** open a draft and edit a title, description or target, in the run's repository. It reads only the few things publishing asks about that repository. Everything else is refused where requests are sent, whoever asks and whatever they say the request does. It reads from the database before each change whether the run still goes on.
+- **The agent never sees the full name of its branches.** It commits to local branches with short names, and the command server adds the prefix. It also publishes what is committed when Claude Code ends. That has to happen before the run is over, because afterwards nothing may read the agent's `.git` folder but the checks.
+- **Commits have GitHub's private address of the starter as committer**, fixed when the work starts. A name that changes later does not matter then.
+- **A push can outlive the API, the runner and the run.** Each of them can find out later how it ended, and none makes it again. Where nobody can, a person has to look (see [Settling an unclear push](agents-publishing.md#settling-an-unclear-push)).
+- **Checking needs memory.** Its working space is limited by Docker only where it is kept in memory, so the host needs up to 2.6 GB for a moment.
+
+### What step 8 settled
+
+- **Access to a log is asked of the code host again and again**, as the person who reads, for every repository the run opened. A yes holds for 30 seconds, because the page asks every 2. A no is never kept, and takes away what the page had already shown. A repository that the workspace no longer shows cannot be checked, so nobody can read that log any more.
+- **Names of branches count as log**, because the agent chose them. Everyone else in the workspace sees the state, times, starter, repository and those pull requests that Sprout shows them anyway.
+- **What is not known about a branch's rules is a warning, too.** GitHub shows rulesets to whoever can read the repository, but the older branch protection in detail only to administrators. So only a ruleset that asks for pull requests counts as protected. Bypasses and what CI may do are not looked at, and the settings page says so.
+- **The text that is sent does not change while someone reads it.** The page asks for it once. If the issue has changed when they press Start, they see the new text, and the warning about the branch stays beside the news.
+- **A stop cannot interrupt a push that is under way**, and the dialog, the page and the log say that.
+- **The starter hears of a run that ended**, unless they or an owner stopped it. It *needs you* if the sign-in has ended or a push is unclear. There is no news yet while a run is still going on.
+- **With several repositories that agents may use, nobody can start one** until *open* exists (step 11). The dialog says so and sends owners to the settings.
+
+Left to later steps: settings for the branch prefix, the tools image and the allowed hosts, which have columns but no page; the operator's own limit on time, which the runner does not tell, so the page names the usual 60 minutes; and saying on a pull request's page that it is frozen.
+
 ### What step 10 settled
 
 - **A new pod is not shut in at once.** In the test cluster a pod could reach the internet, the cluster's API and its name server for the first tenths of a second, although a policy forbade it. So an init container holds each program back until its limits work and its gateway can be reached. If that does not happen, the program never starts.
@@ -526,10 +574,14 @@ SPR-57's other questions: credentials are **per person**, never per workspace. B
 ## 14. Not verified
 
 - A real sign-in: finishing it from the account page, keeping it across containers, renewing it, and doing so through the gateway. The page and the gateway were tried up to the point where Anthropic refuses a made-up code. The same goes for API billing, and for signing out with Anthropic's confirmation.
-- How well Claude works without its own shell tool.
-- Rootless Docker, and Docker for Linux outside CI. Volume ownership between the two users needs care: files Claude created in my test were not writable by the other container's user.
+- How well Claude works without its own shell tool. The tests of step 6 run the real Claude Code, but a stand-in for Anthropic's API tells it what to do.
+- What Claude Code prints when a real plan reaches its limit or a real sign-in ends. The tests use answers made up from Anthropic's documented errors and the headers the program looks for.
+- That the five fields kept from `.claude.json` are all that a real sign-in needs. For a plan the credential is in the other file, which is not touched.
+- Renewing a sign-in during a run.
+- A restart of the Docker host itself. The tests kill every container of a run while the runner is away, which is what it finds afterwards.
+- Any of this on Kubernetes, on rootless Docker, or on Docker for Linux. The shared group works on Docker Desktop and in CI. On Kubernetes, two pods sharing one volume on one node depends on the storage class.
+- Publishing to the real GitHub, including whether it accepts an all-or-nothing push with these conditions. The tests push with real git to a server of their own.
 - Kubernetes beyond one local `kind` cluster with a single node and stand-in programs: other network plugins, a plugin that is really slow (the tests imitate one with a policy that lets a pod out for a while), several nodes, storage that is attached over the network or sets the group of its files, gVisor, and how long output lasts on a busy node. The runner's own network check runs on every installation.
-- The whole publish path: the clean copy, checking each commit, the fresh push repository, and GitHub accepting an all-or-nothing push with these conditions.
 - Finding every pull request that contains a branch, including one opened from a fork's branch into its parent repository.
 - What Sprout can read about a repository's protection with the permissions it has. "Can't tell" is shown as a warning.
 - Whether draft pull requests are available on private repositories on every GitHub plan. Without drafts, agents can't publish there.

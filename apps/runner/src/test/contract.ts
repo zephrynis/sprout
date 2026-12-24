@@ -166,6 +166,7 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
       url: setup.repository.url,
       prefix,
       branches: names.map((branch, i) => ({ name: branch, commit: commits[i], expected: null, mayRewrite: true })),
+      startingBranch: 'main',
       startingCommit: setup.repository.branches[0].commit,
       committerEmail: 'ada@example.com',
       allowWorkflowChanges: false,
@@ -342,6 +343,42 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
       })
     })
 
+    test('fetching, waiting and working share one limit, also after restarts', async () => {
+      const totalMs = 2000 * slowness
+      await use({ totalMs })
+      const account = await connect()
+      const run = randomUUID()
+      await runner.startStage(run, 'fetch', setup.repository)
+      const began = Date.now()
+      assert.deepEqual(await ended(run, 'fetch'), { outcome: 'done' })
+      runner = await setup.restart()
+      await sleep(Math.max(0, began + totalMs * 0.6 - Date.now()))
+      await runner.startStage(run, 'work', { account, prompt: setup.prompt([{ do: 'hang' }]) })
+      runner = await setup.restart()
+      assert.deepEqual(await ended(run), { outcome: 'timed_out', limit: 'total' })
+      // With a limit of its own the work would have gone on for much longer than this.
+      const { work } = await runner.status(run)
+      assert.ok(work.state === 'ended')
+      const took = Date.parse(work.endedAt) - began
+      assert.ok(took < totalMs * 1.4, `${took} of ${totalMs} ms`)
+    })
+
+    test('nothing starts once that time is over, also after a restart', async () => {
+      await use({ totalMs: 1000 * slowness })
+      const account = await connect()
+      const run = randomUUID()
+      await runner.startStage(run, 'fetch', setup.repository)
+      const began = Date.now()
+      await ended(run, 'fetch')
+      await sleep(Math.max(0, began + 1000 * slowness - Date.now()))
+      runner = await setup.restart()
+      await refuses(runner.startStage(run, 'work', { account, prompt: setup.prompt([]) }), 'timed_out')
+      await refuses(runner.startStage(run, 'fetch', setup.repository), 'timed_out')
+      assert.equal((await runner.status(run)).work.state, 'not_started')
+      // Another run has its own time.
+      assert.deepEqual(await ended(await work([], account)), { outcome: 'done' })
+    })
+
     describe('events', () => {
       test('come in order, continue from a cursor, and are followed while the run works', async () => {
         const repository = setup.repository.repository
@@ -388,7 +425,13 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
         assert.ok(request.kind === 'publish')
         assert.deepEqual(request.branches.map((branch) => branch.name), [first, second])
 
-        const result = await runner.publish(run, request.id, allow([first, second]))
+        assert.equal(await runner.published(run, request.id), null)
+        assert.equal(await setup.branch(first), null)
+
+        const publishing = runner.publish(run, request.id, allow([first, second]))
+        // Asking again while it is under way gives the same.
+        const [result, again] = await Promise.all([publishing, runner.publish(run, request.id, allow([first, second]))])
+        assert.deepEqual(again, result)
         assert.deepEqual(result, {
           result: 'pushed',
           branches: [
@@ -400,6 +443,7 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
 
         // A second push would be refused, because the branches now exist.
         assert.deepEqual(await runner.publish(run, request.id, allow([first, second])), result)
+        assert.deepEqual(await runner.published(run, request.id), result)
         assert.equal((await runner.requests(run)).length, 1)
         assert.equal((await runner.status(run)).work.state, 'running')
 
@@ -440,6 +484,7 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
         ]
         for (const input of wrong) await refuses(runner.publish(run, request.id, input), 'invalid')
         await refuses(runner.publish(run, randomUUID(), allowed), 'not_found')
+        await refuses(runner.published(run, randomUUID()), 'not_found')
         await refuses(runner.answer(run, randomUUID(), { ok: true, message: '' }), 'not_found')
         assert.equal(await setup.branch(first), null)
 
@@ -484,6 +529,7 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
 
         assert.deepEqual(await runner.requests(run), [])
         await refuses(runner.publish(run, request.id, allow()), 'stopped')
+        assert.equal(await runner.published(run, request.id), null)
         await refuses(runner.startStage(run, 'fetch', setup.repository), 'stopped')
         assert.equal(await setup.branch(first), null)
         assert.deepEqual(await runner.list(), [run])
@@ -495,6 +541,7 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
         const result = await runner.publish(run, request.id, allow())
         await runner.stop(run)
         assert.deepEqual(await runner.publish(run, request.id, allow()), result)
+        assert.deepEqual(await runner.published(run, request.id), result)
       })
 
       test('stopping a finished run keeps how it ended', async () => {
@@ -518,9 +565,29 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
         await ended(await work([], account))
       })
 
-      test('stopping a run it does not know does nothing', async () => {
-        await runner.stop(randomUUID())
+      test('a start that arrives after the run was removed is refused, also after a restart', async () => {
+        const account = await connect()
+        const fetched = randomUUID()
+        await runner.startStage(fetched, 'fetch', setup.repository)
+        await ended(fetched, 'fetch')
+        // Never seen here, as if its first start had been held up on the way.
+        const unseen = randomUUID()
+        const stopped = randomUUID()
+        await runner.remove(fetched)
+        await runner.remove(unseen)
+        await runner.stop(stopped)
+        for (const restarts of [false, true]) {
+          if (restarts) runner = await setup.restart()
+          for (const run of [fetched, unseen, stopped]) {
+            await refuses(runner.startStage(run, 'fetch', setup.repository), 'stopped')
+            await refuses(runner.startStage(run, 'work', { account, prompt: setup.prompt([]) }), 'stopped')
+            await runner.remove(run)
+            await refuses(runner.status(run), 'not_found')
+          }
+        }
         assert.deepEqual(await runner.list(), [])
+        // The account is not held by any of that.
+        assert.deepEqual(await ended(await work([], account)), { outcome: 'done' })
       })
     })
 
@@ -548,6 +615,7 @@ export function testRunner(name: string, create: CreateSetup, { patienceMs = 500
       assert.equal(result.result, 'pushed')
 
       runner = await setup.restart()
+      assert.deepEqual(await runner.published(run, request.id), result)
       // The branch is where the push expects it, so a runner that forgot would push again.
       const moved = setup.commits[1]
       await setup.moveBranch(first, moved)

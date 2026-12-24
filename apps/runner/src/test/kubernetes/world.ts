@@ -134,12 +134,15 @@ export async function createWorld() {
       signIn: { subscription: standIn('signIn'), console: standIn('signIn') },
       account: standIn('account'),
       signOut: standIn('signOut'),
+      clear: standIn('clear'),
+      changes: standIn('changes'),
+      check: standIn('check'),
       fetch: standIn('fetch'),
       push: standIn('push'),
       agent: standIn('agent'),
       tools: standIn('tools'),
     },
-    readAgent: (line) => {
+    agentReader: () => (line) => {
       try {
         return [JSON.parse(line)]
       } catch {

@@ -13,6 +13,7 @@ import { BlockList, connect } from 'node:net'
 import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { reaches } from './reach.ts'
+import { DropBox } from './drop-box.ts'
 
 export interface GatewayConfig {
   /** One for each container that may use the gateway. */
@@ -50,6 +51,9 @@ const maxConnectLines = 2000
 const pollMs = 25_000
 
 const config = JSON.parse(process.env.GATEWAY ?? '') as GatewayConfig
+
+/** Where commits wait to be checked. Only this container can write there. */
+const box = config.grants.some(({ dropBox }) => dropBox) ? new DropBox({ folder: '/drop' }) : null
 
 const print = (line: GatewayLine) => process.stdout.write(`${JSON.stringify(line)}\n`)
 
@@ -110,8 +114,11 @@ async function takeRequest(request: IncomingMessage, response: ServerResponse) {
   }
   if (requests.size >= maxRequests) return response.writeHead(429).end()
   const id = randomUUID()
+  // From here on the commits belong to this request, and what names them is of no more use to anyone.
+  const claimed = box?.claim(ask, id) ?? null
+  if (claimed === null) return response.writeHead(400).end()
   requests.set(id, { answer: null, waiting: new Set() })
-  print({ request: { id, ask } })
+  print({ request: { id, ask: claimed } })
   response.writeHead(201, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id }))
 }
 
@@ -150,6 +157,7 @@ const server = createServer((request, response) => {
   }
   const [, id] = /^\/requests\/([\w-]+)$/.exec(path) ?? []
   if (request.method === 'POST' && path === '/requests') takeRequest(request, response).catch(() => response.destroy())
+  else if (request.method === 'POST' && path === '/bundles' && box) void box.receive(request, response)
   else if (request.method === 'GET' && id) void giveAnswer(id, response)
   else response.writeHead(404).end()
 })
@@ -159,11 +167,12 @@ server.on('connect', async (request, socket, head) => {
   socket.on('error', () => {})
   const target = (request.url ?? '').toLowerCase()
   const grant = grantOf(request.headers['proxy-authorization'])
-  const refuse = (status: string, result: ConnectResult) => {
+  const refuse = (status: string, result: ConnectResult, header = '') => {
     printConnect(target, grant?.name ?? null, result)
-    socket.end(`HTTP/1.1 ${status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)
+    socket.end(`HTTP/1.1 ${status}\r\n${header}Content-Length: 0\r\nConnection: close\r\n\r\n`)
   }
-  if (!grant) return refuse('407 Proxy Authentication Required', 'refused')
+  // Git and curl send their password only once they are asked for it this way.
+  if (!grant) return refuse('407 Proxy Authentication Required', 'refused', 'Proxy-Authenticate: Basic\r\n')
   // Only an exact match counts, so the target needs no further checks.
   if (!grant.hosts.includes(target)) return refuse('403 Forbidden', 'refused')
 
@@ -197,6 +206,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   const entry = requests.get(answer.id)
   if (!entry || entry.answer) return
   entry.answer = answer
+  box?.release(answer.id)
   for (const done of [...entry.waiting]) done()
 })
 

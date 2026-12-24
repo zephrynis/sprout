@@ -1,6 +1,7 @@
-import { ArrowUpRight01Icon, Delete02Icon, Mail01Icon, MailOpen01Icon, MoreHorizontalIcon } from '@hugeicons/core-free-icons'
+import { ArrowUpRight01Icon, BotIcon, Delete02Icon, Mail01Icon, MailOpen01Icon, MoreHorizontalIcon } from '@hugeicons/core-free-icons'
 import { AnimatePresence, motion } from 'motion/react'
 import type { KeyboardEvent } from 'react'
+import agentStyles from '@/components/agents/runs.module.css'
 import { StatusGlyph } from '@/components/issues/issue-meta'
 import { PullStateIcon } from '@/components/pull-requests/pull-meta'
 import { Avatar } from '@/components/ui/avatar/avatar'
@@ -36,7 +37,13 @@ function Row({
         onDoubleClick={onOpenIssue}
       >
         <span className={styles.unreadDot} aria-hidden="true" />
-        <Avatar name={item.actor} size="sm" className={styles.rowAvatar} aria-hidden="true" />
+        {item.runId ? (
+          <span className={`${styles.rowAvatar} ${agentStyles.agentMark}`} aria-hidden="true">
+            <Icon icon={BotIcon} size={16} />
+          </span>
+        ) : (
+          <Avatar name={item.actor} size="sm" className={styles.rowAvatar} aria-hidden="true" />
+        )}
         <span className={styles.rowBody}>
           <span className={styles.rowTop}>
             <span className={styles.rowEvent}>
@@ -62,7 +69,7 @@ function Row({
         }
       >
         <ActionItem icon={<Icon icon={ArrowUpRight01Icon} size={16} />} onSelect={onOpenIssue}>
-          {item.pull ? 'Open pull request' : 'Open issue'}
+          {item.runId ? 'Open run' : item.pull ? 'Open pull request' : 'Open issue'}
         </ActionItem>
         <ActionItem
           icon={<Icon icon={item.unread ? MailOpen01Icon : Mail01Icon} size={16} />}

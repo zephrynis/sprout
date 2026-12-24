@@ -64,6 +64,7 @@ describe('Kubernetes', { skip }, () => {
       url,
       prefix: 'sprout/spr-1-abcd',
       branches: [{ ...branch, expected: null, mayRewrite: true }],
+      startingBranch: 'main',
       startingCommit: commit('a'),
       committerEmail: 'ada@example.com',
       allowWorkflowChanges: false,

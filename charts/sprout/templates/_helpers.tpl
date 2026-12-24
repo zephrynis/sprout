@@ -148,6 +148,8 @@ through OAuth. Taken from `publicUrl`, or else from the ingress host.
 {{- end }}
 {{- dict
   "gatewayImage" (include "sprout.image" (dict "root" . "image" $agents.gateway.image))
+  "gitImage" (include "sprout.image" (dict "root" . "image" $agents.gitImage))
+  "toolsImage" (include "sprout.image" (dict "root" . "image" $agents.toolsImage))
   "claudeImage" $agents.claudeImage
   "allowUnrestrictedNetwork" $agents.network.allowUnrestrictedNetwork
   "allowSharedProcessLimit" $agents.pods.allowSharedProcessLimit

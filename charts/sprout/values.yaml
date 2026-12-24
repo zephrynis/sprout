@@ -116,8 +116,8 @@ externalDatabase:
   existingSecret: ""
   existingSecretKey: database-url
 
-# -- Agents that work on issues, in pods of their own. Off by default, and not finished: so far people
-# can only sign in to Claude Code. Read "Agents" in the chart README before turning this on.
+# -- Agents that work on issues, in pods of their own. Off by default. Publishing remains disabled.
+# Read "Agents" in the chart README before turning this on.
 agents:
   enabled: false
   namespace:
@@ -146,6 +146,12 @@ agents:
     tolerations: []
     affinity: {}
 
+  gitImage:
+    repository: ghcr.io/zephrynis/sprout-agents-git
+    tag: ""
+  toolsImage:
+    repository: ghcr.io/zephrynis/sprout-agents-tools
+    tag: ""
   # The only way out for the pods of agents.
   gateway:
     image:

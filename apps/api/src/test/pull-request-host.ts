@@ -151,6 +151,12 @@ export interface PullState {
   hideCheckRuns: boolean
   /** Runs after a pull request has been read and before a change is carried out. */
   beforeWrite: (() => void) | null
+  /** The commit each branch is at, for what asks about one branch. */
+  heads: Record<string, string>
+  /** What GitHub's rulesets ask of every branch. Null: a server that does not say. */
+  branchRules: string[] | null
+  /** Branches with the older kind of protection. */
+  protectedBranches: string[]
   reruns: number[]
   version: string
   /** GitHub's stacks, each from the bottom up. Null: a server that has none yet. */
@@ -159,12 +165,14 @@ export interface PullState {
 export const newPullState = (): PullState => ({
   pulls: [], writes: [], loseAnswers: false, refuseWrites: null, pendingMerge: null, holdMerges: false,
   mergeMethods: ['merge', 'squash'], autoMergeAllowed: true, blocked: false, branches: ['main', 'feature'],
-  labels: ['bug', 'docs'], hideCheckRuns: false, beforeWrite: null, reruns: [], version: '17.0.0', stacks: [],
+  labels: ['bug', 'docs'], hideCheckRuns: false, beforeWrite: null, heads: {}, reruns: [], version: '17.0.0', stacks: [],
+  branchRules: [], protectedBranches: [],
 })
 
 interface Repo {
   id: number
   name: string
+  private: boolean
   readers: string[]
   /** Those who may change it. Everyone who can read it, unless given. */
   writers?: string[]
@@ -298,7 +306,7 @@ export function answerPulls(state: PullState, call: Call): boolean {
       kind === 'gitlab'
         ? { id: repo!.id, path_with_namespace: repo!.name, web_url: `${call.baseUrl}/${repo!.name}`, visibility: 'private', default_branch: 'main', permissions: { project_access: { access_level: mayWrite ? 40 : 20 } }, merge_method: 'merge', squash_option: 'default_off' }
         : {
-            id: repo!.id, full_name: repo!.name, html_url: `${call.baseUrl}/${repo!.name}`, private: true, default_branch: 'main',
+            id: repo!.id, full_name: repo!.name, html_url: `${call.baseUrl}/${repo!.name}`, private: true, visibility: repo!.private ? 'private' : 'public', default_branch: 'main',
             permissions: { admin: false, push: mayWrite, pull: true, triage: mayWrite }, allow_merge_commits: state.mergeMethods.includes('merge'), allow_squash_merge: state.mergeMethods.includes('squash'),
             allow_rebase: state.mergeMethods.includes('rebase'), allow_rebase_explicit: false, allow_fast_forward_only_merge: false, default_merge_style: 'merge',
           },
@@ -307,6 +315,25 @@ export function answerPulls(state: PullState, call: Call): boolean {
   }
   if (method === 'GET' && (rest === '/branches' || rest === '/repository/branches')) {
     json(page(state.branches).map((name) => ({ name })), 200, total_(state.branches))
+    return true
+  }
+  const [, oneBranch] = (method === 'GET' && kind === 'github' && /^\/branches\/(.+)$/.exec(rest)) || []
+  if (oneBranch) {
+    const sha = state.heads[decodeURIComponent(oneBranch)]
+    if (sha) json({ name: oneBranch, commit: { sha }, protected: state.protectedBranches.includes(decodeURIComponent(oneBranch)) })
+    else refuse(404)
+    return true
+  }
+  const [, oneRef] = (method === 'GET' && kind === 'github' && /^\/git\/ref\/heads\/(.+)$/.exec(rest)) || []
+  if (oneRef) {
+    const sha = state.heads[decodeURIComponent(oneRef)]
+    if (sha) json({ ref: `refs/heads/${decodeURIComponent(oneRef)}`, object: { type: 'commit', sha } })
+    else refuse(404)
+    return true
+  }
+  if (method === 'GET' && kind === 'github' && rest.startsWith('/rules/branches/')) {
+    if (state.branchRules) json(state.branchRules.map((type) => ({ type })))
+    else refuse(403)
     return true
   }
   if (method === 'GET' && rest === '/labels') {

@@ -26,6 +26,13 @@ import {
   type Resources,
   type SignInEnd,
   accountResult,
+  changesResult,
+  checkResult,
+  checkTmp,
+  maxFetchOutput,
+  mustBeInTime,
+  pushTmp,
+  withTmp,
   cut,
   fetchResult,
   hostOf,
@@ -75,6 +82,7 @@ import {
   type RunStatus,
   type Runner,
   type RunnerEvent,
+  type RunnerEventBody,
   type SignInId,
   type SignInStatus,
   type Stage,
@@ -127,6 +135,7 @@ interface PodOptions {
   env?: Record<string, string>
   /** Claims by where they are mounted. */
   volumes?: Record<string, { name: string; readOnly?: boolean }>
+  tmpBytes?: number
   resources?: Resources
   /** How much of its memory is kept free for it. All of it, if left out. */
   memorySetAside?: number
@@ -221,6 +230,7 @@ export class KubernetesRunner implements Runner {
   readonly #closed = new AbortController()
   readonly #locks = new Map<string, Promise<void>>()
   readonly #watches = new Map<string, Promise<void>>()
+  readonly #publishing = new Map<string, Promise<PublishResult>>()
   readonly #signedIn = new Map<SignInId, AccountDetails | null>()
   /** Requests by gateway, for as long as it is followed. Its output is not kept for ever. */
   readonly #heard = new Map<string, Map<RequestId, AgentRequest>>()
@@ -355,9 +365,10 @@ export class KubernetesRunner implements Runner {
       stage === 'fetch' ? this.#prepareFetch(run, parse(fetchInputSchema, input)) : this.#prepareWork(run, parse(workInputSchema, input))
     await this.#mustBeReady()
     await this.#lock(run, async () => {
+      await this.#mustNotBeStopped(run)
       const isNew = !(await this.#hasVolume(this.#workVolume(run)))
       if (!isNew) {
-        await this.#mustNotBeStopped(run)
+        mustBeInTime(await this.#deadline(run))
         const { state } = await this.#stageStatus(run, stage)
         if (state === 'running') throw new RunnerError('conflict', `This run's ${stage} stage is already running.`)
         if (stage === 'work' && state === 'ended') throw new RunnerError('conflict', 'This run has already worked.')
@@ -377,31 +388,93 @@ export class KubernetesRunner implements Runner {
     const allowed = parse(allowedPushSchema, input)
     parse(idSchema, request)
     await this.#mustExist(run)
-    const pushed = () => this.#readNote<PublishResult>(`pushed-${request}`)
-    const pod = await this.#lock(run, async () => {
-      if (await pushed()) return null
-      const [earlier] = await this.#pods({ [label.kind]: 'push', [label.request]: request })
-      // While there is this note the token may have been handed over, so it is not tried again,
-      // whatever became of the pod.
-      if (await this.#hasNote(`pushing-${request}`)) return earlier ? nameOf(earlier) : null
-      if (earlier) await this.#removeCell(labelsOf(earlier)[label.cell])
+    const key = `${run}/${request}`
+    // Asking again while it is under way waits for the same one.
+    let publishing = this.#publishing.get(key)
+    if (!publishing) {
+      publishing = this.#publish(run, request, allowed).then((result) => result ?? { result: 'unknown' as const }).finally(() => this.#publishing.delete(key))
+      this.#publishing.set(key, publishing)
+    }
+    return publishing
+  }
 
-      const ask = (await this.#asked(run)).find((one) => one.id === request)
-      if (!ask) throw new RunnerError('not_found', 'No such request.')
-      await this.#mustNotBeStopped(run)
-      if (ask.kind !== 'publish') throw new RunnerError('invalid', 'The agent did not ask to publish.')
-      if ((await this.#answers(run)).has(request)) throw new RunnerError('conflict', 'This request was already answered.')
-      const asked = new Map(ask.branches.map((branch) => [branch.name, branch.commit]))
-      if (allowed.repository !== ask.repository || allowed.branches.some(({ name, commit }) => asked.get(name) !== commit)) {
-        throw new RunnerError('invalid', 'This allows something the agent did not ask for.')
-      }
-      if ((await this.#pods({ [label.kind]: 'push', [label.run]: run })).some((one) => !isOver(one))) {
+  async published(run: RunId, request: RequestId) {
+    parse(idSchema, request)
+    await this.#mustExist(run)
+    await this.#publishing.get(`${run}/${request}`)?.catch(() => {})
+    return this.#publish(run, request)
+  }
+
+  /** Only the caller with an allowance may start a job. Never wait for a job under the run lock. */
+  async #publish(run: RunId, request: RequestId, allowed?: AllowedPush): Promise<PublishResult | null> {
+    while (!this.#closed.signal.aborted) {
+      const step = await this.#lock(run, () => this.#publishStep(run, request, allowed))
+      if (!step || !('wait' in step)) return step
+      await (this.#watches.get(step.wait) ?? this.#over(step.wait, this.#closed.signal))
+    }
+    throw new RunnerError('not_ready', 'The runner is closing.')
+  }
+
+  async #publishStep(run: RunId, request: RequestId, allowed?: AllowedPush): Promise<PublishResult | null | { wait: string }> {
+    const mine = { [label.run]: run }
+    const labels = { ...mine, [label.request]: request }
+    // The gateway and its log may be gone. Only replay notes belonging to this run.
+    const note = async (key: string) => {
+      const found = await this.#cluster.find('configmaps', this.#noteName(key))
+      if (found && labelsOf(found)[label.run] !== run) throw new RunnerError('not_found', 'No such request.')
+      return found
+    }
+    const saved = await note(`pushed-${request}`)
+    if (saved) return pushResult.parse(JSON.parse(saved.data?.value ?? 'null'))
+    if (await note(`pushing-${request}`)) {
+      const name = this.#name(`push-${request}`)
+      return this.#watches.has(name) ? { wait: name } : { result: 'unknown' }
+    }
+    const ask = (await this.#asked(run)).find((one) => one.id === request)
+    if (!ask) throw new RunnerError('not_found', 'No such request.')
+    const { url: _url, token: _token, ...rules } = allowed ?? {}
+    const hash = createHash('sha256').update(JSON.stringify(rules)).digest('hex').slice(0, 60)
+    let commits: string[] | null = null
+    for (const pod of await this.#pods({ ...labels, [label.kind]: 'check' })) {
+      const name = nameOf(pod)
+      if (!isOver(pod)) return { wait: name }
+      const result = stateOf(pod)?.terminated?.exitCode === 0 ? await this.#result(name, checkResult) : null
+      if (!result) return { result: 'refused', reason: 'The commits could not be checked. Publish less at once.' }
+      if (result.result === 'refused') return result
+      if (labelsOf(pod)[label.rules] === hash) commits = result.commits
+      else if (allowed) await this.#removePod(name)
+    }
+    if (!allowed) return null
+    await this.#mustNotBeStopped(run)
+    if (ask.kind !== 'publish') throw new RunnerError('invalid', 'The agent did not ask to publish.')
+    if ((await this.#answers(run)).has(request)) throw new RunnerError('conflict', 'This request was already answered.')
+    const asked = new Map(ask.branches.map((branch) => [branch.name, branch.commit]))
+    if (allowed.repository !== ask.repository || allowed.branches.some(({ name, commit }) => asked.get(name) !== commit)) {
+      throw new RunnerError('invalid', 'This allows something the agent did not ask for.')
+    }
+    for (const kind of ['check', 'push']) {
+      if ((await this.#pods({ [label.kind]: kind, [label.run]: run })).some((pod) => !isOver(pod))) {
         throw new RunnerError('conflict', 'This run is already publishing.')
       }
-      return this.#push(run, request, allowed)
-    })
-    if (pod) await this.#watches.get(pod)
-    return (await pushed()) ?? ({ result: 'unknown' } satisfies PublishResult)
+    }
+    if (commits) {
+      const pod = await this.#push(run, request, allowed, commits)
+      return pod ? { wait: pod } : { result: 'unknown' }
+    }
+    const value = { request, rules }
+    mustFit(value)
+    const wait = await this.#start('check', {
+      program: this.#config.programs.check,
+      labels: { ...labels, [label.rules]: hash },
+      volumes: {
+        '/clean': { name: this.#cleanVolume(run), readOnly: true },
+        '/drop': { name: this.#name(`drop-${run}`), readOnly: true },
+        '/checked': { name: this.#name(`checked-${run}`) },
+      },
+      ...withTmp(checkTmp),
+      maxMs: this.#config.checkMs,
+    }, { value })
+    return { wait }
   }
 
   async answer(run: RunId, request: RequestId, input: Answer) {
@@ -424,7 +497,7 @@ export class KubernetesRunner implements Runner {
    * The cursor is the time since the pod was made, in milliseconds, and one more than the last where
    * that is not enough. Counting would not do: the start of a long output is not kept.
    */
-  async *events(run: RunId, after: Cursor): AsyncGenerator<RunnerEvent> {
+  async *events(run: RunId, after: Cursor, { follow = true }: { follow?: boolean } = {}): AsyncGenerator<RunnerEvent> {
     parse(cursorSchema, after)
     await this.#mustExist(run)
     const isActive = async () => {
@@ -437,30 +510,61 @@ export class KubernetesRunner implements Runner {
       const agent = began && (await this.#cluster.find('pods', began.pod))
       if (agent) {
         const start = Date.parse(agent.metadata.creationTimestamp)
+        const read = this.#config.agentReader()
         let cursor = 0
-        for await (const { at, text } of this.#cluster.logs(nameOf(agent), { follow: true, signal: this.#closed.signal })) {
+        for await (const { at, text } of this.#cluster.logs(nameOf(agent), { follow, signal: this.#closed.signal })) {
           if (text === null) continue
-          for (const output of this.#config.readAgent(text)) {
+          for (const output of read(text)) {
             if (!('event' in output)) continue
             cursor = Math.max(cursor + 1, at - start)
             if (cursor > after) yield { cursor, at: new Date(at).toISOString(), ...cut(output.event) }
           }
         }
-        while (await isActive()) await sleep(200)
+        // A broken log stream does not mean the agent is done with its tools.
+        if (follow && !this.#closed.signal.aborted) await this.#over(nameOf(agent), this.#closed.signal)
+        if ((follow || isOver(agent)) && !this.#closed.signal.aborted) {
+          const { at, events } = await this.#changes(run, labelsOf(agent)[label.cell])
+          for (const event of events) if (++cursor > after) yield { cursor, at, ...cut(event) }
+        }
+        while (follow && (await isActive())) await sleep(200)
         return
       }
-      if (!(await isActive())) return
+      if (!follow || !(await isActive())) return
       await sleep(200)
     }
   }
 
+  #changes(run: RunId, cell: string) {
+    return this.#lock(run, async () => {
+      await this.#mustExist(run)
+      const key = `changes-${run}`
+      const saved = await this.#readNote<{ at: string; events: RunnerEventBody[] }>(key)
+      if (saved) return saved
+      await this.#closeCell(cell)
+      const labels = { [label.run]: run }
+      const result = await this.#once('changes', {
+        program: this.#config.programs.changes,
+        labels,
+        volumes: {
+          '/work': { name: this.#workVolume(run), readOnly: true },
+          '/clean': { name: this.#cleanVolume(run), readOnly: true },
+        },
+      }, (name) => this.#result(name, changesResult)).catch(() => null)
+      const events: RunnerEventBody[] = result
+        ? result.filter(({ total }) => total > 0).map((one) => ({ kind: 'files', ...one }))
+        : [{ kind: 'message', text: 'The changed files could not be listed.' }]
+      return this.#note(key, labels, { at: new Date().toISOString(), events: events.map(cut) })
+    })
+  }
+
   async stop(run: RunId) {
     parse(idSchema, run)
-    if (!(await this.#hasVolume(this.#workVolume(run)))) return
     // Under the lock, so that whatever was just starting is seen here and nothing starts after it.
     const running = await this.#lock(run, async () => {
       const mine = { [label.run]: run }
-      await this.#note(`stop-${run}`, mine, true)
+      // This tombstone outlives all resources labelled with the run, even for a delayed first start.
+      await this.#note(`stop-${run}`, {}, true)
+      for (const pod of await this.#pods({ ...mine, [label.kind]: 'check' })) if (!isOver(pod)) await this.#endPod(nameOf(pod))
       return [
         ...(await this.#running({ ...mine, [label.kind]: 'agent' })),
         ...(await this.#running({ ...mine, [label.kind]: 'fetch' })),
@@ -475,15 +579,20 @@ export class KubernetesRunner implements Runner {
       const mine = { [label.run]: run }
       const pods = await this.#pods(mine)
       const policies = await this.#cluster.list('networkpolicies', this.#own(mine))
-      for (const cell of new Set([...pods, ...policies].map((one) => labelsOf(one)[label.cell]))) await this.#removeCell(cell)
+      for (const cell of new Set([...pods, ...policies].flatMap((one) => labelsOf(one)[label.cell] ?? []))) await this.#removeCell(cell)
+      for (const pod of pods) if (!labelsOf(pod)[label.cell]) await this.#removePod(nameOf(pod))
       for (const account of new Set(pods.flatMap((pod) => labelsOf(pod)[label.account] ?? []))) {
         if (!(await this.#hasNote(`removed-${account}`))) continue
         if ((await this.#pods({ [label.account]: account })).length > 0) continue
         await this.#removeVolume(this.#accountVolume(account))
         await this.#cluster.delete('configmaps', this.#noteName(`removed-${account}`))
       }
+      await this.#removeVolume(this.#name(`drop-${run}`))
+      await this.#removeVolume(this.#name(`checked-${run}`))
       await this.#removeVolume(this.#cleanVolume(run))
-      for (const note of await this.#cluster.list('configmaps', this.#own(mine))) await this.#cluster.delete('configmaps', nameOf(note))
+      for (const note of await this.#cluster.list('configmaps', this.#own(mine))) {
+        if (nameOf(note) !== this.#noteName(`stop-${run}`)) await this.#cluster.delete('configmaps', nameOf(note))
+      }
       // The working files go last: as long as they are there, the run is listed and can be removed again.
       await this.#removeVolume(this.#workVolume(run))
     })
@@ -496,11 +605,19 @@ export class KubernetesRunner implements Runner {
 
   // Stages
 
+  async #deadline(run: RunId) {
+    const claim = await this.#cluster.find('persistentvolumeclaims', this.#workVolume(run))
+    const began = Date.parse(claim?.metadata.creationTimestamp ?? '')
+    return Number.isFinite(began) ? began + this.#config.limits.totalMs : 0
+  }
+
   #prepareFetch(run: RunId, input: FetchInput) {
     return (isNew: boolean) =>
       this.#newRun(run, isNew, async () => {
         const labels = { [label.run]: run }
-        const { totalMs } = this.#config.limits
+        const deadline = await this.#deadline(run)
+        mustBeInTime(deadline)
+        const totalMs = deadline - Date.now()
         const old = await this.#pods({ ...labels, [label.kind]: 'fetch' })
         const cell = await this.#openCell(labels, [{ name: 'fetch', hosts: [hostOf(input.url)] }], totalMs)
         const pod = await this.#inCell(cell, async () => {
@@ -510,7 +627,7 @@ export class KubernetesRunner implements Runner {
               program: this.#config.programs.fetch,
               labels: cell.labels,
               cell,
-              env: this.#proxy(cell, 'fetch'),
+              env: { ...this.#proxy(cell, 'fetch'), MAX_BYTES: String(this.#config.maxRepositoryBytes) },
               volumes: { '/clean': { name: this.#cleanVolume(run) } },
               maxMs: totalMs,
             },
@@ -519,7 +636,7 @@ export class KubernetesRunner implements Runner {
           await this.#begin(run, 'fetch', name)
           return name
         })
-        this.#watchFetch(pod, cell.labels, Date.now())
+        this.#watchFetch(pod, cell.labels)
         for (const one of old) await this.#cluster.delete('pods', nameOf(one))
       })
   }
@@ -530,16 +647,23 @@ export class KubernetesRunner implements Runner {
     return (isNew: boolean) =>
       this.#lock(account, async () => {
         await this.#mustBeFree(account)
-        if (!(await this.#hasAccount(account)) || !(await this.#accountDetails(account))) {
-          throw new RunnerError('not_found', 'This account is not signed in.')
+        const details = (await this.#hasAccount(account)) && (await this.#accountDetails(account))
+        if (!details) throw new RunnerError('not_found', 'This account is not signed in.')
+        if (details.expiresAt && Date.parse(details.expiresAt) < (isNew ? Date.now() + this.#config.limits.totalMs : await this.#deadline(run))) {
+          throw new RunnerError('expires_soon', 'This sign-in ends before the run could be over.')
         }
-        await this.#newRun(run, isNew, () => this.#work(run, account, prompt))
+        // Also before, in case an earlier run could not be cleared up after.
+        await this.#clearAccount(account)
+        await this.#newRun(run, isNew, () => this.#work(run, input))
       })
   }
 
-  async #work(run: RunId, account: AccountId, prompt: string) {
+  async #work(run: RunId, { account, prompt, publish }: WorkInput) {
     const { hosts, programs, resources, limits } = this.#config
-    const maxMs = limits.totalMs
+    const commandLimit = { COMMAND_SECONDS: String(Math.max(1, Math.floor((limits.silenceMs * 0.9) / 1000))) }
+    const deadline = await this.#deadline(run)
+    mustBeInTime(deadline)
+    const maxMs = deadline - Date.now()
     const cell = await this.#openCell(
       { [label.run]: run },
       [
@@ -558,6 +682,8 @@ export class KubernetesRunner implements Runner {
         cell,
         env: {
           ...this.#proxy(cell, 'tools'),
+          ...commandLimit,
+          ...(publish && { BRANCH_PREFIX: publish.prefix, COMMITTER_EMAIL: publish.committerEmail }),
           DROP_BOX: `http://tools:${cell.passwords.tools}@gateway:8080`,
           // Repository code can read this, so it only gets what is needed to check the token.
           TOOLS_TOKEN_SHA256: createHash('sha256').update(token).digest('hex'),
@@ -575,7 +701,7 @@ export class KubernetesRunner implements Runner {
           labels: { ...cell.labels, [label.account]: account },
           cell,
           hosts: { tools: await this.#addressOf(tools) },
-          env: { ...this.#proxy(cell, 'agent'), TOOLS_TOKEN: token },
+          env: { ...this.#proxy(cell, 'agent'), ...commandLimit, TOOLS_TOKEN: token },
           volumes: { '/work': { name: this.#workVolume(run) }, '/claude': { name: this.#accountVolume(account) } },
           resources: resources.agent,
           maxMs,
@@ -588,7 +714,7 @@ export class KubernetesRunner implements Runner {
         },
       )
     })
-    this.#watchWork(pod, cell.labels, Date.now())
+    this.#watchWork(pod, cell.labels)
   }
 
   /**
@@ -600,16 +726,14 @@ export class KubernetesRunner implements Runner {
     const labels = { [label.run]: run }
     const hasBegun = async () => Boolean((await this.#began(run, 'fetch')) || (await this.#began(run, 'work')))
     const createVolumes = async () => {
-      for (const kind of ['work', 'clean'] as const) {
-        const name = kind === 'work' ? this.#workVolume(run) : this.#cleanVolume(run)
-        if (!(await this.#hasVolume(name))) await this.#createVolume(name, kind, labels, storage[kind])
+      for (const kind of ['work', 'clean', 'drop', 'checked'] as const) {
+        const name = this.#name(`${kind}-${run}`)
+        if (await this.#hasVolume(name)) continue
+        if (!isNew && (await hasBegun())) throw new RunnerError('conflict', 'The files of this run are gone.')
+        await this.#createVolume(name, kind, labels, storage[kind === 'work' ? 'work' : 'clean'])
       }
     }
     if (!isNew) {
-      // Nothing begins before both are there. So then someone deleted it, and an empty one would hide that.
-      if (!(await this.#hasVolume(this.#cleanVolume(run))) && (await hasBegun())) {
-        throw new RunnerError('conflict', 'The files of this run are gone.')
-      }
       await createVolumes()
       return start()
     }
@@ -620,14 +744,17 @@ export class KubernetesRunner implements Runner {
       // It may have started all the same, just before it was taken away. Then the run says so.
       if (await hasBegun()) throw error
       for (const note of await this.#cluster.list('configmaps', this.#own(labels))) await this.#cluster.delete('configmaps', nameOf(note))
+      await this.#removeVolume(this.#name(`drop-${run}`))
+      await this.#removeVolume(this.#name(`checked-${run}`))
       await this.#removeVolume(this.#cleanVolume(run))
       await this.#removeVolume(this.#workVolume(run))
       throw error
     }
   }
 
-  async #push(run: RunId, request: RequestId, allowed: AllowedPush) {
-    mustFit(allowed)
+  async #push(run: RunId, request: RequestId, allowed: AllowedPush, commits: string[]) {
+    const value = { request, allowed, commits }
+    mustFit(value)
     const { pushMs } = this.#config
     const mine = { [label.run]: run }
     const cell = await this.#openCell(mine, [{ name: 'push', hosts: [hostOf(allowed.url)] }], pushMs)
@@ -641,11 +768,15 @@ export class KubernetesRunner implements Runner {
             labels: { ...cell.labels, [label.request]: request },
             cell,
             env: this.#proxy(cell, 'push'),
-            volumes: { '/clean': { name: this.#cleanVolume(run), readOnly: true } },
+            volumes: {
+              '/clean': { name: this.#cleanVolume(run), readOnly: true },
+              '/checked': { name: this.#name(`checked-${run}`), readOnly: true },
+            },
+            ...withTmp(pushTmp),
             maxMs: pushMs,
           },
           {
-            value: allowed,
+            value,
             before: async () => void (await this.#note(`pushing-${request}`, mine, true)),
             undo: () => this.#cluster.delete('configmaps', this.#noteName(`pushing-${request}`)),
           },
@@ -700,10 +831,11 @@ export class KubernetesRunner implements Runner {
       if (result?.ok && ended?.exitCode === 0) return { outcome: 'done' }
       if (result?.ok === false) return { outcome: 'failed', reason: 'error', message: cutText(result.message) }
     } else {
+      const read = this.#config.agentReader()
       let end: StageEnd | null = null
       for await (const { text } of this.#cluster.logs(nameOf(pod))) {
         if (text === null) continue
-        for (const output of this.#config.readAgent(text)) if ('end' in output) end = output.end
+        for (const output of read(text)) if ('end' in output) end = output.end
       }
       if (end) return end
       if (ended?.exitCode === 0) return { outcome: 'done' }
@@ -823,9 +955,14 @@ export class KubernetesRunner implements Runner {
     })
   }
 
-  #watchFetch(name: string, labels: Labels, startedAt: number) {
+  #watchFetch(name: string, labels: Labels) {
     this.#watch(name, labels[label.cell], async (signal) => {
-      const how = await this.#wait(this.#over(name, signal), () => startedAt + this.#config.limits.totalMs, signal)
+      const total = await this.#deadline(labels[label.run])
+      const output = this.#cluster.printsTooMuch(name, { bytes: maxFetchOutput, lineBytes: maxLineBytes }, signal, () => {}).then(async (tooMuch) => {
+        if (tooMuch) await this.#endStage(name, labels, { outcome: 'failed', reason: 'error', message: 'Git printed too much.' })
+        await this.#over(name, signal)
+      })
+      const how = await this.#wait(output, () => total, signal)
       if (how === 'late') await this.#endStage(name, labels, { outcome: 'timed_out', limit: 'total' })
       await this.#stageEnd(name, await this.#cluster.find('pods', name), 'fetch')
     })
@@ -841,10 +978,11 @@ export class KubernetesRunner implements Runner {
     })
   }
 
-  #watchWork(name: string, labels: Labels, startedAt: number) {
+  #watchWork(name: string, labels: Labels) {
     const { limits, maxOutputBytes } = this.#config
     const end = (how: StageEnd) => this.#endStage(name, labels, how)
     this.#watch(name, labels[label.cell], async (signal) => {
+      const total = await this.#deadline(labels[label.run])
       const others = await this.#pods({ [label.cell]: labels[label.cell] })
       const gateway = others.find((pod) => labelsOf(pod)[label.kind] === 'gateway')
       const tools = others.find((pod) => labelsOf(pod)[label.kind] === 'tools')
@@ -864,7 +1002,7 @@ export class KubernetesRunner implements Runner {
         }
         await Promise.race([this.#hear(nameOf(gateway), signal), this.#over(nameOf(gateway), signal), this.#over(nameOf(tools), signal)])
       })()
-      const deadline = () => Math.min(startedAt + limits.totalMs, last + limits.silenceMs)
+      const deadline = () => Math.min(total, last + limits.silenceMs)
       const how = await this.#wait(Promise.race([agentEnds, othersEnd]), deadline, signal)
       if (signal.aborted) return
       const agent = await this.#cluster.find('pods', name)
@@ -872,11 +1010,12 @@ export class KubernetesRunner implements Runner {
         const outOfMemory = tools && stateOf(await this.#cluster.find('pods', nameOf(tools)))?.terminated?.reason === 'OOMKilled'
         await end(
           how === 'late'
-            ? { outcome: 'timed_out', limit: Date.now() >= startedAt + limits.totalMs ? 'total' : 'silence' }
+            ? { outcome: 'timed_out', limit: Date.now() >= total ? 'total' : 'silence' }
             : { outcome: 'failed', reason: 'error', message: `The container that runs commands ${outOfMemory ? 'ran out of memory' : 'has ended'}.` },
         )
       }
       await this.#stageEnd(name, await this.#cluster.find('pods', name), 'work')
+      if (agent) await this.#clearAfter(labelsOf(agent)[label.account])
     })
   }
 
@@ -886,9 +1025,14 @@ export class KubernetesRunner implements Runner {
     for (const pod of pods) {
       const labels = labelsOf(pod)
       const kind = labels[label.kind] as Kind
+      if (kind === 'check') {
+        if (!hasStarted(pod) && (await this.#neverStarted(nameOf(pod)))) await this.#removePod(nameOf(pod))
+        else await this.#forget(nameOf(pod))
+        continue
+      }
       if (!mainKinds.includes(kind)) {
         // Nobody waits for these any more.
-        if (['probe', 'account', 'signOut'].includes(kind)) await this.#cluster.delete('pods', nameOf(pod))
+        if (['probe', 'account', 'signOut', 'clear', 'changes'].includes(kind)) await this.#cluster.delete('pods', nameOf(pod))
         continue
       }
       // Kubernetes starts a pod when it can, also without a runner. So what may have got its input is
@@ -915,10 +1059,10 @@ export class KubernetesRunner implements Runner {
       const startedAt = Date.parse(stateOf(pod)?.running?.startedAt ?? pod.metadata.creationTimestamp)
       if (kind === 'signIn') this.#watchSignIn(nameOf(pod), labels, startedAt)
       if (kind === 'push') this.#watchPush(nameOf(pod), labels, startedAt)
-      if (kind === 'agent') this.#watchWork(nameOf(pod), labels, startedAt)
+      if (kind === 'agent') this.#watchWork(nameOf(pod), labels)
       if (kind === 'fetch') {
         if (!(await this.#hasNote(`began-${nameOf(pod)}`))) await this.#begin(labels[label.run], 'fetch', nameOf(pod))
-        this.#watchFetch(nameOf(pod), labels, startedAt)
+        this.#watchFetch(nameOf(pod), labels)
       }
     }
     // What was being set up when the runner stopped, and what is left of cells whose main pod is gone.
@@ -961,6 +1105,24 @@ export class KubernetesRunner implements Runner {
     return result.signedIn ? { kind: result.kind, expiresAt: result.expiresAt } : null
   }
 
+  async #clearAccount(account: AccountId) {
+    await this.#once('clear', {
+      program: this.#config.programs.clear,
+      labels: { [label.account]: account },
+      volumes: { '/claude': { name: this.#accountVolume(account) } },
+    })
+  }
+
+  #clearAfter(account: AccountId) {
+    return this.#lock(account, async () => {
+      if (!(await this.#hasAccount(account))) return
+      // If something else has begun, that is not to be disturbed, and the next run clears up first.
+      const busy = (await this.#running({ [label.account]: account })).some((pod) => ['agent', 'signIn'].includes(labelsOf(pod)[label.kind]))
+      if (!busy) await this.#clearAccount(account)
+    })
+  }
+
+  /** Two containers renewing the same sign-in is untested, so an account does one thing at a time. */
   async #mustBeFree(account: AccountId) {
     const active = (await this.#pods({ [label.account]: account })).filter((pod) => !isOver(pod)).map((pod) => labelsOf(pod)[label.kind])
     if (active.includes('agent')) throw new RunnerError('conflict', 'A run is using this account.')
@@ -1064,6 +1226,7 @@ export class KubernetesRunner implements Runner {
       const gateway = await this.#start('gateway', {
         program: { image: this.#config.gatewayImage, command: ['node', '/app/gateway.ts'] },
         labels: { ...labels, ...gatewayLabels },
+        ...(grants.some((grant) => grant.dropBox) && { volumes: { '/drop': { name: this.#name(`drop-${owner[label.run]}`) } } }),
         env: { GATEWAY: JSON.stringify(config) },
         stdin: true,
         withErrors: true,
@@ -1153,7 +1316,7 @@ export class KubernetesRunner implements Runner {
     // Without a shell around it, there would be no way to hand over the input or to drop the errors,
     // which Kubernetes mixes into the output.
     const script = `${role === 'tools' && allowSharedProcessLimit ? limitProcesses : ''}exec "$@"${input ? ' < /input/line' : ''}${options.withErrors ? '' : ' 2> /dev/null'}`
-    const scratch = { sizeLimit: kind === 'tools' ? '4Gi' : '1Gi' }
+    const scratch = { sizeLimit: options.tmpBytes ? String(options.tmpBytes) : kind === 'tools' ? '4Gi' : '1Gi' }
     const names = { ...(cell && { gateway: cell.gateway }), ...options.hosts }
     // A volume can often be used on one node only, so all that share those of a run go to the same.
     const sharesVolumes = run !== undefined && Object.keys(volumes).length > 0
@@ -1168,7 +1331,7 @@ export class KubernetesRunner implements Runner {
         // Then the program is not the first process, which ignores being asked to end.
         shareProcessNamespace: true,
         terminationGracePeriodSeconds: graceSeconds[kind] ?? 1,
-        activeDeadlineSeconds: seconds(options.maxMs + slackMs),
+        activeDeadlineSeconds: seconds(options.maxMs + (kind === 'check' ? 0 : slackMs)),
         // Only the gateway looks up names.
         ...(kind !== 'gateway' && { dnsPolicy: 'None', dnsConfig: { nameservers: ['127.0.0.1'] } }),
         hostAliases: Object.entries(names).map(([name, ip]) => ({ ip, hostnames: [name] })),
@@ -1191,6 +1354,8 @@ export class KubernetesRunner implements Runner {
           },
         }),
         securityContext: {
+          // Read the fetch and gateway volumes without granting write access to either.
+          ...(kind === 'check' && { supplementalGroups: [3000, 5000] }),
           runAsNonRoot: true,
           runAsUser: user,
           runAsGroup: group,
@@ -1198,7 +1363,7 @@ export class KubernetesRunner implements Runner {
           // Gives fresh volumes to the group. Who pushes only reads, so it gets the group instead:
           // otherwise all files would change hands, while others use them.
           ...(kind === 'push'
-            ? { supplementalGroups: [3000] }
+            ? { supplementalGroups: [3000, 7000] }
             : Object.keys(volumes).length > 0 && { fsGroup: group, fsGroupChangePolicy: 'OnRootMismatch' }),
         },
         ...(imagePullSecrets?.length && { imagePullSecrets }),
@@ -1243,7 +1408,10 @@ export class KubernetesRunner implements Runner {
           { name: 'tmp', emptyDir: scratch },
           { name: 'home', emptyDir: scratch },
           ...(input ? [{ name: 'input', secret: { secretName: input } }] : []),
-          ...Object.entries(volumes).map(([path, { name }]) => ({ name: path.slice(1), persistentVolumeClaim: { claimName: name } })),
+          ...Object.entries(volumes).map(([path, { name, readOnly = false }]) => ({
+            name: path.slice(1),
+            persistentVolumeClaim: { claimName: name, readOnly },
+          })),
         ],
       },
     }
@@ -1258,9 +1426,12 @@ export class KubernetesRunner implements Runner {
     // The gateway is what lets others out, so it does not wait.
     const control = kind === 'gateway' ? null : await this.#control()
     const { labels, spec } = this.#pod(kind, options, input ? name : null, control)
+    const deadline = ['tools', 'agent', 'fetch'].includes(kind) ? await this.#deadline(labels[label.run]) : Infinity
+    mustBeInTime(deadline)
     const { metadata } = await this.#cluster.create('pods', name, labels, { spec })
     try {
       if (input) {
+        mustBeInTime(deadline)
         await input.before?.(name)
         await this.#handOver(name, metadata.uid, labels, { line: `${JSON.stringify(input.value)}\n` })
       }
@@ -1516,7 +1687,7 @@ export class KubernetesRunner implements Runner {
     return `${this.#config.name}-${rest}`
   }
 
-  #labels(kind: Kind | 'network' | 'work' | 'clean' | 'account' | 'note', labels: Labels): Labels {
+  #labels(kind: Kind | 'network' | 'work' | 'clean' | 'drop' | 'checked' | 'account' | 'note', labels: Labels): Labels {
     return { ...labels, [label.installation]: this.#config.name, [label.kind]: kind }
   }
 
@@ -1557,7 +1728,7 @@ export class KubernetesRunner implements Runner {
     return (await this.#hasVolume(this.#accountVolume(account))) && !(await this.#hasNote(`removed-${account}`))
   }
 
-  async #createVolume(name: string, kind: 'work' | 'clean' | 'account', labels: Labels, size: string) {
+  async #createVolume(name: string, kind: 'work' | 'clean' | 'drop' | 'checked' | 'account', labels: Labels, size: string) {
     // One of the same name can still be on its way out.
     await this.#cluster.until('persistentvolumeclaims', name, (found) => !found?.metadata.deletionTimestamp, AbortSignal.timeout(60_000))
     const { className } = this.#config.storage

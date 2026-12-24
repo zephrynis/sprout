@@ -11,6 +11,7 @@ import propertyStyles from '@/components/ui/property.module.css'
 import type { IssuePatch } from '@/lib/api/client'
 import { labelsQuery, membersQuery, projectsQuery, teamsQuery, useCreateLabel, useCreateProject } from '@/lib/api/queries'
 import type { Issue, IssueRef, IssueStatus } from '@/lib/types'
+import { AgentSection } from '@/components/agents/agent-section'
 import { IssuePullRequests } from '@/components/pull-requests/issue-pull-requests'
 import { ISSUE_STATUS_LABEL, PRIORITY_LABEL, PriorityGlyph, StatusGlyph, isOverdue } from './issue-meta'
 import { UnassignedMark, peopleOptions, priorityOptions, statusOptions } from './issue-pickers'
@@ -231,6 +232,8 @@ export function IssueProperties({
           </Property>
         </PropertyList>
       </PropertySection>
+
+      <AgentSection key={issue.key} issueKey={issue.key} />
 
       <IssuePullRequests issue={issue} />
 

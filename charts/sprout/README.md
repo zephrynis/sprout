@@ -89,7 +89,7 @@ Setting `encryption.key` (and `encryption.previousKey`) works too, but keeps the
 
 ## Agents
 
-**Off by default, and not finished.** With `agents.enabled` people can sign in to Claude Code from their account settings. Working on issues comes later. What it is meant to become, and what it protects against, is in the [design](../../docs/agents-design.md).
+**Off by default, and not finished.** With `agents.enabled` people can sign in to Claude Code from their account settings. The runner can also work on issues where a workspace owner allows it. Publishing remains switched off pending the [provider trial](../../docs/agents-publishing.md#the-provider-trial). What it is meant to become, and what it protects against, is in the [design](../../docs/agents-design.md).
 
 You need:
 
@@ -101,10 +101,12 @@ You need:
   docker build --target claude -t registry.example.com/sprout-claude:2.1.357 apps/runner
   ```
 
-- **The runner and gateway images.** They are not published yet either:
+- **The runner, Git, tools and gateway images.** They are not published yet either:
 
   ```sh
   docker build --target runner-prod -t registry.example.com/sprout-runner:0.1.0 .
+  docker build --target git -t registry.example.com/sprout-agents-git:0.1.0 apps/runner
+  docker build --target tools -t registry.example.com/sprout-agents-tools:0.1.0 apps/runner
   docker build --target gateway -t registry.example.com/sprout-agents-gateway:0.1.0 apps/runner
   ```
 
@@ -114,6 +116,8 @@ agents:
   claudeImage: registry.example.com/sprout-claude:2.1.357
   runner:
     image: { repository: registry.example.com/sprout-runner, tag: 0.1.0 }
+  gitImage: { repository: registry.example.com/sprout-agents-git, tag: 0.1.0 }
+  toolsImage: { repository: registry.example.com/sprout-agents-tools, tag: 0.1.0 }
   gateway:
     image: { repository: registry.example.com/sprout-agents-gateway, tag: 0.1.0 }
 ```
@@ -131,7 +135,7 @@ kubectl -n <release namespace>-agents delete pods --all
 kubectl delete namespace <release namespace>-agents
 ```
 
-**Storage.** The pods of a run share a volume and go to the same node. If your storage exists on one node or in one zone only, set `agents.pods.nodeSelector` to keep everything there, or a run can need two volumes that are apart.
+**Storage.** A run uses one work claim and three claims of the configured clean size (clean copies, submissions and checked packs). Pods that share them use ReadWriteOnce storage and go to the same node. If your storage exists on one node or in one zone only, set `agents.pods.nodeSelector` to keep everything there, or a run can need two volumes that are apart.
 
 **Memory.** A command that uses up the memory of its pod ends the whole run, but no other.
 
@@ -161,7 +165,7 @@ kubectl delete namespace <release namespace>-agents
 | `agents.claudeImage` | empty | Your image with Claude Code. Required for agents |
 | `agents.namespace.name`, `.create` | release namespace with `-agents`, `true` | Where the runner and its pods live |
 | `agents.existingSecret` | empty, generated | Secret with the key `runner-secret`, in both namespaces |
-| `agents.runner.*`, `agents.gateway.image.*` | see `values.yaml` | Images, and where the runner is placed |
+| `agents.runner.*`, `agents.gateway.image.*`, `agents.gitImage.*`, `agents.toolsImage.*` | see `values.yaml` | Images, and where the runner is placed |
 | `agents.network.allowUnrestrictedNetwork` | `false` | Start even where network limits don't work. Repository code can then reach your network |
 | `agents.network.toolsHosts`, `.privateHosts`, `.extraGatewayEgress` | `[]` | What commands may reach, such as a package mirror |
 | `agents.network.kubernetesApiPorts` | `[443, 6443]` | Ports on which the runner reaches the cluster's API |

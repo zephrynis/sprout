@@ -13,6 +13,8 @@ import { readPages } from '../pages.ts'
 import { isSigned } from '../signatures.ts'
 import type { AppCredentials, Provider, Repository, RepositoryList } from '../registry.ts'
 import { NEEDED_TO_ACT, describePermission, githubActions, lacking } from './github-actions.ts'
+import { githubAgents } from './github-agents.ts'
+import { githubPublishing } from './github-publishing.ts'
 import { githubPulls, repoPath } from './github-pulls.ts'
 
 const user = z.object({ id: z.number(), login: z.string() })
@@ -171,6 +173,8 @@ export const github: Provider = {
   code: {
     ...githubPulls,
     ...githubActions,
+    agents: githubAgents,
+    publishing: githubPublishing,
     async listRepositories(client, method) {
       if (method === 'app') return wrappedRepositories(client, '/installation/repositories')
       if (method === 'token') {
@@ -260,9 +264,9 @@ export const github: Provider = {
       return toInstallation(parsed.data)
     },
 
-    async installationToken(client, app, { installationId, repositoryIds, granted }) {
+    async installationToken(client, app, { installationId, repositoryIds, granted, only = READS }) {
       // Asking for a permission the account has not approved is refused, so leave those out.
-      const permissions = Object.fromEntries(READS.filter((name) => granted[name]).map((name) => [name, 'read']))
+      const permissions = Object.fromEntries(READS.filter((name) => granted[name] && only.includes(name)).map((name) => [name, 'read']))
       const response = await client.request(
         `${client.apiUrl}/app/installations/${encodeURIComponent(installationId)}/access_tokens`,
         { method: 'POST', json: { repository_ids: repositoryIds.map(Number), permissions: { metadata: 'read', ...permissions } }, ...(await asApp(app)) },

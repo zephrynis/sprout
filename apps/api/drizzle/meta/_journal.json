@@ -127,6 +127,48 @@
       "when": 1798075807978,
       "tag": "0017_account_revision",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798080266087,
+      "tag": "0018_agent_run_progress",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798121742929,
+      "tag": "0019_agent_stop_pending",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798122982796,
+      "tag": "0020_agent_runs_at_runner",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798127417609,
+      "tag": "0021_agent_publishing",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798128542236,
+      "tag": "0022_agent_screens",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798136551173,
+      "tag": "0023_agent_run_account_revision",
+      "breakpoints": true
     }
   ]
 }

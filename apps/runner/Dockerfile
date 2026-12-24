@@ -6,6 +6,28 @@ COPY src/gateway ./
 USER 5000:5000
 CMD ["node", "gateway.ts"]
 
+# Fetches repositories and lists what changed in them.
+FROM docker.io/library/node:24-alpine AS git
+RUN apk add --no-cache git
+WORKDIR /app
+COPY package.json ./
+COPY src/git ./
+USER 4000:3000
+CMD ["git", "--version"]
+
+# Where the commands of the agent run, beside the code of the repository. A project that needs more
+# can use an image of its own, with Node 24, git, certificates and this /app in it.
+FROM docker.io/library/node:24-bookworm-slim AS tools
+RUN apt-get update \
+  && apt-get install --yes --no-install-recommends ca-certificates curl g++ git make python3 \
+  && rm -rf /var/lib/apt/lists/* \
+  && corepack enable
+WORKDIR /app
+COPY package.json ./
+COPY src/tools ./
+USER 2000:3000
+CMD ["git", "--version"]
+
 # Claude Code as Anthropic publishes it. Each operator builds this image, and Sprout does not
 # publish it: see docs/agents-design.md, section 2. The tests in src/test/claude.test.ts must pass
 # before the version changes.

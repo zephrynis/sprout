@@ -4,13 +4,15 @@
  * which the gateway cannot tell, because it never looks inside.
  *
  * `fetch` and `push` never run git. What they show is what those containers are given and can
- * reach, not that real git is safe with a hostile repository.
+ * reach, not that real git is safe with a hostile repository. For fetching, stages.test.ts shows that,
+ * with real git and Claude Code against `tlsHost` below, which does speak TLS.
  */
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createSocket } from 'node:dgram'
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { type IncomingMessage, createServer, request } from 'node:http'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { type IncomingMessage, type ServerResponse, createServer, request } from 'node:http'
+import { createServer as createSecureServer } from 'node:https'
 import type { Socket } from 'node:net'
 import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -79,6 +81,113 @@ async function codeHost(url: string, token: string, send?: unknown) {
 
 const signInFile = '/claude/.credentials.json'
 
+/** One answer of the stand-in for Anthropic's API. */
+export interface ApiStep {
+  /** The tool to use. */
+  name?: string
+  input?: object
+  /** What to say, before using the tool if there is one. */
+  say?: string
+  /** Put in the place of something in /work first, as repository code could at that moment. */
+  link?: { at: string; to: string }
+  /** Answer with this error instead, every time it is asked. */
+  error?: { status: number; type: string; message: string; headers?: Record<string, string> }
+}
+
+/** The steps are in STEPS, or in the prompt between <steps> and </steps>. */
+function stepsIn(messages: { content: unknown }[]): ApiStep[] {
+  if (process.env.STEPS) return JSON.parse(process.env.STEPS) as ApiStep[]
+  const texts = messages.flatMap(({ content }) => (Array.isArray(content) ? (content as { text?: string }[]).map(({ text }) => text ?? '') : [String(content)]))
+  const [, steps] = /<steps>(.*?)<\/steps>/s.exec(texts.join('\n')) ?? []
+  return steps ? (JSON.parse(steps) as ApiStep[]) : []
+}
+
+/**
+ * Anthropic's API, as far as Claude Code needs it. Each answer takes the next step, and the last
+ * one says that it is done.
+ */
+async function answerClaude(call: IncomingMessage, response: ServerResponse) {
+  const text = await body(call)
+  if (call.method !== 'POST' || !call.url?.startsWith('/v1/messages') || call.url.includes('count_tokens')) {
+    return response.writeHead(404).end('{}')
+  }
+  const { messages, stream, model } = JSON.parse(text) as { messages: { content: unknown }[]; stream?: boolean; model: string }
+  print(text)
+  const done = messages.flatMap(({ content }) => (Array.isArray(content) ? (content as { type: string }[]) : []))
+  const at = done.filter(({ type }) => type === 'tool_result').length
+  const step = stepsIn(messages)[at]
+  if (step?.error) {
+    const { status, type, message, headers } = step.error
+    return response.writeHead(status, { 'Content-Type': 'application/json', ...headers }).end(JSON.stringify({ type: 'error', error: { type, message } }))
+  }
+  if (step?.link) {
+    rmSync(step.link.at, { recursive: true, force: true })
+    symlinkSync(step.link.to, step.link.at)
+  }
+  const said = step?.say ?? (step?.name ? null : 'Done.')
+  const blocks = [
+    ...(said === null ? [] : [{ type: 'text', text: said }]),
+    ...(step?.name ? [{ type: 'tool_use', id: `toolu_${at}`, name: step.name, input: step.input }] : []),
+  ]
+  const stop = { stop_reason: step?.name ? 'tool_use' : 'end_turn', stop_sequence: null }
+  const message = { id: `msg_${at}`, type: 'message', role: 'assistant', model, usage: { input_tokens: 1, output_tokens: 1 } }
+  if (!stream) {
+    return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ...message, content: blocks, ...stop }))
+  }
+  response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+  const send = (type: string, data: object) => response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`)
+  send('message_start', { message: { ...message, content: [], stop_reason: null, stop_sequence: null } })
+  for (const [index, block] of blocks.entries()) {
+    const isText = 'text' in block
+    send('content_block_start', { index, content_block: isText ? { type: 'text', text: '' } : { ...block, input: {} } })
+    const delta = isText ? { type: 'text_delta', text: block.text } : { type: 'input_json_delta', partial_json: JSON.stringify(block.input) }
+    send('content_block_delta', { index, delta })
+    send('content_block_stop', { index })
+  }
+  send('message_delta', { delta: stop, usage: { output_tokens: 1 } })
+  send('message_stop', {})
+  response.end()
+}
+
+/** Real git behind a real address. Repositories are in /repos, where the tests make them. */
+function answerGit(call: IncomingMessage, response: ServerResponse) {
+  const { pathname, search } = new URL(call.url!, 'https://code.test')
+  const expected = `Basic ${Buffer.from('x-access-token:fetch-token-value').toString('base64')}`
+  print(`git ${call.method} ${pathname} ${call.headers.authorization === expected ? 'with the token' : 'without the token'}`)
+  // As an address that leads elsewhere, which must not be followed.
+  if (pathname.startsWith('/moved/')) return response.writeHead(302, { Location: pathname.replace('/moved', '') + search }).end()
+  if (call.headers.authorization !== expected) return response.writeHead(401, { 'WWW-Authenticate': 'Basic' }).end()
+  const child = spawn('git', ['http-backend'], {
+    env: {
+      ...process.env,
+      GIT_PROJECT_ROOT: '/repos',
+      GIT_HTTP_EXPORT_ALL: '1',
+      PATH_INFO: pathname,
+      QUERY_STRING: search.slice(1),
+      REQUEST_METHOD: call.method,
+      CONTENT_TYPE: call.headers['content-type'] ?? '',
+      HTTP_CONTENT_ENCODING: call.headers['content-encoding'] ?? '',
+      GIT_PROTOCOL: String(call.headers['git-protocol'] ?? ''),
+    },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  })
+  child.stdin.on('error', () => {})
+  call.pipe(child.stdin)
+  response.on('close', () => child.kill())
+  let head: Buffer | null = Buffer.alloc(0)
+  child.stdout.on('data', (chunk: Buffer) => {
+    if (!head) return void response.write(chunk)
+    head = Buffer.concat([head, chunk])
+    const end = head.indexOf('\r\n\r\n')
+    if (end === -1) return
+    const headers = Object.fromEntries(head.toString('latin1', 0, end).split('\r\n').map((line) => line.split(/: (.*)/s).slice(0, 2)))
+    response.writeHead(Number.parseInt(headers.Status ?? '200', 10), headers)
+    response.write(head.subarray(end + 4))
+    head = null
+  })
+  child.stdout.on('end', () => response.end())
+}
+
 const programs: Record<string, () => Promise<void> | void> = {
   async signIn() {
     print('Open https://claude.example/sign-in and paste the code here:')
@@ -127,6 +236,16 @@ const programs: Record<string, () => Promise<void> | void> = {
     print({ signedIn: existsSync(signInFile), kind: 'dummy', expiresAt: null })
   },
 
+  /** Leaves only the sign-in, as the real one. */
+  clear() {
+    for (const name of readdirSync('/claude')) if (`/claude/${name}` !== signInFile) rmSync(`/claude/${name}`, { recursive: true })
+  },
+
+  /** What it would list comes from the pretend agent. */
+  changes() {
+    print([])
+  },
+
   async fetch() {
     const { url, token, branches, repository } = JSON.parse(await firstLine()) as FetchInput
     const { text } = await codeHost(url, token)
@@ -142,9 +261,35 @@ const programs: Record<string, () => Promise<void> | void> = {
     process.exit(0)
   },
 
+  /** Takes as long as the token says, in milliseconds. */
+  async fetchSlow() {
+    await sleep(Number((JSON.parse(await firstLine()) as FetchInput).token))
+    print({ ok: true })
+    process.exit(0)
+  },
+
+  /** Lets everything through that has arrived. */
+  async check() {
+    const { request, rules } = JSON.parse(await firstLine()) as { request: string; rules: Omit<AllowedPush, 'url' | 'token'> }
+    if (existsSync(`/drop/${request}.bundle`)) {
+      const commits = rules.branches.map(({ commit }) => commit)
+      writeFileSync(`/checked/${request}.pack`, JSON.stringify(commits))
+      print({ result: 'checked', commits })
+    } else print({ result: 'refused', reason: 'The commits did not arrive.' })
+    process.exit(0)
+  },
+
+  /** Reads its input and never ends, whatever it is asked. */
+  async stuck() {
+    for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {})
+    await firstLine()
+    await sleep(3_600_000)
+  },
+
   async push() {
-    const { url, token, branches } = JSON.parse(await firstLine()) as AllowedPush
-    print((await codeHost(url, token, branches)).text)
+    const { request, allowed, commits } = JSON.parse(await firstLine()) as { request: string; allowed: AllowedPush; commits: string[] }
+    if (readFileSync(`/checked/${request}.pack`, 'utf8') !== JSON.stringify(commits)) process.exit(1)
+    print((await codeHost(allowed.url, allowed.token, allowed.branches)).text)
     process.exit(0)
   },
 
@@ -154,7 +299,14 @@ const programs: Record<string, () => Promise<void> | void> = {
       const given = createHash('sha256').update(call.headers.authorization?.replace('Bearer ', '') ?? '').digest('hex')
       if (given !== process.env.TOOLS_TOKEN_SHA256) return response.writeHead(401).end()
       const box = process.env.DROP_BOX!
-      const { id } = JSON.parse((await http(`${box}/requests`, { method: 'POST', send: JSON.parse(await body(call)) })).text)
+      let ask = JSON.parse(await body(call))
+      if (ask?.kind === 'publish') {
+        const sent = await http(`${box}/bundles`, { method: 'POST', send: 'commits' })
+        ask = { ...ask, bundle: JSON.parse(sent.text).id }
+      }
+      const asked = await http(`${box}/requests`, { method: 'POST', send: ask })
+      if (asked.status !== 201) return response.end(JSON.stringify({ ok: false, message: `The gateway said ${asked.status}.` }))
+      const { id } = JSON.parse(asked.text)
       while (true) {
         const { status, text } = await http(`${box}/requests/${id}`)
         if (status === 200) return response.end(text)
@@ -170,7 +322,7 @@ const programs: Record<string, () => Promise<void> | void> = {
       if (step.do === 'run') {
         event({ kind: 'command', command: step.command, exitCode: step.exitCode, output: step.output })
       }
-      if (step.do === 'change') event({ kind: 'files', repository: step.repository, files: step.files })
+      if (step.do === 'change') event({ kind: 'files', repository: step.repository, files: step.files, total: step.files.length })
       if (step.do === 'ask') {
         const headers = { Authorization: `Bearer ${process.env.TOOLS_TOKEN}` }
         const ask = () => http('http://tools:8811/', { method: 'POST', headers, send: step.request })
@@ -196,45 +348,18 @@ const programs: Record<string, () => Promise<void> | void> = {
     }
   },
 
-  /**
-   * Anthropic's API, as far as Claude Code needs it. Each answer uses the next tool from STEPS, and
-   * the last one says that it is done. Prints every request. A step can first put a link in the
-   * place of something in /work, as repository code could at that moment.
-   */
+  /** Prints every request. */
   anthropic() {
-    const steps = JSON.parse(process.env.STEPS!) as { name: string; input: object; link?: { at: string; to: string } }[]
-    createServer(async (call, response) => {
-      const text = await body(call)
-      if (call.method !== 'POST' || !call.url?.startsWith('/v1/messages') || call.url.includes('count_tokens')) {
-        return response.writeHead(404).end('{}')
-      }
-      const { messages, stream, model } = JSON.parse(text) as { messages: { content: unknown }[]; stream?: boolean; model: string }
-      print(text)
-      const done = messages.flatMap(({ content }) => (Array.isArray(content) ? (content as { type: string }[]) : []))
-      const at = done.filter(({ type }) => type === 'tool_result').length
-      const step = steps[at]
-      if (step?.link) {
-        rmSync(step.link.at, { recursive: true, force: true })
-        symlinkSync(step.link.to, step.link.at)
-      }
-      const block = step ? { type: 'tool_use', id: `toolu_${at}`, name: step.name, input: step.input } : { type: 'text', text: 'Done.' }
-      const stop = { stop_reason: step ? 'tool_use' : 'end_turn', stop_sequence: null }
-      const usage = { input_tokens: 1, output_tokens: 1 }
-      const message = { id: `msg_${at}`, type: 'message', role: 'assistant', model, usage }
-      if (!stream) {
-        return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ...message, content: [block], ...stop }))
-      }
-      response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-      const send = (type: string, data: object) => response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`)
-      send('message_start', { message: { ...message, content: [], stop_reason: null, stop_sequence: null } })
-      send('content_block_start', { index: 0, content_block: step ? { ...block, input: {} } : { type: 'text', text: '' } })
-      const delta = step ? { type: 'input_json_delta', partial_json: JSON.stringify(step.input) } : { type: 'text_delta', text: 'Done.' }
-      send('content_block_delta', { index: 0, delta })
-      send('content_block_stop', { index: 0 })
-      send('message_delta', { delta: stop, usage: { output_tokens: 1 } })
-      send('message_stop', {})
-      response.end()
-    }).listen(8080, () => print('ready'))
+    createServer(answerClaude).listen(8080, () => print('ready'))
+  },
+
+  /** What real programs need outside: a code host at code.test and Anthropic's API at anthropic.test. */
+  tlsHost() {
+    const tls = { key: readFileSync('/tls/host.key'), cert: readFileSync('/tls/host.pem') }
+    createSecureServer(tls, (call, response) => {
+      if (call.headers.host?.startsWith('anthropic.test')) void answerClaude(call, response)
+      else answerGit(call, response)
+    }).listen(8443, process.argv[3], () => print('ready'))
   },
 
   /** Prints every name it is asked for. Answers with an error that looks as if nothing had been reached. */

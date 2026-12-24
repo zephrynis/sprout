@@ -38,7 +38,9 @@ import { Route as AppProjectsIndexRouteImport } from './routes/_app/projects.ind
 import { Route as AppProjectsProjectIdRouteImport } from './routes/_app/projects.$projectId'
 import { Route as AppPullRequestsIndexRouteImport } from './routes/_app/pull-requests.index'
 import { Route as AppPullRequestsPullRequestIdRouteImport } from './routes/_app/pull-requests.$pullRequestId'
+import { Route as AppRunsRunIdRouteImport } from './routes/_app/runs.$runId'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings.index'
+import { Route as AppSettingsAgentsRouteImport } from './routes/_app/settings.agents'
 import { Route as AppSettingsIntegrationsRouteImport } from './routes/_app/settings.integrations'
 import { Route as AppSettingsInvitesRouteImport } from './routes/_app/settings.invites'
 import { Route as AppSettingsMembersRouteImport } from './routes/_app/settings.members'
@@ -195,9 +197,19 @@ const AppPullRequestsPullRequestIdRoute =
     path: '/pull-requests/$pullRequestId',
     getParentRoute: () => AppRoute,
   } as any)
+const AppRunsRunIdRoute = AppRunsRunIdRouteImport.update({
+  id: '/runs/$runId',
+  path: '/runs/$runId',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppSettingsIndexRoute = AppSettingsIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
+const AppSettingsAgentsRoute = AppSettingsAgentsRouteImport.update({
+  id: '/agents',
+  path: '/agents',
   getParentRoute: () => AppSettingsRoute,
 } as any)
 const AppSettingsIntegrationsRoute = AppSettingsIntegrationsRouteImport.update({
@@ -270,6 +282,8 @@ export interface FileRoutesByFullPath {
   '/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/projects/$projectId': typeof AppProjectsProjectIdRoute
   '/pull-requests/$pullRequestId': typeof AppPullRequestsPullRequestIdRoute
+  '/runs/$runId': typeof AppRunsRunIdRoute
+  '/settings/agents': typeof AppSettingsAgentsRoute
   '/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/settings/invites': typeof AppSettingsInvitesRoute
   '/settings/members': typeof AppSettingsMembersRoute
@@ -307,6 +321,8 @@ export interface FileRoutesByTo {
   '/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/projects/$projectId': typeof AppProjectsProjectIdRoute
   '/pull-requests/$pullRequestId': typeof AppPullRequestsPullRequestIdRoute
+  '/runs/$runId': typeof AppRunsRunIdRoute
+  '/settings/agents': typeof AppSettingsAgentsRoute
   '/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/settings/invites': typeof AppSettingsInvitesRoute
   '/settings/members': typeof AppSettingsMembersRoute
@@ -348,6 +364,8 @@ export interface FileRoutesById {
   '/_app/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/_app/projects/$projectId': typeof AppProjectsProjectIdRoute
   '/_app/pull-requests/$pullRequestId': typeof AppPullRequestsPullRequestIdRoute
+  '/_app/runs/$runId': typeof AppRunsRunIdRoute
+  '/_app/settings/agents': typeof AppSettingsAgentsRoute
   '/_app/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/_app/settings/invites': typeof AppSettingsInvitesRoute
   '/_app/settings/members': typeof AppSettingsMembersRoute
@@ -390,6 +408,8 @@ export interface FileRouteTypes {
     | '/issues/$issueKey'
     | '/projects/$projectId'
     | '/pull-requests/$pullRequestId'
+    | '/runs/$runId'
+    | '/settings/agents'
     | '/settings/integrations'
     | '/settings/invites'
     | '/settings/members'
@@ -427,6 +447,8 @@ export interface FileRouteTypes {
     | '/issues/$issueKey'
     | '/projects/$projectId'
     | '/pull-requests/$pullRequestId'
+    | '/runs/$runId'
+    | '/settings/agents'
     | '/settings/integrations'
     | '/settings/invites'
     | '/settings/members'
@@ -467,6 +489,8 @@ export interface FileRouteTypes {
     | '/_app/issues/$issueKey'
     | '/_app/projects/$projectId'
     | '/_app/pull-requests/$pullRequestId'
+    | '/_app/runs/$runId'
+    | '/_app/settings/agents'
     | '/_app/settings/integrations'
     | '/_app/settings/invites'
     | '/_app/settings/members'
@@ -697,11 +721,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppPullRequestsPullRequestIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/runs/$runId': {
+      id: '/_app/runs/$runId'
+      path: '/runs/$runId'
+      fullPath: '/runs/$runId'
+      preLoaderRoute: typeof AppRunsRunIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/settings/': {
       id: '/_app/settings/'
       path: '/'
       fullPath: '/settings/'
       preLoaderRoute: typeof AppSettingsIndexRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/agents': {
+      id: '/_app/settings/agents'
+      path: '/agents'
+      fullPath: '/settings/agents'
+      preLoaderRoute: typeof AppSettingsAgentsRouteImport
       parentRoute: typeof AppSettingsRoute
     }
     '/_app/settings/integrations': {
@@ -817,6 +855,7 @@ const AppAdminRouteWithChildren = AppAdminRoute._addFileChildren(
 )
 
 interface AppSettingsRouteChildren {
+  AppSettingsAgentsRoute: typeof AppSettingsAgentsRoute
   AppSettingsIntegrationsRoute: typeof AppSettingsIntegrationsRoute
   AppSettingsInvitesRoute: typeof AppSettingsInvitesRoute
   AppSettingsMembersRoute: typeof AppSettingsMembersRoute
@@ -824,6 +863,7 @@ interface AppSettingsRouteChildren {
 }
 
 const AppSettingsRouteChildren: AppSettingsRouteChildren = {
+  AppSettingsAgentsRoute: AppSettingsAgentsRoute,
   AppSettingsIntegrationsRoute: AppSettingsIntegrationsRoute,
   AppSettingsInvitesRoute: AppSettingsInvitesRoute,
   AppSettingsMembersRoute: AppSettingsMembersRoute,
@@ -863,6 +903,7 @@ interface AppRouteChildren {
   AppIssuesIssueKeyRoute: typeof AppIssuesIssueKeyRoute
   AppProjectsProjectIdRoute: typeof AppProjectsProjectIdRoute
   AppPullRequestsPullRequestIdRoute: typeof AppPullRequestsPullRequestIdRoute
+  AppRunsRunIdRoute: typeof AppRunsRunIdRoute
   AppTeamsTeamKeyRoute: typeof AppTeamsTeamKeyRouteWithChildren
   AppIssuesIndexRoute: typeof AppIssuesIndexRoute
   AppProjectsIndexRoute: typeof AppProjectsIndexRoute
@@ -878,6 +919,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppIssuesIssueKeyRoute: AppIssuesIssueKeyRoute,
   AppProjectsProjectIdRoute: AppProjectsProjectIdRoute,
   AppPullRequestsPullRequestIdRoute: AppPullRequestsPullRequestIdRoute,
+  AppRunsRunIdRoute: AppRunsRunIdRoute,
   AppTeamsTeamKeyRoute: AppTeamsTeamKeyRouteWithChildren,
   AppIssuesIndexRoute: AppIssuesIndexRoute,
   AppProjectsIndexRoute: AppProjectsIndexRoute,

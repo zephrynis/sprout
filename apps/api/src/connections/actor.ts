@@ -1,17 +1,20 @@
 /**
  * Acting as a person at a host. Everything that changes something there needs an `ActorClient`,
- * and only `actAs` can make one: from a connection that is personal, belongs to the person who is
- * signed in in this browser, is for the same service, and says whose account it is. If there is
- * none there is no other way, neither the workspace's connection nor the app's own identity.
+ * and only this file can make one: from a connection that is personal, belongs to the person who acts,
+ * is for the same service, and says whose account it is. If there is none there is no other way,
+ * neither the workspace's connection nor the app's own identity.
  *
- * Work done in the background has no signed-in person, and so cannot get one.
+ * `actAs` is for the person who is signed in in this browser. Work done in the background has none, and
+ * so cannot use it. The one exception is `actForRun`: whoever started a run of an agent has agreed to
+ * a few things being done with their account while it goes on, and it can do nothing else.
  */
 import { and, desc, eq } from 'drizzle-orm'
 import { type Auth, requireSession } from '../auth.ts'
 import { db } from '../db/client.ts'
-import { type integrations, connections, pullRequestAccounts } from '../db/schema.ts'
+import { type integrations, agentRunRepositories, agentRuns, connections, pullRequestAccounts, repositories } from '../db/schema.ts'
 import { ApiError } from '../http.ts'
 import { ProviderClient, type ProviderResponse, type RequestOptions, isRead } from './client.ts'
+import type { RepoRef } from './code-host.ts'
 import { type Connection, type LoadedConnection, useConnection } from './credentials.ts'
 
 type Integration = typeof integrations.$inferSelect
@@ -27,7 +30,7 @@ export class ActorClient extends ProviderClient {
   readonly #made: typeof madeHere
 
   constructor(made: typeof madeHere, { connection, integration, provider }: LoadedConnection, token: string, renew: (() => Promise<string>) | null) {
-    if (made !== madeHere) throw new Error('Only actAs makes an actor.')
+    if (made !== madeHere) throw new Error('Only actAs and actForRun make an actor.')
     super(provider, integration, token, renew)
     this.#made = made
     this.account = { id: connection.accountId!, name: connection.accountName ?? connection.name }
@@ -47,6 +50,67 @@ export class ActorClient extends ProviderClient {
     // Merging a large repository takes a while, and giving up early leaves people not knowing.
     return super.request(address, { timeoutMs: 30_000, ...options })
   }
+}
+
+/**
+ * Acts for whoever started a run. Sends only what `PublishingHost.kindOf` knows, and changes something only
+ * while the run goes on. What the caller says about its own request, as `isRead` does, counts for nothing.
+ */
+class RunActor extends ActorClient {
+  readonly #runId: string
+  readonly #repo: RepoRef
+
+  constructor(made: typeof madeHere, loaded: LoadedConnection, token: string, renew: (() => Promise<string>) | null, runId: string, repo: RepoRef) {
+    super(made, loaded, token, renew)
+    this.#runId = runId
+    this.#repo = repo
+  }
+
+  override async request(address: string, options: RequestOptions = {}): Promise<ProviderResponse> {
+    const kind = this.provider.code?.publishing?.kindOf(this, this.#repo, address, options) ?? null
+    if (kind === null) throw new Error('A run of an agent may not do this.')
+    if (kind === 'write') await openRun(this.#runId)
+    // Said anew, because it also decides whether a lost answer can mean that something was changed.
+    return super.request(address, { ...options, isRead: kind === 'read' })
+  }
+}
+
+/** A run whose permission to act has not ended. It ends before anything else when someone stops the run. */
+async function openRun(id: string) {
+  const [run] = await db.select().from(agentRuns).where(eq(agentRuns.id, id))
+  const isOpen = run && ['preparing', 'working'].includes(run.state) && !run.stopRequestedAt && (!run.pushUntil || run.pushUntil > new Date())
+  if (!isOpen) throw new ApiError(403, 'run_ended', 'This run has ended, so nothing more can be published.')
+  return run
+}
+
+/**
+ * Runs something as the person who started a run, in the repository the run works in, without their
+ * browser. Pressing Start gave the permission. It is for this one account, and ends with the run.
+ *
+ * The limits hold for what is sent through `actor`, whoever builds the request. They do not hold for
+ * `loaded`: that is the starter's whole connection, from which their own token can be read. It is there for
+ * `withPushToken`, which makes a narrow token from it, and for finding the provider. So `use` is trusted
+ * code of Sprout's, and must not pass `loaded` on to anything else, or anything the agent wrote into it.
+ */
+export async function actForRun<T>(runId: string, use: (actor: ActorClient, loaded: LoadedConnection, repo: RepoRef) => Promise<T>): Promise<T> {
+  const run = await openRun(runId)
+  const [repository] = await db
+    .select({ hostId: repositories.hostId, name: repositories.name, integrationId: repositories.integrationId })
+    .from(agentRunRepositories)
+    .innerJoin(repositories, eq(repositories.id, agentRunRepositories.repositoryId))
+    .where(eq(agentRunRepositories.runId, runId))
+  if (!repository) throw new ApiError(403, 'no_repository', 'This workspace no longer shows the repository.')
+  const noAccount = () => new ApiError(403, 'no_account', 'The code host account this run was started with is no longer there, or no longer theirs.')
+  if (!run.connectionId) throw noAccount()
+  return useConnection(run.connectionId, (client, loaded) => use(client as ActorClient, loaded, repository), {
+    answers: true,
+    makeClient(loaded, token, renew) {
+      const { connection } = loaded
+      const isTheirs = connection.ownerType === 'personal' && run.starterId !== null && connection.userId === run.starterId
+      if (!isTheirs || connection.integrationId !== repository.integrationId || !connection.accountId || connection.config.access === 'identify') throw noAccount()
+      return new RunActor(madeHere, loaded, token, renew, runId, repository)
+    },
+  })
 }
 
 export interface ActingAccount {

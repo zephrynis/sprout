@@ -1,14 +1,11 @@
-/**
- * Starts the runner in a Kubernetes cluster, set up by charts/sprout. As with `../index.ts` it can
- * only sign people in so far: the programs that fetch, work and push come with steps 6 and 7 of
- * docs/agents-design.md.
- */
 import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { getServers } from 'node:dns'
 import { z } from 'zod'
-import { claudeHosts, claudePrograms } from '../claude/programs.ts'
-import { type Program, defaultDockerLimits } from '../docker/docker.ts'
+import { claudeHosts } from '../claude/programs.ts'
+import { programs } from '../programs.ts'
+import { claudeReader } from '../claude/output.ts'
+import { defaultDockerLimits } from '../docker/docker.ts'
 import { defaultLimits } from '../runner.ts'
 import { createRunnerServer } from '../server.ts'
 import { KubernetesRunner } from './kubernetes.ts'
@@ -22,6 +19,8 @@ const resources = z.strictObject({ memoryMb: z.int().positive(), cpus: z.number(
 const settings = z
   .strictObject({
     gatewayImage: z.string().min(1),
+    gitImage: z.string().min(1),
+    toolsImage: z.string().min(1),
     claudeImage: z.string().min(1),
     allowUnrestrictedNetwork: z.boolean(),
     allowSharedProcessLimit: z.boolean(),
@@ -46,8 +45,6 @@ const host = env.KUBERNETES_SERVICE_HOST
 const port = env.KUBERNETES_SERVICE_PORT || '443'
 if (!host) throw new Error('This has to run in a Kubernetes cluster.')
 
-/** Ends at once with an error. Nothing can start it, because the server does not offer those calls. */
-const notBuiltYet: Program = { image: settings.gatewayImage, command: ['false'] }
 const limit = ({ memoryMb, cpus }: z.infer<typeof resources>) => ({ memory: memoryMb * megabyte, cpus })
 
 const runner = await KubernetesRunner.open({
@@ -64,8 +61,8 @@ const runner = await KubernetesRunner.open({
   allowUnrestrictedNetwork: settings.allowUnrestrictedNetwork,
   allowSharedProcessLimit: settings.allowSharedProcessLimit,
   gatewayImage: settings.gatewayImage,
-  programs: { ...claudePrograms(settings.claudeImage), fetch: notBuiltYet, push: notBuiltYet, agent: notBuiltYet, tools: notBuiltYet },
-  readAgent: () => [],
+  programs: programs({ claude: settings.claudeImage, git: settings.gitImage, tools: settings.toolsImage }),
+  agentReader: claudeReader,
   hosts: { agent: claudeHosts, tools: settings.toolsHosts },
   privateHosts: settings.privateHosts,
   storage: settings.storage,
