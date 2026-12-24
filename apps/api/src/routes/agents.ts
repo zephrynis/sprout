@@ -2,18 +2,30 @@
 import { and, asc, eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { protectionOfAll } from '../agents/protection.ts'
+import { runnerInstalled } from '../agents/runner.ts'
+import { shownToAgents } from '../agents/usable.ts'
 import { type AppEnv, requireOwner, requireSession } from '../auth.ts'
 import { db } from '../db/client.ts'
 import { agentExcludedRepositories, agentSettings, integrations, repositories, users } from '../db/schema.ts'
 import { jsonBody, notFound } from '../http.ts'
 import { findRepository } from '../pulls/repositories.ts'
+import { LIMITS, countAttempt } from '../rate-limit.ts'
 
-const settingsBody = z.object({ enabled: z.boolean() })
+const switches = {
+  enabled: agentSettings.enabled,
+  allowPrivateToPublic: agentSettings.allowPrivateToPublic,
+  allowWorkflowChanges: agentSettings.allowWorkflowChanges,
+}
+const settingsBody = z
+  .object({ enabled: z.boolean(), allowPrivateToPublic: z.boolean(), allowWorkflowChanges: z.boolean() })
+  .partial()
+  .refine((changes) => Object.values(changes).some((value) => value !== undefined), 'Nothing to change.')
 const excludeBody = z.object({ repositoryId: z.uuid() })
 
 async function settingsOf(workspaceId: string) {
   const [settings] = await db
-    .select({ enabled: agentSettings.enabled })
+    .select(switches)
     .from(agentSettings)
     .where(eq(agentSettings.workspaceId, workspaceId))
   const excludedRepositories = await db
@@ -39,7 +51,21 @@ async function settingsOf(workspaceId: string) {
     .leftJoin(users, eq(users.id, agentExcludedRepositories.excludedById))
     .where(eq(agentExcludedRepositories.workspaceId, workspaceId))
     .orderBy(asc(agentExcludedRepositories.name), asc(agentExcludedRepositories.id))
-  return { enabled: settings?.enabled ?? false, excludedRepositories }
+  const shown = await shownToAgents(workspaceId)
+  return {
+    isInstalled: runnerInstalled(),
+    ...(settings ?? { enabled: false, allowPrivateToPublic: false, allowWorkflowChanges: false }),
+    excludedRepositories,
+    /** Those the workspace shows, excluded ones too. */
+    repositories: shown.map(({ repository, integration, problem }) => ({
+      id: repository.id,
+      name: repository.name,
+      private: repository.private,
+      defaultBranch: repository.defaultBranch,
+      integration: { id: integration.id, name: integration.name, provider: integration.provider },
+      problem,
+    })),
+  }
 }
 
 /** Mounted at `/agents`. */
@@ -52,13 +78,20 @@ export const agentRoutes = new Hono<AppEnv>()
 
   .get('/settings', async (c) => c.json(await settingsOf(c.var.auth.workspace.id)))
 
+  /** By repository, for those that agents may use. Apart from the settings, because it asks the code host. */
+  .get('/protection', async (c) => {
+    countAttempt(c, LIMITS.agentProtectionPerUser, c.var.auth.user.id)
+    const usable = (await shownToAgents(c.var.auth.workspace.id)).filter(({ isUsable }) => isUsable)
+    return c.json(await protectionOfAll(usable.map(({ repository }) => repository)))
+  })
+
   .patch('/settings', jsonBody(settingsBody), async (c) => {
     const workspaceId = c.var.auth.workspace.id
-    const { enabled } = c.req.valid('json')
+    const changes = c.req.valid('json')
     await db
       .insert(agentSettings)
-      .values({ workspaceId, enabled })
-      .onConflictDoUpdate({ target: agentSettings.workspaceId, set: { enabled } })
+      .values({ workspaceId, ...changes })
+      .onConflictDoUpdate({ target: agentSettings.workspaceId, set: changes })
     return c.json(await settingsOf(workspaceId))
   })
 

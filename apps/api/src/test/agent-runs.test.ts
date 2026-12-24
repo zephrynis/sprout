@@ -19,13 +19,16 @@ import { type Setup, ada, addMember, ben, setUp } from './pull-request-setup.ts'
 const { db } = await import('../db/client.ts')
 const {
   agentAccounts,
+  agentRunBranches,
   agentRunEvents,
+  agentRunPushes,
   agentRunRepositories,
   agentRuns,
   agentRunsAtRunner,
   agentSettings,
   integrations,
   issues,
+  pullRequests,
   workspaceMembers,
   workspaces,
 } = await import('../db/schema.ts')
@@ -33,6 +36,7 @@ const { sealIntegration } = await import('../connections/credentials.ts')
 const { limitsForTests } = await import('../rate-limit.ts')
 const { lookAtRuns, tidy } = await import('../agents/worker.ts')
 const { textOf } = await import('../agents/log.ts')
+const { accessForTests } = await import('../agents/run-log.ts')
 
 const secret = 'runner-secret-for-tests-0123456789'
 const commit = 'a'.repeat(40)
@@ -449,6 +453,188 @@ describe('stopping', () => {
       }
       await becomes(next, 'stopped')
       beforeAnswer = null
+    }
+  })
+})
+
+describe('the screens', () => {
+  const section = async (who: Client, key: string) => (await who.get(`/agents/runs?issueKey=${key}`)).body
+  const log = (who: Client, id: string, after = 0) => who.get(`/agents/runs/${id}/log?after=${after}`)
+  const news = async (who: Client, id: string) =>
+    (await who.get('/notifications?include=pull_requests,agents')).body.filter((item: any) => item.type === 'agent' && item.run.id === id)
+
+  test('the issue shows whether an agent can work on it, and then the run', async () => {
+    const key = await createIssue()
+    assert.deepEqual(await section(benClient, key), {
+      isOn: true,
+      repositories: [{ id: setup.repositoryId, name: 'acme/website', canPublish: false }],
+      run: null,
+    })
+    steps[key] = [{ do: 'hang' }]
+    const { id } = (await start(adaClient, key)).body
+    const waiting = (await start(benClient, key)).body.id
+    await becomes(id, 'working')
+    // The one that works, although the other is newer.
+    const seen = (await section(benClient, key)).run
+    assert.deepEqual([seen.id, seen.canManage, seen.issue.key, seen.repositories[0].name], [id, false, key, 'acme/website'])
+    assert.equal((await section(adaClient, key)).run.canManage, true)
+    await benClient.post(`/agents/runs/${waiting}/stop`)
+    await stopAll()
+
+    await setup.owner.patch('/agents/settings', { enabled: false })
+    assert.deepEqual(await section(adaClient, key), { isOn: false, repositories: [], run: null })
+    await setup.owner.patch('/agents/settings', { enabled: true })
+    const outsider = (await signUpOwner('Elsewhere')).client
+    assert.equal((await outsider.get(`/agents/runs?issueKey=${key}`)).status, 404)
+  })
+
+  test('the dialog gets the authors, the account and the rules, and a note fits where it says', async () => {
+    const key = await createIssue()
+    await benClient.post(`/issues/${key}/comments`, { body: 'One.' })
+    await benClient.post(`/issues/${key}/comments`, { body: 'Two.' })
+    const { body } = await preview(adaClient, key)
+    assert.deepEqual([body.authors, body.account, body.protection, body.canPublish], [['Olga Owner', 'Ben'], 'ada', 'missing', false])
+    const withNote = (await preview(adaClient, key, { note: 'Be quick.' })).body.input
+    assert.equal(`${body.input}${body.beforeNote}Be quick.`, withNote)
+  })
+
+  test('only a rule that asks for pull requests counts as protection, and what cannot be read is not fine', async () => {
+    const key = await createIssue()
+    const { state } = setup.host
+    const found = async () => [(await preview(adaClient, key)).body.protection, (await setup.owner.get('/agents/protection')).body[setup.repositoryId]]
+    const cases: [string[] | null, string[], string][] = [
+      [['deletion', 'pull_request'], [], 'protected'],
+      [['deletion'], [], 'missing'],
+      [[], ['main'], 'unknown'],
+      [null, [], 'unknown'],
+    ]
+    try {
+      for (const [rules, branches, expected] of cases) {
+        state.branchRules = rules
+        state.protectedBranches = branches
+        assert.deepEqual(await found(), [expected, expected], JSON.stringify([rules, branches]))
+      }
+    } finally {
+      state.branchRules = []
+      state.protectedBranches = []
+    }
+    const { id } = (await start(adaClient, key)).body
+    assert.deepEqual((await adaClient.get(`/agents/runs/${id}/protection`)).body, [{ repositoryId: setup.repositoryId, branch: 'main', protection: 'missing' }])
+    assert.deepEqual((await benClient.get(`/agents/runs/${id}/protection`)).body, [])
+    await becomes(id, 'done')
+  })
+
+  test('the log is for the starter and owners, and only while the code host lets them read the repository', async () => {
+    const key = await createIssue()
+    steps[key] = [
+      { do: 'say', text: 'Secret plan.' },
+      { do: 'run', command: 'npm test', exitCode: 1, output: 'failed' },
+    ]
+    const { id } = (await start(adaClient, key)).body
+    await becomes(id, 'done')
+    accessForTests.forget()
+
+    const mine = (await log(adaClient, id)).body
+    assert.deepEqual([mine.hidden, mine.isOver, mine.hasMore], [null, true, false])
+    assert.deepEqual(mine.events.map(({ kind }: any) => kind), ['message', 'command'])
+    assert.deepEqual([mine.events[1].command, mine.events[1].exitCode, mine.events[1].output], ['npm test', 1, 'failed'])
+    assert.deepEqual(mine.startedFrom, [{ repository: 'acme/website', branch: 'main', commit }])
+    assert.deepEqual((await log(adaClient, id, mine.events[0].sequence)).body.events.map(({ kind }: any) => kind), ['command'])
+
+    const refused = async (who: Client, reason: string) => {
+      const answer = await log(who, id)
+      assert.deepEqual([answer.status, answer.body.hidden?.reason, Object.keys(answer.body)], [200, reason, ['hidden']])
+    }
+    // Can read the repository, but it is not their run.
+    await refused(benClient, 'member')
+    // Owns the workspace, but cannot show Sprout that they can read the repository.
+    const { id: ownerless, client: coOwner } = await addMember(setup, 'Co')
+    await db.update(workspaceMembers).set({ role: 'owner' }).where(eq(workspaceMembers.userId, ownerless))
+    await refused(coOwner, 'account')
+    assert.equal((await log((await signUpOwner('Nosy')).client, id)).status, 404)
+    const { token } = (await adaClient.post('/tokens', { name: 'script' })).body
+    assert.equal((await createClient().request('GET', `/agents/runs/${id}/log`, undefined, { Authorization: `Bearer ${token}` })).status, 403)
+
+    // The starter loses access. An answer from a moment ago does not hold for long.
+    const repo = setup.host.state.repos[0]
+    const { readers, writers } = repo
+    Object.assign(repo, { readers: ['ben'], writers: ['ben'] })
+    try {
+      accessForTests.forget()
+      await refused(adaClient, 'no_access')
+    } finally {
+      Object.assign(repo, { readers, writers })
+    }
+    assert.equal((await log(adaClient, id)).body.hidden, null)
+
+    // Nobody can tell any more once the workspace has stopped showing it.
+    await db.update(agentRunRepositories).set({ repositoryId: null }).where(eq(agentRunRepositories.runId, id))
+    await refused(adaClient, 'no_access')
+  })
+
+  test('pushes, refusals and pull requests are in the log, and others see only the pull request', async () => {
+    const { id } = (await start(adaClient, await createIssue())).body
+    await becomes(id, 'done')
+    const [opened] = await db.select().from(agentRunRepositories).where(eq(agentRunRepositories.runId, id))
+    const pull = { number: 71, title: 'A draft', state: 'draft' as const, sourceBranch: 'x', targetBranch: 'main', headSha: commit, openedAt: new Date(), hostUpdatedAt: new Date() }
+    const [saved] = await db.insert(pullRequests).values({ repositoryId: setup.repositoryId, ...pull }).returning()
+    await db.insert(agentRunBranches).values({ runRepositoryId: opened.id, name: 'sprout/hidden-name', pushedSha: commit, pullRequestNumber: 71 })
+    const push = { runId: id, repositoryName: 'acme/website', afterSha: commit }
+    await db.insert(agentRunPushes).values([
+      { ...push, branchName: 'sprout/hidden-name', publishRequestId: 'a', result: 'done', createdAt: new Date(1) },
+      { ...push, branchName: 'one', publishRequestId: 'b', result: 'refused', reason: 'No.', createdAt: new Date(2) },
+      { ...push, branchName: 'two', publishRequestId: 'b', result: 'refused', reason: 'No.', createdAt: new Date(2) },
+    ])
+    const { pushes, branches } = (await log(adaClient, id)).body
+    assert.deepEqual(pushes.map(({ result, reason, branches: names }: any) => [result, reason, names.length]), [['done', null, 1], ['refused', 'No.', 2]])
+    assert.deepEqual(branches, [{ name: 'sprout/hidden-name', pullNumber: 71, repositoryId: setup.repositoryId }])
+
+    const seen = (await benClient.get(`/agents/runs/${id}`)).body
+    assert.deepEqual(seen.repositories[0].pullRequests.map(({ id: pullId }: any) => pullId), [saved.id])
+    assert.ok(!JSON.stringify(seen).includes('hidden-name'))
+    assert.deepEqual((await news(adaClient, id))[0].run.pullRequest, { id: saved.id, number: 71 })
+  })
+
+  test('the starter hears once that a run has ended, unless someone stopped it', async () => {
+    const ending = async (step: AgentStep[], state: string) => {
+      const key = await createIssue()
+      steps[key] = step
+      const { id } = (await start(adaClient, key)).body
+      await becomes(id, state)
+      await lookAtRuns()
+      assert.deepEqual([(await news(benClient, id)).length, (await news(setup.owner, id)).length], [0, 0])
+      const [item, ...more] = await news(adaClient, id)
+      assert.deepEqual([more, item.issue.key, item.run.repository, item.read], [[], key, 'acme/website', false])
+      return item
+    }
+    const finished = await ending([{ do: 'say', text: 'Quoted code.' }], 'done')
+    assert.equal(finished.event, 'finished')
+    assert.ok(!JSON.stringify(finished).includes('Quoted'))
+    const failed = await ending([{ do: 'fail', end: { outcome: 'failed', reason: 'error', message: 'It broke.' } }], 'failed')
+    assert.deepEqual([failed.event, failed.run.endReason], ['failed', 'It broke.'])
+    const signedOut = await ending([{ do: 'fail', end: { outcome: 'failed', reason: 'signed_out', message: 'Signed out.' } }], 'failed')
+    assert.equal(signedOut.event, 'needs_you')
+    assert.equal((await adaClient.get(`/agents/runs/${signedOut.run.id}`)).body.needs, 'sign_in')
+    // An owner sees why, but cannot sign in for them.
+    assert.equal((await setup.owner.get(`/agents/runs/${signedOut.run.id}`)).body.needs, null)
+    await connectClaude(adaClient)
+
+    const stopped = await startHanging(adaClient)
+    await becomes(stopped, 'working')
+    await adaClient.post(`/agents/runs/${stopped}/stop`)
+    await becomes(stopped, 'stopped')
+    assert.deepEqual(await news(adaClient, stopped), [])
+    // Here Sprout did, so nobody knows yet.
+    const ended = await startHanging(adaClient)
+    await becomes(ended, 'working')
+    await setup.owner.patch('/agents/settings', { enabled: false })
+    await becomes(ended, 'stopped')
+    await setup.owner.patch('/agents/settings', { enabled: true })
+    assert.equal((await news(adaClient, ended))[0].event, 'failed')
+
+    // Apps that do not know them yet are not sent any.
+    for (const path of ['/notifications', '/notifications?include=pull_requests']) {
+      assert.ok((await adaClient.get(path)).body.every(({ type }: any) => type !== 'agent'))
     }
   })
 })

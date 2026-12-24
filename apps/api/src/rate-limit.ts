@@ -95,5 +95,7 @@ export const LIMITS = {
   /** Showing what a run would be sent, starting one and stopping one, which ask the code host or the runner. */
   agentRunPerUser: { name: 'agent-run', limit: 60, windowMs: 10 * MINUTE },
   agentCodePerUser: { name: 'agent-code', limit: 30, windowMs: 10 * MINUTE },
+  /** Looking at the rules of the branches that agents' pull requests go into. */
+  agentProtectionPerUser: { name: 'agent-protection', limit: 120, windowMs: 10 * MINUTE },
   readPullRequestPerUser: { name: 'pull-request-read', limit: 600, windowMs: 10 * MINUTE },
 } satisfies Record<string, Limit>

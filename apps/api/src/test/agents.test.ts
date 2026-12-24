@@ -27,9 +27,15 @@ after(async () => {
 })
 
 const exclude = (client: Client, repositoryId: string) => client.post('/agents/excluded-repositories', { repositoryId })
+/** What owners choose, without what follows from the installation and the workspace's repositories. */
+const chosen = async (client: Client) => {
+  const { enabled, allowPrivateToPublic, allowWorkflowChanges, excludedRepositories } = (await client.get('/agents/settings')).body
+  return { enabled, allowPrivateToPublic, allowWorkflowChanges, excludedRepositories }
+}
+const untouched = { enabled: false, allowPrivateToPublic: false, allowWorkflowChanges: false, excludedRepositories: [] }
 
 test('agents are off until an owner turns them on, for that workspace only', async () => {
-  assert.deepEqual((await owner.get('/agents/settings')).body, { enabled: false, excludedRepositories: [] })
+  assert.deepEqual(await chosen(owner), untouched)
   assert.equal((await owner.patch('/agents/settings', {})).status, 400)
   assert.equal((await owner.patch('/agents/settings', { enabled: true })).body.enabled, true)
   assert.equal((await owner.get('/agents/settings')).body.enabled, true)
@@ -37,10 +43,28 @@ test('agents are off until an owner turns them on, for that workspace only', asy
   assert.equal((await owner.patch('/agents/settings', { enabled: false })).body.enabled, false)
 })
 
+test('the two risky switches are off, and each changes alone', async () => {
+  const changed = (await owner.patch('/agents/settings', { allowWorkflowChanges: true })).body
+  assert.deepEqual([changed.enabled, changed.allowPrivateToPublic, changed.allowWorkflowChanges], [false, false, true])
+  const both = (await owner.patch('/agents/settings', { allowPrivateToPublic: true })).body
+  assert.deepEqual([both.allowPrivateToPublic, both.allowWorkflowChanges], [true, true])
+  await owner.patch('/agents/settings', { allowPrivateToPublic: false, allowWorkflowChanges: false })
+  assert.deepEqual(await chosen(owner), untouched)
+})
+
+test('says why agents cannot use a repository that is connected with a pasted token', async () => {
+  const { repositories: shown, isInstalled } = (await owner.get('/agents/settings')).body
+  assert.equal(isInstalled, false)
+  assert.deepEqual(shown.map(({ name }: { name: string }) => name), ['acme/website'])
+  assert.match(shown[0].problem, /installed GitHub App/)
+  assert.deepEqual((await owner.get('/agents/protection')).body, {})
+})
+
 test('members, API tokens and signed-out visitors are refused', async () => {
   const { token } = (await owner.post('/tokens', { name: 'script' })).body
   const attempts: [string, string, unknown?][] = [
     ['GET', '/agents/settings'],
+    ['GET', '/agents/protection'],
     ['PATCH', '/agents/settings', { enabled: true }],
     ['POST', '/agents/excluded-repositories', { repositoryId: setup.repositoryId }],
     ['DELETE', `/agents/excluded-repositories/${randomUUID()}`],
@@ -50,7 +74,7 @@ test('members, API tokens and signed-out visitors are refused', async () => {
     assert.equal((await createClient().request(method, path, body, { Authorization: `Bearer ${token}` })).status, 403, `${method} with a token`)
     assert.equal((await createClient().request(method, path, body)).status, 401, `${method} signed out`)
   }
-  assert.deepEqual((await owner.get('/agents/settings')).body, { enabled: false, excludedRepositories: [] })
+  assert.deepEqual(await chosen(owner), untouched)
 })
 
 test('an exclusion belongs to one workspace, and outlasts hiding the repository', async () => {

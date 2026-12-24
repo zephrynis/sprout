@@ -207,6 +207,12 @@ export interface ActingHost {
   open(actor: ActorClient, repo: RepoRef, input: NewPull): Promise<number>
 }
 
+/**
+ * Whether a branch can only change through pull requests. `unknown`: the host does not say, or not to
+ * this account.
+ */
+export type Protection = 'protected' | 'missing' | 'unknown'
+
 /** What agents need to know about a repository. Only reads. */
 export interface AgentHost {
   /** As whoever the client belongs to sees it. */
@@ -218,6 +224,7 @@ export interface AgentHost {
   }>
   /** The commit a branch is at, or null if there is no such branch. */
   branchCommit(client: ProviderClient, repo: RepoRef, branch: string): Promise<string | null>
+  protection(client: ProviderClient, repo: RepoRef, branch: string): Promise<Protection>
   /** Where git fetches it from. */
   cloneUrl(baseUrl: string, name: string): string
 }

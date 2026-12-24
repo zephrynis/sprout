@@ -1,9 +1,20 @@
-import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import type { AppEnv, Auth } from '../auth.ts'
 import { db } from '../db/client.ts'
-import { issueEvents, issues, notifications, pullRequestEvents, pullRequests, repositories, users } from '../db/schema.ts'
+import {
+  agentRunBranches,
+  agentRunRepositories,
+  agentRuns,
+  issueEvents,
+  issues,
+  notifications,
+  pullRequestEvents,
+  pullRequests,
+  repositories,
+  users,
+} from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
 
 const readBody = z.object({ read: z.boolean() })
@@ -42,10 +53,59 @@ async function aboutPullRequests(auth: Auth) {
   return rows.map(({ actorName, ...row }) => ({ ...row, actor: actorName === null ? null : { id: null, name: actorName } }))
 }
 
+/**
+ * Entries about runs that have ended, which only their starters get. Nothing of the log is in them:
+ * reading that takes access to the repository at that moment.
+ */
+async function aboutRuns(auth: Auth) {
+  const rows = await db
+    .select({
+      id: notifications.id,
+      type: notifications.type,
+      read: sql<boolean>`${notifications.readAt} is not null`,
+      createdAt: notifications.createdAt,
+      run: {
+        id: agentRuns.id,
+        state: agentRuns.state,
+        needs: agentRuns.needs,
+        endReason: agentRuns.endReason,
+        startedAt: agentRuns.startedAt,
+        endedAt: agentRuns.endedAt,
+        issueKey: agentRuns.issueKey,
+      },
+      issue: { key: issues.key, title: issues.title, status: issues.status },
+    })
+    .from(notifications)
+    .innerJoin(agentRuns, eq(agentRuns.id, notifications.agentRunId))
+    .leftJoin(issues, eq(issues.id, agentRuns.issueId))
+    .where(mine(auth))
+    .orderBy(desc(notifications.createdAt), desc(notifications.id))
+    .limit(INBOX_LIMIT)
+  if (rows.length === 0) return []
+  const opened = await db
+    .select({ runId: agentRunRepositories.runId, repository: repositories.name, pullId: pullRequests.id, pullNumber: pullRequests.number })
+    .from(agentRunRepositories)
+    .innerJoin(repositories, eq(repositories.id, agentRunRepositories.repositoryId))
+    .leftJoin(agentRunBranches, eq(agentRunBranches.runRepositoryId, agentRunRepositories.id))
+    .leftJoin(pullRequests, and(eq(pullRequests.repositoryId, repositories.id), eq(pullRequests.number, agentRunBranches.pullRequestNumber)))
+    .where(inArray(agentRunRepositories.runId, rows.map(({ run }) => run.id)))
+    .orderBy(asc(agentRunRepositories.createdAt), asc(agentRunBranches.createdAt), asc(agentRunBranches.id))
+  return rows.map(({ run: { needs, ...run }, ...row }) => {
+    const about = opened.filter(({ runId }) => runId === run.id)
+    const pull = about.find(({ pullId }) => pullId !== null)
+    return {
+      ...row,
+      event: run.state === 'done' ? ('finished' as const) : needs ? ('needs_you' as const) : ('failed' as const),
+      run: { ...run, repository: about[0]?.repository ?? null, pullRequest: pull ? { id: pull.pullId, number: pull.pullNumber } : null },
+    }
+  })
+}
+
 export const notificationRoutes = new Hono<AppEnv>()
   /**
    * The inbox, newest first. Each entry carries enough of its issue to show in a list. Those about
-   * pull requests have no issue, so they are only included for clients that say they expect them.
+   * pull requests and agents' runs are shaped differently, so they are only included for clients that
+   * say they expect them: `include=pull_requests,agents`.
    */
   .get('/', async (c) => {
     const rows = await db
@@ -73,8 +133,12 @@ export const notificationRoutes = new Hono<AppEnv>()
       ...row,
       actor: actorId && actorName ? { id: actorId, name: actorName } : null,
     }))
-    if (c.req.query('include') !== 'pull_requests') return c.json(aboutIssues)
-    const all = [...aboutIssues, ...(await aboutPullRequests(c.var.auth))]
+    const include = c.req.query('include')?.split(',') ?? []
+    const all = [
+      ...aboutIssues,
+      ...(include.includes('pull_requests') ? await aboutPullRequests(c.var.auth) : []),
+      ...(include.includes('agents') ? await aboutRuns(c.var.auth) : []),
+    ]
     return c.json(all.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, INBOX_LIMIT))
   })
 

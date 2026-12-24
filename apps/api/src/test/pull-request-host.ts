@@ -153,6 +153,10 @@ export interface PullState {
   beforeWrite: (() => void) | null
   /** The commit each branch is at, for what asks about one branch. */
   heads: Record<string, string>
+  /** What GitHub's rulesets ask of every branch. Null: a server that does not say. */
+  branchRules: string[] | null
+  /** Branches with the older kind of protection. */
+  protectedBranches: string[]
   reruns: number[]
   version: string
   /** GitHub's stacks, each from the bottom up. Null: a server that has none yet. */
@@ -162,6 +166,7 @@ export const newPullState = (): PullState => ({
   pulls: [], writes: [], loseAnswers: false, refuseWrites: null, pendingMerge: null, holdMerges: false,
   mergeMethods: ['merge', 'squash'], autoMergeAllowed: true, blocked: false, branches: ['main', 'feature'],
   labels: ['bug', 'docs'], hideCheckRuns: false, beforeWrite: null, heads: {}, reruns: [], version: '17.0.0', stacks: [],
+  branchRules: [], protectedBranches: [],
 })
 
 interface Repo {
@@ -315,8 +320,13 @@ export function answerPulls(state: PullState, call: Call): boolean {
   const [, oneBranch] = (method === 'GET' && kind === 'github' && /^\/branches\/(.+)$/.exec(rest)) || []
   if (oneBranch) {
     const sha = state.heads[decodeURIComponent(oneBranch)]
-    if (sha) json({ name: oneBranch, commit: { sha } })
+    if (sha) json({ name: oneBranch, commit: { sha }, protected: state.protectedBranches.includes(decodeURIComponent(oneBranch)) })
     else refuse(404)
+    return true
+  }
+  if (method === 'GET' && kind === 'github' && rest.startsWith('/rules/branches/')) {
+    if (state.branchRules) json(state.branchRules.map((type) => ({ type })))
+    else refuse(403)
     return true
   }
   if (method === 'GET' && rest === '/labels') {
