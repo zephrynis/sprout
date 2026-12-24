@@ -1,0 +1,432 @@
+/**
+ * What the API decides when an agent asks to publish, and the draft pull requests afterwards. See
+ * docs/agents-design.md, section 6, and docs/agents-publishing.md for how the parts fit together.
+ *
+ * The request is hostile. What it is compared with comes from Sprout's own records and from the code
+ * host, read just now. Nothing here can merge, approve, or mark a pull request ready.
+ */
+import type { ActorClient } from '../connections/actor.ts'
+import { type ProviderClient, ProviderError } from '../connections/client.ts'
+import type { RepoRef } from '../connections/code-host.ts'
+import type { AgentPull, PublishingHost } from '../connections/providers/github-publishing.ts'
+
+/** As the runner passes it on. Its shape has been checked, and nothing else. */
+export interface PublishRequest {
+  repository: string
+  /** From the bottom of the stack to the top. */
+  branches: { name: string; commit: string; title: string; description: string }[]
+}
+
+export interface RunBranch {
+  name: string
+  /** The branch it is on top of. Null: the starting branch. */
+  below: string | null
+  /** Where Sprout last knew it: as pushed, or as fetched by a sync since. */
+  commit: string
+  /** Someone else has changed it, at any time. */
+  changedByOthers: boolean
+  pullNumber: number | null
+}
+
+/** Everything about the run that the decision depends on, read from the database just before. */
+export interface RunFacts {
+  /** It is going on, was not stopped, and its permission to push has not ended. */
+  isActive: boolean
+  /** The starter is still a member, and agents are still on in the workspace. */
+  isPermitted: boolean
+  /** The workspace still shows the repository, the run opened it, and no owner has excluded it. */
+  isRepositoryAllowed: boolean
+  /** The name the run opened it under. */
+  repository: string
+  /** Such as `sprout/spr-57-k3f9`. */
+  prefix: string
+  startingBranch: string
+  startingCommit: string
+  /** The run has been allowed to open a private repository, at any time. */
+  openedPrivate: boolean
+  allowPrivateToPublic: boolean
+  allowWorkflowChanges: boolean
+  committerEmail: string
+  /** The run's branches in this repository. */
+  branches: RunBranch[]
+}
+
+/** What the runner's `publish` takes. The same as `AllowedPush` in apps/runner/src/input.ts. */
+export interface AllowedPush {
+  repository: string
+  url: string
+  prefix: string
+  branches: {
+    name: string
+    commit: string
+    expected: string | null
+    mayRewrite: boolean
+    above: { name: string; commit: string; base: string | null }[]
+  }[]
+  startingCommit: string
+  committerEmail: string
+  allowWorkflowChanges: boolean
+  token: string
+}
+
+export type PushResult =
+  | { result: 'pushed'; branches: { name: string; before: string | null; after: string; rewritten: boolean }[] }
+  | { result: 'refused'; reason: string }
+  | { result: 'unknown' }
+
+/** Written for the agent, and shown in the log. */
+export class PublishRefusal extends Error {
+  /** Branches that someone else has moved. From now on they may only be added to. */
+  readonly changed: string[]
+
+  constructor(message: string, changed: string[] = []) {
+    super(message)
+    this.changed = changed
+  }
+}
+
+/** The address GitHub gives everyone, which hides their real one. The agent's commits have it as committer. */
+export const committerEmail = (account: { id: string; name: string }, baseUrl: string) =>
+  `${account.id}+${account.name}@users.noreply.${new URL(baseUrl).hostname}`
+
+/** What can be said without asking the code host. */
+export function checkRequest(facts: RunFacts, request: PublishRequest) {
+  if (!facts.isActive) throw new PublishRefusal('This run has ended, so nothing more can be published.')
+  if (!facts.isPermitted) throw new PublishRefusal('The person who started this run may no longer let agents work here.')
+  if (!facts.isRepositoryAllowed || request.repository !== facts.repository) {
+    throw new PublishRefusal(`This run cannot publish to ${request.repository}.`)
+  }
+  const outside = request.branches.find(({ name }) => !name.startsWith(`${facts.prefix}/`))
+  if (outside) throw new PublishRefusal(`${outside.name} is not one of this run's branches. Their names start with ${facts.prefix}/.`)
+  for (const [i, { name }] of request.branches.entries()) {
+    const wrong = request.branches.slice(0, i).find((lower) => isOnTopOf(facts, lower.name, name))
+    if (wrong) throw new PublishRefusal(`${wrong.name} is on top of ${name}. Name the branches from the bottom to the top.`)
+  }
+}
+
+const recorded = ({ branches }: RunFacts, name: string) => branches.find((branch) => branch.name === name)
+
+function isOnTopOf(facts: RunFacts, upper: string, lower: string) {
+  const seen = new Set<string>()
+  let at = recorded(facts, upper)?.below ?? null
+  while (at !== null && !seen.has(at)) {
+    if (at === lower) return true
+    seen.add(at)
+    at = recorded(facts, at)?.below ?? null
+  }
+  return false
+}
+
+/** Which branch each requested one is on top of, once this is done. Null: the starting branch. */
+export function layersOf(facts: RunFacts, request: PublishRequest) {
+  return new Map(
+    request.branches.map(({ name }, i) => {
+      const before = i > 0 ? request.branches[i - 1].name : null
+      const known = recorded(facts, name)
+      // There can be another one in between, which the agent left out because it does not change.
+      const isBetween = known?.below && before && known.below !== before && isOnTopOf(facts, known.below, before)
+      return [name, before === null || isBetween ? (known?.below ?? null) : before] as const
+    }),
+  )
+}
+
+/** Whether Sprout may write anything to this repository now. Asked again before each write. */
+async function checkRepository(host: PublishingHost, client: ProviderClient, repo: RepoRef, facts: RunFacts) {
+  const { name, canWrite, isPublic } = await host.repository(client, repo)
+  if (!canWrite) throw new PublishRefusal(`The person who started this run cannot change ${name}.`)
+  if (isPublic && facts.openedPrivate && !facts.allowPrivateToPublic) {
+    throw new PublishRefusal(`${name} is public, and this run has opened a private repository. This workspace does not allow publishing from one to the other.`)
+  }
+  return name
+}
+
+/**
+ * A pull request that contains the branch and that people or automation have taken over: from the
+ * branch itself, or from any branch on top of it, whoever opened it. A merge that is under way needs no
+ * check of its own, because drafts cannot be merged.
+ */
+export async function findFrozen(host: PublishingHost, client: ProviderClient, repo: RepoRef, branch: string): Promise<AgentPull | null> {
+  const seen = new Set<string>()
+  const waiting = [branch]
+  const isFrozen = (pull: AgentPull) => pull.state === 'open' && (!pull.isDraft || pull.autoMerge || pull.isQueued)
+  while (waiting.length > 0) {
+    const name = waiting.pop()!
+    if (seen.has(name)) continue
+    seen.add(name)
+    if (seen.size > 100) throw new PublishRefusal(`Too many pull requests are on top of ${branch} to look at them all.`)
+    const from = (await host.pullsFrom(client, repo, name)).filter(({ sourceRepositoryId }) => sourceRepositoryId === repo.hostId)
+    const into = await host.pullsInto(client, repo, name)
+    const frozen = [...from, ...into].find(isFrozen)
+    if (frozen) return frozen
+    // A fork's branch of the same name is another branch.
+    waiting.push(...into.filter(({ sourceRepositoryId }) => sourceRepositoryId === repo.hostId).map(({ source }) => source))
+  }
+  return null
+}
+
+const whyFrozen = ({ number, isDraft, isQueued }: AgentPull) =>
+  `Pull request #${number} ${!isDraft ? 'is no longer a draft' : isQueued ? 'is in a merge queue' : 'is set to merge by itself'}. A person has to make it a draft again, and turn off automatic merging, before you can go on.`
+
+/** Compares the request with how things are on the code host now, and writes down exactly what may move. */
+export async function decidePush(
+  host: PublishingHost,
+  client: ProviderClient,
+  repo: RepoRef,
+  facts: RunFacts,
+  request: PublishRequest,
+): Promise<Omit<AllowedPush, 'token'>> {
+  checkRequest(facts, request)
+  const name = await checkRepository(host, client, repo, facts)
+
+  const changed: string[] = []
+  for (const branch of request.branches) {
+    const known = recorded(facts, branch.name)
+    const now = await host.branchCommit(client, repo, branch.name)
+    if (!known && now !== null) throw new PublishRefusal(`${branch.name} already exists, and this run did not create it. Choose another name.`)
+    if (known && now !== known.commit) changed.push(branch.name)
+  }
+  if (changed.length > 0) throw new PublishRefusal(`Someone else has changed ${changed.join(' and ')}. Sync first.`, changed)
+
+  // Last, so that as little time as possible passes before the push.
+  for (const branch of request.branches) {
+    if (recorded(facts, branch.name)?.commit === branch.commit) continue
+    const frozen = await findFrozen(host, client, repo, branch.name)
+    if (frozen) throw new PublishRefusal(whyFrozen(frozen))
+  }
+
+  return {
+    repository: facts.repository,
+    url: host.gitUrl(client, name),
+    prefix: facts.prefix,
+    branches: request.branches.map(({ name, commit }) => {
+      const known = recorded(facts, name)
+      return {
+        name,
+        commit,
+        expected: known?.commit ?? null,
+        mayRewrite: !known?.changedByOthers,
+        above: facts.branches
+          .filter((other) => isOnTopOf(facts, other.name, name))
+          .map((other) => ({ name: other.name, commit: other.commit, base: recorded(facts, other.below!)?.commit ?? null })),
+      }
+    }),
+    startingCommit: facts.startingCommit,
+    committerEmail: facts.committerEmail,
+    allowWorkflowChanges: facts.allowWorkflowChanges,
+  }
+}
+
+/** For when nobody knows whether a push arrived: the branches themselves say so. */
+export async function settlePush(host: PublishingHost, client: ProviderClient, repo: RepoRef, { branches }: Pick<AllowedPush, 'branches'>): Promise<PushResult> {
+  const now = await Promise.all(branches.map(({ name }) => host.branchCommit(client, repo, name)))
+  if (branches.every(({ commit }, i) => now[i] === commit)) {
+    return {
+      result: 'pushed',
+      // Whether it was a rewrite is not known here. Better to say so once too often.
+      branches: branches.map(({ name, commit, expected }) => ({ name, before: expected, after: commit, rewritten: expected !== null && expected !== commit })),
+    }
+  }
+  if (branches.every(({ expected }, i) => now[i] === expected)) return { result: 'refused', reason: 'The push did not arrive. Try again.' }
+  return { result: 'unknown' }
+}
+
+export interface PullOutcome {
+  branch: string
+  /** Null if there is none. */
+  number: number | null
+  result: 'opened' | 'updated' | 'unchanged' | 'skipped' | 'unknown'
+  /** Why nothing was done, for the agent. */
+  note?: string
+}
+
+const footer = '\n\n---\n*Made by an agent in Sprout, for the person who opened this pull request.*'
+
+const textOf = ({ title, description }: { title: string; description: string }) => ({
+  title: title.replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, 250) || 'Untitled',
+  description: `${description.trim()}${footer}`.trim(),
+})
+
+/**
+ * Opens and updates the drafts for branches that were just pushed, from the bottom up. Doing it again
+ * after a failure is safe: it first looks for what is there. `opened` saves a number at once.
+ */
+export async function updatePulls(
+  host: PublishingHost,
+  actor: ActorClient,
+  repo: RepoRef,
+  /** Read before each write, because the run can be stopped or marked as private in between. */
+  readFacts: () => Promise<RunFacts>,
+  request: PublishRequest,
+  opened: (branch: string, number: number) => Promise<void>,
+): Promise<PullOutcome[]> {
+  const outcomes: PullOutcome[] = []
+  const layers = layersOf(await readFacts(), request)
+  for (const branch of request.branches) {
+    const say = (result: PullOutcome['result'], number: number | null, note?: string) => outcomes.push({ branch: branch.name, number, result, note })
+    try {
+      const facts = await readFacts()
+      checkRequest(facts, request)
+      await checkRepository(host, actor, repo, facts)
+      const wanted = { ...textOf(branch), target: layers.get(branch.name) ?? facts.startingBranch }
+
+      const found = await findOwn(host, actor, repo, facts, branch.name)
+      if (found && 'note' in found) {
+        say('skipped', found.number, found.note)
+        continue
+      }
+      if (!found) {
+        const number = await open(host, actor, repo, facts, { ...wanted, source: branch.name })
+        if (number === null) say('unknown', null, 'GitHub did not say whether it opened the pull request. Publish again to find out.')
+        else {
+          await opened(branch.name, number)
+          say('opened', number)
+        }
+        continue
+      }
+      const { pull } = found
+      if (recorded(facts, branch.name)?.pullNumber !== pull.number) await opened(branch.name, pull.number)
+      const frozen = await findFrozen(host, actor, repo, branch.name)
+      if (frozen) {
+        say('skipped', pull.number, whyFrozen(frozen))
+        continue
+      }
+      const changes = {
+        ...(pull.title !== wanted.title && { title: wanted.title }),
+        // GitHub may send the lines back with other endings.
+        ...(pull.description.replaceAll('\r\n', '\n').trim() !== wanted.description.replaceAll('\r\n', '\n') && { description: wanted.description }),
+        ...(pull.target !== wanted.target && { target: wanted.target }),
+      }
+      if (Object.keys(changes).length > 0) await host.edit(actor, repo, pull.number, changes)
+      say(Object.keys(changes).length > 0 ? 'updated' : 'unchanged', pull.number)
+    } catch (error) {
+      if (!(error instanceof PublishRefusal) && !(error instanceof ProviderError)) throw error
+      say(error instanceof ProviderError && error.outcomeUnknown ? 'unknown' : 'skipped', null, error.message)
+      // The ones above would go into a branch without a pull request.
+      break
+    }
+  }
+  return outcomes
+}
+
+/** The run's own pull request for a branch, or why there must not be one, or null if one can be opened. */
+async function findOwn(
+  host: PublishingHost,
+  actor: ActorClient,
+  repo: RepoRef,
+  facts: RunFacts,
+  branch: string,
+): Promise<{ pull: AgentPull } | { number: number; note: string } | null> {
+  const all = (await host.pullsFrom(actor, repo, branch)).filter(({ sourceRepositoryId }) => sourceRepositoryId === repo.hostId)
+  const known = recorded(facts, branch)?.pullNumber ?? null
+  // Without a number: one whose answer was lost, or one that someone opened by hand.
+  const pull = known !== null ? all.find(({ number }) => number === known) : (all.find(({ state }) => state === 'open') ?? all[0])
+  if (!pull) return known === null ? null : { number: known, note: `Pull request #${known} could not be found, so nothing was changed.` }
+  if (pull.state !== 'open') {
+    return { number: pull.number, note: `Pull request #${pull.number} was ${pull.state}. It is not opened again, and neither is another one for this branch.` }
+  }
+  if (pull.authorId !== actor.account.id) return { number: pull.number, note: `Someone else opened pull request #${pull.number} for this branch, so it was left alone.` }
+  return { pull }
+}
+
+/** Null if nobody knows whether it was opened. */
+async function open(
+  host: PublishingHost,
+  actor: ActorClient,
+  repo: RepoRef,
+  facts: RunFacts,
+  input: Parameters<PublishingHost['openDraft']>[2],
+): Promise<number | null> {
+  try {
+    return await host.openDraft(actor, repo, input)
+  } catch (error) {
+    if (!(error instanceof ProviderError)) throw error
+    if (error.outcomeUnknown) {
+      const found = await findOwn(host, actor, repo, facts, input.source)
+      return found && 'pull' in found ? found.pull.number : null
+    }
+    if (error.status === 422) {
+      // Never tried again as an ordinary one: that would be ready to merge.
+      throw new PublishRefusal(`GitHub did not open a draft pull request from ${input.source} into ${input.target}. The commits were pushed. Drafts may not be available for this repository.`)
+    }
+    throw error
+  }
+}
+
+export interface PublishSteps {
+  host: PublishingHost
+  actor: ActorClient
+  repo: RepoRef
+  facts(): Promise<RunFacts>
+  /** Gives a token that can push to this repository only, for as long as `use` takes. See `push-token.ts`. */
+  withToken<T>(workflows: boolean, use: (token: string) => Promise<T>): Promise<T>
+  /** The runner's `publish`. */
+  push(allowed: AllowedPush): Promise<PushResult>
+  /** Before the push, so that a restart in the middle can tell that there was one. */
+  started(allowed: Omit<AllowedPush, 'token'>): Promise<void>
+  /** Saves the new commits as the run's own, so that `facts` has them from here on. */
+  pushed(branches: Extract<PushResult, { result: 'pushed' }>['branches'], layers: Map<string, string | null>): Promise<void>
+  refused(reason: string, changed: string[]): Promise<void>
+  /** Nobody can say whether it arrived. Until that is settled the run must not push again. */
+  unclear(): Promise<void>
+  pullOpened(branch: string, number: number): Promise<void>
+}
+
+export interface PublishOutcome {
+  /** For the runner's `answer`. */
+  answer: { ok: boolean; message: string }
+  pulls: PullOutcome[]
+  /** For the person who started the run. */
+  warnings: string[]
+}
+
+/**
+ * Handles one request from beginning to end. The caller makes sure that a run handles one at a time,
+ * and opens no repository in the meantime.
+ */
+export async function publish(steps: PublishSteps, request: PublishRequest): Promise<PublishOutcome> {
+  const { host, actor, repo } = steps
+  let result: PushResult
+  let layers: Map<string, string | null>
+  try {
+    const before = await steps.facts()
+    // Without this a request that makes no sense would cost a token.
+    checkRequest(before, request)
+    layers = layersOf(before, request)
+    result = await steps.withToken(before.allowWorkflowChanges, async (token) => {
+      const facts = await steps.facts()
+      const allowed = await decidePush(host, actor, repo, facts, request)
+      // The token was made for what the setting said a moment ago.
+      if (facts.allowWorkflowChanges && !before.allowWorkflowChanges) allowed.allowWorkflowChanges = false
+      await steps.started(allowed)
+      const pushed = await steps.push({ ...allowed, token })
+      return pushed.result === 'unknown' ? settlePush(host, actor, repo, allowed).catch(() => pushed) : pushed
+    })
+  } catch (error) {
+    if (!(error instanceof PublishRefusal) && !(error instanceof ProviderError)) throw error
+    await steps.refused(error.message, error instanceof PublishRefusal ? error.changed : [])
+    return { answer: { ok: false, message: error.message }, pulls: [], warnings: [] }
+  }
+  if (result.result === 'refused') {
+    await steps.refused(result.reason, [])
+    return { answer: { ok: false, message: result.reason }, pulls: [], warnings: [] }
+  }
+  if (result.result === 'unknown') {
+    await steps.unclear()
+    const message = 'It is not known whether the push arrived. Sprout has to find out before anything else can be published.'
+    return { answer: { ok: false, message }, pulls: [], warnings: [message] }
+  }
+
+  await steps.pushed(result.branches, layers)
+  const pulls = await updatePulls(host, actor, repo, steps.facts, request, steps.pullOpened)
+  const warnings: string[] = []
+  for (const { name, before, after } of result.branches) {
+    if (before === after) continue
+    const frozen = await findFrozen(host, actor, repo, name).catch(() => null)
+    if (frozen) warnings.push(`Pull request #${frozen.number} was taken out of draft, or set to merge, while the agent was pushing to ${name}. The last push may have got in.`)
+  }
+  const lines = pulls.map(({ branch, number, result: how, note }) => {
+    const done = { opened: 'a draft was opened', updated: 'its text or target was updated', unchanged: 'is up to date', skipped: 'nothing was changed', unknown: 'not known' }[how]
+    return `${branch}: ${number === null ? 'no pull request' : `pull request #${number}`}, ${done}.${note ? ` ${note}` : ''}`
+  })
+  return { answer: { ok: true, message: ['Pushed.', ...lines, ...warnings].join('\n').slice(0, 10_000) }, pulls, warnings }
+}
