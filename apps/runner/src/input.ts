@@ -159,7 +159,7 @@ export const allowedPushSchema = z
     /** The only committer the new commits may have. */
     committerEmail: oneLine(320),
     allowWorkflowChanges: z.boolean(),
-    /** Writes to this one repository. */
+    /** Writes to this repository, and maybe to others. So only the push gets it, which goes to `url` and nowhere else. */
     token: oneLine(5000),
   })
   .refine((allowed) => allowed.branches.every((branch) => branch.name.startsWith(`${allowed.prefix}/`)), {

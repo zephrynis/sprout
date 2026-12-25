@@ -29,7 +29,7 @@ const newState = () => ({
   branches: new Map<string, string>([['main', 'a'.repeat(40)]]),
   pulls: [] as HostPull[],
   /** Changes the answer to a request for a narrower token. */
-  scoped: {} as { /** What the list of its repositories says. */ private?: boolean; status?: number; permissions?: Record<string, string>; selection?: string; repositories?: number[]; token?: string; /** Its list of installations never ends. */ endless?: boolean },
+  scoped: {} as { status?: number; permissions?: Record<string, string>; selection?: string; token?: string },
   narrowTokens: new Set<string>(),
   cancelled: [] as string[],
   cancelFails: false,
@@ -87,15 +87,7 @@ export async function startPublishingHost() {
     if (path === '/api/v3/repos/acme/website/installation') return json({ id: 5, account: { id: 9, login: 'acme' }, permissions: state.granted })
 
     const token = request.headers.authorization?.replace('Bearer ', '') ?? ''
-    if (path === '/api/v3/user/installations' && state.narrowTokens.has(token)) {
-      const others = Array.from({ length: state.scoped.endless ? 99 : 0 }, (_, i) => ({ id: 100 + i, account: { id: 9, login: 'acme' }, suspended_at: 'now' }))
-      const first = { id: 5, account: { id: 9, login: 'acme' }, suspended_at: Number(url.searchParams.get('page') ?? 1) > 1 ? 'now' : null }
-      return json({ installations: [first, ...others] })
-    }
-    if (path === '/api/v3/user/installations/5/repositories' && state.narrowTokens.has(token)) {
-      const ids = state.scoped.repositories ?? [1]
-      return json({ repositories: ids.map((id) => ({ id, full_name: `acme/repo-${id}`, private: state.scoped.private ?? false })) })
-    }
+    // Also for the token of a push. It is for git only.
     if (token !== personToken) return refuse(401)
 
     const { repo } = state

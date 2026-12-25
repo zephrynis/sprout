@@ -314,21 +314,40 @@ describe('the token for a push', () => {
       [{ status: 401 }, /client secret/],
       [{ status: 404 }, /\(404\).+Connecting the GitHub account again/],
       [{ status: 422 }, /\(422\).+"Contents: read and write"/],
-      [{ permissions: { metadata: 'read', contents: 'write', issues: 'read' } }, /for chosen repositories, with metadata: read, contents: write, issues: read/],
-      [{ selection: 'all' }, /for all repositories/],
-      [{ repositories: [1, 2] }, /it lists 2\./],
-      [{ private: true }, /only to public repositories/],
-      // The one repository is right, but not every installation was looked at.
-      [{ endless: true }, /it lists more than 1\./],
+      [{ permissions: { metadata: 'read', contents: 'write', issues: 'read' } }, /not used: with metadata: read, contents: write, issues: read/],
     ]
     for (const [scoped, reason] of cases) {
       github.reset()
       github.state.scoped = scoped
       await assert.rejects(narrow(false, async () => assert.fail('used')), { name: 'Error', message: reason }, JSON.stringify(scoped))
     }
-    github.reset()
-    github.state.fails = (_method, path) => path === '/api/v3/user/installations'
-    await assert.rejects(narrow(false, async () => assert.fail('used')), /could not check which repositories.+\(500\)/)
+  })
+
+  test('is used however many repositories it reaches, and only for the one of the run', async (t) => {
+    const warned = t.mock.method(console, 'warn', () => {})
+    github.state.scoped = { selection: 'all' }
+    const { publish: go, pushes } = run()
+    const { answer } = await go(ask({ name: one, commit: sha('b') }))
+    assert.equal(answer.ok, true, answer.message)
+    assert.match(String(warned.mock.calls[0].arguments[0]), /did not limit a token/)
+    assert.deepEqual(pushes.map(({ url }) => url), [`${github.baseUrl}/acme/website.git`])
+    assert.deepEqual(github.state.cancelled, [pushes[0].token])
+    // GitHub lists what the person can reach, whatever was asked for. So it is not asked.
+    assert.ok(!github.state.requests.some(({ path }) => path.includes('/installations')))
+
+    // The agent names a repository, and that never becomes the address.
+    const other = await go({ ...ask({ name: one, commit: sha('c') }), repository: 'acme/other' })
+    assert.match(other.answer.message, /cannot publish to acme\/other/)
+    assert.equal(pushes.length, 1)
+  })
+
+  test('is not used if the repository was made private since it was made', async () => {
+    github.state.before = (_method, path) => {
+      if (path.endsWith('/scoped')) Object.assign(github.state.repo, { private: true, visibility: 'private' })
+    }
+    const { publish: go, pushes } = run()
+    assert.match((await go(ask({ name: one, commit: sha('b') }))).answer.message, /only to public repositories/)
+    assert.deepEqual(pushes, [])
     assert.equal(github.state.cancelled.length, 1)
   })
 
@@ -361,10 +380,6 @@ describe('the token for a push', () => {
       { permissions: { metadata: 'read', contents: 'admin' } },
       { permissions: { metadata: 'read', contents: 'read' } },
       { permissions: {} },
-      { selection: 'all' },
-      { repositories: [1, 2] },
-      { repositories: [2] },
-      { repositories: [] },
     ]
     for (const scoped of answers) {
       github.reset()
@@ -749,8 +764,6 @@ describe('publishing', () => {
         `DELETE ${api}/applications/${app.id}/token`,
         `GET ${api}/repos/acme/website`,
         `GET ${api}/repos/acme/website/git/ref/heads/${one}`,
-        `GET ${api}/user/installations`,
-        `GET ${api}/user/installations/n/repositories`,
         `PATCH ${api}/repos/acme/website/pulls/n`,
         `POST ${api}/applications/${app.id}/token/scoped`,
         `POST ${api}/graphql`,
@@ -769,7 +782,6 @@ describe('publishing', () => {
     const root = '/api/v3/repos/acme/website'
     const failures: ((method: string, path: string) => boolean)[] = [
       (_method, path) => path.endsWith('/scoped'),
-      (_method, path) => path === '/api/v3/user/installations',
       (method, path) => method === 'DELETE' && path.includes('/applications/'),
       (_method, path) => path === root,
       (_method, path) => path.startsWith(`${root}/git/ref/`),
