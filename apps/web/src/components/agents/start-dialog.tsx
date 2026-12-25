@@ -1,3 +1,4 @@
+import { ArrowRight01Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import type { LinkProps } from '@tanstack/react-router'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
@@ -7,6 +8,7 @@ import { Button } from '@/components/ui/button/button'
 import { ButtonLink } from '@/components/ui/button-link'
 import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
 import formStyles from '@/components/ui/form-dialog.module.css'
+import { Icon } from '@/components/ui/lib/icons'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
 import { Textarea } from '@/components/ui/textarea/textarea'
 import { type AgentRun, type IssueAgents, type RunPreview, agentsApi, useStartRun } from '@/lib/api/agents'
@@ -57,12 +59,11 @@ function Content({ issueKey, repositories: current, onClose, onStarted }: Conten
   const isOwner = useSession()?.role === 'owner'
   // Those of the moment it was opened. The page behind it goes on reading, and nothing here may follow that.
   const [viewer] = useState(useViewer())
-  const [repositories] = useState(current)
-  const repositoryId = repositories.length === 1 ? repositories[0].id : null
+  const [hasAny] = useState(current.length > 0)
   const preview = useQuery({
-    queryKey: ['agent-preview', viewer, issueKey, repositoryId],
-    queryFn: () => agentsApi.preview({ issueKey, repositoryId: repositoryId! }, viewer),
-    enabled: repositoryId !== null,
+    queryKey: ['agent-preview', viewer, issueKey],
+    queryFn: () => agentsApi.preview({ issueKey }, viewer),
+    enabled: hasAny,
     // What someone is reading must not change by itself: they agree to the text they saw.
     staleTime: Infinity,
     gcTime: 0,
@@ -71,16 +72,11 @@ function Content({ issueKey, repositories: current, onClose, onStarted }: Conten
     retry: false,
   })
 
-  if (repositoryId === null) {
+  if (!hasAny) {
     const settings = isOwner ? { to: '/settings/agents' as const, label: 'Open agent settings' } : undefined
-    return repositories.length === 0 ? (
+    return (
       <Blocked title="No repository for agents" action={settings} onClose={onClose}>
         This workspace shows none that agents may use. {isOwner ? 'Look at them in the workspace’s agent settings.' : 'Ask a workspace owner.'}
-      </Blocked>
-    ) : (
-      <Blocked title="Agents can only use one repository for now" action={settings} onClose={onClose}>
-        This workspace shows {repositories.length} repositories that agents may use.{' '}
-        {isOwner ? 'Keep them out of all but one in the workspace’s agent settings.' : 'Ask a workspace owner to keep them out of all but one.'}
       </Blocked>
     )
   }
@@ -88,7 +84,6 @@ function Content({ issueKey, repositories: current, onClose, onStarted }: Conten
     return (
       <Form
         issueKey={issueKey}
-        repositoryId={repositoryId}
         viewer={viewer}
         preview={preview.data}
         isReading={preview.isFetching}
@@ -134,7 +129,7 @@ export function Refused({ error, onRetry, onClose }: { error: Error; onRetry: ()
   )
 }
 
-function Blocked({
+export function Blocked({
   title,
   children,
   action,
@@ -172,8 +167,20 @@ function Blocked({
   )
 }
 
+/** What an agent may do with its issue. Also for one that is sent back to a pull request. */
+export function IssueNote() {
+  return (
+    <p className={styles.may}>
+      It can read new comments and move the issue between Todo and In progress. Everyone in the workspace can read comments.
+      The agent can post only after opening a repository, and only if every repository offered or opened in this run
+      and any run it follows is known to be public.
+    </p>
+  )
+}
+
 /** `account_changed` is the same as `accounts_changed`, noticed a moment later. */
-const OUTDATED = ['input_changed', 'accounts_changed', 'account_changed']
+const ACCOUNTS_CHANGED = ['accounts_changed', 'account_changed']
+const OUTDATED = ['input_changed', 'reviews_changed', ...ACCOUNTS_CHANGED]
 const isOutdated = (error: unknown): error is ApiError => error instanceof ApiError && OUTDATED.includes(error.code)
 
 const ISSUE_CHANGED = 'The issue has changed'
@@ -182,16 +189,98 @@ const ISSUE_CHANGED = 'The issue has changed'
 function whatChanged({ preview: before, code }: { preview: RunPreview; code: string }, now: RunPreview) {
   const isIssue = code === 'input_changed' || before.input !== now.input
   const isAccounts =
-    code !== 'input_changed' || before.accounts.claude !== now.accounts.claude || before.accounts.connectionId !== now.accounts.connectionId
+    ACCOUNTS_CHANGED.includes(code) || before.accounts.claude !== now.accounts.claude || before.accounts.connectionId !== now.accounts.connectionId
+  if (code === 'reviews_changed' || before.reviewsDrafts !== now.reviewsDrafts) {
+    return isIssue || isAccounts ? 'Several things have changed' : 'Whether another agent reviews its drafts has changed'
+  }
   if (isIssue && isAccounts) return 'The issue and the accounts this uses have changed'
   return isAccounts ? 'The accounts this uses have changed' : ISSUE_CHANGED
 }
 
 const names = new Intl.ListFormat('en', { type: 'conjunction' })
 
+/** That its drafts are reviewed, which uses the same accounts once more. Starting agrees to it. */
+function ReviewNote({ preview: { account, reviewsDrafts, usualMinutes } }: { preview: RunPreview }) {
+  if (!reviewsDrafts) return null
+  return (
+    <>
+      {' '}
+      When it has finished, <strong>another agent reviews each draft</strong>. That also uses your Claude account, for up to {usualMinutes} minutes each, and comments as{' '}
+      <strong>{account}</strong>.
+    </>
+  )
+}
+
+/** It opens the ones it needs by itself, so this is about all of them. */
+function MayUseSeveral({ preview, claude }: { preview: RunPreview; claude: ReactNode }) {
+  const { repositories, account, usualMinutes, keepsPrivateApart } = preview
+  const publishable = repositories.filter(({ canPublish }) => canPublish)
+  const where = publishable.length === repositories.length ? 'them' : publishable.length === 1 ? publishable[0].name : `${publishable.length} of them`
+  return (
+    <p className={styles.may}>
+      Can open any of <strong>{repositories.length} repositories</strong> when it needs one
+      {publishable.length > 0 ? (
+        <>
+          , push to its own branches and open draft pull requests in <strong>{where}</strong> as <strong>{account}</strong>, without asking again.
+        </>
+      ) : (
+        <>
+          {' '}
+          and work in a copy, as <strong>{account}</strong>.
+        </>
+      )}{' '}
+      It uses {claude}, for up to {usualMinutes} minutes.{' '}
+      {publishable.length > 0 ? (
+        <>
+          Sprout never merges for it.
+          <ReviewNote preview={preview} />
+          {repositories.some(({ isPrivate }) => isPrivate) && keepsPrivateApart && ' Once it has opened a private one, it can’t push to public ones any more.'}
+        </>
+      ) : (
+        <>
+          <strong>It can’t push or open pull requests in any of them</strong>, only in public repositories on github.com that you can change. You can read what it did
+          in its log, but the changes themselves are deleted.
+        </>
+      )}
+    </p>
+  )
+}
+
+const LEFT_OUT = {
+  other_account: 'you use another account there',
+  no_access: 'your account can’t read it',
+  empty: 'has no branch yet',
+}
+
+function RepositoryList({ preview: { repositories, leftOut } }: { preview: RunPreview }) {
+  return (
+    <details className={styles.fold}>
+      <summary>
+        <Icon icon={ArrowRight01Icon} size={14} className={styles.chevron} />
+        <span className={styles.foldText}>
+          {repositories.length === 1 ? 'The repository' : `All ${repositories.length} repositories`}
+          {leftOut.length > 0 && `, and ${leftOut.length} it can’t use`}
+        </span>
+      </summary>
+      <ul className={styles.files} tabIndex={0} aria-label="Repositories">
+        {repositories.map(({ id, name, isPrivate, canWrite, canPublish }) => (
+          <li key={id}>
+            {name} · {isPrivate ? 'private' : 'public'}
+            {!canWrite ? ' · read only' : canPublish ? '' : ' · no pushes'}
+          </li>
+        ))}
+        {leftOut.map(({ name, why }) => (
+          <li key={`left-out-${name}`}>
+            {name} · not used, {LEFT_OUT[why]}
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
 function Form({
   issueKey,
-  repositoryId,
   viewer,
   preview,
   isReading,
@@ -201,7 +290,6 @@ function Form({
   onStarted,
 }: {
   issueKey: string
-  repositoryId: string
   viewer: string
   preview: RunPreview
   isReading: boolean
@@ -235,7 +323,7 @@ function Form({
     event.preventDefault()
     if (start.isPending || isReading || readError) return
     start.mutate(
-      { viewer, issueKey, repositoryId, note: trimmed, input: text, requestId, accounts: preview.accounts },
+      { viewer, issueKey, note: trimmed, input: text, requestId, accounts: preview.accounts, reviewsDrafts: preview.reviewsDrafts },
       {
         onSuccess: onStarted,
         onError: (error) => {
@@ -247,12 +335,13 @@ function Form({
     )
   }
   const isChange = isOutdated(start.error)
+  const only = preview.repositories.length === 1 ? preview.repositories[0] : null
   const claude = (
     <>
       your Claude account{preview.claudeKind && <> (<strong>{preview.claudeKind}</strong>)</>}
     </>
   )
-  const protection = <ProtectionNote protection={preview.protection} repository={preview.repository} branch={preview.branch} />
+  const protection = <ProtectionNote repositories={preview.repositories} />
 
   return (
     <form className={formStyles.form} onSubmit={submit}>
@@ -293,24 +382,23 @@ function Form({
         <div className={styles.blockHead}>
           <h3>What it may do</h3>
         </div>
-        {preview.canPublish ? (
+        {!only ? (
+          <MayUseSeveral preview={preview} claude={claude} />
+        ) : only.canPublish ? (
           <p className={styles.may}>
-            Can work in <strong>{preview.repository}</strong>, push to its own branches and open draft pull requests as{' '}
+            Can work in <strong>{only.name}</strong>, push to its own branches and open draft pull requests as{' '}
             <strong>{preview.account}</strong>, without asking again. It uses {claude}, for up to {preview.usualMinutes} minutes. Sprout never merges for it.
-            {preview.reviewsDrafts && (
-              <>
-                {' '}
-                When it has finished, <strong>another agent reviews each draft</strong> with the same Claude account and comments on it as <strong>{preview.account}</strong>.
-              </>
-            )}
+            <ReviewNote preview={preview} />
           </p>
         ) : (
           <p className={styles.may}>
-            Can work in a copy of <strong>{preview.repository}</strong>, which you can change as <strong>{preview.account}</strong>. It uses {claude}, for up to{' '}
+            Can work in a copy of <strong>{only.name}</strong>, which you can change as <strong>{preview.account}</strong>. It uses {claude}, for up to{' '}
             {preview.usualMinutes} minutes.{' '}
-            <strong>It can’t push or open pull requests here</strong>, so you can read what it did in its log, but the changes themselves are deleted. {preview.publishProblem}
+            <strong>It can’t push or open pull requests here</strong>, so you can read what it did in its log, but the changes themselves are deleted. {only.publishProblem}
           </p>
         )}
+        <IssueNote />
+        {(!only || preview.leftOut.length > 0) && <RepositoryList preview={preview} />}
       </div>
       {!hasChanged && protection}
       {readError && (

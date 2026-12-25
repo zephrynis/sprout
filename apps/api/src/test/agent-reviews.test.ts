@@ -7,19 +7,23 @@ import { randomUUID } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import { after, before, beforeEach, describe, test } from 'node:test'
 import { and, eq, inArray } from 'drizzle-orm'
+import { readFileSync } from 'node:fs'
 import { type AgentStep, FakeRunner, FakeWorld, fakeSignInCode } from '../../../runner/src/fake.ts'
 import type { FetchInput, RunId, Stage, StageInput } from '../../../runner/src/runner.ts'
+import { clean as cleanAtRunner } from '../../../runner/src/claude/redact.ts'
 import { createRunnerServer } from '../../../runner/src/server.ts'
 import { type Client, closeDatabase, createTeam, signUpOwner } from './helpers.ts'
 import { pull, review } from './pull-request-host.ts'
 import { type Setup, ada, addMember, ben, cat, connectAccount, pullRow, setUp, sync } from './pull-request-setup.ts'
 
 const { db } = await import('../db/client.ts')
-const { agentReviews, agentRunBranches, agentRunRepositories, agentRuns, integrations } = await import('../db/schema.ts')
+const { agentReviews, agentRunBranches, agentRunRepositories, agentRuns, integrations, repositories } = await import('../db/schema.ts')
 const { sealIntegration } = await import('../connections/credentials.ts')
 const { actForReview, actForRun } = await import('../connections/actor.ts')
 const { limitsForTests } = await import('../rate-limit.ts')
 const { lookAtRuns } = await import('../agents/worker.ts')
+const { reviewDraftsOf } = await import('../agents/reviews.ts')
+const { clean } = await import('../agents/log.ts')
 const { runJobs } = await import('../pulls/worker.ts')
 const { composeReview, harmless, markOf, placesOf, promptForReview, readAnswer } = await import('../agents/review-text.ts')
 
@@ -205,7 +209,10 @@ describe('a review', () => {
     assert.equal((await row(runId)).input, '')
     assert.equal((await db.select().from(agentReviews).where(eq(agentReviews.runId, runId)))[0].places, null)
     const [opened] = await db.select().from(agentRunRepositories).where(eq(agentRunRepositories.runId, runId))
-    assert.equal(opened.access, 'read')
+    assert.deepEqual([opened.access, opened.canPublish], ['read', false])
+    // The repository is private, so nothing of this may ever count as public.
+    const { offered, offeredPrivate, openedPrivateAt } = await row(runId)
+    assert.deepEqual([offered, offeredPrivate, openedPrivateAt !== null], [[], true, true])
   })
 
   test('is marked as an agent’s in the pull request, whatever other texts say', async () => {
@@ -314,6 +321,48 @@ describe('nothing is posted', () => {
     assert.equal(reviews[0].agent.runId, run.id)
   })
 
+  /** Until it has been sent. The answer is lost, and nobody has looked yet whether it arrived. */
+  async function sentWithoutAnswer(id: string) {
+    setup.host.state.loseAnswers = true
+    const { body } = await ask(adaClient, id)
+    for (let i = 0; i < 200 && !posts().length; i++) {
+      await db.update(agentRuns).set({ dueAt: new Date(0) }).where(eq(agentRuns.id, body.id))
+      await lookAtRuns()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    assert.equal(posts().length, 1)
+    assert.equal((await row(body.id)).state, 'working')
+    return body.id as string
+  }
+  const lastAction = async () => (await adaClient.get('/pull-requests/actions')).body[0].result
+
+  test('is what a stop says only if that is so: one that arrived is done', async () => {
+    const { made, id } = await openPull()
+    steps[`#${made.number}`] = says({ verdict: 'no_issues' })
+    const runId = await sentWithoutAnswer(id)
+    assert.equal(made.reviews.length, 1)
+    assert.equal((await adaClient.post(`/agents/runs/${runId}/stop`)).status, 200)
+    await becomes(runId, 'done')
+    assert.deepEqual([posts().length, await lastAction()], [1, 'done'])
+    assert.equal((await adaClient.get(`/agents/runs/${runId}`)).body.review.verdict, 'no_issues')
+    const { reviews } = (await adaClient.get(`/pull-requests/${id}/conversation`)).body
+    assert.equal(reviews[0].agent.runId, runId)
+  })
+
+  test('is not claimed of one that was stopped while the host could not be asked', async () => {
+    const { made, id } = await openPull()
+    steps[`#${made.number}`] = says({ verdict: 'no_issues' })
+    const runId = await sentWithoutAnswer(id)
+    await adaClient.post(`/agents/runs/${runId}/stop`)
+    setup.host.state.outage = 503
+    await db.update(agentRuns).set({ failingSince: new Date(Date.now() - 60 * 60_000), dueAt: new Date(0) }).where(eq(agentRuns.id, runId))
+    const run = await becomes(runId, 'failed').finally(() => (setup.host.state.outage = null))
+    assert.match(run.endReason!, /not known whether the review was posted/)
+    assert.equal(await lastAction(), 'unknown')
+    const [saved] = await db.select().from(agentReviews).where(eq(agentReviews.runId, runId))
+    assert.deepEqual([saved.verdict, saved.findings, saved.places, run.input], [null, null, null, ''])
+  })
+
   test('again, when it is not known whether it arrived', async () => {
     const { made, id } = await openPull()
     steps[`#${made.number}`] = says({ verdict: 'no_issues' })
@@ -370,8 +419,9 @@ describe('after a run', () => {
   /** A finished run on an issue that opened these pull requests. */
   async function work(numbers: number[]) {
     const { key } = (await setup.owner.post('/issues', { teamId, title: 'Work' })).body
-    const { input, accounts, reviewsDrafts } = (await adaClient.post('/agents/runs/preview', { issueKey: key, repositoryId: setup.repositoryId })).body
-    const { body } = await adaClient.post('/agents/runs', { issueKey: key, repositoryId: setup.repositoryId, requestId: randomUUID(), input, accounts })
+    const { input, accounts, reviewsDrafts } = (await adaClient.post('/agents/runs/preview', { issueKey: key })).body
+    const { status, body } = await adaClient.post('/agents/runs', { issueKey: key, requestId: randomUUID(), input, accounts, reviewsDrafts })
+    assert.equal(status, 201, JSON.stringify(body))
     const [opened] = await db.select().from(agentRunRepositories).where(eq(agentRunRepositories.runId, body.id))
     for (const number of numbers) await db.insert(agentRunBranches).values({ runRepositoryId: opened.id, name: `sprout/${number}`, pullRequestNumber: number })
     return { id: body.id as string, key, reviewsDrafts }
@@ -409,6 +459,69 @@ describe('after a run', () => {
     assert.deepEqual([entry.run.kind, entry.run.verdict, entry.run.pullRequest], ['review', 'no_issues', { id: low.id, number: low.made.number }])
   })
 
+  test('nobody’s accounts are used for that unless they were told when they started it', async () => {
+    const { made } = await openPull({ author: ada, draft: true })
+    steps[`#${made.number}`] = says({ verdict: 'no_issues' })
+    const before = (await automatic()).length
+    // Turned on while it works, and turned off again.
+    for (const told of [false, true]) {
+      await setup.owner.patch('/agents/settings', { reviewDrafts: told })
+      const { id } = await work([made.number])
+      assert.equal((await row(id)).reviewsDrafts, told)
+      await setup.owner.patch('/agents/settings', { reviewDrafts: !told })
+      await becomes(id, 'done')
+    }
+    assert.equal((await automatic()).length, before)
+  })
+
+  test('a start is refused if that is no longer as it was shown, and starts nothing', async () => {
+    const { key } = (await setup.owner.post('/issues', { teamId, title: 'Work' })).body
+    for (const enabled of [true, false]) {
+      const { input, accounts, reviewsDrafts } = (await adaClient.post('/agents/runs/preview', { issueKey: key })).body
+      await setup.owner.patch('/agents/settings', { reviewDrafts: enabled })
+      // Also if a client does not know of it and so has told nobody.
+      for (const shown of enabled ? [{ reviewsDrafts }, {}] : [{ reviewsDrafts }]) {
+        const { status, body } = await adaClient.post('/agents/runs', { issueKey: key, requestId: randomUUID(), input, accounts, ...shown })
+        assert.deepEqual([status, body.error?.code], [409, 'reviews_changed'])
+      }
+    }
+    assert.equal(await db.$count(agentRuns, eq(agentRuns.issueKey, key)), 0)
+    assert.equal((await setup.owner.get(`/issues/${key}`)).body.status, 'todo')
+  })
+
+  test('each draft is reviewed in the repository it is in, if it opened some in several', async () => {
+    const run = await row((await work([])).id)
+    const [first] = await db.select().from(agentRunRepositories).where(eq(agentRunRepositories.runId, run.id))
+    const [shown] = await db.select().from(repositories).where(eq(repositories.id, setup.repositoryId))
+    const { id: _, ...copied } = shown
+    const [other] = await db.insert(repositories).values({ ...copied, hostId: '2', name: 'acme/api', nextSyncAt: new Date(Date.now() + 60 * 60_000) }).returning()
+    const { id: __, ...opened } = first
+    const [second] = await db.insert(agentRunRepositories).values({ ...opened, repositoryId: other.id, hostId: '2', name: 'acme/api', visibility: 'public' }).returning()
+    await db.insert(agentRunBranches).values([
+      { runRepositoryId: first.id, name: 'sprout/x-one', pullRequestNumber: 901 },
+      { runRepositoryId: second.id, name: 'sprout/x-two', pullRequestNumber: 902 },
+    ])
+    await setup.owner.patch('/agents/settings', { reviewDrafts: true })
+    await db.transaction(async (tx) => {
+      await reviewDraftsOf(tx, { ...run, reviewsDrafts: true })
+      const queued = await tx
+        .select({ number: agentReviews.number, name: agentRunRepositories.name, access: agentRunRepositories.access, isPrivate: agentRuns.offeredPrivate, offered: agentRuns.offered })
+        .from(agentReviews)
+        .innerJoin(agentRuns, eq(agentRuns.id, agentReviews.runId))
+        .innerJoin(agentRunRepositories, eq(agentRunRepositories.runId, agentRuns.id))
+        .where(inArray(agentReviews.number, [901, 902]))
+        .orderBy(agentReviews.number)
+      assert.deepEqual(queued, [
+        { number: 901, name: 'acme/website', access: 'read', isPrivate: true, offered: [] },
+        { number: 902, name: 'acme/api', access: 'read', isPrivate: false, offered: [] },
+      ])
+      await tx.delete(agentRuns).where(and(eq(agentRuns.kind, 'review'), inArray(agentRuns.issueKey, ['#901', '#902'])))
+    })
+    await db.delete(repositories).where(eq(repositories.id, other.id))
+    await adaClient.post(`/agents/runs/${run.id}/stop`)
+    await becomes(run.id, 'stopped')
+  })
+
   test('that failed, none are', async () => {
     const { made } = await openPull({ author: ada, draft: true })
     await setup.owner.patch('/agents/settings', { reviewDrafts: true })
@@ -442,7 +555,7 @@ describe('the permission to post', () => {
       await assert.rejects(send(address, options), /may not do this/, JSON.stringify([address, options]))
     }
     // It is not one that can publish.
-    await assert.rejects(actForRun(body.id, async () => {}), { code: 'run_ended' })
+    await assert.rejects(actForRun(body.id, 'acme/website', async () => {}), { code: 'run_ended' })
     await adaClient.post(`/agents/runs/${body.id}/stop`)
     await assert.rejects(actForReview(body.id, async () => {}), { code: 'run_ended' })
     await becomes(body.id, 'stopped')
@@ -493,6 +606,15 @@ describe('the texts', () => {
     assert.ok(!/(^|\s)@ada|!\[|<img|<!--|```suggestion/.test(text), text)
     assert.ok(text.includes('a@b.c'))
     assert.ok(!harmless('ghp_abcdefghijklmnopqrstuvwxyz0123456789').includes('ghp_abcdefghijklmnopqrstuvwxyz0123456789'))
+  })
+
+  test('the runner and the API hide the same secrets', () => {
+    const listIn = (file: string) => /const secrets = (\[[\s\S]*?\n\])/.exec(readFileSync(new URL(file, import.meta.url), 'utf8').replaceAll('\r\n', '\n'))![1]
+    assert.equal(listIn('../../../runner/src/claude/redact.ts'), listIn('../agents/log.ts'))
+    for (const text of ['ghp_' + 'A'.repeat(36), 'https://me:hunter2@code.test/x', '-----BEGIN PRIVATE KEY-----\nabc']) {
+      assert.ok(clean(text).includes('[hidden]'), text)
+      assert.equal(cleanAtRunner(text), clean(text))
+    }
   })
 
   test('findings make the verdict, and only lines of the changes get comments', () => {

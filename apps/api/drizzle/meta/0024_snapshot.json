@@ -1,5 +1,5 @@
 {
-  "id": "38ea574f-4aea-452a-a9a3-1916cdedfb78",
+  "id": "0b280b30-aff5-4ea9-b5c6-0d0217056af8",
   "prevId": "a62bd85a-5b3a-4fa6-9abd-bf558f5cbef9",
   "version": "7",
   "dialect": "postgresql",
@@ -225,88 +225,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.agent_reviews": {
-      "name": "agent_reviews",
-      "schema": "",
-      "columns": {
-        "run_id": {
-          "name": "run_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "number": {
-          "name": "number",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "is_automatic": {
-          "name": "is_automatic",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "head_sha": {
-          "name": "head_sha",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "places": {
-          "name": "places",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "verdict": {
-          "name": "verdict",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "findings": {
-          "name": "findings",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "posting": {
-          "name": "posting",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "host_review_id": {
-          "name": "host_review_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "agent_reviews_run_id_agent_runs_id_fk": {
-          "name": "agent_reviews_run_id_agent_runs_id_fk",
-          "tableFrom": "agent_reviews",
-          "tableTo": "agent_runs",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.agent_run_branches": {
       "name": "agent_run_branches",
       "schema": "",
@@ -348,6 +266,19 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
+        },
+        "taken_over": {
+          "name": "taken_over",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "start_sha": {
+          "name": "start_sha",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "pull_request_id": {
           "name": "pull_request_id",
@@ -883,13 +814,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'work'"
-        },
         "issue_key": {
           "name": "issue_key",
           "type": "text",
@@ -931,6 +855,18 @@
         "stage": {
           "name": "stage",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "follows_id": {
+          "name": "follows_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "follows_pull_number": {
+          "name": "follows_pull_number",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false
         },
@@ -1200,6 +1136,19 @@
           ],
           "onDelete": "set null",
           "onUpdate": "no action"
+        },
+        "agent_runs_follows_id_agent_runs_id_fk": {
+          "name": "agent_runs_follows_id_agent_runs_id_fk",
+          "tableFrom": "agent_runs",
+          "tableTo": "agent_runs",
+          "columnsFrom": [
+            "follows_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1305,13 +1254,6 @@
         },
         "allow_workflow_changes": {
           "name": "allow_workflow_changes",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "review_drafts": {
-          "name": "review_drafts",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,

@@ -18,6 +18,7 @@ This is step 7 in [the design](agents-design.md#12-delivery): how what an agent 
 | Token | `apps/api/src/agents/push-token.ts` | Asks GitHub for a token for one repository, checks its permissions, and asks GitHub to cancel it afterwards |
 | Switch | `apps/api/src/agents/provider-trial.ts` | The code hosts where agents may publish: `https://github.com` |
 | Before the start | `apps/api/src/agents/publish-preview.ts` | Tells the starter why a run could not publish. Allows nothing |
+| Going on | `apps/api/src/agents/follow-ups.ts` | Starts a run that takes over the branches of an earlier one. What it is told is put together in `feedback.ts` |
 | GitHub | `apps/api/src/connections/providers/github-publishing.ts` | The few requests this needs. Merging, approving and marking ready are not among them |
 
 ## From a request to an answer
@@ -26,7 +27,7 @@ This is step 7 in [the design](agents-design.md#12-delivery): how what an agent 
 2. The worker of the API, which looks at each run every few seconds, asks the runner for the oldest request. It handles one at a time.
 3. It decides, makes the token, and saves a row for each branch in `agent_run_pushes` as `started`. That happens under a lock on the run, so a stop is either seen here or comes after it. Right before it sends the push to the runner it looks once more whether the run was stopped or taken over by another instance. A stop that is saved after that look is up to the runner, which refuses from the moment it hears of it. If the push gets there first it goes on, and the starter is told.
 4. The runner checks and pushes. Each request is pushed at most once, whoever asks and however often.
-5. The API saves the result and the branches, opens or updates the drafts, and answers the agent last.
+5. The API saves the result and the branches, opens or updates the drafts, and answers the agent last, with their addresses.
 
 **If the API ends anywhere in between**, the next instance that looks at the run finds the `started` rows and asks the runner what became of that push (`published`), which waits for one that is under way and begins nothing. If none was ever begun, the request is decided on anew. If all is saved and only the answer is missing, the drafts are looked at again and the answer is given again. This also happens after a stop, because what a push has moved stays moved: the starter then gets a warning on the run.
 
@@ -41,21 +42,27 @@ If nobody knows how a push ended and a branch has moved, or cannot be read, the 
 
 If a branch has moved since it was shown, nothing is saved and they have to look again. It takes someone who can change the repository. Who settled it and when is kept with the push. The page of the run has a box for this.
 
+## Going on with a pull request
+
+A [follow-up run](agents-design.md#what-step-13-settled) has the prefix, the starting commit and the branches of the run before, marked as `taken_over`. Their commits are written down when they are fetched, whoever made them. From then on the same rules hold as for every run, and three more: it can publish only to the branch of its pull request, only while that is open, and it never rewrites a branch it took over. It changes nothing about the pull request itself.
+
 ## Which part refuses what
 
 | Refused | By |
 | --- | --- |
 | Everything, at a code host that is not on the list | Decision and token |
 | A repository that is not public, or where GitHub does not clearly say so | Decision, before a token is made and again right before the push, and again before a pull request is opened or edited |
-| Another repository than the run's | Decision: the address of the push comes from Sprout's own record and GitHub's answer about that repository, never from the agent. The push goes to that address only |
-| Everything, while it is not known how an earlier push ended | Decision |
+| A repository that the run has not opened | Decision: the address of the push comes from Sprout's own record and GitHub's answer about that repository, never from the agent. The push goes to that address only |
+| Everything, in all its repositories, while it is not known how an earlier push ended | Decision |
 | A repository that is a fork or has forks | Decision, also when no commit is new, and again before a pull request is opened or edited |
 | A run that ended, a starter who lost access, a repository that is excluded, not opened or read only | Decision |
+| A public repository, once the run has opened a private one and no owner has allowed that | Decision, before the push and again before a pull request is opened or edited |
 | A branch outside the prefix | Decision, input check of the runner, check and push |
 | The branch that is the default one now, also if a person made one of the run's branches that, or where GitHub does not say which it is | Decision, right before the push is allowed, then push: a look at `HEAD` before anything is sent |
 | A tag, or deleting a branch | Input check of the runner, check and push. Only full `refs/heads/` names and commits are ever pushed |
 | A branch that exists already, or moved | Decision, then push: a look at the branches and a lease on each |
-| Rewriting a branch that others changed | Check and push |
+| Rewriting a branch that others changed, or that an earlier run made | Check and push |
+| Another branch than that of the pull request a run goes on with, or one whose pull request was merged or closed | Decision |
 | A frozen pull request | Decision, and again before a pull request is edited |
 | Commits of an upper layer in the branch below | Check |
 | History from before the starting commit | Check |
@@ -67,7 +74,7 @@ If a branch has moved since it was shown, nothing is saved and they have to look
 
 ## The token may reach more than one repository
 
-Sprout asks GitHub for a token for the run's repository alone. **It does not rely on getting one.** On a real install, GitHub listed 103 repositories for such a token. Whether it could really write to them is not known. Until 24 December 2026 Sprout refused every push for that reason. The owner then decided that this listing must not stop a push, because Sprout itself is what keeps an agent to its repository:
+Sprout asks GitHub for a token for one repository alone, the one that is pushed to. **It does not rely on getting one.** On a real install, GitHub listed 103 repositories for such a token. Whether it could really write to them is not known. Until 24 December 2026 Sprout refused every push for that reason. The owner then decided that this listing must not stop a push, because Sprout itself is what keeps an agent to its repository:
 
 - **The agent and the repository's code never get the token.** Only the trusted push step does, in a container of its own that runs nothing from the repository and reaches only the code host.
 - **That step goes to one address**, which Sprout works out itself. The agent cannot name one, git reads no settings from the repository, the clean copy or the environment, and follows no redirects.
@@ -89,7 +96,7 @@ The app that Sprout creates has all of this. An app from an older version may no
 
 ## When something is refused
 
-The dialog that starts a run says beforehand if its repository, account or app is in the way. After that:
+The dialog that starts a run says beforehand if its repository, account or app is in the way. With several repositories it says where the run can push. After that:
 
 | Where | What |
 | --- | --- |
@@ -97,7 +104,7 @@ The dialog that starts a run says beforehand if its repository, account or app i
 | The top of that page | Why commits that were pushed got no pull request. For the starter only |
 | The log of the API | `Run <id> could not publish: <reason>` |
 
-**A refused push can be tried again only while the run goes on:** the agent can publish again, and what is still unpublished when it ends is tried once more. After that there is no way to publish it. The files of a run that ended normally or was stopped are deleted at once, with its commits, even if every push was refused. Those of a run that failed or ran out of time stay for 24 hours, but Sprout has no way to publish from them. *Start again* is a new run, which starts from the beginning.
+**A refused push can be tried again only while the run goes on:** the agent can publish again, and what is still unpublished when it ends is tried once more. After that there is no way to publish it. The files of a run that ended normally or was stopped are deleted at once, with its commits, even if every push was refused. Those of a run that failed or ran out of time stay for 24 hours, but Sprout has no way to publish from them. *Start again* is a new run, which starts from the beginning. *Send agent back* goes on from what is on the pull request.
 
 Reasons name the status that GitHub answered with. A push begins with a dry run, which sends nothing. So if the token cannot write, that is a refusal with a reason, and not a push of which nobody knows how it ended.
 

@@ -7,13 +7,14 @@
  */
 import type { AgentOutput } from '../docker/docker.ts'
 import { maxEventText } from '../runner.ts'
+import { clean } from './redact.ts'
 
 interface Block {
   type?: string
   text?: string
   id?: string
   name?: string
-  input?: { command?: unknown; branches?: unknown }
+  input?: { command?: unknown; branches?: unknown; body?: unknown; status?: unknown; repository?: unknown }
   tool_use_id?: string
   content?: string | { text?: string }[]
 }
@@ -31,19 +32,26 @@ interface Entry {
 }
 
 const runTool = 'mcp__sprout_tools__run'
+const openTool = 'mcp__sprout_tools__open'
 const publishTool = 'mcp__sprout_tools__publish'
+const issueTools = ['comment', 'read_comments', 'set_status'].map((tool) => `mcp__sprout_tools__${tool}`)
 
 /** What the log shows for a use of a tool that has a result to show, or null. */
 function commandOf({ name, input }: Block) {
   if (name === runTool) return String(input?.command ?? '')
+  if (name && issueTools.includes(name)) {
+    return [name.slice('mcp__sprout_tools__'.length), ...[input?.body, input?.status].filter((value) => typeof value === 'string')].join(' ')
+  }
+  if (name === openTool) return `open ${String(input?.repository ?? '')}`
   if (name !== publishTool) return null
   const branches = Array.isArray(input?.branches) ? (input.branches as ({ name?: unknown } | null)[]) : []
-  return ['publish', ...branches.map((branch) => String(branch?.name ?? ''))].join(' ')
+  const where = input?.repository ? ['in', String(input.repository)] : []
+  return ['publish', ...branches.map((branch) => String(branch?.name ?? '')), ...where].join(' ')
 }
 
 /**
  * A long message becomes several events, because each keeps only so much. Put together again they are
- * exactly the message. After a line where there is one, so that they can be read on their own as well.
+ * exactly the text. Secrets have to be hidden before, because nobody recognizes one in two parts. After a line where there is one, so that they can be read on their own as well.
  */
 function pieces(text: string) {
   const all: string[] = []
@@ -67,7 +75,7 @@ export function claudeReader() {
 
   function readBlock(block: Block, isAgent: boolean): AgentOutput[] {
     // Claude Code also puts words of its own in the user's mouth, such as that someone interrupted it.
-    if (block.type === 'text' && isAgent && block.text?.trim()) return pieces(block.text).map((text) => ({ event: { kind: 'message', text } }))
+    if (block.type === 'text' && isAgent && block.text?.trim()) return pieces(clean(block.text)).map((text) => ({ event: { kind: 'message', text } }))
     const used = block.type === 'tool_use' ? commandOf(block) : null
     if (used !== null && block.id) commands.set(block.id, used)
     const command = block.type === 'tool_result' ? commands.get(block.tool_use_id ?? '') : undefined
@@ -77,7 +85,8 @@ export function claudeReader() {
     // As the command server words it. Anything else means that the command never ran, or that this is not that server's answer.
     // Claude Code drops the line break at the end if there was no output.
     const [, code, output = ''] = /^Exit code: (\d{1,3})(?:\n(.*))?$/s.exec(text) ?? [null, '1', text]
-    return [{ event: { kind: 'command', command, exitCode: Number(code), output } }]
+    // Before the runner keeps only the end of a long one, which could begin in the middle of a key.
+    return [{ event: { kind: 'command', command: clean(command), exitCode: Number(code), output: clean(output) } }]
   }
 
   function readEnd(entry: Entry): AgentOutput[] {

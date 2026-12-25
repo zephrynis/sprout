@@ -138,6 +138,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [x] Teams: list, create, join
 - [x] Issues: list, read, create, update, with a timeline entry for status, assignee and label changes
 - [x] Comments and one-level replies on issues
+- [x] Markdown in descriptions, comments and what agents say, without HTML or remote pictures
 - [x] Members list; labels and projects can be listed and created
 - [x] Database migrations, applied when the API starts; demo seed script
 - [x] Docker Compose services for the API and Postgres, in development and production
@@ -162,7 +163,10 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
   - A Kubernetes backend for the runner, and values for it in the Helm chart, off by default. Tested in a local cluster with stand-ins.
   - Fetching a repository and working on an issue in containers, with a queue, limits, stopping and going on after restarts. Tested with the real git and Claude Code, but only with a stand-in for Anthropic's API.
   - Publishing what an agent did as draft pull requests: checks, push, recovery, and settling a push of which nobody knows how it ended. Only for public repositories on github.com, and [not tried with the real GitHub](docs/agents-publishing.md#the-provider-trial).
+  - Several repositories in one run: the agent downloads those it needs, and a run that has opened a private one publishes nothing to public ones unless an owner allows it. Not yet tried in real containers.
   - Screens: starting an agent from an issue, following and stopping its run, its log for people who can read the code, warnings about unprotected branches, workspace settings, and news in the inbox.
+  - Sending an agent back to a pull request it opened, with the open comments and failing checks. It adds commits to the same branch. If someone else pushes there while it works, it cannot publish any more until *sync* exists.
+  - Commenting on the issue it works on, reading new comments there and moving it between Todo and In progress ([how](docs/agents-design.md#working-with-the-issue)). A comment does not make a finished agent go on: that takes a person.
   - Can be [installed on Kubernetes](docs/agents-kubernetes.md) with the Helm chart. Tried on a local cluster with the real images, except for a dummy in place of Claude Code.
   - [Reviewing a pull request](docs/agents-reviews.md), when someone asks or automatically after a run. It only comments. Not tried with the real GitHub.
   - Still missing: that trial, and a supported way to install it with Compose.

@@ -520,6 +520,13 @@ export const issueEvents = pgTable(
     parentId: uuid().references((): AnyPgColumn => issueEvents.id, { onDelete: 'cascade' }),
     type: issueEventType().notNull(),
     actorId: uuid().references(() => users.id, { onDelete: 'set null' }),
+    /**
+     * Set if an agent did it, on behalf of the actor, who started this run. It is never written by a
+     * person. A run is only deleted together with its workspace, so the mark lasts as long as the entry.
+     */
+    agentRunId: uuid().references((): AnyPgColumn => agentRuns.id, { onDelete: 'set null' }),
+    /** The runner's id for what the agent asked for, so that it is done once. */
+    agentRequestId: uuid(),
     /** Display text for what the event points at: the new status, assignee or label. */
     target: text(),
     body: text(),
@@ -527,7 +534,7 @@ export const issueEvents = pgTable(
     attachments: jsonb().$type<Attachment[]>().notNull().default(sql`'[]'::jsonb`),
     createdAt: createdAt(),
   },
-  (table) => [index().on(table.issueId)],
+  (table) => [index().on(table.issueId), unique().on(table.agentRunId, table.agentRequestId)],
 )
 
 /** One entry in a person's inbox, pointing at what caused it: an issue's timeline event, a pull request's, or a run that ended. */
@@ -903,11 +910,22 @@ export const agentRuns = pgTable(
     state: agentRunState().notNull().default('queued'),
     /** The runner's stage: `fetch` or `work`. Null while there is none. */
     stage: text(),
+    /** The run whose branches this one took over, to go on with one of its pull requests. Null for one that began anew, or once that run is gone. */
+    followsId: uuid().references((): AnyPgColumn => agentRuns.id, { onDelete: 'set null' }),
+    /** The number of the pull request it goes on with, which is all it may publish to. Null for one that began anew. */
+    followsPullNumber: integer(),
+    /** The starter was told that another agent reviews its drafts with their accounts. Without that, none does. */
+    reviewsDrafts: boolean().notNull().default(false),
     /**
      * Exactly what is sent to the agent, as the starter saw it. For a review it holds the changes themselves, so it
      * is written when the review begins and emptied when it ends.
      */
     input: text().notNull(),
+    /**
+     * What it may ask to open, as the starter saw it, by the name the agent was told. Whether it still may is
+     * asked anew each time. Empty for a run whose one repository is fetched before the work.
+     */
+    offered: jsonb().$type<{ id: string; name: string; canWrite: boolean; canPublish: boolean }[]>().notNull().default([]),
     /**
      * Everything before the last part of its branches' names, such as `sprout/spr-57-k3f9`. A review has no
      * branches. Its own is made from the pull request, so that only one at a time reviews that.
@@ -921,6 +939,10 @@ export const agentRuns = pgTable(
     committerEmail: text(),
     /** What the starter has to know about its pushes, such as that one may have come too late. */
     warnings: jsonb().$type<string[]>().notNull().default([]),
+    /** The prompt disclosed a non-public repository, even if never opened. Inherited by follow-ups. */
+    offeredPrivate: boolean('offered_private').notNull().default(false),
+    /** Terminal answers to issue writes, including those without an event. */
+    issueAnswers: jsonb().$type<Record<string, { ok: boolean; message: string }>>().notNull().default({}),
     limits: jsonb().$type<AgentRunLimits>().notNull().default({}),
     /** Why it ended, in words for the starter. */
     endReason: text(),
@@ -1015,11 +1037,15 @@ export const agentRunRepositories = pgTable(
     name: text().notNull(),
     /** What the starter could do there: `read` or `write`. */
     access: text().notNull(),
+    /** Publication ceiling confirmed at start. Older single-repository runs retain their existing checks. */
+    canPublish: boolean().notNull().default(true),
     /** `public`, `private`, `internal` or `unknown`. All but the first count as private. */
     visibility: text().notNull(),
     baseBranch: text().notNull(),
-    /** The commit it started from. Null until it is about to be fetched. */
+    /** The commit it started from. Null until it is about to be fetched, and again if fetching failed. A run that goes on with another's has that one's. */
     baseSha: text(),
+    /** While the agent waits for it: `asked`, and `fetching` once the runner has begun. Null for the one fetched before the work. */
+    opening: text(),
     createdAt: createdAt(),
   },
   (table) => [unique().on(table.runId, table.integrationId, table.hostId), index().on(table.repositoryId)],
@@ -1042,6 +1068,10 @@ export const agentRunBranches = pgTable(
     pushedSha: text(),
     /** Someone else has changed it, so it may be added to but never rewritten. */
     changedByOthers: boolean().notNull().default(false),
+    /** An earlier run made it. This one may add to it and never rewrite it, and leaves the text of its pull request alone. */
+    takenOver: boolean().notNull().default(false),
+    /** For one that was taken over: the commit it was at when it was fetched. */
+    startSha: text(),
     pullRequestId: uuid().references(() => pullRequests.id, { onDelete: 'set null' }),
     /** Known as soon as the host has opened it, before Sprout has read it. */
     pullRequestNumber: integer(),

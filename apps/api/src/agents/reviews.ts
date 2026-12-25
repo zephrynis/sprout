@@ -16,7 +16,7 @@ import { type FoundPull, findPull } from '../pulls/reading.ts'
 import type { Run } from './claim.ts'
 import { claudeRevision } from './identity.ts'
 import { runner, runnerInstalled } from './runner.ts'
-import { type RunAccounts, USUAL_RUN_MS, findByRequest, holdAccounts, isActive, prepareAccounts, refuse, showRun } from './runs.ts'
+import { type RunAccounts, USUAL_RUN_MS, findByRequest, holdAccounts, isActive, prepareAccounts, refuse, requireRunner, showRun } from './runs.ts'
 import { shownToAgents } from './usable.ts'
 
 /** The name under which the runner fetches the commit. It is no branch at the host. */
@@ -39,6 +39,7 @@ async function queueReview(tx: Transaction, { repository, number, isAutomatic, .
       issueKey: `#${number}`,
       // Written once it begins, from the changes as they are then.
       input: '',
+      offeredPrivate: repository.visibility !== 'public',
       branchPrefix: `review/${repository.repositoryId}/${number}`,
       // It never has the permission to push.
       pushUntil: new Date(),
@@ -46,7 +47,7 @@ async function queueReview(tx: Transaction, { repository, number, isAutomatic, .
     .onConflictDoNothing()
     .returning()
   if (!queued) return null
-  await tx.insert(agentRunRepositories).values({ ...repository, runId: queued.id, access: 'read', baseBranch: branchFor(number) })
+  await tx.insert(agentRunRepositories).values({ ...repository, runId: queued.id, access: 'read', canPublish: false, baseBranch: branchFor(number) })
   await tx.insert(agentReviews).values({ runId: queued.id, number, isAutomatic })
   return queued
 }
@@ -58,6 +59,7 @@ async function queueReview(tx: Transaction, { repository, number, isAutomatic, .
 async function prepare(auth: Auth, pullRequestId: string, shown?: RunAccounts) {
   const found = await findPull(auth, pullRequestId)
   const { pull, repository, integration } = found
+  requireRunner(auth)
   const { host, provider, account, acting } = await prepareAccounts(auth, found, shown)
   if (!provider.code?.reviewing) throw refuse('not_supported', `Agents cannot review at ${integration.name} yet.`)
   if (!actionsEnabled(integration)) {
@@ -105,10 +107,12 @@ export async function startReview(auth: Auth, { pullRequestId, requestId, accoun
 }
 
 /**
- * Has the drafts of a run reviewed, if the workspace wants that. Saved together with the end of the run, so that
- * it happens once. The reviews use the accounts its starter agreed to, and the rest is checked when each begins.
+ * Has the drafts of a run reviewed, in each repository it opened some in. Saved together with the end of the run, so
+ * that it happens once. The reviews use the accounts of its starter, so only if they were told that when they started
+ * it (see `startRun`), and only while the workspace still wants it. The rest is checked when each begins.
  */
 export async function reviewDraftsOf(tx: Transaction, run: Run) {
+  if (!run.reviewsDrafts) return
   const [settings] = await tx.select().from(agentSettings).where(eq(agentSettings.workspaceId, run.workspaceId))
   if (!settings?.enabled || !settings.reviewDrafts) return
   const drafts = await tx

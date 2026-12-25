@@ -7,7 +7,7 @@ import { PullStateIcon } from '@/components/pull-requests/pull-meta'
 import { Badge } from '@/components/ui/badge/badge'
 import { Icon } from '@/components/ui/lib/icons'
 import type { AgentNotification } from '@/lib/api/client'
-import { BarButton, PreviewBar } from './issue-preview'
+import { BarButton, PreviewBar } from './preview-parts'
 import styles from './issue-preview.module.css'
 import { describeRun, describeRunEnd, runTitle } from './notifications'
 
@@ -65,7 +65,7 @@ export function RunPreview({
               <Link to="/pull-requests/$pullRequestId" params={{ pullRequestId: run.pullRequest.id }} className={styles.change}>
                 {run.kind === 'work' && <PullStateIcon state="draft" />}
                 <span>
-                  {run.kind === 'work' ? 'Draft pull request' : 'Pull request'} #{run.pullRequest.number}
+                  {run.kind === 'review' ? 'Pull request' : run.follows === null ? 'Draft pull request' : 'Went on with pull request'} #{run.pullRequest.number}
                 </span>
               </Link>
             )}

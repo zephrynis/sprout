@@ -5,7 +5,7 @@ An agent can review a pull request, by a person or by another agent. It is a sep
 ## Using it
 
 - **Ask an agent to review** is beside the reviewers of an open pull request, wherever agents may use the repository. You need to be able to read the repository, and to have connected Claude Code and your code host account.
-- **Review agents' drafts automatically** in the workspace's agent settings has another agent review each draft of a run once that run has finished. It is off by default. It uses the accounts of whoever started the run, and the dialog that starts a run says so.
+- **Review agents' drafts automatically** in the workspace's agent settings has another agent review each draft of a run once that run has finished. It is off by default. It uses the accounts of whoever started the run, so the dialog that starts one says so, and starting agrees to it. If the setting changes while someone reads that, they have to look again. **Only drafts of runs whose starter was told are reviewed**, and only if the setting is still on when the run ends. Runs that were started before it was turned on, and agents that are sent back to a pull request, get no automatic review. If a run opened drafts in several repositories, each is reviewed in its own.
 - It ends with a verdict, *No issues found* or *Changes needed*, and its findings on the lines they are about. Those that are about no changed line are in the text of the review.
 - It is about one commit: the latest one when the review begins. After another push it is *Out of date*. Nothing starts a new one by itself.
 - One agent at a time reviews a pull request. A review counts as a run: it waits in the same queue, has the same limits, can be stopped, and has a page with its log.
@@ -28,14 +28,15 @@ The title, the description, the changes and all files are written by others, and
 
 - They are sent between marks with a random name, with the word that nothing in there is an instruction. That helps, but is no guarantee: **a pull request can talk an agent into finding nothing.** So a review is only ever a comment, and *No issues found* is no approval.
 - The agent cannot send anything anywhere but to Anthropic and in its answer. That goes back to the pull request that the code is from.
-- Linked issues and earlier comments are not sent, because a review can be public and an issue here is not.
+- It has only the one repository that its pull request is in, whatever others the run that wrote it had opened.
+- Linked issues and earlier comments are not sent, because a review can be public and an issue here is not. It is not offered to read or write comments on an issue either.
 - Its answer has to have a fixed form, or nothing is posted. Before posting, what looks like a token is hidden, pictures and embedded HTML are made inert, so that no address can carry code away, nobody is mentioned, and suggestions that could be taken over with one press become plain code.
 
-The changes are part of what is sent, up to 130,000 characters. Files that do not fit are named, and the agent can read them. The text is kept only while the review goes on. The log is kept for 30 days, like that of any run.
+The changes are part of what is sent, up to 130,000 characters. Files that do not fit are named, and the agent can read them. The text is kept only while the review goes on. The log is kept for 30 days, like that of any run. What looks like a token or a key is hidden in it. The runner does that before it cuts a long message into several entries, and the API does it again.
 
 ## Posting exactly once
 
-`review-run.ts` saves that it is about to post, then posts. If no answer comes, the next look searches the pull request for the review, by a mark in its text and the account it is from. If it is there, all is well. If not, the run fails and says that it may still arrive. It is never sent twice. If GitHub does not take the comments on the lines, everything is posted in the text instead.
+`review-run.ts` saves that it is about to post, then posts. If no answer comes, the next look searches the pull request for the review, by a mark in its text and the account it is from. If it is there, all is well. If not, the run fails and says that it may still arrive. It is never sent twice. Stopping it changes none of that: if it was already on its way, Sprout first finds out whether it arrived, and then the run is *done* and not *stopped*. If GitHub cannot be asked for 15 minutes, the run fails and says that nobody knows. If GitHub does not take the comments on the lines, everything is posted in the text instead.
 
 ## Good to know
 

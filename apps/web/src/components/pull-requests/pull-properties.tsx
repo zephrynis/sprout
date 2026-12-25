@@ -2,6 +2,7 @@ import { Cancel01Icon, Copy01Icon, GitBranchIcon, PlusSignIcon, RefreshIcon, Tic
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useState, type ComponentProps } from 'react'
+import { PullAgent } from '@/components/agents/pull-agent'
 import { AgentReviewer, AskAgent } from '@/components/agents/pull-review'
 import { StatusGlyph } from '@/components/issues/issue-meta'
 import issueStyles from '@/components/issues/issue-properties.module.css'
@@ -11,7 +12,7 @@ import { Icon } from '@/components/ui/lib/icons'
 import { MultiMenu } from '@/components/ui/option-menu'
 import { PropertySection } from '@/components/ui/property'
 import { Tooltip } from '@/components/ui/tooltip/tooltip'
-import { pullAgentsQuery } from '@/lib/api/agents'
+import { pullReviewsQuery } from '@/lib/api/agents'
 import { type PullRequest, checksQuery, choicesQuery, useLinkIssue } from '@/lib/api/pull-requests'
 import { issuesQuery } from '@/lib/api/queries'
 import { copyText } from '@/lib/copy-text'
@@ -36,7 +37,7 @@ function Reviewers({ pull, actions }: { pull: PullRequest; actions: PullActions 
   const [isChoosing, setIsChoosing] = useState(false)
   const choices = useQuery({ ...choicesQuery(pull.id), enabled: isChoosing })
   const [picked, setPicked] = useState<string[] | null>(null)
-  const agents = useQuery(pullAgentsQuery(pull.id, useViewer())).data
+  const agents = useQuery(pullReviewsQuery(pull.id, useViewer())).data
   const waiting = pull.reviewers.filter(({ state }) => state === 'pending')
   const people = (choices.data?.reviewers ?? []).filter(({ id }) => id !== pull.author?.id)
 
@@ -284,6 +285,7 @@ export function PullProperties({ pull, actions }: { pull: PullRequest; actions: 
     <div className={styles.sections}>
       <Reviewers pull={pull} actions={actions} />
       <Checks pull={pull} actions={actions} />
+      <PullAgent pull={pull} />
       <Issues pull={pull} />
       <Labels pull={pull} actions={actions} />
       <Branches pull={pull} />

@@ -68,6 +68,8 @@ export type ActivityType = 'created' | 'assigned' | 'status_changed' | 'labeled'
 export interface Reply {
   id: string
   actor: string
+  /** Set if an agent wrote it for someone, whom `actor` names too: its run. */
+  agentRunId?: string
   body: string
   time: string
   attachments?: Attachment[]
@@ -78,6 +80,8 @@ export interface ActivityEvent {
   id: string
   type: ActivityType
   actor: string
+  /** Set if an agent did it for someone, whom `actor` names too: its run. */
+  agentRunId?: string
   time: string
   /** What the event points at: the person assigned, or the new status or label. */
   target?: string

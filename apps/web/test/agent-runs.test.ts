@@ -16,14 +16,15 @@ const vite = await createServer({
 })
 after(() => vite.close())
 const { readRunLog, withRun } = await vite.ssrLoadModule('/src/lib/api/agents.ts')
-const { doingNow, isStillAbout, reasonText, summaryOf, timelineOf } = await vite.ssrLoadModule('/src/components/agents/runs.ts')
+const { isChosen, whatIsSent } = await vite.ssrLoadModule('/src/components/agents/follow-up.ts')
+const { doingNow, followUpOutcome, isStillAbout, pullName, reasonText, summaryOf, timelineOf } = await vite.ssrLoadModule('/src/components/agents/runs.ts')
 const { describeRun, describeRunEnd, runTitle } = await vite.ssrLoadModule('/src/components/inbox/notifications.ts')
 
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 12, minute)).toISOString()
 const said = (sequence: number, text = `${sequence}`) => ({ sequence, at: at(sequence), kind: 'message', text })
 const page = (events: object[], more = {}) => ({ hidden: null, hasMore: false, isOver: false, events, pushes: [], branches: [], startedFrom: [], ...more })
 const run = (state: string, more = {}) => ({
-  state, isStopping: false, repositories: [], createdAt: at(0), startedAt: at(0), endedAt: state === 'working' ? null : at(59), ...more,
+  state, isStopping: false, canOpen: 0, repositories: [], createdAt: at(0), startedAt: at(0), endedAt: state === 'working' ? null : at(59), ...more,
 })
 
 test('reads only what is new, and all of it', async () => {
@@ -44,9 +45,9 @@ test('someone who may no longer read it keeps nothing, and later starts from the
 })
 
 test('puts pushes and pull requests between what the agent said, with its last words apart once it is done', () => {
-  const push = { id: 'p', result: 'done', reason: null, at: at(2), branches: [] }
+  const push = { id: 'p', result: 'done', reason: null, repository: 'a/b', at: at(2), branches: [] }
   const pull = { id: 'q', number: 7, title: '', state: 'draft', checksState: 'none', openedAt: at(3) }
-  const log = page([said(1), said(4, 'The end.')], { pushes: [push], startedFrom: [{ repository: 'a/b', branch: 'main', commit: 'abcdef0123' }] })
+  const log = page([said(1), said(4, 'The end.')], { pushes: [push], startedFrom: [{ repository: 'a/b', branch: 'main', commit: 'abcdef0123', at: null }] })
   const repositories = [{ id: 'r', name: 'a/b', isPrivate: true, pullRequests: [pull] }]
   const kinds = (one: object) => timelineOf(one, log).map(({ kind }: { kind: string }) => kind)
 
@@ -57,6 +58,14 @@ test('puts pushes and pull requests between what the agent said, with its last w
   // What one that failed said last is no summary of its work.
   assert.equal(summaryOf(run('failed'), log), null)
   assert.equal(timelineOf(run('failed'), log).at(-1).text, 'Failed')
+})
+
+test('with several repositories each is opened when the agent asked, and pull requests are named in full', () => {
+  const log = page([said(1), said(3)], { startedFrom: [{ repository: 'a/b', branch: 'main', commit: 'abcdef0123', at: at(2) }] })
+  const several = run('working', { canOpen: 2 })
+  assert.deepEqual(timelineOf(several, log).map(({ text }: { text: string }) => text), ['1', 'Opened a/b, main at abcdef0', '3'])
+  assert.equal(pullName(several, 'a/b', { number: 7 }), 'a/b#7')
+  assert.equal(pullName(run('working'), 'a/b', { number: 7 }), '#7')
 })
 
 test('shows when a limit resets in the time of whoever reads it', () => {
@@ -91,10 +100,38 @@ test('an issue shows a run as soon as it is started, unless another one still go
 })
 
 test('says what it waits for until the agent works', () => {
-  const said = [null, 'fetch', 'work'].map((stage) => doingNow({ state: 'preparing', stage }))
+  const said = [null, 'fetch', 'work'].map((stage) => doingNow({ state: 'preparing', stage, canOpen: 0 }))
   assert.equal(new Set(said).size, 3)
   assert.equal(said[1], 'Fetching the repository…')
-  assert.equal(doingNow({ state: 'working', stage: null }), 'Working…')
+  assert.equal(doingNow({ state: 'working', stage: null, canOpen: 0 }), 'Working…')
+  // Nothing is fetched up front if it opens what it needs.
+  for (const stage of [null, 'work']) assert.ok(!/repository/.test(doingNow({ state: 'preparing', stage, canOpen: 3 })))
+})
+
+test('a run that goes on with a pull request does not say that it opened it', () => {
+  const pull = { id: 'q', number: 7, title: '', state: 'draft', checksState: 'none', openedAt: at(3) }
+  const repositories = [{ id: 'r', name: 'a/b', isPrivate: false, pullRequests: [pull] }]
+  const follows = { number: 7, runId: null }
+  assert.ok(!timelineOf(run('done', { repositories, follows }), page([said(1)])).some(({ kind }: { kind: string }) => kind === 'pull'))
+
+  const outcome = (state: string, pushes: object[] | null) => followUpOutcome({ state, follows }, pushes)
+  const push = (result: string, reason: string | null = null) => ({ result, reason })
+  assert.match(outcome('done', [push('refused', 'No.'), push('done')]), /^Added commits to pull request #7\./)
+  assert.match(outcome('done', [push('refused', 'Someone has changed it.')]), /without adding anything to pull request #7\. .*Someone has changed it\./)
+  assert.match(outcome('stopped', [push('done')]), /stay/)
+  assert.match(outcome('failed', []), /had not added anything/)
+  assert.match(outcome('stopped', [push('unknown')]), /may have arrived/)
+  // Nothing is claimed to someone who may not read the log.
+  assert.match(outcome('done', null), /Look there/)
+})
+
+test('an agent is sent back with what was chosen, and with what outsiders wrote only if someone wants it', () => {
+  const part = (id: string | null, isOutsider = false) => ({ id, label: id, author: null, isOutsider, text: `Text ${id}` })
+  const preview = { parts: [part(null), part('a'), part('b', true)], beforeNote: ' Note: ' }
+  assert.deepEqual(whatIsSent(preview, {}, ''), { input: 'Text null\n\nText a', leftOut: ['b'], hasSomethingToDo: true })
+  assert.deepEqual(whatIsSent(preview, { a: false, b: true }, 'Hi'), { input: 'Text null\n\nText b Note: Hi', leftOut: ['a'], hasSomethingToDo: true })
+  assert.equal(whatIsSent(preview, { a: false }, '').hasSomethingToDo, false)
+  assert.ok(isChosen(part(null, true), {}))
 })
 
 test('a review keeps what its agent said last in the log, because the review itself says it', () => {

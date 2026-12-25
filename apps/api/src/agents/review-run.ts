@@ -26,6 +26,9 @@ async function reviewOf(run: Run): Promise<Review> {
   return review
 }
 
+/** The review was about to be sent to the host, and nobody has found out yet whether it arrived. */
+export const isPosting = async (run: Run) => (await reviewOf(run)).posting === 'started'
+
 /**
  * Fixes what is reviewed: one commit, and exactly the changes it brings. Returns the commit. A later look, or
  * another instance, goes on with what was fixed first.
@@ -74,10 +77,14 @@ async function saidBy(run: Run) {
   return rows.map(({ text }) => text).join('')
 }
 
-/** Posts what the agent found, once. False if the run was stopped before anything was sent. */
+/**
+ * Posts what the agent found, once. False if the run was stopped before anything was sent. For one that was stopped
+ * after that, this only finds out whether it arrived.
+ */
 export async function postReview(run: Claimed): Promise<boolean> {
   const review = await reviewOf(run)
   if (review.posting === 'done') return true
+  if (run.stopRequestedAt && review.posting !== 'started') return false
   const [found] = await db
     .select({ repository: repositories, integration: integrations })
     .from(agentRunRepositories)
@@ -107,13 +114,12 @@ export async function postReview(run: Claimed): Promise<boolean> {
   if (review.posting === 'started') {
     // Whoever sent it is gone, or got no answer. It is never sent twice, so it is there or nobody knows.
     const { reviews } = await readThrough(repository, (client, code) => code.pullRequest(client, repository, number))
-    const ours = reviews.find(({ author, body }) => author?.id === account?.id && body.includes(markOf(run.id)))
+    const ours = reviews.find(({ author, body }) => account && author?.id === account.id && body.includes(markOf(run.id)))
     if (ours) return posted(ours.id)
     await saveEnd({ verdict: null, findings: null }, 'unknown')
     throw new RunProblem(`${integration.name} did not answer in time, and the review is not there. It may still arrive, so look at the pull request before you ask again.`)
   }
 
-  if (run.stopRequestedAt) return false
   if (!actionsEnabled(integration)) throw actionsOff(integration.name)
   const answer = readAnswer(await saidBy(run))
   if (!answer) throw new RunProblem('The agent did not give its review in the form that Sprout asked for, so nothing was posted. Its log has what it said.')

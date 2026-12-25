@@ -27,6 +27,8 @@ export const client = { id: 'Iv1.sprout', secret: 'client-secret' }
 const newState = () => ({
   repo: { id: 1, full_name: 'acme/website', private: false, visibility: 'public' as string | undefined, archived: false, push: true, fork: false as boolean | undefined, forks_count: 0 as number | undefined, default_branch: 'main' as string | null | undefined },
   branches: new Map<string, string>([['main', 'a'.repeat(40)]]),
+  /** Another public repository: acme/api, the one with number 2. */
+  api: { branches: new Map<string, string>([['main', 'a'.repeat(40)]]), pulls: [] as HostPull[] },
   pulls: [] as HostPull[],
   /** Changes the answer to a request for a narrower token. */
   scoped: {} as { status?: number; permissions?: Record<string, string>; selection?: string; token?: string },
@@ -84,16 +86,18 @@ export async function startPublishingHost() {
 
     // Asked by the app itself.
     if (path === '/api/v3/app') return json({ permissions: state.granted, events: [] })
-    if (path === '/api/v3/repos/acme/website/installation') return json({ id: 5, account: { id: 9, login: 'acme' }, permissions: state.granted })
+    if (/^\/api\/v3\/repos\/acme\/(website|api)\/installation$/.test(path)) return json({ id: 5, account: { id: 9, login: 'acme' }, permissions: state.granted })
 
     const token = request.headers.authorization?.replace('Bearer ', '') ?? ''
     // Also for the token of a push. It is for git only.
     if (token !== personToken) return refuse(401)
 
-    const { repo } = state
-    const find = (number: number) => state.pulls.find((pull) => pull.number === number)
+    const isApi = path.startsWith('/api/v3/repos/acme/api') || body?.variables?.name === 'api'
+    const repo = isApi ? { ...state.repo, id: 2, full_name: 'acme/api' } : state.repo
+    const { branches, pulls } = isApi ? state.api : state
+    const find = (number: number) => pulls.find((pull) => pull.number === number)
     if (path === '/api/graphql') {
-      const wanted = state.pulls.filter((pull) =>
+      const wanted = pulls.filter((pull) =>
         body.query.includes('headRefName: $branch') ? pull.head === body.variables.branch : pull.base === body.variables.branch && pull.state === 'OPEN',
       )
       return json({
@@ -112,22 +116,22 @@ export async function startPublishingHost() {
         },
       })
     }
-    const root = '/api/v3/repos/acme/website'
+    const root = `/api/v3/repos/${repo.full_name}`
     if (path === root) {
       const { push, ...rest } = repo
       return json({ ...rest, permissions: { push } })
     }
     if (path.startsWith(`${root}/git/ref/heads/`)) {
       const name = path.slice(`${root}/git/ref/heads/`.length)
-      const sha = state.branches.get(name)
+      const sha = branches.get(name)
       return sha ? json({ ref: `refs/heads/${name}`, object: { type: 'commit', sha } }) : refuse(404)
     }
     if (method === 'POST' && path === `${root}/pulls`) {
       if (state.openingFails) return json(state.openingFails.body, state.openingFails.status)
-      if (!state.branches.has(body.head) || !state.branches.has(body.base) || (body.draft && state.noDrafts)) return refuse(422)
-      if (state.pulls.some((pull) => pull.head === body.head && pull.state === 'OPEN')) return refuse(422)
-      const number = state.pulls.length + 1
-      state.pulls.push(hostPull({ number, title: body.title, body: body.body.replaceAll('\n', '\r\n'), head: body.head, base: body.base, draft: body.draft }))
+      if (!branches.has(body.head) || !branches.has(body.base) || (body.draft && state.noDrafts)) return refuse(422)
+      if (pulls.some((pull) => pull.head === body.head && pull.state === 'OPEN')) return refuse(422)
+      const number = pulls.length + 1
+      pulls.push(hostPull({ number, headRepo: repo.id, title: body.title, body: body.body.replaceAll('\n', '\r\n'), head: body.head, base: body.base, draft: body.draft }))
       if (state.loseOpening) return request.socket.destroy()
       return json({ number }, 201)
     }

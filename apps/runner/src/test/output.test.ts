@@ -44,6 +44,21 @@ test('takes an answer that is not worded as the command server would for a failu
   }
 })
 
+test('shows what it did with the issue as commands', () => {
+  const tool = (name: string) => `mcp__sprout_tools__${name}`
+  const outputs = read(
+    use('a', tool('comment'), { body: 'I begin.', reply_to: 'x' }),
+    use('b', tool('read_comments'), {}),
+    use('c', tool('set_status'), { status: 'todo' }),
+    ...['a', 'b', 'c'].map((id) => result(id, 'Exit code: 0\nfine')),
+  )
+  assert.deepEqual(outputs.map((output) => 'event' in output && output.event.kind === 'command' && [output.event.command, output.event.output]), [
+    ['comment I begin.', 'fine'],
+    ['read_comments', 'fine'],
+    ['set_status todo', 'fine'],
+  ])
+})
+
 test('is not upset by lines that are cut off or have another shape', () => {
   assert.deepEqual(read('', '{"type":"assis', 'null', '3', '[]', {}, { type: 'assistant' }, { type: 'user', message: { content: 'text' } }, { type: 'assistant', message: { content: [{}] } }), [])
 })
@@ -82,4 +97,41 @@ test('nothing of a long message is lost', () => {
   // It would throw at half a character.
   texts.forEach(encodeURIComponent)
   assert.ok(texts[0].endsWith('A line.\n'))
+})
+
+test('hides secrets before a message is cut, so that none is left in two parts', () => {
+  const before = 'x'.repeat(maxEventText - 40) + ' '
+  const after = ' after ' + 'y'.repeat(100)
+  for (const secret of ['-----BEGIN RSA PRIVATE KEY-----\nprivate material here\n-----END RSA PRIVATE KEY-----', 'ghp_' + 'A'.repeat(64)]) {
+    const events = read({ type: 'assistant', message: { content: [{ type: 'text', text: before + secret + after }] } })
+    const texts = events.map((output) => ('event' in output && output.event.kind === 'message' ? output.event.text : ''))
+    assert.equal(texts.length, 2)
+    assert.equal(texts.join(''), `${before}[hidden]${after}`)
+  }
+})
+
+test('hides the whole of a key in what a command says, of which only the end is kept', () => {
+  const key = `-----BEGIN PRIVATE KEY-----\n${'k'.repeat(maxEventText)}\n-----END PRIVATE KEY-----`
+  assert.deepEqual(read(use('a', 'mcp__sprout_tools__run', { command: 'cat key' }), result('a', `Exit code: 0\n${key}\nDone.`)), [
+    { event: { kind: 'command', command: 'cat key', exitCode: 0, output: '[hidden]\nDone.' } },
+  ])
+})
+
+test('names the repository that was opened or published to', () => {
+  const branches = [{ name: 'schema' }, { name: 'api' }]
+  assert.deepEqual(
+    read(
+      use('a', 'mcp__sprout_tools__open', { repository: 'acme/api' }),
+      result('a', 'Exit code: 0\nacme/api is at /work/acme/api.'),
+      use('b', 'mcp__sprout_tools__publish', { repository: 'acme/api', branches }),
+      result('b', 'Exit code: 1\nNo.'),
+      use('c', 'mcp__sprout_tools__publish', { branches }),
+      result('c', 'Exit code: 0\nPushed.'),
+    ),
+    [
+      { event: { kind: 'command', command: 'open acme/api', exitCode: 0, output: 'acme/api is at /work/acme/api.' } },
+      { event: { kind: 'command', command: 'publish schema api in acme/api', exitCode: 1, output: 'No.' } },
+      { event: { kind: 'command', command: 'publish schema api', exitCode: 0, output: 'Pushed.' } },
+    ],
+  )
 })

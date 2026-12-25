@@ -53,6 +53,7 @@ const review = z.object({
   body: z.string().nullish(),
   state: z.string(),
   submitted_at: z.string().nullish(),
+  author_association: z.string().nullish(),
 })
 const issueComment = z.object({
   id: z.number(),
@@ -61,6 +62,7 @@ const issueComment = z.object({
   created_at: z.string(),
   updated_at: z.string(),
   html_url: z.string(),
+  author_association: z.string().nullish(),
 })
 
 const actor = z.object({ __typename: z.string(), login: z.string(), databaseId: z.number().nullish() }).nullish()
@@ -89,6 +91,7 @@ const threads = z.object({
                   lastEditedAt: z.string().nullish(),
                   url: z.string(),
                   pullRequestReview: z.object({ fullDatabaseId: z.union([z.string(), z.number()]).nullish() }).nullish(),
+                  authorAssociation: z.string().nullish(),
                 }),
               ),
             }),
@@ -109,7 +112,7 @@ const THREADS = `query($owner: String!, $name: String!, $number: Int!, $after: S
           id path line startLine diffSide isResolved isOutdated
           comments(first: 100) {
             nodes {
-              fullDatabaseId body createdAt lastEditedAt url pullRequestReview { fullDatabaseId }
+              fullDatabaseId body createdAt lastEditedAt url authorAssociation pullRequestReview { fullDatabaseId }
               author { __typename login ... on User { databaseId } ... on Bot { databaseId } }
             }
           }
@@ -177,6 +180,10 @@ function toSummary(client: ProviderClient, row: z.infer<typeof summary>): PullSu
   }
 }
 
+/** Whether GitHub says that someone has no part in the repository. Apps do: someone there has installed them. */
+const isOutsider = (association: string | null | undefined, isBot: boolean) =>
+  Boolean(association) && !isBot && !['OWNER', 'MEMBER', 'COLLABORATOR'].includes(association!)
+
 const VERDICT: Record<string, Review['verdict']> = {
   APPROVED: 'approved',
   CHANGES_REQUESTED: 'changes_requested',
@@ -193,7 +200,12 @@ async function readReviews(client: ProviderClient, repo: RepoRef, number: number
     // Pending ones are someone's own drafts, and dismissed ones no longer count.
     reviews: items.flatMap((row) =>
       VERDICT[row.state] && row.submitted_at
-        ? [{ id: String(row.id), author: toUser(row.user), verdict: VERDICT[row.state], body: row.body ?? '', at: new Date(row.submitted_at) }]
+        ? [
+            {
+              ...{ id: String(row.id), author: toUser(row.user), verdict: VERDICT[row.state], body: row.body ?? '', at: new Date(row.submitted_at) },
+              isOutsider: isOutsider(row.author_association, row.user?.type === 'Bot'),
+            },
+          ]
         : [],
     ),
   }
@@ -205,7 +217,7 @@ async function closedBy(client: ProviderClient, repo: RepoRef, number: number) {
   return toUser(z.object({ closed_by: user }).safeParse(response.data).data?.closed_by)
 }
 
-const CHECK_STATE: Record<string, Check['state']> = { success: 'passing', neutral: 'skipped', skipped: 'skipped' }
+export const CHECK_STATE: Record<string, Check['state']> = { success: 'passing', neutral: 'skipped', skipped: 'skipped' }
 
 export const githubPulls: ReadingHost = {
   async repository(client, repo) {
@@ -358,6 +370,7 @@ export const githubPulls: ReadingHost = {
             createdAt: new Date(comment.createdAt),
             editedAt: dateOrNull(comment.lastEditedAt),
             url: client.ownUrl(comment.url),
+            isOutsider: isOutsider(comment.authorAssociation, comment.author?.__typename === 'Bot'),
           })),
         })
       }
@@ -378,6 +391,7 @@ export const githubPulls: ReadingHost = {
           createdAt: new Date(comment.created_at),
           editedAt: comment.updated_at === comment.created_at ? null : new Date(comment.updated_at),
           url: client.ownUrl(comment.html_url),
+          isOutsider: isOutsider(comment.author_association, comment.user?.type === 'Bot'),
         }),
       ),
     }

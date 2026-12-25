@@ -13,11 +13,12 @@ import type { ReactNode } from 'react'
 import noteStyles from '@/components/connections/connections.module.css'
 import activityStyles from '@/components/issues/issue-activity.module.css'
 import issueStyles from '@/components/issues/issue-properties.module.css'
+import { Markdown } from '@/components/markdown/markdown'
 import { PullStateIcon } from '@/components/pull-requests/pull-meta'
 import { Icon } from '@/components/ui/lib/icons'
 import { type AgentRun, type RunLog as Log, type RunPush, isActive } from '@/lib/api/agents'
 import styles from './runs.module.css'
-import { type Entry, doingNow, timeOfDay, timelineOf, useNow } from './runs'
+import { type Entry, doingNow, hasSeveral, pullName, timeOfDay, timelineOf, useNow } from './runs'
 
 const KEPT_FOR = 30 * 24 * 60 * 60_000
 
@@ -40,7 +41,7 @@ const PUSH_PROBLEM = {
   unknown: 'It is not known whether a push arrived',
 }
 
-function Push({ push }: { push: RunPush }) {
+function Push({ push, isNamed }: { push: RunPush; isNamed: boolean }) {
   const branches = push.branches.map(({ name, commit }, index) => (
     <span key={name}>
       {index > 0 && ', '}
@@ -57,23 +58,26 @@ function Push({ push }: { push: RunPush }) {
       <p className={styles.line}>
         {push.result === 'done' ? 'Pushed ' : 'Pushing to '}
         {branches}
+        {isNamed && ` in ${push.repository}`}
       </p>
     )
   }
   return (
     <div className={noteStyles.note} data-tone="warning">
-      <strong className={styles.noteTitle}>{PUSH_PROBLEM[push.result]}</strong>
+      <strong className={styles.noteTitle}>{PUSH_PROBLEM[push.result]}
+        {isNamed && ` in ${push.repository}`}
+      </strong>
       <span className={styles.anywhere}>{push.reason ?? <>Look at {branches} before you rely on it.</>}</span>
     </div>
   )
 }
 
-function Body({ entry, startsOpen }: { entry: Entry; startsOpen: boolean }) {
+function Body({ run, entry, startsOpen }: { run: AgentRun; entry: Entry; startsOpen: boolean }) {
   switch (entry.kind) {
     case 'step':
       return <p className={styles.line}>{entry.text}</p>
     case 'message':
-      return <p className={styles.message}>{entry.text}</p>
+      return <Markdown breaks className={styles.message}>{entry.text}</Markdown>
     case 'command':
       return (
         <Fold summary={<code>{entry.command}</code>} failed={entry.exitCode === 0 ? undefined : entry.exitCode === null ? 'Ended early' : `Exit ${entry.exitCode}`} startsOpen={startsOpen}>
@@ -84,7 +88,7 @@ function Body({ entry, startsOpen }: { entry: Entry; startsOpen: boolean }) {
       )
     case 'files':
       return (
-        <Fold summary={`Changed ${entry.total} ${entry.total === 1 ? 'file' : 'files'}`} startsOpen>
+        <Fold summary={`Changed ${entry.total} ${entry.total === 1 ? 'file' : 'files'}${hasSeveral(run) ? ` in ${entry.repository}` : ''}`} startsOpen>
           <ul className={styles.files} tabIndex={0} aria-label="Changed files">
             {entry.files.map((file) => (
               <li key={file}>{file}</li>
@@ -94,13 +98,13 @@ function Body({ entry, startsOpen }: { entry: Entry; startsOpen: boolean }) {
         </Fold>
       )
     case 'push':
-      return <Push push={entry.push} />
+      return <Push push={entry.push} isNamed={hasSeveral(run)} />
     case 'pull':
       return (
         <p className={styles.line}>
           Opened draft pull request{' '}
           <Link to="/pull-requests/$pullRequestId" params={{ pullRequestId: entry.pull.id }} className={noteStyles.link}>
-            #{entry.pull.number}
+            {pullName(run, entry.repository, entry.pull)}
           </Link>
         </p>
       )
@@ -124,7 +128,7 @@ function Mark({ entry }: { entry: Entry }) {
   return <Icon icon={icon} size={14} />
 }
 
-/** What the agent said and did. All of it is text from outside, and is only ever shown as text. */
+/** What the agent said and did. All of it is text from outside: its messages are shown as Markdown without HTML, the rest as text. */
 export function RunLog({ run, log }: { run: AgentRun; log: Log }) {
   const now = useNow(false)
   if (log.hidden) {
@@ -164,7 +168,7 @@ export function RunLog({ run, log }: { run: AgentRun; log: Log }) {
               </span>
             </span>
             <div className={styles.entry}>
-              <Body entry={entry} startsOpen={entry.kind === 'command' && entry.exitCode !== 0} />
+              <Body run={run} entry={entry} startsOpen={entry.kind === 'command' && entry.exitCode !== 0} />
               <time className={styles.time} dateTime={entry.at}>
                 {timeOfDay(entry.at)}
               </time>

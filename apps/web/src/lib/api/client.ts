@@ -480,6 +480,8 @@ export interface AgentNotification {
     /** Null once the workspace no longer shows it. */
     repository: string | null
     pullRequest: { id: string; number: number } | null
+    /** The number of the pull request it went on with. Null if it began anew. */
+    follows: number | null
   }
   /** Null once it was deleted. */
   issue: { key: string; title: string; status: IssueStatus } | null
@@ -532,8 +534,10 @@ export interface IssueNotification {
   read: boolean
   /** Short relative time, e.g. "12m". */
   time: string
-  /** Name of who caused it. */
+  /** Name of who caused it. Says so if that was an agent. */
   actor: string
+  /** Set if an agent did it for someone: its run. */
+  agentRunId: string | null
   /** For comments: whether it was a reply to a comment. */
   isReply: boolean
   /** For status changes: the new status's name. */
@@ -544,6 +548,8 @@ export interface IssueNotification {
 interface WireReply {
   id: string
   actor: Named | null
+  /** Set if an agent did it for the actor. */
+  agentRunId: string | null
   body: string | null
   attachments: Attachment[]
   createdAt: string
@@ -592,20 +598,26 @@ export function relativeTime(iso: string) {
   return shortDate.format(then)
 }
 
-const actorName = (actor: Named | null) => actor?.name ?? 'Deleted user'
+/** An agent acts for the person who started it, and is never shown as them. */
+function actorName({ actor, agentRunId }: { actor: Named | null; agentRunId: string | null }) {
+  const name = actor?.name ?? 'Deleted user'
+  return agentRunId ? `Agent for ${name}` : name
+}
 
 function toEvent(event: WireEvent): ActivityEvent {
   return {
     id: event.id,
     type: event.type,
-    actor: actorName(event.actor),
+    actor: actorName(event),
+    agentRunId: event.agentRunId ?? undefined,
     time: relativeTime(event.createdAt),
     target: event.target ?? undefined,
     body: event.body ?? undefined,
     attachments: event.attachments,
     replies: event.replies.map((reply) => ({
       id: reply.id,
-      actor: actorName(reply.actor),
+      actor: actorName(reply),
+      agentRunId: reply.agentRunId ?? undefined,
       body: reply.body ?? '',
       time: relativeTime(reply.createdAt),
       attachments: reply.attachments,
@@ -845,7 +857,7 @@ export const api = {
         const time = relativeTime(wire.createdAt)
         if (wire.type === 'agent') return { ...wire, time }
         if (wire.type === 'pull_request') return { ...wire, time, actor: wire.actor?.name ?? null }
-        return { ...wire, time, actor: actorName(wire.actor) }
+        return { ...wire, time, actor: actorName(wire) }
       },
     ),
   getNotificationSettings: () => request<NotificationSettings>('GET', '/account/notifications'),

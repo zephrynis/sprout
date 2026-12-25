@@ -84,12 +84,19 @@ export const workInputSchema = z.strictObject({
       committerEmail: oneLine(320),
     })
     .optional(),
+  /** Whether the agent is offered to read and write comments on the run's issue, and to set its status. */
+  issue: z.boolean().optional(),
+  /** Whether the agent may ask for repositories while it works. Without it, asking is not offered to it. */
+  canOpen: z.boolean().optional(),
   /**
    * The agent can only read files. It gets no tool that runs a command, so nothing of the repository's
    * code ever runs, and nothing it reads can be sent anywhere but to Anthropic.
    */
   readOnly: z.literal(true).optional(),
-}).refine(({ publish, readOnly }) => !(publish && readOnly), { message: 'Cannot publish if it can only read', path: ['publish'] })
+}).refine(({ publish, issue, canOpen, readOnly }) => !(readOnly && (publish || issue || canOpen)), {
+  message: 'Cannot publish, open repositories or use the issue if it can only read',
+  path: ['readOnly'],
+})
 export type WorkInput = z.infer<typeof workInputSchema>
 
 export interface StageInput {
@@ -127,6 +134,19 @@ export const agentAskSchema = z.discriminatedUnion('kind', [
       .max(50)
       .refine((branches) => unique(branches, (branch) => branch.name), { message: 'Names a branch twice' }),
   }),
+  // These three name no issue: it is always the one the run was started from, which only the API knows.
+  z.strictObject({
+    kind: z.literal('comment'),
+    body: z.string().min(1).max(10_000),
+    /** The comment it answers. */
+    replyTo: z.uuid().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('read_comments'),
+    /** Only those after this one. Otherwise all since the run was started. */
+    after: z.uuid().optional(),
+  }),
+  z.strictObject({ kind: z.literal('set_status'), status: z.enum(['todo', 'in_progress']) }),
 ])
 export type AgentAsk = z.infer<typeof agentAskSchema>
 

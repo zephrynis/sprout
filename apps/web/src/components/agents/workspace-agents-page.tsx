@@ -145,7 +145,6 @@ function Repositories({ settings }: { settings: AgentSettings }) {
   const isBusy = exclude.isPending || letIn.isPending
   const error = exclude.error ?? letIn.error
   const exclusionOf = (id: string) => settings.excludedRepositories.find(({ repositoryId }) => repositoryId === id)
-  const usable = settings.repositories.filter(({ id, problem }) => problem === null && !exclusionOf(id))
   const gone = settings.excludedRepositories.filter(({ repositoryId }) => repositoryId === null)
 
   const change = (act: () => void) => () => {
@@ -161,7 +160,7 @@ function Repositories({ settings }: { settings: AgentSettings }) {
   )
 
   return (
-    <Section title="Repositories" description="What agents may work in, for people who can change it on GitHub themselves. To ask for a review, being able to read it is enough.">
+    <Section title="Repositories" description="An agent can open any of these that the person who starts it can read on GitHub, and downloads only what it needs. It can push only where they can. To ask for a review, being able to read is enough.">
       {settings.repositories.length + gone.length === 0 ? (
         <p className="text-sm text-muted-foreground">This workspace shows no repositories yet. Choose some under Integrations.</p>
       ) : (
@@ -205,9 +204,6 @@ function Repositories({ settings }: { settings: AgentSettings }) {
             </li>
           ))}
         </ul>
-      )}
-      {usable.length > 1 && (
-        <p className={`text-sm ${styles.problem}`}>Agents can only use one repository for now. Until you keep them out of all but one, nobody can start any.</p>
       )}
       {error && (
         <p role="alert" className="text-sm text-destructive">

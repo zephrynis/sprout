@@ -78,6 +78,8 @@ async function aboutRuns(auth: Auth) {
         issueKey: agentRuns.issueKey,
         /** Of a review that was posted. */
         verdict: sql<string | null>`case when ${agentReviews.posting} = 'done' then ${agentReviews.verdict} end`,
+        /** The number of the pull request it went on with, or null if it began anew. */
+        follows: agentRuns.followsPullNumber,
       },
       issue: { key: issues.key, title: issues.title, status: issues.status },
     })
@@ -101,11 +103,12 @@ async function aboutRuns(auth: Auth) {
     .orderBy(asc(agentRunRepositories.createdAt), asc(agentRunBranches.createdAt), asc(agentRunBranches.id))
   return rows.map(({ run: { needs, ...run }, ...row }) => {
     const about = opened.filter(({ runId }) => runId === run.id)
-    const pull = about.find(({ pullId }) => pullId !== null)
+    const names = [...new Set(about.map(({ repository }) => repository))]
+    const pull = about.find(({ pullId, pullNumber }) => pullId !== null && (run.follows === null || pullNumber === run.follows))
     return {
       ...row,
       event: needs || run.hasUnclearPush ? ('needs_you' as const) : run.state === 'done' ? ('finished' as const) : ('failed' as const),
-      run: { ...run, repository: about[0]?.repository ?? null, pullRequest: pull ? { id: pull.pullId, number: pull.pullNumber } : null },
+      run: { ...run, repository: names.length > 0 ? names.join(', ') : null, pullRequest: pull ? { id: pull.pullId, number: pull.pullNumber } : null },
     }
   })
 }
@@ -125,6 +128,8 @@ export const notificationRoutes = new Hono<AppEnv>()
         createdAt: notifications.createdAt,
         actorId: issueEvents.actorId,
         actorName: users.name,
+        /** Set if an agent did it for the actor. */
+        agentRunId: issueEvents.agentRunId,
         /** True when the event is a reply to a comment rather than a new comment. */
         isReply: sql<boolean>`${issueEvents.parentId} is not null`,
         target: issueEvents.target,
