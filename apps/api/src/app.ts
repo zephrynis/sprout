@@ -9,6 +9,7 @@ import { adminRoutes } from './routes/admin.ts'
 import { accountRoutes, userRoutes } from './routes/account.ts'
 import { agentAccountRoutes } from './routes/agent-accounts.ts'
 import { agentRunRoutes } from './routes/agent-runs.ts'
+import { agentReviewRoutes } from './routes/agent-reviews.ts'
 import { agentRoutes } from './routes/agents.ts'
 import { authRoutes } from './routes/auth.ts'
 import { authorizeRoutes, connectRoutes } from './routes/connect.ts'
@@ -47,6 +48,7 @@ const signedIn = new Hono<AppEnv>()
   .route('/pull-requests', pullRequestRoutes)
   // Before the settings, which only owners may use.
   .route('/agents/runs', agentRunRoutes)
+  .route('/agents/reviews', agentReviewRoutes)
   .route('/agents', agentRoutes)
   .route('/admin/integrations', createAppRoutes)
   .route('/admin/integrations', integrationRoutes)

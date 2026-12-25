@@ -8,6 +8,7 @@
 import type { ActorClient } from './actor.ts'
 import type { ProviderClient } from './client.ts'
 import type { PublishingHost } from './providers/github-publishing.ts'
+import type { ReviewingHost } from './providers/github-reviewing.ts'
 import type { Method, RepositoryList } from './registry.ts'
 
 /** A repository as the host knows it. The id stays the same when it is renamed. */
@@ -91,6 +92,8 @@ export interface Comment {
   id: string
   author: HostUser | null
   isBot: boolean
+  /** The review it came with, by the id that has in `Conversation.reviews`. Only where the host says. */
+  reviewId?: string | null
   body: string
   createdAt: Date
   editedAt: Date | null
@@ -236,6 +239,8 @@ export interface CodeHost extends ReadingHost, ActingHost {
   agents?: AgentHost
   /** Missing where they cannot publish. */
   publishing?: PublishingHost
+  /** Missing where they cannot review. */
+  reviewing?: ReviewingHost
 }
 
 export type ActionKind =

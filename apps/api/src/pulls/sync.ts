@@ -9,6 +9,7 @@ import { useConnection } from '../connections/credentials.ts'
 import type { Transaction } from '../connections/lock.ts'
 import { db } from '../db/client.ts'
 import { pullRequestActions, pullRequests, repositories } from '../db/schema.ts'
+import { agentReviewsOf } from './agent-reviews.ts'
 import { countLines } from './categories.ts'
 import { noteChanges, noteChecks } from './changes.ts'
 import { mentionedKeys, updateLinks } from './links.ts'
@@ -224,6 +225,11 @@ async function save(tx: Transaction, repository: RepositoryRow, number: number, 
   // Someone else has saved something newer while the host was answering.
   if (before.syncedAt && detail.updatedAt < before.hostUpdatedAt) return before
 
+  // Whoever asks an agent has not reviewed it themselves, although the host says so.
+  const byAgents = await agentReviewsOf(tx, repository.id, number)
+  const isByAgent = (accountId: string) => detail.reviews.filter(({ author }) => author?.id === accountId).every(({ id }) => byAgents.has(id))
+  const reviewers = byAgents.size === 0 ? detail.reviewers : detail.reviewers.filter(({ id, state }) => state !== 'commented' || !isByAgent(id))
+
   const isNewCommit = before.headSha !== detail.headSha
   // No count is better than one of other lines, and makes the next reading count them.
   const kept = isOtherDiff(before, detail) ? null : before
@@ -238,7 +244,7 @@ async function save(tx: Transaction, repository: RepositoryRow, number: number, 
       coreAdditions: lines?.coreAdditions ?? kept?.coreAdditions ?? null,
       coreDeletions: lines?.coreDeletions ?? kept?.coreDeletions ?? null,
       reviewState: detail.reviewState,
-      reviewers: detail.reviewers,
+      reviewers,
       autoMerge: detail.autoMerge,
       ...(checks ? { checksState: checks.state } : {}),
       ...(isNewCommit ? { pushedAt: new Date() } : {}),

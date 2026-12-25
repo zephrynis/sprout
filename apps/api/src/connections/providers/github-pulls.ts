@@ -88,6 +88,7 @@ const threads = z.object({
                   createdAt: z.string(),
                   lastEditedAt: z.string().nullish(),
                   url: z.string(),
+                  pullRequestReview: z.object({ fullDatabaseId: z.union([z.string(), z.number()]).nullish() }).nullish(),
                 }),
               ),
             }),
@@ -108,7 +109,7 @@ const THREADS = `query($owner: String!, $name: String!, $number: Int!, $after: S
           id path line startLine diffSide isResolved isOutdated
           comments(first: 100) {
             nodes {
-              fullDatabaseId body createdAt lastEditedAt url
+              fullDatabaseId body createdAt lastEditedAt url pullRequestReview { fullDatabaseId }
               author { __typename login ... on User { databaseId } ... on Bot { databaseId } }
             }
           }
@@ -352,6 +353,7 @@ export const githubPulls: ReadingHost = {
             id: `review:${comment.fullDatabaseId}`,
             author: comment.author ? { id: String(comment.author.databaseId ?? comment.author.login), name: comment.author.login } : null,
             isBot: comment.author?.__typename === 'Bot',
+            reviewId: comment.pullRequestReview?.fullDatabaseId ? String(comment.pullRequestReview.fullDatabaseId) : null,
             body: comment.body,
             createdAt: new Date(comment.createdAt),
             editedAt: dateOrNull(comment.lastEditedAt),

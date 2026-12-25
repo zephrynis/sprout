@@ -1,9 +1,10 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import type { AppEnv, Auth } from '../auth.ts'
 import { db } from '../db/client.ts'
 import {
+  agentReviews,
   agentRunBranches,
   agentRunPushes,
   agentRunRepositories,
@@ -73,13 +74,17 @@ async function aboutRuns(auth: Auth) {
         hasUnclearPush: sql<boolean>`exists (select 1 from ${agentRunPushes} where ${agentRunPushes.runId} = ${agentRuns.id} and ${agentRunPushes.result} = 'unknown')`,
         startedAt: agentRuns.startedAt,
         endedAt: agentRuns.endedAt,
+        kind: agentRuns.kind,
         issueKey: agentRuns.issueKey,
+        /** Of a review that was posted. */
+        verdict: sql<string | null>`case when ${agentReviews.posting} = 'done' then ${agentReviews.verdict} end`,
       },
       issue: { key: issues.key, title: issues.title, status: issues.status },
     })
     .from(notifications)
     .innerJoin(agentRuns, eq(agentRuns.id, notifications.agentRunId))
     .leftJoin(issues, eq(issues.id, agentRuns.issueId))
+    .leftJoin(agentReviews, eq(agentReviews.runId, agentRuns.id))
     .where(mine(auth))
     .orderBy(desc(notifications.createdAt), desc(notifications.id))
     .limit(INBOX_LIMIT)
@@ -89,7 +94,9 @@ async function aboutRuns(auth: Auth) {
     .from(agentRunRepositories)
     .innerJoin(repositories, eq(repositories.id, agentRunRepositories.repositoryId))
     .leftJoin(agentRunBranches, eq(agentRunBranches.runRepositoryId, agentRunRepositories.id))
-    .leftJoin(pullRequests, and(eq(pullRequests.repositoryId, repositories.id), eq(pullRequests.number, agentRunBranches.pullRequestNumber)))
+    .leftJoin(agentReviews, eq(agentReviews.runId, agentRunRepositories.runId))
+    // The one it opened, or the one it reviewed.
+    .leftJoin(pullRequests, and(eq(pullRequests.repositoryId, repositories.id), or(eq(pullRequests.number, agentRunBranches.pullRequestNumber), eq(pullRequests.number, agentReviews.number))))
     .where(inArray(agentRunRepositories.runId, rows.map(({ run }) => run.id)))
     .orderBy(asc(agentRunRepositories.createdAt), asc(agentRunBranches.createdAt), asc(agentRunBranches.id))
   return rows.map(({ run: { needs, ...run }, ...row }) => {
