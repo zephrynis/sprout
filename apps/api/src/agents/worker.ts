@@ -362,7 +362,7 @@ async function work(run: Claimed, proven?: readonly string[]) {
   const volumeId = await reserveAccount(run)
   if (!volumeId) return
   run.stage = 'work'
-  await startStage(run, () => runner.startWork(run.id, { account: volumeId, prompt: run.input, publish, ...(run.offered.length > 0 && { canOpen: true }) }), {
+  await startStage(run, () => runner.startWork(run.id, { account: volumeId, prompt: run.input, issue: run.issueId !== null, publish, ...(run.offered.length > 0 && { canOpen: true }) }), {
     not_found: 'Claude Code is no longer connected.',
     expires_soon: 'The sign-in to Claude Code ends before the work could be done. Connect it again.',
   })

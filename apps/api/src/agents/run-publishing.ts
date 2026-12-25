@@ -24,6 +24,7 @@ import { agentRunBranches, agentRunPushes, agentRunRepositories, agentRuns, agen
 import { ApiError, notFound } from '../http.ts'
 import { findRepository } from '../pulls/repositories.ts'
 import { type Claimed, ClaimLost, type Run, mine, save, whileMine } from './claim.ts'
+import { answerAboutIssue } from './issue-requests.ts'
 import { handleOpen, isThere, openedAs } from './opening.ts'
 import { isProven } from './provider-trial.ts'
 import {
@@ -252,6 +253,9 @@ async function warnIfStopped(run: Claimed, branches: string[]) {
 export async function handleRequest(run: Claimed, fetch: StageStatus, proven?: readonly string[]) {
   const [request] = await runner.requests(run.id)
   if (!request) return
+  if (request.kind === 'comment' || request.kind === 'read_comments' || request.kind === 'set_status') {
+    return runner.answer(run.id, request.id, await answerAboutIssue(run, request))
+  }
   // One at a time and under the claim, like a push. So a push to a public repository is over before a private one is
   // opened, and whatever comes after that sees the mark.
   if (request.kind === 'open') return handleOpen(run, request, fetch)

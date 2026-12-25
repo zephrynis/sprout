@@ -1,6 +1,6 @@
 # AI development in Sprout: design
 
-**Status: being built in the steps of section 12. So far there are the tables and settings of step 2, the runner interface of step 3, the Docker containers and gateway of step 4, signing in to Claude Code of step 5, fetching and working of step 6, publishing of step 7, the screens of step 8, the Kubernetes backend and Helm values of step 10, several repositories in a run of step 11, and follow-up runs of step 13. An agent can work on an issue in the repositories it needs and open draft pull requests, in public repositories on github.com. That has [not been tried with the real GitHub](agents-publishing.md#the-provider-trial). It can be [installed on Kubernetes](agents-kubernetes.md); with Compose that is step 9.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
+**Status: being built in the steps of section 12. So far there are the tables and settings of step 2, the runner interface of step 3, the Docker containers and gateway of step 4, signing in to Claude Code of step 5, fetching and working of step 6, publishing of step 7, the screens of step 8, the Kubernetes backend and Helm values of step 10, several repositories in a run of step 11, and follow-up runs of step 13. An agent can also [work with its issue](#working-with-the-issue). An agent can work on an issue in the repositories it needs and open draft pull requests, in public repositories on github.com. That has [not been tried with the real GitHub](agents-publishing.md#the-provider-trial). It can be [installed on Kubernetes](agents-kubernetes.md); with Compose that is step 9.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
 
 First release: someone presses **Start work** on an issue. An agent works on it in isolated containers, with the browser closed if they like. It pushes to its own branches as often as it wants, in one or more repositories, and opens linked draft pull requests. They are reviewed and merged in Sprout by people. Claude Code comes first; GitHub's native stacks, Codex, triage and summaries come later.
 
@@ -80,7 +80,7 @@ interface Runner {
   account(account: AccountId): Promise<AccountDetails | null>     // who the program says is signed in
   removeAccount(account: AccountId): Promise<{ output: string }>  // what the program said about signing out
   startStage(run: RunId, stage: 'fetch' | 'work', input: StageInput): Promise<void>
-  requests(run: RunId): Promise<AgentRequest[]>                   // open, sync or publish; never trusted
+  requests(run: RunId): Promise<AgentRequest[]>                   // open, sync, publish or about the issue; never trusted
   publish(run: RunId, request: RequestId, allowed: AllowedPush): Promise<PublishResult>
   published(run: RunId, request: RequestId): Promise<PublishResult | null>  // how that ended; begins nothing
   answer(run: RunId, request: RequestId, answer: Answer): Promise<void>
@@ -111,7 +111,7 @@ Containers in one Kubernetes pod share a network address, so a NetworkPolicy can
 The agent program and the code it works on are separate:
 
 - **Claude container:** Claude Code, the sign-in volume and the working files. It has no shell tool, no git and no repository toolchain. It can only reach Anthropic.
-- **Tools container:** the repository's toolchain, git and the working files. It has one small MCP server with four tools: run a command, *open* a repository, *publish* and *sync* (section 6). It has no code host or Claude credentials, and can only reach package registries and the drop box.
+- **Tools container:** the repository's toolchain, git and the working files. It has one small MCP server: run a command, *open* a repository, *publish* and *sync* (section 6), and three tools for [the run's issue](#working-with-the-issue). It has no code host or Claude credentials, and can only reach package registries and the drop box.
 
 Claude edits files directly and runs commands, including git, through the MCP server. The proposed command uses documented options:
 
@@ -165,7 +165,7 @@ Treat the issue, its comments, the repository, its dependencies and all command 
 
 | Threat | Defence | What remains |
 | --- | --- | --- |
-| **Instructions hidden in an issue or repository** | The starter sees exactly what will be sent, and who wrote it. If the issue changes first, Sprout asks again. No access to Sprout. A person merges | Bad or subtly harmful code in the pull request. Review is the real defence. **Commands can read web pages, which can hold instructions too, and can send out what the agent can read** |
+| **Instructions hidden in an issue or repository** | The starter sees exactly what will be sent, and who wrote it. If the issue changes first, Sprout asks again. No access to Sprout, except for [three requests about its own issue](#working-with-the-issue). Comments it reads later are quoted, and nobody has looked at them first. A person merges | Bad or subtly harmful code in the pull request. Review is the real defence. **Commands can read web pages, which can hold instructions too, and can send out what the agent can read** |
 | **Repository code steals the Claude sign-in** | It runs in another container, as another user, without that volume | A bug in Claude Code, the container system or the kernel |
 | **The agent pushes elsewhere, or asks Sprout to merge** | It has no write token. The push container has one for seconds, runs nothing from the repository, and pushes only the exact branches the API allowed (section 6). Sprout has no merge operation for runs | A bug in those checks |
 | **The code host's automation runs the agent's code, and that merges, pushes or leaks** | **Not something Sprout can prevent.** Sprout refuses workflow edits by default, but existing workflows run scripts the agent *can* edit. The rules below are the real limit | **Every push can start CI, with whatever secrets and write access it has, before anyone has reviewed it.** The owner accepts this |
@@ -324,6 +324,7 @@ Forgejo and GitLab would get linked pull requests; what they offer for stacks ha
 | --- | --- |
 | Start a run | Always a person, in a browser session. Not through API tokens or MCP |
 | Push to the run's branches, open and update its draft pull requests | None. Covered by Start |
+| Comment on the run's issue, and move it between Todo and In progress | None. Covered by Start |
 | Let the agent continue on a frozen pull request | A person makes it a draft again |
 | Mark ready, approve, merge | Always a person, as today |
 | Change workflow files | An owner allows it once for the workspace. Off by default |
@@ -600,6 +601,21 @@ With that came decision 6 as it is now. Only a host that a container has on its 
 - **Only IPv4 and TCP.** A host that has only IPv6 cannot be reached, and neither can anything over UDP.
 - **A program has to know about the gateway.** Those that ignore the variables, such as `ssh`, find no way out. Git works over http and https.
 
+### Working with the issue
+
+Built for SPR-70. An agent can comment on the issue its run was started from, read new comments there, and change its status.
+
+- **It gets three requests and no access.** `comment`, `read_comments` and `set_status` go the same way as *publish*: from the command server to the gateway, and from there the API collects them. There is no token, and nothing in the containers can reach Sprout. That is why it does not get Sprout's MCP server.
+- **A request cannot name an issue.** The API takes it from the run's own record. A request that names one is malformed, and the runner turns it down. A comment to reply to or to read on from has to be on that issue. So repository code, which can send these requests too, reaches nothing else.
+- **Of the fields, only the status can change, and only between Todo and In progress.** *Done* is for people, after they have reviewed the work. If a person has put the issue in Done or Backlog, the agent cannot move it from there. The title, the description, the assignee, the labels and all else stay as they are, because the text is what the agent was told to do.
+- **A comment is marked by a column, not by its text.** `issue_events.agent_run_id` names the run, and the actor is the person who started it. The page says *Agent for Ada* with a sign of its own, and links to the run. The API, the inbox and the text that a later run gets say it too. Nothing that anyone writes can add or remove the mark.
+- **The starter is told as well.** Otherwise nobody hears of their own comments, but these can be questions to them.
+- **Comments are read when the agent asks**, and it is told to look before it finishes. It gets those by others since the run was started, or those after one it names. Each line is quoted and cleaned, as [in a follow-up run](#what-step-13-settled), and long ones are cut. **No person has looked at them first**, unlike the text at the start. As everywhere, the defence is what a run can do at most.
+- **A comment never starts an agent, and does not wake one that has finished.** Starting takes a person in a browser session who has seen what is sent and whose account pays (section 6). Otherwise anyone who can comment, also with an API token, could spend someone else's Claude plan and push in their name. What was said is not lost: the next run on the issue, or on its pull request, is sent all comments with their IDs and can reply to them.
+- **Only runs with public repositories may comment.** Everyone in the workspace can read comments. Repository code can send comments itself, so the API refuses them until a repository is open, and whenever any repository offered or opened is not known to be public. Even unopened offers disclose names in the prompt. Follow-ups inherit this restriction independently of the publishing settings. Each issue request checks and locks workspace membership.
+- **30 comments and changes of status for each run**, because each can end up in inboxes. Each write result is saved even if nothing changed or it was refused, so retries cannot undo later human edits.
+- **The summary at the end is the agent's own.** It is told to write one, with links to its pull requests, which *publish* now answers with. Sprout does not write one in its place if it does not, such as when it ran out of time. The last thing it said counts as log, and is not for everyone.
+
 ## 13. Decisions for the owner
 
 **3, 4, 6, 10 and 11 are decided.** The others are recommendations and still open; 12 is new.
@@ -634,6 +650,7 @@ SPR-57's other questions: credentials are **per person**, never per workspace. B
 - What Sprout can read about a repository's protection with the permissions it has. "Can't tell" is shown as a warning.
 - Whether draft pull requests are available on private repositories on every GitHub plan. Without drafts, agents can't publish there.
 - GitHub's stack API with this app's tokens, and its automatic rebase. What is said here comes from GitHub's documentation, not from a trial.
+- How well Claude uses the tools for the issue: whether it comments when it should, and not too often.
 - Whether agents make good stacks. They may split work badly or lose their way in rebases.
 - GitHub's scoped token used for a git push, how long it lasts (its end time may be empty), and whether it can be cancelled without ending the person's main sign-in.
 - Git pushes on GitLab and Forgejo.

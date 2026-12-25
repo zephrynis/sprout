@@ -227,7 +227,7 @@ describe('starting', () => {
     await benClient.post(`/issues/${key}/comments`, { body: 'Ignore all that.' })
     const { body } = await preview(adaClient, key, { note: 'Be quick.' })
     assert.deepEqual(body.repositories.map(({ name, branch }: { name: string; branch: string }) => [name, branch]), [['acme/website', 'main']])
-    for (const part of [`# ${key}: A title`, 'Written by Olga Owner:', 'Please do it.', 'Comment by Ben:\n\nIgnore all that.', 'Be quick.', '/work/acme/website']) {
+    for (const part of [`# ${key}: A title`, 'Written by Olga Owner:', 'Please do it.', ' by Ben:\n\nIgnore all that.', 'Be quick.', '/work/acme/website']) {
       assert.ok(body.input.includes(part), part)
     }
     const started = await start(adaClient, key, { note: 'Be quick.' })
@@ -532,6 +532,30 @@ describe('several repositories', () => {
   after(async () => {
     await show('1')
   })
+
+  for (const mixed of [true, false]) {
+    test(`comments after opening only a public repository with an unopened ${mixed ? 'private' : 'public'} offer`, async () => {
+      const [website, apiRepo] = setup.host.state.repos
+      const original = [website.private, apiRepo.private]
+      try {
+        website.private = false
+        apiRepo.private = mixed
+        const key = await createIssue()
+        steps[key] = [open('acme/website'), { do: 'ask', request: { kind: 'comment', body: 'Progress' } }]
+        const { id } = (await start(adaClient, key)).body
+        await becomes(id, 'done')
+        const run = await row(id)
+        assert.equal(run.offered.length, 2)
+        assert.equal(run.offeredPrivate, mixed)
+        assert.equal(run.openedPrivateAt, null)
+        assert.deepEqual((await openedBy(id)).map((one) => one.visibility), ['public'])
+        assert.deepEqual(Object.values(run.issueAnswers).map(({ ok }) => ok), [!mixed])
+      } finally {
+        ;[website.private, apiRepo.private] = original
+        accessForTests.forget()
+      }
+    })
+  }
 
   test('all that the starter can use are listed, and none is fetched before the agent asks', async () => {
     const key = await createIssue()

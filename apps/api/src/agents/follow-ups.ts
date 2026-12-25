@@ -22,7 +22,7 @@ import { isUniqueViolation } from '../routes/auth.ts'
 import { ProviderError } from '../connections/client.ts'
 import type { Run } from './claim.ts'
 import { feedbackParts, introduction, pullPart, quote } from './feedback.ts'
-import { BEFORE_NOTE, HOW_TO_WORK, issueText } from './prompt.ts'
+import { BEFORE_NOTE, HOW_TO_USE_THE_ISSUE, HOW_TO_WORK, issueText } from './prompt.ts'
 import { unknownIfRefused } from './protection.ts'
 import { publishProblem } from './publish-preview.ts'
 import { PublishRefusal, findFrozen } from './publishing.ts'
@@ -151,7 +151,7 @@ async function prepare(auth: Auth, { pullRequestId, note, leftOut }: Wanted, sho
   const { parts: said, note: missing } = feedbackParts(conversation, checks)
   const always = (text: string) => ({ id: null, label: null, author: null, isOutsider: false, text })
   const parts = [
-    always([introduction(seen.name, pull, baseBranch, HOW_TO_WORK), ...(about ? [`The pull request is for this issue:\n\n${quote(about.text, 90_000)}`] : []), pullPart(pull)].join('\n\n')),
+    always([introduction(seen.name, pull, baseBranch, issue ? [...HOW_TO_WORK, ...HOW_TO_USE_THE_ISSUE] : HOW_TO_WORK), ...(about ? [`The pull request is for this issue:\n\n${quote(about.text, 90_000)}`] : []), pullPart(pull)].join('\n\n')),
     ...said,
     ...(missing ? [always(`(${missing})`)] : []),
   ]
@@ -161,6 +161,7 @@ async function prepare(auth: Auth, { pullRequestId, note, leftOut }: Wanted, sho
   return {
     ...{ ...prepared, found, before, opened, pull, branches, below, baseBranch, parts },
     isDraft: own.isDraft,
+    hasIssue: issue !== undefined,
     hasSomethingToDo: note !== '' || chosen.some(({ id }) => id !== null),
     input: note ? text + BEFORE_NOTE + note : text,
   }
@@ -168,7 +169,7 @@ async function prepare(auth: Auth, { pullRequestId, note, leftOut }: Wanted, sho
 
 /** What an agent would be sent back with, in parts that the person can leave out, and everything else they agree to. */
 export async function previewFollowUp(auth: Auth, pullRequestId: string) {
-  const { parts, seen, pull, isDraft, baseBranch, host, repository, integration, account, acting } = await prepare(auth, { pullRequestId, note: '', leftOut: [] })
+  const { parts, seen, pull, isDraft, hasIssue, baseBranch, host, repository, integration, account, acting } = await prepare(auth, { pullRequestId, note: '', leftOut: [] })
   // While the person reads, as for a first run.
   void runner.prepare().catch(() => {})
   const protection = await actAs(auth, integration, repository.id, (actor) => host.protection(actor, repository, baseBranch)).catch(unknownIfRefused)
@@ -183,6 +184,8 @@ export async function previewFollowUp(auth: Auth, pullRequestId: string) {
     baseBranch,
     /** It is ready for review, and starting makes it a draft again. */
     returnsToDraft: !isDraft,
+    /** The issue it is for is still there, so the agent can comment on it. */
+    hasIssue,
     host: integration.name,
     ...accountsShown(auth, account, acting),
     protection,
@@ -217,6 +220,7 @@ export async function startFollowUp(
       ready,
       {
         ...{ issueId: before.issueId, issueKey: before.issueKey, input, branchPrefix: before.branchPrefix, requestId },
+        offeredPrivate: before.offeredPrivate || ready.seen.visibility !== 'public',
         ...{ followsId: before.id, followsPullNumber: pull.number, openedPrivateAt: before.openedPrivateAt },
       },
       { baseBranch, baseSha: opened.baseSha },

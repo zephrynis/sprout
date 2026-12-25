@@ -267,7 +267,7 @@ function buildServer(auth: Auth, api: CallApi) {
     'get_issue',
     {
       title: 'Get issue',
-      description: 'One issue in full: its description, properties, and activity timeline with comments and replies.',
+      description: 'One issue in full: its description, properties, and activity timeline with comments and replies. Those with an agentRunId were written by an agent, for the person they name.',
       inputSchema: { key: issueKey },
       annotations: readOnly,
     },

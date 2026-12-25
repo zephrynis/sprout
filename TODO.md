@@ -166,6 +166,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
   - Several repositories in one run: the agent downloads those it needs, and a run that has opened a private one publishes nothing to public ones unless an owner allows it. Not yet tried in real containers.
   - Screens: starting an agent from an issue, following and stopping its run, its log for people who can read the code, warnings about unprotected branches, workspace settings, and news in the inbox.
   - Sending an agent back to a pull request it opened, with the open comments and failing checks. It adds commits to the same branch. If someone else pushes there while it works, it cannot publish any more until *sync* exists.
+  - Commenting on the issue it works on, reading new comments there and moving it between Todo and In progress ([how](docs/agents-design.md#working-with-the-issue)). A comment does not make a finished agent go on: that takes a person.
   - Can be [installed on Kubernetes](docs/agents-kubernetes.md) with the Helm chart. Tried on a local cluster with the real images, except for a dummy in place of Claude Code.
   - Still missing: that trial, and a supported way to install it with Compose.
 - [ ] Issue relations: blocked by / blocking, related issues (the API returns these empty)

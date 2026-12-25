@@ -21,7 +21,6 @@ import {
   agentSettings,
   connections,
   integrations,
-  issueEvents,
   issues,
   pullRequests,
   repositories,
@@ -29,7 +28,7 @@ import {
   workspaceMembers,
 } from '../db/schema.ts'
 import { ApiError, notFound } from '../http.ts'
-import { notify } from '../notify.ts'
+import { changeStatus } from '../issue-changes.ts'
 import type { Run } from './claim.ts'
 import { claudeRevision } from './identity.ts'
 import { BEFORE_NOTE, promptFor } from './prompt.ts'
@@ -288,6 +287,7 @@ export async function startRun(
         accountId: account.id,
         accountRevision: account.revision,
         input,
+        offeredPrivate: ready.choices.some(({ isPrivate }) => isPrivate),
         offered: usable.length > 1 ? ready.choices.map(({ id, name, canWrite, canPublish }) => ({ id, name, canWrite, canPublish })) : [],
         branchPrefix: `${prefix}/${issue.key.toLowerCase()}-${shortId()}`,
         requestId,
@@ -307,19 +307,7 @@ export async function startRun(
 
     const [current] = await tx.select().from(issues).where(eq(issues.id, issue.id)).for('update')
     if (current && current.status !== 'in_progress') {
-      await tx.update(issues).set({ status: 'in_progress', updatedAt: new Date() }).where(eq(issues.id, issue.id))
-      const [event] = await tx
-        .insert(issueEvents)
-        .values({ issueId: issue.id, type: 'status_changed', actorId: auth.user.id, target: 'In progress' })
-        .returning({ id: issueEvents.id })
-      await notify(tx, {
-        workspaceId: auth.workspace.id,
-        issueId: issue.id,
-        eventId: event.id,
-        type: 'status',
-        actorId: auth.user.id,
-        recipients: [current.assigneeId, current.createdById],
-      })
+      await changeStatus(tx, current, 'in_progress', { userId: auth.user.id })
     }
     return run
   })
@@ -332,7 +320,7 @@ export async function startRun(
 export const saveRun = (
   auth: Auth,
   { repository, account, acting, seen }: Pick<Prepared, 'repository' | 'account' | 'acting' | 'seen'>,
-  values: Pick<typeof agentRuns.$inferInsert, 'issueId' | 'issueKey' | 'input' | 'branchPrefix' | 'followsId' | 'followsPullNumber' | 'openedPrivateAt'> & { requestId: string },
+  values: Pick<typeof agentRuns.$inferInsert, 'issueId' | 'issueKey' | 'input' | 'branchPrefix' | 'followsId' | 'followsPullNumber' | 'openedPrivateAt' | 'offeredPrivate'> & { requestId: string },
   from: { baseBranch: string; baseSha?: string | null },
   also: (tx: Transaction, runRepositoryId: string) => Promise<void>,
   makeDraft?: () => Promise<void>,

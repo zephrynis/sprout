@@ -520,6 +520,13 @@ export const issueEvents = pgTable(
     parentId: uuid().references((): AnyPgColumn => issueEvents.id, { onDelete: 'cascade' }),
     type: issueEventType().notNull(),
     actorId: uuid().references(() => users.id, { onDelete: 'set null' }),
+    /**
+     * Set if an agent did it, on behalf of the actor, who started this run. It is never written by a
+     * person. A run is only deleted together with its workspace, so the mark lasts as long as the entry.
+     */
+    agentRunId: uuid().references((): AnyPgColumn => agentRuns.id, { onDelete: 'set null' }),
+    /** The runner's id for what the agent asked for, so that it is done once. */
+    agentRequestId: uuid(),
     /** Display text for what the event points at: the new status, assignee or label. */
     target: text(),
     body: text(),
@@ -527,7 +534,7 @@ export const issueEvents = pgTable(
     attachments: jsonb().$type<Attachment[]>().notNull().default(sql`'[]'::jsonb`),
     createdAt: createdAt(),
   },
-  (table) => [index().on(table.issueId)],
+  (table) => [index().on(table.issueId), unique().on(table.agentRunId, table.agentRequestId)],
 )
 
 /** One entry in a person's inbox, pointing at what caused it: an issue's timeline event, a pull request's, or a run that ended. */
@@ -919,6 +926,10 @@ export const agentRuns = pgTable(
     committerEmail: text(),
     /** What the starter has to know about its pushes, such as that one may have come too late. */
     warnings: jsonb().$type<string[]>().notNull().default([]),
+    /** The prompt disclosed a non-public repository, even if never opened. Inherited by follow-ups. */
+    offeredPrivate: boolean('offered_private').notNull().default(false),
+    /** Terminal answers to issue writes, including those without an event. */
+    issueAnswers: jsonb().$type<Record<string, { ok: boolean; message: string }>>().notNull().default({}),
     limits: jsonb().$type<AgentRunLimits>().notNull().default({}),
     /** Why it ended, in words for the starter. */
     endReason: text(),

@@ -14,19 +14,13 @@ import {
   workspaceMembers,
 } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
+import { STATUS_NAME, addComment } from '../issue-changes.ts'
 import { notify } from '../notify.ts'
 import { pullRequestsOf } from '../pulls/links.ts'
 import { linkProjectToTeam } from './projects.ts'
 
 const STATUSES = ['backlog', 'todo', 'in_progress', 'done'] as const
 const PRIORITIES = ['none', 'urgent', 'high', 'medium', 'low'] as const
-
-const STATUS_NAME: Record<(typeof STATUSES)[number], string> = {
-  backlog: 'Backlog',
-  todo: 'Todo',
-  in_progress: 'In progress',
-  done: 'Done',
-}
 
 const uuid = z.uuid()
 const title = z.string().trim().min(1).max(300)
@@ -133,6 +127,8 @@ async function loadActivity(database: Database, issueId: string) {
       type: issueEvents.type,
       actorId: issueEvents.actorId,
       actorName: users.name,
+      /** Set if an agent did it for the actor. Clients have to show that. */
+      agentRunId: issueEvents.agentRunId,
       target: issueEvents.target,
       body: issueEvents.body,
       attachments: issueEvents.attachments,
@@ -396,12 +392,12 @@ export const issueRoutes = new Hono<AppEnv>()
     const input = c.req.valid('json')
 
     const [issue] = await db
-      .select({ id: issues.id, assigneeId: issues.assigneeId, createdById: issues.createdById })
+      .select({ id: issues.id, workspaceId: issues.workspaceId, assigneeId: issues.assigneeId, createdById: issues.createdById })
       .from(issues)
       .where(and(eq(issues.workspaceId, auth.workspace.id), eq(issues.key, key)))
     if (!issue) throw notFound('Issue')
 
-    let parentAuthorId: string | null = null
+    let parentComment: { id: string; actorId: string | null } | null = null
     if (input.parentId) {
       const [parent] = await db
         .select({ parentId: issueEvents.parentId, actorId: issueEvents.actorId })
@@ -410,43 +406,10 @@ export const issueRoutes = new Hono<AppEnv>()
       if (!parent) throw new ApiError(400, 'invalid_request', 'parentId: comment does not exist.')
       // Threads are one level deep.
       if (parent.parentId) throw new ApiError(400, 'invalid_request', 'parentId: cannot reply to a reply.')
-      parentAuthorId = parent.actorId
+      parentComment = { id: input.parentId, actorId: parent.actorId }
     }
 
-    await db.transaction(async (tx) => {
-      // Everyone who has already commented is following the conversation.
-      const earlier = await tx
-        .selectDistinct({ actorId: issueEvents.actorId })
-        .from(issueEvents)
-        .where(and(eq(issueEvents.issueId, issue.id), eq(issueEvents.type, 'commented')))
-
-      const [comment] = await tx
-        .insert(issueEvents)
-        .values({
-          issueId: issue.id,
-          parentId: input.parentId ?? null,
-          type: 'commented',
-          actorId: auth.user.id,
-          body: input.body,
-          attachments: input.attachments,
-        })
-        .returning({ id: issueEvents.id })
-      await tx.update(issues).set({ updatedAt: new Date() }).where(eq(issues.id, issue.id))
-
-      await notify(tx, {
-        workspaceId: auth.workspace.id,
-        issueId: issue.id,
-        eventId: comment.id,
-        type: 'comment',
-        actorId: auth.user.id,
-        recipients: [
-          issue.assigneeId,
-          issue.createdById,
-          parentAuthorId,
-          ...earlier.map((row) => row.actorId),
-        ],
-      })
-    })
+    await db.transaction((tx) => addComment(tx, issue, { body: input.body, attachments: input.attachments, parent: parentComment }, { userId: auth.user.id }))
 
     return c.json(await loadIssueDetail(db, auth, key), 201)
   })

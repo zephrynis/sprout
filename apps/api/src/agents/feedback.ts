@@ -32,7 +32,7 @@ const whole = (text: string) => text.replace(/\p{Cs}/gu, '\uFFFD')
  * Without what the person could not see when they read it: control characters, and invisible ones such as
  * those that turn the writing direction around. The joiner that emojis are made with stays.
  */
-const visible = (text: string) => {
+export const visible = (text: string) => {
   const normalized = whole(hideSecrets(text))
     .replace(/\r\n?|[\u2028\u2029\u0085]/g, '\n')
     .replace(/[\u{E0000}-\u{E0FFF}]|(?![\n\t\u200D])[\p{Cc}\p{Cf}]/gu, '')
@@ -41,7 +41,7 @@ const visible = (text: string) => {
 }
 
 /** For names, which stand in Sprout's own sentences. */
-const name = (text: string) => whole(visible(text).replace(/[\s`"]+/g, ' ').trim().slice(0, 200))
+export const name = (text: string) => whole(visible(text).replace(/[\s`"]+/g, ' ').trim().slice(0, 200))
 
 /** `end`: which end stays if it is too long. */
 export function quote(text: string, max: number, end: 'first' | 'last' = 'first') {
@@ -62,7 +62,7 @@ export function quote(text: string, max: number, end: 'first' | 'last' = 'first'
 }
 
 const by = (author: HostUser | null, isBot = false) => `${author ? name(author.name) : 'someone who has left'}${isBot ? ' (a bot)' : ''}`
-const on = (at: Date) => `on ${at.toISOString().slice(0, 16).replace('T', ' ')} UTC`
+export const on = (at: Date) => `on ${at.toISOString().slice(0, 16).replace('T', ' ')} UTC`
 
 /** In the order they matter: when there is too much, the last ones are left out. */
 export function feedbackParts(

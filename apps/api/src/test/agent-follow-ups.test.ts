@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, beforeEach, describe, test } from 'node:test'
@@ -16,7 +17,7 @@ import { type Client, closeDatabase, createTeam, signUpOwner } from './helpers.t
 import { comment, newSha, pull, review } from './pull-request-host.ts'
 import { type Setup, ada, addMember, ben, cat, pullRow, setUp, sync } from './pull-request-setup.ts'
 
-const { db } = await import('../db/client.ts')
+const { db, pool } = await import('../db/client.ts')
 const { agentRunBranches, agentRunPushes, agentRunRepositories, agentRuns, agentSettings, integrations, notifications, pullRequestActions, issues, users } = await import('../db/schema.ts')
 const { sealIntegration } = await import('../connections/credentials.ts')
 const { limitsForTests } = await import('../rate-limit.ts')
@@ -181,7 +182,7 @@ async function willPublish(id: string, ...asks: ((prefix: string) => Asked[])[])
 }
 
 /** Ada's first run, which opened a pull request for each of these, one on top of the other. */
-async function firstRun(names = ['work'], description = 'Please do it.') {
+async function firstRun(names = ['work'], description = 'Please do it.', beforeFetch?: (id: string) => Promise<void>) {
   const { body: issue } = await setup.owner.post('/issues', { teamId, title: 'Greet people', description })
   const wanted = { issueKey: issue.key, repositoryId: setup.repositoryId }
   const { status, body } = await adaClient.post('/agents/runs/preview', wanted)
@@ -191,6 +192,7 @@ async function firstRun(names = ['work'], description = 'Please do it.') {
   const id = started.body.id as string
   const commits = names.map(newSha)
   await willPublish(id, (prefix) => names.map((name, i) => ({ name: `${prefix}/${name}`, commit: commits[i], title: `Add ${name}` })))
+  await beforeFetch?.(id)
   await becomes(id, 'done')
   const { branchPrefix } = await row(id)
   const { pulls } = setup.host.state
@@ -236,7 +238,10 @@ describe('going on with a pull request', () => {
       const started = await sendBack(adaClient, first.pullIds[0], { note: 'More.' })
       const { input } = await row(started.body.id)
       assert.ok(input.includes(`> # ${first.issue}: Title\n> New line`))
-      for (const by of ['Written by', 'Comment by']) assert.ok(input.includes(`> ${by} Author\n> Name [hidden]:`))
+      assert.ok(input.includes('> Written by Author\n> Name [hidden]:'))
+      assert.match(input, /> Comment [0-9a-f-]{36} by Author\n> Name \[hidden\]:/)
+      // It can work with the issue, and is told how.
+      assert.match(input, /\n[^>\n]+the tool `comment`/)
       assert.ok(input.includes('> Details\n> Do this [hidden]'))
       assert.ok(input.includes('> Comment\n> More [hidden]'))
       assert.ok(!input.includes(token))
@@ -538,6 +543,41 @@ describe('who may, and when', () => {
     const first = await firstRun()
     await db.update(agentRunPushes).set({ result: 'unknown' }).where(eq(agentRunPushes.runId, first.id))
     refusedWith(await preview(adaClient, first.pullIds[0]), 'unclear_push')
+  })
+
+  for (const visibility of ['private', 'unknown']) {
+    test(`legacy ${visibility} single-repo runs and follow-ups cannot comment after a public fetch`, async () => {
+      const comment: AgentStep = { do: 'ask', request: { kind: 'comment', body: 'Progress' } }
+      const first = await firstRun(['work'], 'Please do it.', async (id) => {
+        const queued = await row(id)
+        assert.deepEqual(queued.offered, [])
+        await db.update(agentRunRepositories).set({ visibility }).where(eq(agentRunRepositories.runId, id))
+        // The test database already has the DDL. Replay the actual 0026 backfill before the worker sees public.
+        const migration = await readFile(new URL('../../drizzle/0026_agent_issue_comments.sql', import.meta.url), 'utf8')
+        await pool.query(migration.split('--> statement-breakpoint').at(-1)!)
+        steps.get(queued.input)!.unshift(comment)
+      })
+      const { body } = await sendBack(adaClient, first.pullIds[0], { note: 'More.' })
+      steps.set((await row(body.id)).input, [comment])
+      await becomes(body.id, 'done')
+      for (const id of [first.id, body.id]) {
+        const run = await row(id)
+        const [repo] = await db.select().from(agentRunRepositories).where(eq(agentRunRepositories.runId, id))
+        assert.equal(repo.visibility, 'public')
+        assert.equal(run.openedPrivateAt, null)
+        assert.equal(run.offeredPrivate, true)
+        assert.deepEqual(Object.values(run.issueAnswers).map(({ ok }) => ok), [false])
+      }
+    })
+  }
+
+  test('inherits a private offer even when nothing private was opened', async () => {
+    const first = await firstRun()
+    await db.update(agentRuns).set({ offeredPrivate: true }).where(eq(agentRuns.id, first.id))
+    const { body } = await sendBack(adaClient, first.pullIds[0], { note: 'More.' })
+    const next = await row(body.id)
+    assert.equal(next.offeredPrivate, true)
+    assert.equal(next.openedPrivateAt, null)
   })
 
   test('takes over that a private repository was opened, and its limits', async () => {

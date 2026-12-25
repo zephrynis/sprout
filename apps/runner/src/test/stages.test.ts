@@ -56,11 +56,11 @@ describe('the stages with real programs', { skip }, () => {
     })
     return { id, end }
   }
-  async function start(repository: Repository, steps: ApiStep[], account?: string, publish?: { prefix: string; committerEmail: string }) {
+  async function start(repository: Repository, steps: ApiStep[], account?: string, publish?: { prefix: string; committerEmail: string }, issue?: boolean) {
     const { id, end } = await fetch(repository)
     assert.deepEqual(end, { outcome: 'done' })
     account ??= await real.connect(runner)
-    await runner.startStage(id, 'work', { account, prompt: real.prompt(steps), publish })
+    await runner.startStage(id, 'work', { account, prompt: real.prompt(steps), publish, issue })
     return { id, account }
   }
   const plain = 'mkdir src && echo one > src/a.txt && echo two > b.txt && echo ignored/ > .gitignore && git add -A && git commit -qm first'
@@ -375,6 +375,41 @@ git add -A && git commit -qm evil`,
       const filter = ['--filter', `label=sprout.run=${id}`]
       assert.equal(await docker('ps', '-aq', ...filter), '')
       assert.equal(await docker('volume', 'ls', '-q', ...filter), `${world.config.name}-note-stop-${id}`)
+    })
+  })
+
+  describe('the issue', () => {
+    const steps: ApiStep[] = [
+      { name: 'mcp__sprout_tools__comment', input: { body: 'Which colour?' } },
+      { name: 'mcp__sprout_tools__comment', input: { body: 'x', reply_to: 'nonsense' } },
+      { name: 'mcp__sprout_tools__read_comments', input: {} },
+      { name: 'mcp__sprout_tools__set_status', input: { status: 'todo' } },
+    ]
+
+    test('what the agent asks for gets to the API, and the answers get back', async () => {
+      const { id } = await start(await real.createRepository(plain), steps, undefined, undefined, true)
+      const asked: object[] = []
+      for (const message of ['Posted.', 'Green.', 'Moved.']) {
+        const request = await until('a request', async () => (await runner.requests(id))[0])
+        const { id: requestId, ...ask } = request
+        asked.push(ask)
+        await runner.answer(id, requestId, { ok: message !== 'Moved.', message })
+      }
+      assert.deepEqual(asked, [{ kind: 'comment', body: 'Which colour?' }, { kind: 'read_comments' }, { kind: 'set_status', status: 'todo' }])
+      assert.deepEqual(await ended(runner, id), { outcome: 'done' })
+      const told = (await readAll(runner, id)).flatMap((event) => (event.kind === 'command' ? [[event.command, event.exitCode, event.output]] : []))
+      assert.deepEqual(told, [
+        ['comment Which colour?', 0, 'Posted.'],
+        ['comment x', 1, 'reply_to must be the ID of a comment.'],
+        ['read_comments', 0, 'Green.'],
+        ['set_status todo', 1, 'Moved.'],
+      ])
+    })
+
+    test('is not offered to a run without one', async () => {
+      const { id } = await start(await real.createRepository(plain), steps.slice(0, 1))
+      assert.deepEqual(await ended(runner, id), { outcome: 'done' })
+      assert.deepEqual(await runner.requests(id), [])
     })
   })
 

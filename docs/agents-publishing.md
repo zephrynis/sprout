@@ -27,7 +27,7 @@ This is step 7 in [the design](agents-design.md#12-delivery): how what an agent 
 2. The worker of the API, which looks at each run every few seconds, asks the runner for the oldest request. It handles one at a time.
 3. It decides, makes the token, and saves a row for each branch in `agent_run_pushes` as `started`. That happens under a lock on the run, so a stop is either seen here or comes after it. Right before it sends the push to the runner it looks once more whether the run was stopped or taken over by another instance. A stop that is saved after that look is up to the runner, which refuses from the moment it hears of it. If the push gets there first it goes on, and the starter is told.
 4. The runner checks and pushes. Each request is pushed at most once, whoever asks and however often.
-5. The API saves the result and the branches, opens or updates the drafts, and answers the agent last.
+5. The API saves the result and the branches, opens or updates the drafts, and answers the agent last, with their addresses.
 
 **If the API ends anywhere in between**, the next instance that looks at the run finds the `started` rows and asks the runner what became of that push (`published`), which waits for one that is under way and begins nothing. If none was ever begun, the request is decided on anew. If all is saved and only the answer is missing, the drafts are looked at again and the answer is given again. This also happens after a stop, because what a push has moved stays moved: the starter then gets a warning on the run.
 

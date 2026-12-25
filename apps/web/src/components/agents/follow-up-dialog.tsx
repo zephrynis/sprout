@@ -15,7 +15,7 @@ import { useViewer } from '@/lib/session'
 import { type Choices, isChosen, whatIsSent } from './follow-up'
 import { ProtectionNote } from './protection-note'
 import styles from './runs.module.css'
-import { Refused } from './start-dialog'
+import { IssueNote, Refused } from './start-dialog'
 
 interface Props {
   pull: Pick<RunPull, 'id' | 'number'>
@@ -201,6 +201,7 @@ function Form({
           )}
           , for up to {preview.usualMinutes} minutes. Sprout never merges for it.
         </p>
+        {preview.hasIssue && <IssueNote />}
       </div>
       <ProtectionNote repositories={[{ protection: preview.protection, name: repository, branch: preview.baseBranch }]} />
       {readError && !isReading && (

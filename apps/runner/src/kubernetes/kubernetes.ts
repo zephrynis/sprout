@@ -699,7 +699,7 @@ export class KubernetesRunner implements Runner {
   }
 
   /** The agent starts only once `accountReady` has resolved. If it rejects, everything is taken away again. */
-  async #work(run: RunId, { account, prompt, publish, canOpen }: WorkInput, accountReady: Promise<void>) {
+  async #work(run: RunId, { account, prompt, publish, issue, canOpen }: WorkInput, accountReady: Promise<void>) {
     const { hosts, programs, resources, limits } = this.#config
     const commandLimit = { COMMAND_SECONDS: String(Math.max(1, Math.floor((limits.silenceMs * 0.9) / 1000))) }
     const deadline = await this.#deadline(run)
@@ -725,6 +725,7 @@ export class KubernetesRunner implements Runner {
           ...this.#proxy(cell, 'tools'),
           ...commandLimit,
           ...(publish && { BRANCH_PREFIX: publish.prefix, COMMITTER_EMAIL: publish.committerEmail }),
+          ...(issue && { ISSUE_TOOLS: '1' }),
           ...(canOpen && { CAN_OPEN: '1' }),
           DROP_BOX: `http://tools:${cell.passwords.tools}@gateway:8080`,
           // Repository code can read this, so it only gets what is needed to check the token.

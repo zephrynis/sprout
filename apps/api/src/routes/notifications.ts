@@ -121,6 +121,8 @@ export const notificationRoutes = new Hono<AppEnv>()
         createdAt: notifications.createdAt,
         actorId: issueEvents.actorId,
         actorName: users.name,
+        /** Set if an agent did it for the actor. */
+        agentRunId: issueEvents.agentRunId,
         /** True when the event is a reply to a comment rather than a new comment. */
         isReply: sql<boolean>`${issueEvents.parentId} is not null`,
         target: issueEvents.target,

@@ -1,11 +1,13 @@
 import {
   ArrowTurnBackwardIcon,
+  BotIcon,
   CheckmarkCircle02Icon,
   Comment01Icon,
   PlusSignCircleIcon,
   Tag01Icon,
   UserIcon,
 } from '@hugeicons/core-free-icons'
+import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { Markdown } from '@/components/markdown/markdown'
 import { Avatar } from '@/components/ui/avatar/avatar'
@@ -32,6 +34,28 @@ const EVENT: Record<ActivityType, { icon: typeof UserIcon; describe: (event: Act
   commented: { icon: Comment01Icon, describe: () => 'commented' },
 }
 
+type Written = Pick<ActivityEvent, 'actor' | 'agentRunId'>
+
+/** An agent has a sign of its own, so that nobody takes it for the person it works for. */
+function Face({ by, className }: { by: Written; className: string }) {
+  if (!by.agentRunId) return <Avatar name={by.actor} size="sm" className={className} />
+  return (
+    <span className={`${styles.agentFace} ${className}`} aria-hidden="true">
+      <Icon icon={BotIcon} size={14} />
+    </span>
+  )
+}
+
+/** For an agent, this leads to its run. */
+function Actor({ by }: { by: Written }) {
+  if (!by.agentRunId) return <span className={styles.actor}>{by.actor}</span>
+  return (
+    <Link to="/runs/$runId" params={{ runId: by.agentRunId }} className={`${styles.actor} ${styles.agentLink}`} title="Open its run">
+      {by.actor}
+    </Link>
+  )
+}
+
 function Comment({
   event,
   onReply,
@@ -45,7 +69,7 @@ function Comment({
   return (
     <article className={styles.comment} aria-label={`Comment by ${event.actor}`}>
       <header className={styles.commentHead}>
-        <span className={styles.actor}>{event.actor}</span>
+        <Actor by={event} />
         <span className={styles.time}>{event.time}</span>
       </header>
       {event.body && <Markdown breaks className={styles.commentBody}>{event.body}</Markdown>}
@@ -55,10 +79,10 @@ function Comment({
         <ul className={styles.replies} aria-label="Replies">
           {replies.map((reply) => (
             <li key={reply.id} className={styles.reply}>
-              <Avatar name={reply.actor} size="sm" className={styles.replyAvatar} />
+              <Face by={reply} className={styles.replyAvatar} />
               <div className={styles.replyMain}>
                 <div className={styles.commentHead}>
-                  <span className={styles.actor}>{reply.actor}</span>
+                  <Actor by={reply} />
                   <span className={styles.time}>{reply.time}</span>
                 </div>
                 {reply.body && <Markdown breaks className={styles.commentBody}>{reply.body}</Markdown>}
@@ -110,7 +134,7 @@ export function IssueActivity({
           return (
             <li key={event.id} className={styles.entry} data-kind="comment">
               <span className={styles.entryMark}>
-                <Avatar name={event.actor} size="sm" className={styles.entryAvatar} />
+                <Face by={event} className={styles.entryAvatar} />
               </span>
               <Comment
                 event={event}
@@ -133,7 +157,7 @@ export function IssueActivity({
             </span>
             <div className={styles.eventMain}>
               <p className={styles.eventLine}>
-                <span className={styles.actor}>{event.actor}</span> <span className={styles.eventText}>{meta.describe(event)}</span>
+                <Actor by={event} /> <span className={styles.eventText}>{meta.describe(event)}</span>
                 <span className={styles.time}>{event.time}</span>
               </p>
               <AttachmentList attachments={event.attachments} />
