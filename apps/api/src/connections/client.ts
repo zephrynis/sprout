@@ -54,9 +54,14 @@ export interface RequestOptions {
   /** Asks for the body as text, for diffs and files. */
   text?: boolean
   timeoutMs?: number
+  /** Asks for about this many bytes of the end of a log, which the host may keep somewhere else. */
+  endOfLog?: number
   /** For a POST that only asks a question, as GraphQL does. */
   isRead?: boolean
 }
+
+/** The most that is read of a log to get to its end. */
+const MAX_LOG_BYTES = 50 * 1024 * 1024
 
 export const isRead = ({ method, isRead: onlyAsks }: RequestOptions) => onlyAsks === true || (method ?? 'GET') === 'GET'
 
@@ -120,6 +125,7 @@ export class ProviderClient {
         },
         body,
         timeoutMs: options.timeoutMs,
+        ...(options.endOfLog !== undefined && { keepEnd: options.endOfLog, maxBytes: MAX_LOG_BYTES, followElsewhere: true }),
       })
       const text = options.text ? response.body.toString('utf8') : ''
       let data: unknown = null

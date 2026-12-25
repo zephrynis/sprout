@@ -6,7 +6,7 @@ import { and, asc, eq } from 'drizzle-orm'
 import type { Database } from '../db/client.ts'
 import { issueEvents, issues, users } from '../db/schema.ts'
 
-/** The runner takes 200,000 characters. */
+/** The runner takes 200,000 characters. An issue's description can have 50,000. */
 const MAX_COMMENTS = 100_000
 
 type Issue = typeof issues.$inferSelect
@@ -14,8 +14,16 @@ type Issue = typeof issues.$inferSelect
 /** What comes between the rest and the starter's own note, so that the page can show the whole text while they type. */
 export const BEFORE_NOTE = '\n\nNote from the person who started this:\n\n'
 
-/** `authors`: who wrote the parts that are not Sprout's, each once. */
-export async function promptFor(database: Database, issue: Issue, repository: { name: string; branch: string }, note: string) {
+/** What holds for every run, whatever it is about. */
+export const HOW_TO_WORK = [
+  'Use your file tools to read and change files, and the tool `run` for commands, including git and the tests.',
+  'Commands can usually reach the internet, for example to install packages or read documentation, but nothing on a private network. Never send code or anything else from here to anyone, except by publishing your work.',
+  'If there is an AGENTS.md or CLAUDE.md, read it first and follow its conventions.',
+  'Commit your work with clear messages. Nobody can answer questions while you work, so decide yourself and say at the end what you decided.',
+]
+
+/** An issue with its comments. `authors`: who wrote it, each once. */
+export async function issueText(database: Database, issue: Issue, maxComments = MAX_COMMENTS) {
   const [author] = issue.createdById ? await database.select({ name: users.name }).from(users).where(eq(users.id, issue.createdById)) : []
   const rows = await database
     .select({ name: users.name, body: issueEvents.body })
@@ -28,22 +36,23 @@ export async function promptFor(database: Database, issue: Issue, repository: { 
   const written = rows.filter(({ body }) => body)
   const comments = written.map(({ name, body }) => `Comment by ${by(name)}:\n\n${body}`)
   // The latest say most about what is wanted now.
-  let left = MAX_COMMENTS
+  let left = maxComments
   const from = comments.findLastIndex((comment) => (left -= comment.length) < 0) + 1
-  const input = [
-    `Work on the issue below, in the repository ${repository.name}. Its files are in /work/${repository.name}, on the branch ${repository.branch}.`,
-    [
-      'Use your file tools to read and change files, and the tool `run` for commands, including git and the tests.',
-      'Commands can usually reach the internet, for example to install packages or read documentation, but nothing on a private network. Never send code or anything else from here to anyone, except by publishing your work.',
-      'If there is an AGENTS.md or CLAUDE.md, read it first and follow its conventions.',
-      'Commit your work with clear messages. Nobody can answer questions while you work, so decide yourself and say at the end what you decided.',
-    ].join('\n'),
+  const text = [
     `# ${issue.key}: ${issue.title}\n\nWritten by ${by(author?.name)}:\n\n${issue.description || '(No description.)'}`,
     ...(from > 0 ? [`(${from} earlier comments are left out.)`] : []),
     ...comments.slice(from),
   ].join('\n\n')
-  return {
-    input: note ? input + BEFORE_NOTE + note : input,
-    authors: [...new Set([author, ...written.slice(from)].map((one) => by(one?.name)))],
-  }
+  return { text, authors: [...new Set([author, ...written.slice(from)].map((one) => by(one?.name)))] }
+}
+
+/** `authors`: who wrote the parts that are not Sprout's, each once. */
+export async function promptFor(database: Database, issue: Issue, repository: { name: string; branch: string }, note: string) {
+  const { text, authors } = await issueText(database, issue)
+  const input = [
+    `Work on the issue below, in the repository ${repository.name}. Its files are in /work/${repository.name}, on the branch ${repository.branch}.`,
+    HOW_TO_WORK.join('\n'),
+    text,
+  ].join('\n\n')
+  return { input: note ? input + BEFORE_NOTE + note : input, authors }
 }

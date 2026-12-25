@@ -30,6 +30,13 @@ export interface OutboundRequest {
   body?: string
   timeoutMs?: number
   maxBytes?: number
+  /** Keeps only about this much of the end of the answer, for logs. `maxBytes` still limits what is read. */
+  keepEnd?: number
+  /**
+   * Follows a redirect to any other address, for hosts that keep large files elsewhere. That one gets none
+   * of the headers, so no credentials, and which networks may be reached stays the same.
+   */
+  followElsewhere?: boolean
 }
 
 export interface OutboundResponse {
@@ -209,6 +216,7 @@ async function send(
       (response) => {
         const chunks: Buffer[] = []
         let size = 0
+        let kept = 0
         response.on('data', (chunk: Buffer) => {
           size += chunk.length
           if (size > maxBytes) {
@@ -216,6 +224,9 @@ async function send(
             return
           }
           chunks.push(chunk)
+          if (request.keepEnd === undefined) return
+          kept += chunk.length
+          while (kept - chunks[0].length >= request.keepEnd) kept -= chunks.shift()!.length
         })
         response.on('end', () => done({ status: response.statusCode ?? 0, headers: response.headers, body: Buffer.concat(chunks) }))
         response.on('error', fail)
@@ -227,8 +238,8 @@ async function send(
 }
 
 /**
- * Calls an outside service. Redirects are followed for GET only, within the same origin, at
- * most three times. Throws `OutboundError` if there is no answer; any status is an answer.
+ * Calls an outside service. Redirects are followed for GET only, within the same origin unless
+ * `followElsewhere` is set, at most three times. Throws `OutboundError` if there is no answer; any status is an answer.
  */
 export async function outboundRequest(
   address: string | URL,
@@ -246,7 +257,11 @@ export async function outboundRequest(
       if (!isRedirect || (request.method ?? 'GET') !== 'GET') return response
       if (redirects === MAX_REDIRECTS) throw new OutboundError('The server redirected too many times.')
       const next = URL.parse(location, url)
-      if (!next || next.origin !== url.origin) throw new OutboundError('The server pointed to a different address.')
+      if (!next || (next.origin !== url.origin && !request.followElsewhere)) throw new OutboundError('The server pointed to a different address.')
+      if (next.origin !== url.origin) {
+        target = { ...target, origins: [next.origin] }
+        request = { ...request, headers: {} }
+      }
       url = next
     }
   } catch (error) {

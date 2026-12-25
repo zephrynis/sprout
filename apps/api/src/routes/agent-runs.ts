@@ -2,6 +2,7 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { requireShownViewer } from '../agents/identity.ts'
+import { previewFollowUp, showForPull, startFollowUp } from '../agents/follow-ups.ts'
 import { readLog } from '../agents/run-log.ts'
 import { previewRun, settleUnclearPush, showForIssue, showProtection, showRun, showUnclearPush, startRun, stopRun } from '../agents/runs.ts'
 import { type AppEnv, requireSession } from '../auth.ts'
@@ -23,6 +24,16 @@ const startBody = z.object({
   requestId: z.uuid(),
   /** The accounts it would use, as the preview named them. */
   accounts: z.object({ claude: z.string().min(1).max(100), connectionId: z.uuid() }),
+})
+
+const followUpBody = z.object({
+  pullRequestId: z.uuid(),
+  note: wanted.note,
+  /** The parts of the preview that are not to be sent. */
+  leftOut: z.array(z.string().min(1).max(500)).max(2000).default([]),
+  /** Whether the preview said that the pull request becomes a draft again. */
+  returnsToDraft: z.boolean(),
+  ...{ input: startBody.shape.input, requestId: startBody.shape.requestId, accounts: startBody.shape.accounts },
 })
 
 const cursor = z.coerce.number().int().min(0).max(2_147_483_647).catch(0)
@@ -55,6 +66,21 @@ export const agentRunRoutes = new Hono<AppEnv>()
   .post('/', jsonBody(startBody), async (c) => {
     countAttempt(c, LIMITS.agentRunPerUser, c.var.auth.user.id)
     const run = await startRun(c.var.auth, c.req.valid('json'))
+    return c.json(await showRun(c.var.auth, run.id), 201)
+  })
+
+  /** What a pull request's page shows about agents. */
+  .get('/follow-up', async (c) => c.json(await showForPull(c.var.auth, c.req.query('pullRequestId') ?? '')))
+
+  /** What an agent that is sent back to a pull request would be told. Starts nothing. */
+  .post('/follow-up/preview', jsonBody(z.object({ pullRequestId: z.uuid() })), async (c) => {
+    countAttempt(c, LIMITS.agentRunPerUser, c.var.auth.user.id)
+    return c.json(await previewFollowUp(c.var.auth, c.req.valid('json').pullRequestId))
+  })
+
+  .post('/follow-up', jsonBody(followUpBody), async (c) => {
+    countAttempt(c, LIMITS.agentRunPerUser, c.var.auth.user.id)
+    const run = await startFollowUp(c.var.auth, c.req.valid('json'))
     return c.json(await showRun(c.var.auth, run.id), 201)
   })
 
