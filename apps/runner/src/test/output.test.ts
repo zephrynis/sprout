@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { claudeReader } from '../claude/output.ts'
+import { maxEventText } from '../runner.ts'
 
 const read = (...entries: unknown[]) => {
   const reader = claudeReader()
@@ -71,4 +72,14 @@ test('says how it ended, in words of its own', () => {
   }
   const [other] = end({ ...failed, api_error_status: 529 })
   assert.ok('end' in other && other.end.outcome === 'failed' && other.end.reason === 'error' && other.end.message.includes('529'))
+})
+
+test('nothing of a long message is lost', () => {
+  const text = `${'A line.\n'.repeat(700)}${'x'.repeat(5000)}${'😀'.repeat(3000)}`
+  const texts = read({ type: 'assistant', message: { content: [{ type: 'text', text }] } }).map((output) => ('event' in output && output.event.kind === 'message' ? output.event.text : ''))
+  assert.equal(texts.join(''), text)
+  assert.ok(texts.every((piece) => piece.length <= maxEventText))
+  // It would throw at half a character.
+  texts.forEach(encodeURIComponent)
+  assert.ok(texts[0].endsWith('A line.\n'))
 })

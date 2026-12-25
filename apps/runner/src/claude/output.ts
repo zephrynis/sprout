@@ -6,6 +6,7 @@
  * How a run ended is put in words of our own, because Claude Code's can quote the code.
  */
 import type { AgentOutput } from '../docker/docker.ts'
+import { maxEventText } from '../runner.ts'
 
 interface Block {
   type?: string
@@ -40,6 +41,24 @@ function commandOf({ name, input }: Block) {
   return ['publish', ...branches.map((branch) => String(branch?.name ?? ''))].join(' ')
 }
 
+/**
+ * A long message becomes several events, because each keeps only so much. Put together again they are
+ * exactly the message. After a line where there is one, so that they can be read on their own as well.
+ */
+function pieces(text: string) {
+  const all: string[] = []
+  let left = text
+  while (left.length > maxEventText) {
+    const line = left.lastIndexOf('\n', maxEventText - 1) + 1
+    let end = line > maxEventText / 2 ? line : maxEventText
+    // Not between the two halves of one character.
+    if (/[\uD800-\uDBFF]/.test(left[end - 1])) end--
+    all.push(left.slice(0, end))
+    left = left.slice(end)
+  }
+  return [...all, left]
+}
+
 /** A new one for each reading of the output from its start: a command and its result are on separate lines. */
 export function claudeReader() {
   const commands = new Map<string, string>()
@@ -48,7 +67,7 @@ export function claudeReader() {
 
   function readBlock(block: Block, isAgent: boolean): AgentOutput[] {
     // Claude Code also puts words of its own in the user's mouth, such as that someone interrupted it.
-    if (block.type === 'text' && isAgent && block.text?.trim()) return [{ event: { kind: 'message', text: block.text } }]
+    if (block.type === 'text' && isAgent && block.text?.trim()) return pieces(block.text).map((text) => ({ event: { kind: 'message', text } }))
     const used = block.type === 'tool_use' ? commandOf(block) : null
     if (used !== null && block.id) commands.set(block.id, used)
     const command = block.type === 'tool_result' ? commands.get(block.tool_use_id ?? '') : undefined

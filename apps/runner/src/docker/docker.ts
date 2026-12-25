@@ -96,7 +96,7 @@ export interface DockerConfig {
     check: Program
     /** Gets `{ request, allowed, commits }`. Can only read /clean and /checked. */
     push: Program
-    /** Gets `{ prompt, turns }`. Works on /work and has the sign-in at /claude. */
+    /** Gets `{ prompt, turns }`, and `readOnly` if it may only read files. Works on /work and has the sign-in at /claude. */
     agent: Program
     /** Serves commands to the agent at http://tools:8811 and works on /work. Not trusted by anyone else. */
     tools: Program
@@ -696,7 +696,7 @@ export class DockerRunner implements Runner {
       })
   }
 
-  async #work(run: RunId, { account, prompt, publish }: WorkInput) {
+  async #work(run: RunId, { account, prompt, publish, readOnly }: WorkInput) {
     const { hosts, programs, resources, limits } = this.#config
     const commandLimit = { COMMAND_SECONDS: String(Math.max(1, Math.floor((limits.silenceMs * 0.9) / 1000))) }
     // The request label tells this gateway from those that take no requests.
@@ -745,7 +745,7 @@ export class DockerRunner implements Runner {
             stdin: 'once',
             deadline,
           },
-          { prompt, turns: limits.turns },
+          { prompt, turns: limits.turns, ...(readOnly && { readOnly }) },
         )
       } catch (error) {
         await ifThere(this.#engine.removeVolume(this.#noteName(began)))

@@ -84,7 +84,12 @@ export const workInputSchema = z.strictObject({
       committerEmail: oneLine(320),
     })
     .optional(),
-})
+  /**
+   * The agent can only read files. It gets no tool that runs a command, so nothing of the repository's
+   * code ever runs, and nothing it reads can be sent anywhere but to Anthropic.
+   */
+  readOnly: z.literal(true).optional(),
+}).refine(({ publish, readOnly }) => !(publish && readOnly), { message: 'Cannot publish if it can only read', path: ['publish'] })
 export type WorkInput = z.infer<typeof workInputSchema>
 
 export interface StageInput {

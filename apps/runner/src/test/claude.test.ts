@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { claudePrograms } from '../claude/programs.ts'
-import { workFlags } from '../claude/work.ts'
+import { readFlags, workFlags } from '../claude/work.ts'
 import type { DockerRunner } from '../docker/docker.ts'
 import { type World, claudeCredentials, createWorld, docker, skip, standInImage, until } from './docker/world.ts'
 
@@ -101,7 +101,7 @@ describe('Claude Code', { skip }, () => {
   })
 
   /** Lets Claude Code use these tools one after the other, and returns what it got and all it sent. */
-  async function useTools(setUp: string, steps: Step[]) {
+  async function useTools(setUp: string, steps: Step[], flags = workFlags) {
     const id = randomUUID()
     const network = `${world.config.name}-${id}`
     const [work, claude] = [`${network}-work`, `${network}-claude`]
@@ -121,7 +121,7 @@ describe('Claude Code', { skip }, () => {
       ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp', '--tmpfs', '/home/run:mode=1777'],
       ...['-e', 'HOME=/home/run', '-e', 'ANTHROPIC_BASE_URL=http://anthropic:8080', '-e', 'ANTHROPIC_API_KEY=dummy-key'],
       ...mounts.flatMap((mount) => ['-v', mount]),
-      ...[image, 'claude', '-p', 'Go', ...workFlags],
+      ...[image, 'claude', '-p', 'Go', ...flags],
     )
     const sent = await docker('logs', api)
     const last = JSON.parse(sent.trim().split('\n').at(-1)!) as { messages: { content: string | ToolResult[] }[] }
@@ -210,6 +210,26 @@ describe('Claude Code', { skip }, () => {
     }
     assert.ok(!everything.includes(secret))
     assert.deepEqual(JSON.parse(await look(`cat ${signInFile}`)), credentials)
+  })
+
+  test('can only read when it is there to review', async () => {
+    const { results, shell: look } = await useTools(
+      plant,
+      [
+        { name: 'Read', input: { file_path: '/work/ordinary' } },
+        { name: 'Grep', input: { pattern: 'ordinary-content', path: '/work', output_mode: 'content' } },
+        { name: 'Read', input: { file_path: signInFile } },
+        { name: 'Write', input: { file_path: '/work/new', content: 'written' } },
+        { name: 'Edit', input: { file_path: '/work/ordinary', old_string: 'ordinary', new_string: 'changed' } },
+        { name: 'Bash', input: { command: 'touch /work/ran' } },
+        { name: 'mcp__sprout_tools__run', input: { command: 'touch /work/ran' } },
+        { name: 'mcp__sprout_tools__publish', input: {} },
+      ],
+      readFlags,
+    )
+    for (const { refused, text } of results.slice(0, 2)) assert.ok(!refused && text.includes('ordinary-content'), text)
+    for (const { refused, text } of results.slice(2)) assert.ok(refused, text)
+    assert.equal(await look('ls /work/new /work/ran 2>/dev/null; cat /work/ordinary'), 'ordinary-content')
   })
 
   test('takes no hooks, settings or included files from the repository', async () => {
