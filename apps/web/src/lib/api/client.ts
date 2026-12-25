@@ -475,6 +475,8 @@ export interface AgentNotification {
     /** Null once the workspace no longer shows it. */
     repository: string | null
     pullRequest: { id: string; number: number } | null
+    /** The number of the pull request it went on with. Null if it began anew. */
+    follows: number | null
   }
   /** Null once it was deleted. */
   issue: { key: string; title: string; status: IssueStatus } | null

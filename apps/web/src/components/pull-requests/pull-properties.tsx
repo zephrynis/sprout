@@ -2,6 +2,7 @@ import { Cancel01Icon, Copy01Icon, GitBranchIcon, PlusSignIcon, RefreshIcon, Tic
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useState, type ComponentProps } from 'react'
+import { PullAgent } from '@/components/agents/pull-agent'
 import { StatusGlyph } from '@/components/issues/issue-meta'
 import issueStyles from '@/components/issues/issue-properties.module.css'
 import { messageOf } from '@/components/settings/form-footer'
@@ -278,6 +279,7 @@ export function PullProperties({ pull, actions }: { pull: PullRequest; actions: 
     <div className={styles.sections}>
       <Reviewers pull={pull} actions={actions} />
       <Checks pull={pull} actions={actions} />
+      <PullAgent pull={pull} />
       <Issues pull={pull} />
       <Labels pull={pull} actions={actions} />
       <Branches pull={pull} />

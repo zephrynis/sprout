@@ -40,6 +40,8 @@ export interface AgentRun {
   canPublish: boolean
   /** How long a run may take, unless the operator changed that. */
   usualMinutes: number
+  /** The pull request it goes on with, and the run before it, if that is still there. Null for a run that began anew. */
+  follows: { number: number; runId: string | null } | null
   /** Those the workspace shows, with the pull requests that everyone here can see. */
   repositories: { id: string; name: string; isPrivate: boolean; pullRequests: RunPull[] }[]
   createdAt: string
@@ -74,6 +76,35 @@ export interface RunPreview {
   /** Why not. */
   publishProblem: string | null
   usualMinutes: number
+}
+
+/** What a pull request's page shows about agents. */
+export interface PullAgents {
+  /** The last run that was about it. Null if no agent opened it, or agents are off. */
+  run: AgentRun | null
+}
+
+/** A piece of what an agent is sent back with. */
+export interface FollowUpPart {
+  /** Null for what is always sent. */
+  id: string | null
+  label: string | null
+  author: string | null
+  /** By someone the code host does not count as belonging to the repository. */
+  isOutsider: boolean
+  text: string
+}
+
+export interface FollowUpPreview extends Pick<RunPreview, 'beforeNote' | 'repository' | 'branch' | 'account' | 'claudeKind' | 'accounts' | 'protection' | 'usualMinutes'> {
+  /** With an empty line between them, exactly what would be sent. */
+  parts: FollowUpPart[]
+  number: number
+  /** What the pull request goes into in the end. */
+  baseBranch: string
+  /** It is ready for review, and starting makes it a draft again. */
+  returnsToDraft: boolean
+  /** The name of the code host. */
+  host: string
 }
 
 export type RunEvent = { sequence: number; at: string } & (
@@ -156,6 +187,17 @@ export const agentsApi = {
     ...input
   }: { viewer: string; issueKey: string; repositoryId: string; note: string; input: string; requestId: string } & Pick<RunPreview, 'accounts'>) =>
     request<AgentRun>('POST', '/agents/runs', input, as(viewer)),
+  forPull: (pullRequestId: string, viewer: string) =>
+    request<PullAgents>('GET', `/agents/runs/follow-up?pullRequestId=${segment(pullRequestId)}`, undefined, as(viewer)),
+  previewFollowUp: (pullRequestId: string, viewer: string) =>
+    request<FollowUpPreview>('POST', '/agents/runs/follow-up/preview', { pullRequestId }, as(viewer)),
+  sendBack: ({
+    viewer,
+    ...input
+  }: { viewer: string; pullRequestId: string; note: string; leftOut: string[]; input: string; requestId: string } & Pick<
+    FollowUpPreview,
+    'accounts' | 'returnsToDraft'
+  >) => request<AgentRun>('POST', '/agents/runs/follow-up', input, as(viewer)),
   stop: ({ id, viewer }: { id: string; viewer: string }) => request<AgentRun>('POST', `/agents/runs/${segment(id)}/stop`, {}, as(viewer)),
   run: (id: string, viewer: string) => request<AgentRun>('GET', `/agents/runs/${segment(id)}`, undefined, as(viewer)),
   unclearPush: (id: string, viewer: string) =>
@@ -202,6 +244,14 @@ export const issueAgentsQuery = (issueKey: string, viewer: string) =>
       // More often until it works, because that is what someone who has just started it waits for.
       return run.state === 'working' || state.status === 'error' ? 5_000 : LOOK_AGAIN
     },
+  })
+
+export const pullAgentsQuery = (pullRequestId: string, viewer: string) =>
+  queryOptions({
+    queryKey: keyFor(viewer, 'pull', pullRequestId),
+    queryFn: () => agentsApi.forPull(pullRequestId, viewer),
+    enabled: viewer !== '',
+    refetchInterval: ({ state }) => (state.data?.run && isActive(state.data.run) ? 5_000 : false),
   })
 
 export const agentRunQuery = (id: string, viewer: string) =>
@@ -280,6 +330,7 @@ export const showRunChange = (queryClient: QueryClient, run: AgentRun, viewer: s
   const { queryKey } = issueAgentsQuery(run.issueKey, viewer)
   queryClient.setQueryData(queryKey, (shown) => withRun(shown, run))
   void queryClient.invalidateQueries({ queryKey })
+  void queryClient.invalidateQueries({ queryKey: keyFor(viewer, 'pull') })
   void queryClient.invalidateQueries({ queryKey: ['issues', 'detail', run.issueKey] })
   void queryClient.invalidateQueries({ queryKey: ['issues', 'list'] })
 }
@@ -287,6 +338,18 @@ export const showRunChange = (queryClient: QueryClient, run: AgentRun, viewer: s
 export function useStartRun() {
   const queryClient = useQueryClient()
   return useMutation({ mutationFn: agentsApi.start, onSuccess: (run, { viewer }) => showRunChange(queryClient, run, viewer) })
+}
+
+export function useSendBack() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: agentsApi.sendBack,
+    onSuccess: (run, { viewer }) => showRunChange(queryClient, run, viewer),
+    // Also after a refusal: it can have become a draft before something else went wrong.
+    onSettled: (_run, _error, { returnsToDraft }) => {
+      if (returnsToDraft) void queryClient.invalidateQueries({ queryKey: ['pull-requests'] })
+    },
+  })
 }
 
 export function useStopRun() {

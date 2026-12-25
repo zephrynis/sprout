@@ -33,6 +33,7 @@
 .input:focus-visible,
 .output:focus-visible,
 .files:focus-visible { outline: 2px solid var(--link-accent); outline-offset: -1px; }
+.choices { display: grid; max-height: 260px; gap: 10px; margin: 0; padding: 12px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; list-style: none; overflow-wrap: anywhere; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 .may { margin: 0; color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.55; }
 .may strong { color: var(--foreground); font-weight: 500; }
 .noteTitle { display: block; margin-bottom: 2px; color: var(--foreground); font-weight: 500; overflow-wrap: anywhere; }
