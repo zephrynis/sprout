@@ -10,13 +10,13 @@
 import { randomUUID } from 'node:crypto'
 import { and, asc, eq, inArray, isNotNull, lt, lte, max, notExists, or, sql } from 'drizzle-orm'
 import { ProviderError } from '../connections/client.ts'
-import { loadConnection, repositoryToken, useConnection } from '../connections/credentials.ts'
 import { db } from '../db/client.ts'
 import { agentAccounts, agentRunBranches, agentRunEvents, agentRunRepositories, agentRuns, agentRunsAtRunner, repositories } from '../db/schema.ts'
 import { ApiError } from '../http.ts'
 import { notifyOfRun } from '../notify.ts'
 import { type Claimed, ClaimLost, type Run, mine, mustHoldClaim, save, whileMine } from './claim.ts'
 import { textOf } from './log.ts'
+import { CannotFetch, readToFetch, tokenToFetch } from './opening.ts'
 import { finishStarted, giveUpStarted, handleRequest, hasUnclearPush, preparePublishing } from './run-publishing.ts'
 import { RunnerRefusal, type StageEnd, runner, runnerInstalled } from './runner.ts'
 import { isActive, problemWith } from './runs.ts'
@@ -177,6 +177,7 @@ async function passOnStop(run: Claimed) {
 
 async function failed(run: Claimed, error: unknown) {
   if (isActive(run) && error instanceof OutOfTime) return finish(run, 'timed_out', LIMITS.total)
+  if (isActive(run) && error instanceof CannotFetch) return finish(run, 'failed', error.message)
   if (isActive(run) && error instanceof RunProblem) return finish(run, 'failed', error.message, { needs: error.needs })
   const known = error instanceof ProviderError || error instanceof ApiError || error instanceof RunnerRefusal
   if (!known) console.error(`Looking at run ${run.id} failed:`, error)
@@ -197,15 +198,14 @@ const statusOf = (run: Run) =>
     throw error
   })
 
-async function repositoryOf(run: Run) {
-  const [row] = await db.select().from(agentRunRepositories).where(eq(agentRunRepositories.runId, run.id))
-  return row ?? null
-}
+const openedBy = (run: Run) =>
+  db.select().from(agentRunRepositories).where(eq(agentRunRepositories.runId, run.id)).orderBy(asc(agentRunRepositories.createdAt))
 
 async function advance(run: Claimed, proven?: readonly string[]) {
   if (!run.stopRequestedAt) {
-    const opened = await repositoryOf(run)
-    const problem = await problemWith(db, { workspaceId: run.workspaceId, userId: run.starterId }, opened?.repositoryId ?? null)
+    // One that is excluded later is not only closed: its code is there already, so the run ends.
+    const opened = await openedBy(run)
+    const problem = await problemWith(db, { workspaceId: run.workspaceId, userId: run.starterId }, opened.map(({ repositoryId }) => repositoryId))
     const now = new Date()
     if (problem) await save(run, { stopRequestedAt: now, pushUntil: now, endReason: problem })
   }
@@ -221,11 +221,13 @@ async function advance(run: Claimed, proven?: readonly string[]) {
     const isRead = await readEvents(run)
     if (status.work.state === 'ended' && isRead) return end(run, status.work.end)
     // The agent waits for this, and what it leaves unpublished at its end comes the same way.
-    if (status.work.state === 'running' && !run.stopRequestedAt) await handleRequest(run, proven)
+    if (status.work.state === 'running' && !run.stopRequestedAt) await handleRequest(run, status.fetch, proven)
     return
   }
   if (run.stopRequestedAt) return finish(run, 'stopped', run.endReason)
   if (run.state === 'working') throw new RunProblem('The runner no longer knows about this run. Its host may have been replaced.')
+  // The agent opens what it needs once it works. See `opening.ts`.
+  if (run.offered.length > 0) return work(run, proven)
   if (!status || status.fetch.state === 'not_started') return fetch(run)
   // Not once it says `work`: a start of that may still be on its way. See `reserveAccount`.
   if (run.stage === null) await save(run, { stage: 'fetch' })
@@ -255,16 +257,6 @@ async function startStage(run: Claimed, start: () => Promise<unknown>, reasons: 
     // Only the work uses the sign-in, and gives reasons for these.
     const isAboutSignIn = reason !== undefined && (error.code === 'not_found' || error.code === 'expires_soon')
     throw new RunProblem(reason ?? 'The runner did not accept this run.', isAboutSignIn ? 'sign_in' : null)
-  }
-}
-
-/** A clear no from the code host will not change by asking again. */
-async function ask<T>(question: Promise<T>): Promise<T> {
-  try {
-    return await question
-  } catch (error) {
-    if (error instanceof ProviderError && (error.isAnswer || error.kind === 'rejected')) throw new RunProblem(error.message)
-    throw error
   }
 }
 
@@ -310,43 +302,12 @@ async function pinTakenOver(run: Claimed, openedId: string, visibility: string, 
 }
 
 async function fetch(run: Claimed) {
-  const opened = await repositoryOf(run)
+  const [opened] = await openedBy(run)
   const [repository] = opened?.repositoryId ? await db.select().from(repositories).where(eq(repositories.id, opened.repositoryId)) : []
   if (!opened || !repository) throw new RunProblem('This workspace no longer shows the repository.')
-  if (!run.connectionId) throw new RunProblem('The code host account it was started with has been disconnected.')
 
-  // Whether the starter can still change it is asked as themselves, and only read: this client is not one
-  // that can act.
-  const seen = await ask(
-    useConnection(
-      run.connectionId,
-      async (client, { connection, provider }) => {
-        if (connection.ownerType !== 'personal' || connection.userId !== run.starterId || connection.integrationId !== repository.integrationId) {
-          throw new RunProblem('The code host account it was started with is no longer theirs.')
-        }
-        const host = provider.code?.agents
-        if (!host) throw new RunProblem('Agents cannot work with this code host yet.')
-        const now = await host.repository(client, repository)
-        const url = host.cloneUrl(client.baseUrl, now.name)
-        if (run.followsPullNumber === null) {
-          return { ...now, url, tips: null, commit: opened.baseSha ?? (await host.branchCommit(client, repository, opened.baseBranch)) }
-        }
-        const taken = await db
-          .select({ name: agentRunBranches.name })
-          .from(agentRunBranches)
-          .where(and(eq(agentRunBranches.runRepositoryId, opened.id), eq(agentRunBranches.takenOver, true)))
-        // Asks for exactly this name. The other way follows a branch that was renamed, to one that is not the run's.
-        const exactly = provider.code!.publishing!
-        const tips: Tips = new Map()
-        for (const { name } of taken) tips.set(name, await exactly.branchCommit(client, repository, name))
-        // As it is now, so that the agent can merge what is new there. What the work started from stays the same.
-        return { ...now, url, tips, commit: await host.branchCommit(client, repository, opened.baseBranch) }
-      },
-      { answers: true },
-    ),
-  )
-  if (!seen.canWrite) throw new RunProblem(`The account it was started with can no longer change ${seen.name}.`)
-  if (!seen.commit) throw new RunProblem(`${seen.name} has no branch ${opened.baseBranch}.`)
+  const seen = await readToFetch(run, repository, { branch: opened.baseBranch, commit: opened.baseSha, follow: run.followsPullNumber === null ? null : opened.id })
+  if (!seen.canWrite) throw new CannotFetch(`The account it was started with can no longer change ${seen.name}.`)
 
   // Before access is given, and never taken back. If this is tried again, it starts from the same commit.
   if (seen.visibility !== 'public' && !run.openedPrivateAt) await save(run, { openedPrivateAt: new Date() })
@@ -357,9 +318,7 @@ async function fetch(run: Claimed) {
     const [followed, ...others] = await pinTakenOver(run, opened.id, seen.visibility, seen.tips)
     branches = [followed, base, ...others]
   } else branches = [{ ...base, commit: await pinCommit(run, opened.id, seen.visibility, seen.commit) }]
-  const connection = await loadConnection(repository.connectionId)
-  if (!connection) throw new RunProblem('This workspace no longer shows the repository.')
-  const token = await ask(repositoryToken(connection, repository.hostId))
+  const token = await tokenToFetch(repository)
   await startStage(
     run,
     // Under the name in the text that the starter saw, which says where the files are.
@@ -403,7 +362,7 @@ async function work(run: Claimed, proven?: readonly string[]) {
   const volumeId = await reserveAccount(run)
   if (!volumeId) return
   run.stage = 'work'
-  await startStage(run, () => runner.startWork(run.id, { account: volumeId, prompt: run.input, publish }), {
+  await startStage(run, () => runner.startWork(run.id, { account: volumeId, prompt: run.input, publish, ...(run.offered.length > 0 && { canOpen: true }) }), {
     not_found: 'Claude Code is no longer connected.',
     expires_soon: 'The sign-in to Claude Code ends before the work could be done. Connect it again.',
   })

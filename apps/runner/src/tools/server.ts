@@ -1,6 +1,6 @@
 /**
  * Runs commands for the agent, beside the code of the repository, and hands over what it wants to
- * publish: an MCP server with two tools. *open* and *sync* come with later steps of docs/agents-design.md.
+ * publish: an MCP server with three tools. *sync* comes with a later step of docs/agents-design.md.
  *
  * **Nothing here is trusted by anyone else.** The commands run as the same user, so repository code
  * can read all this process knows, end it, or answer in its place. It therefore only gets the hash
@@ -20,7 +20,7 @@ const maxOutput = 30_000
 // The agent is another user in the same group, and has to be able to change what is made here.
 process.umask(0o002)
 
-const { TOOLS_TOKEN_SHA256 = '', COMMAND_SECONDS, DROP_BOX, BRANCH_PREFIX, COMMITTER_EMAIL, ...commandEnv } = process.env
+const { TOOLS_TOKEN_SHA256 = '', COMMAND_SECONDS, DROP_BOX, BRANCH_PREFIX, COMMITTER_EMAIL, CAN_OPEN, ...commandEnv } = process.env
 const maxSeconds = Number(COMMAND_SECONDS) || 300
 
 interface Copy {
@@ -30,29 +30,42 @@ interface Copy {
   clean: string
 }
 
-/** Each repository that was fetched gets a working copy at /work/<owner>/<name>. */
-function prepareWorkingCopies(): Copy[] {
+function configureGit() {
   // Both folders belong to other users, which git would otherwise refuse. The name is for commits, and
   // only commits from this address can be published.
   const email = JSON.stringify(COMMITTER_EMAIL ?? 'agent@sprout.invalid')
   const config = `[safe]\n\tdirectory = *\n[user]\n\tname = Sprout agent\n\temail = ${email}\n[gc]\n\tauto = 0\n`
   writeFileSync(`${process.env.HOME}/.gitconfig`, config)
-  return readdirSync('/clean')
-    .filter((name) => name.endsWith('.git'))
-    .map((name) => {
-      const repository = decodeURIComponent(name.slice(0, -'.git'.length))
-      const folder = `/work/${repository}`
-      if (!existsSync(folder)) {
-        mkdirSync(dirname(folder), { recursive: true })
-        // The history stays where it is, because /clean never loses anything during a run.
-        const { status } = spawnSync('git', ['clone', '--quiet', '--shared', `/clean/${name}`, folder], { stdio: 'inherit' })
-        if (status !== 0) throw new Error('Could not make a working copy.')
-      }
-      return { repository, folder, clean: `/clean/${name}` }
-    })
 }
 
-const copies = prepareWorkingCopies()
+/** In the order they were opened. */
+const copies: Copy[] = []
+
+/** What was fetched and has no working copy yet. */
+const fetched = () =>
+  readdirSync('/clean')
+    .filter((name) => name.endsWith('.git'))
+    .map((name) => ({ repository: decodeURIComponent(name.slice(0, -'.git'.length)), clean: `/clean/${name}` }))
+    .filter(({ clean }) => !copies.some((copy) => copy.clean === clean))
+
+/** Makes a working copy at /work/<owner>/<name>. */
+function addCopy({ repository, clean }: Omit<Copy, 'folder'>, mayBeThere: boolean) {
+  const folder = `/work/${repository}`
+  const isThere = existsSync(folder)
+  if (isThere && !mayBeThere) throw new Error(`There is something at ${folder} already. Move it away, then open the repository again.`)
+  if (!isThere) {
+    mkdirSync(dirname(folder), { recursive: true })
+    // The history stays where it is, because /clean never loses anything during a run.
+    const { status } = spawnSync('git', ['clone', '--quiet', '--shared', clean, folder], { stdio: 'inherit' })
+    if (status !== 0) throw new Error(`Could not make a working copy at ${folder}.`)
+  }
+  copies.push({ repository, folder, clean })
+}
+
+configureGit()
+// An attempt to start this can have failed after it had made them.
+for (const one of fetched()) addCopy(one, true)
+// Where it starts does not change when more are opened.
 const home = copies.length === 1 ? copies[0].folder : '/work'
 const shell = existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh'
 
@@ -107,8 +120,9 @@ interface Outcome {
   output: string
 }
 
-/** What was published last under each name. Only for `publishRest`: Sprout goes by its own records. */
-const published = new Map<string, Branch & { commit: string }>()
+/** What was published last under each name, by working copy. Only for `publishRest`: Sprout goes by its own records. */
+const publishedFrom = new Map<Copy, Map<string, Branch & { commit: string }>>()
+const publishedOf = (copy: Copy) => publishedFrom.get(copy) ?? publishedFrom.set(copy, new Map()).get(copy)!
 
 const git = (folder: string, ...args: string[]) => {
   const { status, stdout, stderr } = spawnSync('git', args, { cwd: folder, env: commandEnv, encoding: 'utf8', maxBuffer: 50_000_000, timeout: 120_000 })
@@ -126,9 +140,42 @@ function askGateway(path: string, init: RequestInit = {}) {
   return fetch(`${origin}${path}`, { ...init, headers: { Authorization: authorization } })
 }
 
-/** Hands over the commits and then the request, and waits for what Sprout says about it. */
+const no = (output: string): Outcome => ({ exitCode: 1, output })
+
+/** Sends a request and waits for what Sprout says about it. Null: it was not accepted. `late`: there is no answer yet. */
+async function askSprout(request: object, deadline: number): Promise<{ ok: boolean; message: string } | 'late' | null> {
+  const asked = await askGateway('/requests', { method: 'POST', body: JSON.stringify(request) })
+  if (asked.status !== 201) return null
+  const { id } = (await asked.json()) as { id: string }
+  while (Date.now() < deadline) {
+    // Each time, the gateway waits for a while before it says that there is no answer.
+    const answer = await askGateway(`/requests/${id}`).catch(() => null)
+    if (answer?.status === 200) return (await answer.json()) as { ok: boolean; message: string }
+    await sleep(200)
+  }
+  return 'late'
+}
+const notAccepted = no('The request was not accepted. This run may have made too many.')
+
+/** Has Sprout fetch a repository, and makes a working copy of it. */
+async function open(repository: string): Promise<Outcome> {
+  const answer = await askSprout({ kind: 'open', repository }, Date.now() + maxSeconds * 1000)
+  if (!answer) return notAccepted
+  if (answer === 'late') return { exitCode: 124, output: 'It is taking long. Open it again to go on waiting.' }
+  if (!answer.ok) return no(answer.message)
+  // Sprout does not mind how it is written.
+  const isIt = (one: { repository: string }) => one.repository.toLowerCase() === repository.toLowerCase()
+  const added = fetched().find(isIt)
+  try {
+    if (added) addCopy(added, false)
+  } catch (error) {
+    return no((error as Error).message)
+  }
+  return copies.some(isIt) ? { exitCode: 0, output: answer.message } : no('Its files have not arrived. Open it again.')
+}
+
+/** Hands over the commits and then the request, and waits for the answer. */
 async function publish(copy: Copy, branches: Branch[]): Promise<Outcome> {
-  const no = (output: string): Outcome => ({ exitCode: 1, output })
   const deadline = Date.now() + maxSeconds * 1000
   const found = branches.map((branch) => {
     // One that was fetched, as when a run goes on with a pull request, has its full name here as well.
@@ -156,21 +203,12 @@ async function publish(copy: Copy, branches: Branch[]): Promise<Outcome> {
       // Longer ones would be turned down.
       branches: found.map(({ name, commit, title, description }) => ({ name, commit, title: title.slice(0, 300), description: description.slice(0, 60_000) })),
     }
-    const asked = await askGateway('/requests', { method: 'POST', body: JSON.stringify(request) })
-    if (asked.status !== 201) return no('The request was not accepted. This run may have made too many.')
-    const { id } = (await asked.json()) as { id: string }
-    while (Date.now() < deadline) {
-      // Each time, the gateway waits for a while before it says that there is no answer.
-      const answer = await askGateway(`/requests/${id}`).catch(() => null)
-      if (answer?.status !== 200) {
-        await sleep(200)
-        continue
-      }
-      const { ok, message } = (await answer.json()) as { ok: boolean; message: string }
-      if (ok) for (const { name, commit, title, description } of found) published.set(name, { name, commit: commit!, title, description })
-      return ok ? { exitCode: 0, output: message } : no(message)
-    }
-    return { exitCode: 124, output: 'It is taking long, and nobody knows yet how it ended. Publish again to find out.' }
+    const answer = await askSprout(request, deadline)
+    if (!answer) return notAccepted
+    if (answer === 'late') return { exitCode: 124, output: 'It is taking long, and nobody knows yet how it ended. Publish again to find out.' }
+    if (!answer.ok) return no(answer.message)
+    for (const { name, commit, title, description } of found) publishedOf(copy).set(name, { name, commit: commit!, title, description })
+    return { exitCode: 0, output: answer.message }
   } finally {
     rmSync(file, { force: true })
   }
@@ -184,6 +222,7 @@ async function publishRest() {
   const outputs: string[] = []
   for (const copy of BRANCH_PREFIX && DROP_BOX ? copies : []) {
     const known = withoutKnown(copy)
+    const published = publishedOf(copy)
     const count = (...revisions: string[]) => Number(git(copy.folder, 'rev-list', '--count', ...revisions).lines[0] ?? 0)
     const contains = (upper: string, lower: string) => git(copy.folder, 'merge-base', '--is-ancestor', lower, upper).ok
     const done = [...published.values()]
@@ -245,12 +284,24 @@ const publishTool = {
           required: ['name', 'title', 'description'],
         },
       },
-      repository: { type: 'string', description: `One of: ${copies.map(({ repository }) => repository).join(', ')}. Can be left out if there is only one.` },
+      repository: { type: 'string', description: CAN_OPEN ? 'One that you have opened, as owner/name. Can be left out if there is only one.' : `${copies[0]?.repository ?? ''}, which is also meant if this is left out.` },
     },
     required: ['branches'],
   },
 }
-const tools = BRANCH_PREFIX && DROP_BOX ? [tool, publishTool] : [tool]
+
+const openTool = {
+  name: 'open',
+  description:
+    'Downloads a repository to /work/<owner>/<name>, so that you can read and change it there. Your task says which ones there ' +
+    'are. Open only those that the work needs. If one is private, publish what is ready in public ones first: after that it may be refused.',
+  inputSchema: {
+    type: 'object',
+    properties: { repository: { type: 'string', description: 'As owner/name.' } },
+    required: ['repository'],
+  },
+}
+const tools = [tool, ...(CAN_OPEN && DROP_BOX ? [openTool] : []), ...(BRANCH_PREFIX && DROP_BOX ? [publishTool] : [])]
 
 const isBranch = (value: unknown): value is Branch => {
   const { name, title, description } = (value ?? {}) as Partial<Record<keyof Branch, unknown>>
@@ -276,8 +327,14 @@ async function answer({ method, params }: Message): Promise<{ result: object } |
   // `src/claude/output.ts` reads the code from here.
   const say = ({ exitCode, output }: Outcome) => ({ result: { content: [{ type: 'text', text: `Exit code: ${exitCode}\n${output}` }], isError: exitCode !== 0 } })
 
+  if (params!.name === openTool.name) {
+    const { repository } = params!.arguments ?? {}
+    if (typeof repository !== 'string') return { error: { code: -32602, message: 'The repository must be text.' } }
+    return say(await open(repository))
+  }
   if (params!.name === publishTool.name) {
-    const { branches, repository = copies[0]?.repository } = params!.arguments ?? {}
+    const { branches, repository = copies.length === 1 ? copies[0].repository : undefined } = params!.arguments ?? {}
+    if (repository === undefined) return { error: { code: -32602, message: copies.length === 0 ? 'No repository is open.' : 'Say which repository.' } }
     const copy = copies.find((one) => one.repository === repository)
     if (!copy) return { error: { code: -32602, message: 'There is no such repository here.' } }
     if (!Array.isArray(branches) || branches.length === 0 || !branches.every(isBranch)) {

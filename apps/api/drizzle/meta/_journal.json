@@ -176,6 +176,13 @@
       "when": 1798201065438,
       "tag": "0024_agent_follow_ups",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798208554358,
+      "tag": "0025_agent_several_repositories",
+      "breakpoints": true
     }
   ]
 }

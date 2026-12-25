@@ -202,7 +202,7 @@ function Form({
           , for up to {preview.usualMinutes} minutes. Sprout never merges for it.
         </p>
       </div>
-      <ProtectionNote protection={preview.protection} repository={repository} branch={preview.baseBranch} />
+      <ProtectionNote repositories={[{ protection: preview.protection, name: repository, branch: preview.baseBranch }]} />
       {readError && !isReading && (
         <p role="alert" className={styles.reason}>
           {readError}{' '}

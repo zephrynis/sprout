@@ -904,6 +904,11 @@ export const agentRuns = pgTable(
     followsPullNumber: integer(),
     /** Exactly what is sent to the agent, as the starter saw it. */
     input: text().notNull(),
+    /**
+     * What it may ask to open, as the starter saw it, by the name the agent was told. Whether it still may is
+     * asked anew each time. Empty for a run whose one repository is fetched before the work.
+     */
+    offered: jsonb().$type<{ id: string; name: string; canWrite: boolean; canPublish: boolean }[]>().notNull().default([]),
     /** Everything before the last part of its branches' names, such as `sprout/spr-57-k3f9`. */
     branchPrefix: text().notNull(),
     /** When it was first allowed to open a private repository. Never cleared. */
@@ -979,11 +984,15 @@ export const agentRunRepositories = pgTable(
     name: text().notNull(),
     /** What the starter could do there: `read` or `write`. */
     access: text().notNull(),
+    /** Publication ceiling confirmed at start. Older single-repository runs retain their existing checks. */
+    canPublish: boolean().notNull().default(true),
     /** `public`, `private`, `internal` or `unknown`. All but the first count as private. */
     visibility: text().notNull(),
     baseBranch: text().notNull(),
-    /** The commit it started from. Null until it is about to be fetched. A run that goes on with another's has that one's. */
+    /** The commit it started from. Null until it is about to be fetched, and again if fetching failed. A run that goes on with another's has that one's. */
     baseSha: text(),
+    /** While the agent waits for it: `asked`, and `fetching` once the runner has begun. Null for the one fetched before the work. */
+    opening: text(),
     createdAt: createdAt(),
   },
   (table) => [unique().on(table.runId, table.integrationId, table.hostId), index().on(table.repositoryId)],

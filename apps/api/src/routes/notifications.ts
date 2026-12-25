@@ -96,11 +96,12 @@ async function aboutRuns(auth: Auth) {
     .orderBy(asc(agentRunRepositories.createdAt), asc(agentRunBranches.createdAt), asc(agentRunBranches.id))
   return rows.map(({ run: { needs, ...run }, ...row }) => {
     const about = opened.filter(({ runId }) => runId === run.id)
+    const names = [...new Set(about.map(({ repository }) => repository))]
     const pull = about.find(({ pullId, pullNumber }) => pullId !== null && (run.follows === null || pullNumber === run.follows))
     return {
       ...row,
       event: needs || run.hasUnclearPush ? ('needs_you' as const) : run.state === 'done' ? ('finished' as const) : ('failed' as const),
-      run: { ...run, repository: about[0]?.repository ?? null, pullRequest: pull ? { id: pull.pullId, number: pull.pullNumber } : null },
+      run: { ...run, repository: names.length > 0 ? names.join(', ') : null, pullRequest: pull ? { id: pull.pullId, number: pull.pullNumber } : null },
     }
   })
 }
