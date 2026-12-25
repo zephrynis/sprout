@@ -247,7 +247,11 @@ export function answerPulls(state: PullState, call: Call): boolean {
   if (isMutation) {
     state.beforeWrite?.()
     if (state.refuseWrites && (state.refuseWrites.path?.test(route) ?? true)) {
-      if (isGraphQL) json({ data: null, errors: [{ type: state.refuseWrites.status === 403 ? 'FORBIDDEN' : 'UNPROCESSABLE', message: 'no' }] })
+      if (state.refuseWrites.status === 401) {
+        // Reject the first attempt only, so the client can refresh and retry.
+        state.refuseWrites = null
+        refuse(401)
+      } else if (isGraphQL) json({ data: null, errors: [{ type: state.refuseWrites.status === 403 ? 'FORBIDDEN' : 'UNPROCESSABLE', message: 'no' }] })
       else refuse(state.refuseWrites.status)
       return true
     }

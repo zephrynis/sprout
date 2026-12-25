@@ -32,10 +32,13 @@ const whole = (text: string) => text.replace(/\p{Cs}/gu, '\uFFFD')
  * Without what the person could not see when they read it: control characters, and invisible ones such as
  * those that turn the writing direction around. The joiner that emojis are made with stays.
  */
-const visible = (text: string) =>
-  whole(hideSecrets(text))
+const visible = (text: string) => {
+  const normalized = whole(hideSecrets(text))
     .replace(/\r\n?|[\u2028\u2029\u0085]/g, '\n')
     .replace(/[\u{E0000}-\u{E0FFF}]|(?![\n\t\u200D])[\p{Cc}\p{Cf}]/gu, '')
+  // Removing invisible characters can join the pieces of a token.
+  return hideSecrets(normalized)
+}
 
 /** For names, which stand in Sprout's own sentences. */
 const name = (text: string) => whole(visible(text).replace(/[\s`"]+/g, ' ').trim().slice(0, 200))

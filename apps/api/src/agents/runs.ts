@@ -293,7 +293,9 @@ export const saveRun = (
         ...values,
         workspaceId: auth.workspace.id,
         starterId: auth.user.id,
-        connectionId: acting.connectionId,
+        // Reserve the prefix now, but defer the FK: its KEY SHARE lock would block
+        // the draft action's OAuth refresh (FOR UPDATE on a separate connection).
+        connectionId: makeDraft ? null : acting.connectionId,
         accountId: account.id,
         accountRevision: account.revision,
       })
@@ -312,6 +314,8 @@ export const saveRun = (
     if (makeDraft) {
       await makeDraft()
       await checkConnection(true)
+      const [bound] = await tx.update(agentRuns).set({ connectionId: acting.connectionId }).where(eq(agentRuns.id, run.id)).returning()
+      return bound
     }
     return run
   })
