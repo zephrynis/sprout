@@ -907,6 +907,13 @@
           "notNull": true,
           "default": "'[]'::jsonb"
         },
+        "issue_answers": {
+          "name": "issue_answers",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
         "limits": {
           "name": "limits",
           "type": "jsonb",

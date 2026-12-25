@@ -13,8 +13,8 @@ import { createRunnerServer } from '../../../runner/src/server.ts'
 import { type Client, closeDatabase, createTeam, signUpInvited, signUpOwner } from './helpers.ts'
 
 const { db } = await import('../db/client.ts')
-const { agentAccounts, agentRunRepositories, agentRuns, agentSettings, connections, integrations, issueEvents, issues, repositories } = await import('../db/schema.ts')
-const { MAX_CHANGES } = await import('../agents/issue-requests.ts')
+const { agentAccounts, agentRunRepositories, agentRuns, agentSettings, connections, integrations, issueEvents, issues, repositories, workspaceMembers } = await import('../db/schema.ts')
+const { MAX_CHANGES, answerAboutIssue } = await import('../agents/issue-requests.ts')
 const { issueText } = await import('../agents/prompt.ts')
 const { lookAtRuns } = await import('../agents/worker.ts')
 
@@ -108,7 +108,7 @@ async function startRun(issue: { id: string; key: string } | null, asks: object[
     ...{ branchPrefix: `sprout/${id}`, requestId: randomUUID(), state: 'preparing', startedAt: new Date() },
   })
   await db.insert(agentRunRepositories).values({
-    ...{ runId: id, repositoryId, integrationId, hostId: '1', name: 'acme/website', access: 'write', visibility: 'private' },
+    ...{ runId: id, repositoryId, integrationId, hostId: '1', name: 'acme/website', access: 'write', visibility: 'public' },
     ...{ baseBranch: 'main', baseSha: commit },
   })
   await new FakeRunner(world).startStage(id, 'fetch', { repository: 'acme/website', url: cleanUrl, branches: [{ name: 'main', commit }], token: 'token' })
@@ -284,4 +284,54 @@ describe('changing the status', () => {
     assert.deepEqual(answers, [])
     assert.equal((await read(issue.key)).activity.length, 1)
   })
+})
+
+// Call the handler after a claim, without the worker's earlier access checks.
+async function claim(issue: { id: string; key: string }) {
+  const id = await startRun(issue, [])
+  const claimId = randomUUID()
+  const [run] = await db.update(agentRuns).set({ claimId }).where(eq(agentRuns.id, id)).returning()
+  return { ...run, claimId }
+}
+
+test('removing the starter after claim blocks reads and both writes', async () => {
+  const issue = await createIssue()
+  const run = await claim(issue)
+  const [member] = await db.delete(workspaceMembers).where(eq(workspaceMembers.userId, adaId)).returning()
+  const move = { id: randomUUID(), kind: 'set_status', status: 'todo' } as const
+  try {
+    for (const ask of [move, { id: randomUUID(), kind: 'read_comments' }, { id: randomUUID(), kind: 'comment', body: 'No' }] as const) {
+      assert.deepEqual(await answerAboutIssue(run, ask), { ok: false, message: 'The starter is no longer in this workspace.' })
+    }
+  } finally {
+    await db.insert(workspaceMembers).values(member)
+  }
+  assert.equal((await answerAboutIssue(run, move)).ok, false)
+  assert.equal((await read(issue.key)).activity.length, 1)
+})
+
+test('private, unknown and previously private runs cannot post workspace comments', async () => {
+  const issue = await createIssue()
+  const run = await claim(issue)
+  for (const visibility of ['private', 'unknown', 'internal', 'public']) {
+    await db.update(agentRunRepositories).set({ visibility }).where(eq(agentRunRepositories.runId, run.id))
+    if (visibility === 'public') await db.update(agentRuns).set({ openedPrivateAt: new Date() }).where(eq(agentRuns.id, run.id))
+    const result = await answerAboutIssue(run, { id: randomUUID(), kind: 'comment', body: 'Private code' })
+    assert.equal(result.ok, false)
+    assert.match(result.message, /Everyone in the workspace/)
+  }
+  assert.equal((await read(issue.key)).activity.length, 1)
+})
+
+test('retrying a no-op or refused status request never undoes a later human edit', async () => {
+  for (const status of ['todo', 'done']) {
+    const issue = await createIssue(status)
+    const run = await claim(issue)
+    const ask = { id: randomUUID(), kind: 'set_status', status: 'todo' } as const
+    const first = await answerAboutIssue(run, ask)
+    assert.equal(first.ok, status === 'todo')
+    await db.update(issues).set({ status: 'in_progress' }).where(eq(issues.id, issue.id))
+    assert.deepEqual(await answerAboutIssue(run, ask), first)
+    assert.equal((await read(issue.key)).status, 'in_progress')
+  }
 })

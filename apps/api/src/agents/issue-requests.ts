@@ -8,10 +8,9 @@
  */
 import { and, asc, count, eq, gte, isNull, ne, or, sql } from 'drizzle-orm'
 import type { Transaction } from '../connections/lock.ts'
-import { db } from '../db/client.ts'
-import { type agentRuns, issueEvents, issues, users } from '../db/schema.ts'
+import { agentRunRepositories, agentRuns, issueEvents, issues, users, workspaceMembers } from '../db/schema.ts'
 import { STATUS_NAME, type Author, addComment, changeStatus } from '../issue-changes.ts'
-import { type Claimed, whileMine } from './claim.ts'
+import { type Claimed, type Run, whileMine } from './claim.ts'
 import { name, on, quote, visible } from './feedback.ts'
 import { commentHead } from './prompt.ts'
 import type { AgentRequest } from './runner.ts'
@@ -37,27 +36,45 @@ const GONE = 'The issue is no longer there.'
 
 /** Doing it again for the same request changes nothing, because an answer can get lost on its way. */
 export const answerAboutIssue = (run: Claimed, request: IssueRequest): Promise<Answer> =>
-  request.kind === 'read_comments' ? readComments(run, request.after) : change(run, request)
+  whileMine(run, async (tx, now) => {
+    // DELETE of this membership must wait until the read or write commits.
+    const [member] = now.starterId
+      ? await tx
+          .select({ userId: workspaceMembers.userId })
+          .from(workspaceMembers)
+          .where(and(eq(workspaceMembers.workspaceId, now.workspaceId), eq(workspaceMembers.userId, now.starterId)))
+          .for('key share')
+      : []
+    const denied = !isActive(now) || now.stopRequestedAt ? no('This run has ended.') : !member ? no('The starter is no longer in this workspace.') : null
+    if (request.kind === 'read_comments') return denied ?? readComments(tx, now, request.after)
+
+    // Even a refusal or no-op must survive a lost answer: someone may move the issue before a retry.
+    const key = request.id.toLowerCase()
+    const earlier = now.issueAnswers[key]
+    if (earlier) return denied ?? earlier
+    const answer = denied ?? (await change(tx, now, request, member.userId))
+    await tx.update(agentRuns).set({ issueAnswers: { ...now.issueAnswers, [key]: answer } }).where(eq(agentRuns.id, now.id))
+    return answer
+  })
 
 type Issue = typeof issues.$inferSelect
-const issueOf = (run: typeof agentRuns.$inferSelect) =>
+const issueOf = (run: Run) =>
   and(run.issueId ? eq(issues.id, run.issueId) : sql`false`, eq(issues.workspaceId, run.workspaceId))
 
-const change = (run: Claimed, request: Exclude<IssueRequest, { kind: 'read_comments' }>) =>
-  whileMine(run, async (tx, now) => {
-    if (!isActive(now) || now.stopRequestedAt || !now.starterId) return no('This run has ended.')
-    const [earlier] = await tx
-      .select({ id: issueEvents.id })
-      .from(issueEvents)
-      .where(and(eq(issueEvents.agentRunId, run.id), eq(issueEvents.agentRequestId, request.id)))
-    if (earlier) return done(request, earlier.id)
-    const [issue] = await tx.select().from(issues).where(issueOf(now)).for('update')
-    if (!issue) return no(GONE)
-    const [{ made }] = await tx.select({ made: count() }).from(issueEvents).where(eq(issueEvents.agentRunId, run.id))
-    if (made >= MAX_CHANGES) return no(`This run has commented and changed the status ${MAX_CHANGES} times, which is as often as it may.`)
-    const by: Author = { userId: now.starterId, agent: { runId: run.id, requestId: request.id } }
-    return request.kind === 'comment' ? comment(tx, issue, request, by) : setStatus(tx, issue, request, by)
-  })
+async function change(tx: Transaction, run: Run, request: Exclude<IssueRequest, { kind: 'read_comments' }>, userId: string) {
+  const [issue] = await tx.select().from(issues).where(issueOf(run)).for('update')
+  if (!issue) return no(GONE)
+  if (request.kind === 'comment') {
+    const opened = await tx.select({ visibility: agentRunRepositories.visibility }).from(agentRunRepositories).where(eq(agentRunRepositories.runId, run.id))
+    if (run.openedPrivateAt || !opened.length || opened.some(({ visibility }) => visibility !== 'public')) {
+      return no('Only runs with public repositories can post comments. Everyone in the workspace can read them, even without access to private code.')
+    }
+  }
+  const [{ made }] = await tx.select({ made: count() }).from(issueEvents).where(eq(issueEvents.agentRunId, run.id))
+  if (made >= MAX_CHANGES) return no(`This run has commented and changed the status ${MAX_CHANGES} times, which is as often as it may.`)
+  const by: Author = { userId, agent: { runId: run.id, requestId: request.id } }
+  return request.kind === 'comment' ? comment(tx, issue, request, by) : setStatus(tx, issue, request, by)
+}
 
 const done = (request: Exclude<IssueRequest, { kind: 'read_comments' }>, eventId: string) =>
   yes(request.kind === 'comment' ? `Posted. Its ID is ${eventId}.` : `The status of the issue is ${STATUS_NAME[request.status]} now.`)
@@ -88,15 +105,15 @@ async function setStatus(tx: Transaction, issue: Issue, request: Extract<IssueRe
   return done(request, '')
 }
 
-async function readComments(run: Claimed, after: string | undefined) {
-  const [issue] = await db.select().from(issues).where(issueOf(run))
+async function readComments(tx: Transaction, run: Run, after: string | undefined) {
+  const [issue] = await tx.select().from(issues).where(issueOf(run))
   if (!issue) return no(GONE)
   const onIssue = and(eq(issueEvents.issueId, issue.id), eq(issueEvents.type, 'commented'))
   if (after) {
-    const [known] = await db.select({ id: issueEvents.id }).from(issueEvents).where(and(onIssue, eq(issueEvents.id, after)))
+    const [known] = await tx.select({ id: issueEvents.id }).from(issueEvents).where(and(onIssue, eq(issueEvents.id, after)))
     if (!known) return no('This issue has no comment with that ID.')
   }
-  const rows = await db
+  const rows = await tx
     .select({
       ...{ id: issueEvents.id, parentId: issueEvents.parentId, body: issueEvents.body, createdAt: issueEvents.createdAt },
       ...{ name: users.name, agentRunId: issueEvents.agentRunId },

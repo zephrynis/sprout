@@ -176,8 +176,8 @@ export function Blocked({
 export function IssueNote() {
   return (
     <p className={styles.may}>
-      It can comment on the issue, marked as an agent working for you, read new comments there, and move it between Todo and In progress. Everyone in the workspace can
-      read what it writes, also people who can’t read the repository.
+      It can read new comments and move the issue between Todo and In progress. Only runs that have used public repositories exclusively can post comments as an agent
+      working for you, because everyone in the workspace can read them.
     </p>
   )
 }

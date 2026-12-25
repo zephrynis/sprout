@@ -921,6 +921,8 @@ export const agentRuns = pgTable(
     committerEmail: text(),
     /** What the starter has to know about its pushes, such as that one may have come too late. */
     warnings: jsonb().$type<string[]>().notNull().default([]),
+    /** Terminal answers to issue writes, including those without an event. */
+    issueAnswers: jsonb().$type<Record<string, { ok: boolean; message: string }>>().notNull().default({}),
     limits: jsonb().$type<AgentRunLimits>().notNull().default({}),
     /** Why it ended, in words for the starter. */
     endReason: text(),
