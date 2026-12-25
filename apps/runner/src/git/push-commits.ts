@@ -92,13 +92,23 @@ export function pushCommits(options: PushOptions): PublishResult {
   // Git calls a branch that is already at the new commit up to date, wherever it was meant to be before.
   // One that someone else has just made there would then pass for the run's own.
   const look = () => {
-    const { status, stdout, stderr } = git.try(['ls-remote', '--quiet', '--end-of-options', url, ...moves.map(({ ref }) => ref)])
+    const { status, stdout, stderr } = git.try(['ls-remote', '--quiet', '--symref', '--end-of-options', url, 'HEAD', ...moves.map(({ ref }) => ref)])
     said = stderr
-    return status === 0 ? new Map(stdout.split('\n').map((line) => line.split('\t').reverse() as [string, string])) : null
+    if (status !== 0) return null
+    const lines = stdout.split('\n')
+    return {
+      refs: new Map(lines.filter((line) => !line.startsWith('ref: ')).map((line) => line.split('\t').reverse() as [string, string])),
+      /** The full name of the default branch. */
+      main: lines.map((line) => /^ref: (refs\/heads\/.+)\tHEAD$/.exec(line)?.[1]).find(Boolean),
+    }
   }
   const now = look()
   if (!now) return refused(`${whyNoAnswer(said)} Nothing was sent.`)
-  const moved = moves.find(({ ref, expected }) => (now.get(ref) ?? null) !== expected)
+  // The API has looked at this too, but the check comes in between and can take minutes.
+  if (!now.main) return refused('The code host does not say which branch is the default one. Nothing was sent.')
+  const promoted = moves.find(({ ref }) => ref === now.main)
+  if (promoted) return refused(`${promoted.name} is now the default branch of the repository. Agents never push to that one.`)
+  const moved = moves.find(({ ref, expected }) => (now.refs.get(ref) ?? null) !== expected)
   if (moved) return refused(`${moved.name} is not where Sprout left it. Sync first.`)
 
   const pushWith = (...more: string[]) =>
@@ -135,7 +145,7 @@ export function pushCommits(options: PushOptions): PublishResult {
   if (push.status !== 0 && all.every(({ flag, summary }) => flag === '!' && /^\[(remote )?rejected\]/.test(summary ?? ''))) {
     // Unless one is where it was meant to go. Then this may be the answer to a second try.
     const later = look()
-    if (!later || moves.some(({ ref, commit, expected }) => commit !== expected && later.get(ref) === commit)) return { result: 'unknown' }
+    if (!later || moves.some(({ ref, commit, expected }) => commit !== expected && later.refs.get(ref) === commit)) return { result: 'unknown' }
     const stale = all.find(({ summary }) => summary?.includes('(stale info)'))
     if (stale) return refused(`${stale.name} is not where Sprout left it. Sync first.`)
     // Such as "push declined due to repository rule violations". It comes from outside, so it is kept short and plain.

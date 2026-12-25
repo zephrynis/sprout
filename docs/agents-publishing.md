@@ -51,6 +51,7 @@ If a branch has moved since it was shown, nothing is saved and they have to look
 | A repository that is a fork or has forks | Decision, also when no commit is new, and again before a pull request is opened or edited |
 | A run that ended, a starter who lost access, a repository that is excluded, not opened or read only | Decision |
 | A branch outside the prefix | Decision, input check of the runner, check and push |
+| The branch that is the default one now, also if a person made one of the run's branches that, or where GitHub does not say which it is | Decision, right before the push is allowed, then push: a look at `HEAD` before anything is sent |
 | A tag, or deleting a branch | Input check of the runner, check and push. Only full `refs/heads/` names and commits are ever pushed |
 | A branch that exists already, or moved | Decision, then push: a look at the branches and a lease on each |
 | Rewriting a branch that others changed | Check and push |
@@ -162,6 +163,7 @@ These were checked against the real GitHub on that day, by reading only and with
 - **Making a token, pushing with it and opening a draft on the real GitHub.** Pushes went to real git behind a local web server, and the API was a stand-in made from GitHub's documentation. [The table above](#the-provider-trial) says what depends on it.
 - **That a token is always cancelled.** Sprout asks once. If that fails, or Sprout is ended before, the token works until GitHub ends it.
 - **A repository that is made private during the check or the push.** Whether it is public is a look and not a lock, as with forks. What was pushed by then stays, and no pull request is opened.
+- **A branch that is made the default one in the moment between the push's own look and git's push.** Git has no lease on that, so it is not noticed.
 - Large repositories, and pushes near the size limit.
 - **How well Claude uses the tool**, and how good the titles are that the command server makes for what the agent left unpublished. It takes them from the last commit.
 - A push that ends the whole time of a run: if the run is over before its drafts were opened, the branch is there without one.

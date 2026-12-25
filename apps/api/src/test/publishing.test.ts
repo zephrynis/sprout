@@ -318,6 +318,8 @@ describe('the token for a push', () => {
       [{ selection: 'all' }, /for all repositories/],
       [{ repositories: [1, 2] }, /it lists 2\./],
       [{ private: true }, /only to public repositories/],
+      // The one repository is right, but not every installation was looked at.
+      [{ endless: true }, /it lists more than 1\./],
     ]
     for (const [scoped, reason] of cases) {
       github.reset()
@@ -449,6 +451,39 @@ describe('publishing', () => {
       'PATCH /api/v3/repos/acme/website/pulls/n',
     ])
     assert.ok(github.writes().every(({ body }) => !('state' in body)))
+  })
+
+  test('never pushes to a branch that was made the default one since the last push', async () => {
+    for (const moment of ['between', 'while deciding']) {
+      github.reset()
+      const { publish: go, pushes, log } = run()
+      assert.equal((await go(ask({ name: one, commit: sha('b') }))).answer.ok, true)
+      const promote = () => void (github.state.repo.default_branch = one)
+      if (moment === 'between') promote()
+      else github.state.before = (_method, path) => void (path === '/api/graphql' && promote())
+      const written = github.writes().length
+      // Its commit is unchanged, so nothing else would notice. Nor does another branch go without it.
+      for (const request of [ask({ name: one, commit: sha('c') }), ask({ name: one, commit: sha('c') }, { name: two, commit: sha('d') })]) {
+        const { answer } = await go(request)
+        assert.equal(answer.ok, false, moment)
+        assert.match(answer.message, /1-schema is now the default branch/, moment)
+      }
+      assert.deepEqual([pushes.length, github.writes().length, github.state.branches.get(one)], [1, written, sha('b')], moment)
+      assert.match(log.at(-1)!, /^refused : /)
+      github.state.before = null
+      github.state.repo.default_branch = 'main'
+      assert.equal((await go(ask({ name: one, commit: sha('c') }))).answer.ok, true, moment)
+    }
+  })
+
+  test('pushes nothing if GitHub does not say which branch is the default one', async () => {
+    for (const missing of [undefined, null, '']) {
+      github.reset()
+      github.state.repo.default_branch = missing
+      const { publish: go, pushes } = run()
+      assert.match((await go(ask({ name: one, commit: sha('b') }))).answer.message, /does not say which branch/)
+      assert.deepEqual([pushes, github.writes()], [[], []])
+    }
   })
 
   test('puts a new layer between two others', async () => {

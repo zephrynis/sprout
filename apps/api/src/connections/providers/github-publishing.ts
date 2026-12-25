@@ -34,6 +34,8 @@ export interface PublishingHost {
     canWrite: boolean
     /** It is a fork or has forks, or nobody can say. Its branches can then have pull requests into other repositories. */
     mayHaveForks: boolean
+    /** As it is now: people can make any branch the default one. Null if GitHub does not say. */
+    defaultBranch: string | null
   }>
   /** The commit a branch is at, or null if there is none of that name. */
   branchCommit(client: ProviderClient, repo: RepoRef, branch: string): Promise<string | null>
@@ -139,6 +141,7 @@ export const githubPublishing: PublishingHost = {
         archived: z.boolean().optional(),
         fork: z.boolean().optional(),
         forks_count: z.number().optional(),
+        default_branch: z.string().nullish(),
         permissions: z.object({ push: z.boolean() }).optional(),
       }),
       data,
@@ -151,6 +154,7 @@ export const githubPublishing: PublishingHost = {
       isSurelyPublic: !row.private && row.visibility === 'public',
       canWrite: row.permissions?.push === true && !row.archived,
       mayHaveForks: row.fork !== false || row.forks_count !== 0,
+      defaultBranch: row.default_branch || null,
     }
   },
 

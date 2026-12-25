@@ -25,11 +25,11 @@ export const personToken = 'ghu_the-whole-account'
 export const client = { id: 'Iv1.sprout', secret: 'client-secret' }
 
 const newState = () => ({
-  repo: { id: 1, full_name: 'acme/website', private: false, visibility: 'public' as string | undefined, archived: false, push: true, fork: false as boolean | undefined, forks_count: 0 as number | undefined },
+  repo: { id: 1, full_name: 'acme/website', private: false, visibility: 'public' as string | undefined, archived: false, push: true, fork: false as boolean | undefined, forks_count: 0 as number | undefined, default_branch: 'main' as string | null | undefined },
   branches: new Map<string, string>([['main', 'a'.repeat(40)]]),
   pulls: [] as HostPull[],
   /** Changes the answer to a request for a narrower token. */
-  scoped: {} as { /** What the list of its repositories says. */ private?: boolean; status?: number; permissions?: Record<string, string>; selection?: string; repositories?: number[]; token?: string },
+  scoped: {} as { /** What the list of its repositories says. */ private?: boolean; status?: number; permissions?: Record<string, string>; selection?: string; repositories?: number[]; token?: string; /** Its list of installations never ends. */ endless?: boolean },
   narrowTokens: new Set<string>(),
   cancelled: [] as string[],
   cancelFails: false,
@@ -88,7 +88,9 @@ export async function startPublishingHost() {
 
     const token = request.headers.authorization?.replace('Bearer ', '') ?? ''
     if (path === '/api/v3/user/installations' && state.narrowTokens.has(token)) {
-      return json({ installations: [{ id: 5, account: { id: 9, login: 'acme' } }] })
+      const others = Array.from({ length: state.scoped.endless ? 99 : 0 }, (_, i) => ({ id: 100 + i, account: { id: 9, login: 'acme' }, suspended_at: 'now' }))
+      const first = { id: 5, account: { id: 9, login: 'acme' }, suspended_at: Number(url.searchParams.get('page') ?? 1) > 1 ? 'now' : null }
+      return json({ installations: [first, ...others] })
     }
     if (path === '/api/v3/user/installations/5/repositories' && state.narrowTokens.has(token)) {
       const ids = state.scoped.repositories ?? [1]

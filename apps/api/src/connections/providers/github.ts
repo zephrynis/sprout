@@ -76,11 +76,11 @@ async function wrappedRepositories(client: ProviderClient, path: string): Promis
 }
 
 async function listInstallations(client: ProviderClient) {
-  const { items } = await readPages(client, '/user/installations', {
+  const { items, truncated } = await readPages(client, '/user/installations', {
     size: ['per_page', 100],
     page: z.object({ installations: z.array(installation) }).transform((page) => page.installations),
   })
-  return items.map(toInstallation)
+  return { installations: items.map(toInstallation), truncated }
 }
 
 /** Signs in as the app itself, which takes a short-lived token made with its private key. */
@@ -186,14 +186,15 @@ export const github: Provider = {
         return { repositories: items.map((row) => toRepository(client, row)), truncated }
       }
       // Signed in through the app: what it can read is decided by where it is installed.
-      const installations = await listInstallations(client)
+      const { installations, truncated } = await listInstallations(client)
       const lists: RepositoryList[] = []
       for (const { id, suspended } of installations) {
         if (!suspended) lists.push(await wrappedRepositories(client, `/user/installations/${id}/repositories`))
       }
       return {
         repositories: lists.flatMap((list) => list.repositories),
-        truncated: lists.some((list) => list.truncated),
+        // An installation that is not listed can have repositories too.
+        truncated: truncated || lists.some((list) => list.truncated),
         note:
           installations.length === 0
             ? 'The GitHub App is not installed on any account you can reach, so there is nothing for it to list yet.'
@@ -248,7 +249,7 @@ export const github: Provider = {
     // Works for organisations too: GitHub sends their owners on to the organisation's page.
     manageUrl: (baseUrl, installationId) => `${baseUrl}/settings/installations/${encodeURIComponent(installationId)}`,
 
-    installations: listInstallations,
+    installations: async (client) => (await listInstallations(client)).installations,
     installationRepositories: (client, id) =>
       wrappedRepositories(client, `/user/installations/${encodeURIComponent(id)}/repositories`),
 

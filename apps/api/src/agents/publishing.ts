@@ -181,7 +181,18 @@ async function checkRepository(host: PublishingHost, client: ProviderClient, rep
     throw new PublishRefusal(`${name} is public, and this run has opened a private repository. This workspace does not allow publishing from one to the other.`)
   }
   refuseThere(repository)
-  return name
+  return repository
+}
+
+/**
+ * A run may rewrite its own branches, but people can make one of them the repository's default branch at
+ * any time. The commit it is at does not show that, so it is asked for anew before every push.
+ */
+function refuseDefault({ name, defaultBranch }: Repository, request: PublishRequest) {
+  if (!defaultBranch) throw new PublishRefusal(`GitHub does not say which branch of ${name} is the default one, so nothing can be published there.`)
+  if (request.branches.some((branch) => branch.name === defaultBranch)) {
+    throw new PublishRefusal(`${defaultBranch} is now the default branch of ${name}. Agents never push to that one.`)
+  }
 }
 
 /**
@@ -225,7 +236,7 @@ export async function decidePush(
   request: PublishRequest,
 ): Promise<Omit<AllowedPush, 'token'>> {
   checkRequest(facts, request)
-  const name = await checkRepository(host, client, repo, facts)
+  await checkRepository(host, client, repo, facts)
 
   const changed: string[] = []
   for (const branch of request.branches) {
@@ -242,11 +253,14 @@ export async function decidePush(
     const frozen = await findFrozen(host, client, repo, branch.name)
     if (frozen) throw new PublishRefusal(whyFrozen(frozen))
   }
+  // Read again, because all of that took time. The runner looks once more right before it pushes.
+  const repository = await checkRepository(host, client, repo, facts)
+  refuseDefault(repository, request)
 
   const layers = layersOf(facts, request)
   return {
     repository: facts.repository,
-    url: host.gitUrl(client, name),
+    url: host.gitUrl(client, repository.name),
     prefix: facts.prefix,
     branches: request.branches.map(({ name, commit }) => {
       const known = recorded(facts, name)

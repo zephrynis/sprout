@@ -96,6 +96,23 @@ test('refuses a branch that moved, or is gone', () => {
   assert.equal(world.refs()[ref(one)], undefined)
 })
 
+test('refuses the default branch, also one that became it since the last push, or if there is none', () => {
+  const first = world.commit({ a: '1' })
+  world.publish([{ name: one, commit: first }])
+  world.checkout(world.start)
+  const next = { name: one, commit: world.commit({ a: '2' }), expected: first }
+  const before = world.refs()
+  world.git(world.host, ['symbolic-ref', 'HEAD', ref(one)])
+  assert.match(reasonOf(world.publish([next])), /1-schema is now the default branch/)
+  // Together with another one, neither moves.
+  assert.match(reasonOf(world.publish([next, { name: two, commit: world.commit({ b: '1' }) }])), /1-schema is now the default branch/)
+  world.git(world.host, ['symbolic-ref', 'HEAD', ref('gone')])
+  assert.match(reasonOf(world.publish([next])), /does not say which branch is the default one/)
+  assert.deepEqual(world.refs(), before)
+  world.git(world.host, ['symbolic-ref', 'HEAD', ref('main')])
+  assert.equal(world.publish([next]).result, 'pushed')
+})
+
 /** Two branches that are there, and where both should go next. */
 function stack() {
   const lower = world.commit({ lower: '1' })
