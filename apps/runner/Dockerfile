@@ -19,9 +19,11 @@ CMD ["git", "--version"]
 # can use an image of its own, with Node 24, git, certificates and this /app in it.
 FROM docker.io/library/node:24-bookworm-slim AS tools
 RUN apt-get update \
-  && apt-get install --yes --no-install-recommends ca-certificates curl g++ git make python3 \
+  && apt-get install --yes --no-install-recommends ca-certificates curl g++ git make python3 python3-pip python3-venv \
   && rm -rf /var/lib/apt/lists/* \
   && corepack enable
+# The container goes with the run, so packages need no environment of their own.
+ENV PIP_BREAK_SYSTEM_PACKAGES=1
 WORKDIR /app
 COPY package.json ./
 COPY src/tools ./

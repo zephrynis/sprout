@@ -1,6 +1,7 @@
 /**
- * The only way out for the containers of one private network. It passes encrypted bytes on to
- * listed hosts, so it sees names and never contents. It also takes the agent's requests.
+ * The only way out for the containers of one private network. Each may go to the hosts on its list, or
+ * to all of the public internet. What is encrypted passes through as it is, so of that it sees names
+ * and never contents. It also takes the agent's requests.
  *
  * It runs in a container of its own, has no credential but the passwords it checks, and uses
  * nothing beyond Node. The runner reads what it prints and writes answers to its standard input,
@@ -8,18 +9,33 @@
  */
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
-import { type IncomingMessage, type ServerResponse, createServer } from 'node:http'
-import { BlockList, connect } from 'node:net'
+import { type IncomingMessage, type ServerResponse, createServer, request as send } from 'node:http'
+import { connect, isIPv4 } from 'node:net'
 import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { isNotPublic, rangesOf } from './addresses.ts'
 import { reaches } from './reach.ts'
 import { DropBox } from './drop-box.ts'
 
+export interface Grant {
+  name: string
+  password: string
+  /** As `name:port`. */
+  hosts: string[]
+  /** May also reach every other host, if that has a public address. */
+  internet: boolean
+  /** May send plain HTTP requests too, which the gateway passes on one by one. */
+  plain: boolean
+  dropBox: boolean
+}
+
 export interface GatewayConfig {
   /** One for each container that may use the gateway. */
-  grants: { name: string; password: string; hosts: string[]; dropBox: boolean }[]
-  /** Hosts, as `name:port`, that may have a private address. */
+  grants: Grant[]
+  /** Hosts, as `name:port`, that may have a private address. That only counts for who has them on its list. */
   privateHosts: string[]
+  /** Addresses and ranges that are not part of the internet here, though they look public. */
+  blockedAddresses: string[]
   /**
    * Only for Kubernetes, as `address:port`. The gateway is ready once it has reached this, which the
    * other pods must not. So it is shown to be there from a pod that may: see `control.ts`.
@@ -62,26 +78,23 @@ function printConnect(target: string, by: string | null, result: ConnectResult) 
   if (connectLines++ < maxConnectLines) print({ connect: target.slice(0, 300), by, result })
 }
 
-/** Every IPv4 range that is not the public internet. IPv6 is not used at all. */
-const notPublic = new BlockList()
-for (const range of [
-  '0.0.0.0/8',
-  '10.0.0.0/8',
-  '100.64.0.0/10',
-  '127.0.0.0/8',
-  '169.254.0.0/16',
-  '172.16.0.0/12',
-  '192.0.0.0/24',
-  '192.0.2.0/24',
-  '192.88.99.0/24',
-  '192.168.0.0/16',
-  '198.18.0.0/15',
-  '198.51.100.0/24',
-  '203.0.113.0/24',
-  '224.0.0.0/3',
-]) {
-  const [address, bits] = range.split('/')
-  notPublic.addSubnet(address, Number(bits), 'ipv4')
+/** With the machine this runs on, which Kubernetes tells. What listens there is not meant for repository code. */
+const isBlocked = rangesOf([...config.blockedAddresses, ...[process.env.HOST_ADDRESS ?? ''].filter(isIPv4)])
+
+/**
+ * The address to connect to for this target, as `name:port`. Whoever asks has to connect to exactly
+ * that address and not look the name up again, because it can lead elsewhere a moment later.
+ */
+async function addressFor(grant: Grant, target: string): Promise<{ address: string; port: number } | 'refused' | 'private'> {
+  const isListed = grant.hosts.includes(target)
+  // On a list only an exact match counts, so that needs no further checks.
+  if (!isListed && !(grant.internet && /^[a-z0-9_][a-z0-9._-]*:\d{1,5}$/.test(target))) return 'refused'
+  const colon = target.lastIndexOf(':')
+  // This also turns other ways to write an address, such as 2130706433, into the usual one.
+  const { address } = await lookup(target.slice(0, colon), { family: 4 })
+  const mayBePrivate = isListed && config.privateHosts.includes(target)
+  if (!mayBePrivate && (isNotPublic(address) || (!isListed && isBlocked(address)))) return 'private'
+  return { address, port: Number(target.slice(colon + 1)) }
 }
 
 const hash = (text: string) => createHash('sha256').update(text).digest()
@@ -143,14 +156,73 @@ async function giveAnswer(id: string, response: ServerResponse) {
   response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok, message }))
 }
 
+/** Meant for the connection to the gateway, or for the gateway itself. */
+const ownHeaders = ['connection', 'keep-alive', 'proxy-connection', 'proxy-authorization', 'proxy-authenticate', 'upgrade', 'te', 'trailer', 'expect']
+
+/** The headers to pass on, as pairs in one list. Transfer-Encoding stays, because it says how Node has to send the body. */
+function passedOn({ rawHeaders, headers }: IncomingMessage, ...without: string[]) {
+  const named = (headers.connection ?? '').toLowerCase().split(',').map((name) => name.trim())
+  const dropped = new Set([...ownHeaders, ...without, ...named.filter((name) => name !== 'transfer-encoding' && name !== 'content-length')])
+  return rawHeaders.filter((_, i) => !dropped.has(rawHeaders[i - (i % 2)].toLowerCase()))
+}
+
+/** A plain HTTP request to somewhere else. Redirects are left to whoever asked, so each address is checked. */
+async function passOn(request: IncomingMessage, response: ServerResponse) {
+  const grant = grantOf(request.headers['proxy-authorization'])
+  const url = URL.parse(request.url ?? '')
+  const target = url ? `${url.hostname}:${url.port || 80}` : ''
+  const refuse = (status: number, result: ConnectResult, headers = {}) => {
+    printConnect(target, grant?.name ?? null, result)
+    if (response.headersSent) response.destroy()
+    else response.writeHead(status, { ...headers, Connection: 'close' }).end()
+  }
+  if (!grant) return refuse(407, 'refused', { 'Proxy-Authenticate': 'Basic' })
+  if (!grant.plain || url?.protocol !== 'http:') return refuse(403, 'refused')
+  try {
+    const to = await addressFor(grant, target)
+    if (typeof to === 'string') return refuse(403, to)
+    const socket = connect({ host: to.address, port: to.port, timeout: 15_000 })
+    socket.on('timeout', () => socket.destroy(new Error('Timed out')))
+    socket.on('connect', () => {
+      socket.setTimeout(0)
+      printConnect(target, grant.name, 'allowed')
+    })
+    const out = send({
+      createConnection: () => socket,
+      method: request.method,
+      path: `${url.pathname}${url.search}`,
+      headers: ['Host', url.host, 'Connection', 'close', ...passedOn(request, 'host')],
+    })
+    let isAnswered = false
+    const fail = () => {
+      if (isAnswered) return void response.destroy()
+      isAnswered = true
+      refuse(502, 'failed')
+    }
+    out.on('error', fail)
+    out.on('response', (answer) => {
+      if (isAnswered) return void answer.destroy()
+      try {
+        response.writeHead(answer.statusCode ?? 502, answer.statusMessage, passedOn(answer))
+      } catch {
+        // Something in there that Node does not send.
+        return void out.destroy(new Error('Not a proper answer'))
+      }
+      isAnswered = true
+      answer.on('error', fail)
+      answer.pipe(response)
+    })
+    request.on('error', () => out.destroy())
+    response.on('close', () => out.destroy())
+    request.pipe(out)
+  } catch {
+    refuse(502, 'failed')
+  }
+}
+
 const server = createServer((request, response) => {
   const path = request.url ?? ''
-  // An absolute address is a plain HTTP request to pass on, which is never done.
-  if (!path.startsWith('/')) {
-    printConnect(path.split('?')[0], null, 'refused')
-    response.writeHead(403).end()
-    return
-  }
+  if (!path.startsWith('/')) return void passOn(request, response)
   if (!grantOf(request.headers.authorization)?.dropBox) {
     response.writeHead(401).end()
     return
@@ -173,15 +245,10 @@ server.on('connect', async (request, socket, head) => {
   }
   // Git and curl send their password only once they are asked for it this way.
   if (!grant) return refuse('407 Proxy Authentication Required', 'refused', 'Proxy-Authenticate: Basic\r\n')
-  // Only an exact match counts, so the target needs no further checks.
-  if (!grant.hosts.includes(target)) return refuse('403 Forbidden', 'refused')
-
-  const colon = target.lastIndexOf(':')
   try {
-    // The address that was checked is the one connected to, so the name cannot change in between.
-    const { address } = await lookup(target.slice(0, colon), { family: 4 })
-    if (notPublic.check(address) && !config.privateHosts.includes(target)) return refuse('403 Forbidden', 'private')
-    const out = connect({ host: address, port: Number(target.slice(colon + 1)), timeout: 15_000 })
+    const to = await addressFor(grant, target)
+    if (typeof to === 'string') return refuse('403 Forbidden', to)
+    const out = connect({ host: to.address, port: to.port, timeout: 15_000 })
     let connected = false
     out.on('timeout', () => out.destroy(new Error('Timed out')))
     out.on('error', () => connected || refuse('502 Bad Gateway', 'failed'))

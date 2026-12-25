@@ -315,6 +315,32 @@ git add -A && git commit -qm evil`,
       })
     })
 
+    test('commands get packages and code from the internet, each program in its own way', async () => {
+      const repository = await real.createRepository(plain)
+      const commands: [string, RegExp][] = [
+        ['mkdir -p /tmp/npm && cd /tmp/npm && npm init -y > /dev/null && npm install --no-audit --no-fund hono pg typescript && node_modules/.bin/tsc --version', /Version \d/],
+        // Corepack gets pnpm itself with Node's own fetch.
+        [`mkdir -p /tmp/pnpm && cd /tmp/pnpm && echo '{"packageManager":"pnpm@10.0.0"}' > package.json && pnpm --version && pnpm add hono && ls node_modules`, /^10\.0\.0$[^]*^hono$/m],
+        [`node -e "Promise.all(['https://registry.npmjs.org/hono','http://registry.npmjs.org/hono'].map((url)=>fetch(url).then((r)=>r.status))).then((all)=>console.log(all.join()))"`, /^200,200$/m],
+        // The registry sends plain requests on to https. That this arrives shows that they get there.
+        ['for url in https://registry.npmjs.org/hono http://registry.npmjs.org/hono; do curl -sS -o /dev/null -w "%{http_code}\\n" $url; done', /^200\n301$/m],
+        ['git clone --quiet --depth 1 https://github.com/octocat/Hello-World /tmp/clone && ls /tmp/clone', /^README$/m],
+        // GitHub answers this with a redirect to https, which git follows.
+        ['git ls-remote http://github.com/octocat/Hello-World HEAD', /HEAD$/m],
+        ['pip install --quiet --disable-pip-version-check six && python3 -c "import six; print(six.__name__)"', /^six$/m],
+      ]
+      const { id } = await start(repository, commands.map(([command]) => run(command)))
+      // It takes as long as the downloads do.
+      await until('the first commands', async () => (await readAll(runner, id, { follow: false })).length >= 3)
+      assert.deepEqual(await ended(runner, id), { outcome: 'done' })
+      const events = (await readAll(runner, id)).flatMap((event) => (event.kind === 'command' ? [event] : []))
+      assert.equal(events.length, commands.length)
+      for (const [i, [command, expected]] of commands.entries()) {
+        assert.equal(events[i].exitCode, 0, `${command}: ${events[i].output}`)
+        assert.match(events[i].output, expected, command)
+      }
+    })
+
     test('a run survives a restart of the runner in the middle of a command', async () => {
       const repository = await real.createRepository(plain)
       const { id } = await start(repository, [run('echo begun > begun; while [ ! -e go ]; do sleep 0.2; done; echo went on'), write('/work/acme/app/after.txt', 'x')])

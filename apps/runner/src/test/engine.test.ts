@@ -131,6 +131,8 @@ test('nothing starts on a Docker Engine before 28, or one that does not say what
       agentReader: () => () => [],
       hosts: { agent: [], tools: [] },
       privateHosts: [],
+      openInternet: true,
+      blockedAddresses: [],
       limits: defaultLimits,
       ...defaultDockerLimits,
     }

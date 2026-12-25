@@ -13,7 +13,7 @@ How to add agents to a Sprout that is installed with the [Helm chart](../charts/
 | Storage | A default StorageClass that makes `ReadWriteOnce` volumes, or name one in `agents.storage.className`. A run asks for 25 GiB in four volumes, and each person's sign-in for 1 GiB |
 | Room on one node | About 4.5 GB of memory for each run, all on the same node. Two runs go at once, unless you set `SPROUT_AGENTS_AT_ONCE` in `api.extraEnv` |
 | `linux/amd64` nodes | The published images are for nothing else. In a mixed cluster set `agents.pods.nodeSelector` and `agents.runner.nodeSelector` to `kubernetes.io/arch: amd64` |
-| A way out | Straight to the internet on port 443, for Anthropic and your code host. A cluster that only gets out through a proxy will not do |
+| A way out | Straight to the internet: on port 443 for Anthropic and your code host, and on any port for the commands of agents. A cluster that only gets out through a proxy will not do |
 
 The runner tests the first two before anything starts. If one is missing, nothing starts and its log says why. It tries the limit on processes on one node only, so make sure that the others have it too.
 
@@ -69,11 +69,9 @@ agents:
   enabled: true
   claudeImage: registry.example.com/sprout-claude:sha-1234567
   # namespace: { create: false }          # only with step 3
-  network:
-    # What commands may reach. Most projects cannot install packages without this, but whatever can
-    # be reached can also receive data. A read-only mirror of your own is safer.
-    toolsHosts: ["registry.npmjs.org:443"]
 ```
+
+**Commands of agents can use the internet**, so that they can install packages and read documentation. That also means that **any code an agent can read can be sent anywhere**, private repositories included: by the code itself, by a package it installs, or by an agent that follows instructions hidden in an issue or on a web page. Your private networks, the cluster, cloud metadata and other runs stay out of reach. See [what commands can reach](#what-commands-can-reach) to change this.
 
 **5. Install or upgrade:**
 
@@ -90,12 +88,43 @@ kubectl -n sprout-agents logs deployment/sprout-runner
 
 **7. Turn agents on.** The owner of a workspace does that under **Settings → Agents**. Each person then signs in to Claude Code under **Account settings → Agents**, and **Start work** appears on issues.
 
+## What commands can reach
+
+By default every public IPv4 address, on any port, and nothing else. It goes through a gateway that each run has to itself, which refuses names that lead to a private address. The container with Claude Code reaches only Anthropic, and those that fetch and push only the code host.
+
+**Machines of yours with a public address** can be reached like any other. If some of them trust your cluster by its address, or the public addresses of your nodes offer something that others are kept from, keep commands away from them. The node a run is on is always refused:
+
+```yaml
+agents:
+  network:
+    blockedAddresses: ["198.51.100.0/24"]   # yours
+```
+
+**To allow only some hosts**, turn the internet off and list them. Without `toolsHosts` that is the npm registry. Whatever is listed can still receive data, so a read-only package mirror of your own is the safest:
+
+```yaml
+agents:
+  network:
+    openInternet: false
+    toolsHosts: ["mirror.example.com:443"]
+    # Only if it has a private address. Both are needed then.
+    privateHosts: ["mirror.example.com:443"]
+    extraGatewayEgress:
+      - to: [{ ipBlock: { cidr: 10.1.2.3/32 } }]
+        ports: [{ protocol: TCP, port: 443 }]
+```
+
+A private host can be listed in the same way while the internet is open.
+
+Programs find the gateway through the usual variables, such as `HTTPS_PROXY`. npm, pnpm, corepack, Node's `fetch`, curl, pip and git over https work. Git over SSH, and anything over UDP or IPv6, does not.
+
 ## If it does not work
 
 | What you see | What to do |
 | --- | --- |
 | `Nothing keeps a single pod from starting 4096 processes` | Set `podPidsLimit` on the nodes. Or accept it with `agents.pods.allowSharedProcessLimit: true`: one run can then keep others on its node from working |
 | `The network limits of a pod did not take effect`, or a test container that can reach something | Install a network plugin that enforces NetworkPolicy. `agents.network.allowUnrestrictedNetwork: true` starts agents anyway, but code from a repository can then reach your network |
+| A command gets `403` or `CONNECT tunnel failed` | The gateway refused the host: it leads to a private or blocked address, or `openInternet` is off and it is not listed. `502` means that the host could not be found or reached. While the run works, `kubectl -n sprout-agents logs -l sprout.kind=gateway --tail=-1` shows each attempt |
 | `ImagePullBackOff` in the agents' namespace | `kubectl -n sprout-agents describe pod <name>` says which image. Check its address, and the pull secret in **that** namespace |
 | `A pod did not start in time` | No node has room, or no volume could be made. `kubectl -n sprout-agents get events` says which |
 | *Agents are not working on this installation right now* in Sprout | The runner's log says why |
@@ -107,5 +136,6 @@ The runner tests the cluster again by itself, so there is no need to restart it 
 ## Later
 
 - **Upgrading:** repeat steps 1, 2 and 4 to 6. **Build the Claude image again each time**, also if the version of Claude Code is the same: it contains a part of Sprout that has to fit the runner. Give it a new tag, or nodes keep the old one.
+- **Upgrading from before commands could use the internet:** they can afterwards, also if you had set `agents.network.toolsHosts`. To keep to that list, set `agents.network.openInternet: false` before you upgrade.
 - **Without Helm's memory**, such as with Argo CD or `helm template`, the secret between the API and the runner would change each time. Make it yourself, at least 32 characters and the same in both namespaces, and name it in `agents.existingSecret`. Its key is `runner-secret`.
 - **Turning agents off, storage, and removing everything** are in the [chart's README](../charts/sprout/README.md#agents).

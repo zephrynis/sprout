@@ -151,6 +151,8 @@ export async function createWorld() {
     },
     hosts: { agent: ['agent.test:443'], tools: ['tools.test:443', 'private.test:443', 'localhost:8080'] },
     privateHosts: ['agent.test:443', 'tools.test:443', 'code.test:443'],
+    openInternet: true,
+    blockedAddresses: [],
     limits: defaultLimits,
     ...defaultDockerLimits,
     resources: { agent: { memory: 256 * megabyte, cpus: 0.5 }, tools: { memory: 256 * megabyte, cpus: 1 } },

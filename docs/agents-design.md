@@ -28,9 +28,9 @@ First release: someone presses **Start work** on an issue. An agent works on it 
    │           └────┬────┘       └───┬───┘  └────▲─────┘  └───┬───┘ │
    └────────────────┼────────────────┼───────────┼────────────┼─────┘
                     ▼                ▼ commits   │            ▼
-              Gateway: the only way out, with a separate list of allowed
-              hosts for each container. Also a drop box for commits
-              waiting to be published.
+              Gateway: the only way out. Commands get to the public
+              internet, every other container only to its own hosts.
+              Also a drop box for commits waiting to be published.
 ```
 
 ## 2. What Anthropic's terms allow
@@ -63,7 +63,7 @@ Headless use on a plan is currently normal use: Anthropic's [help article](https
 | --- | --- | --- | --- |
 | **API** (existing) | Permissions, queue, history, deciding what may be pushed, opening pull requests | Database, encryption key, code host tokens | Docker or cluster access |
 | **Runner** (new, one instance) | Starts, stops and watches containers from fixed templates | Docker socket, or a namespaced Role | Database, encryption key, a public port |
-| **Gateway** (new, one small container for each private network) | Forwards allowed traffic for run containers. Holds publish requests until the runner collects them | A list of hosts, a password per run container, files waiting to be checked | Any credential for those hosts |
+| **Gateway** (new, one small container for each private network) | Forwards allowed traffic for run containers. Holds publish requests until the runner collects them | What each container may reach, a password per run container, files waiting to be checked | Any credential for those hosts |
 
 **The API calls the runner**, never the other way round, so the runner knows nothing about Sprout's data and any API instance can reach it. Run state lives in Postgres and on container labels, so either side can restart.
 
@@ -164,13 +164,14 @@ Treat the issue, its comments, the repository, its dependencies and all command 
 
 | Threat | Defence | What remains |
 | --- | --- | --- |
-| **Instructions hidden in an issue or repository** | The starter sees exactly what will be sent, and who wrote it. If the issue changes first, Sprout asks again. No web tools and no access to Sprout. A person merges | Bad or subtly harmful code in the pull request. Review is the real defence |
+| **Instructions hidden in an issue or repository** | The starter sees exactly what will be sent, and who wrote it. If the issue changes first, Sprout asks again. No access to Sprout. A person merges | Bad or subtly harmful code in the pull request. Review is the real defence. **Commands can read web pages, which can hold instructions too, and can send out what the agent can read** |
 | **Repository code steals the Claude sign-in** | It runs in another container, as another user, without that volume | A bug in Claude Code, the container system or the kernel |
 | **The agent pushes elsewhere, or asks Sprout to merge** | It has no write token. The push container has one for seconds, runs nothing from the repository, and pushes only the exact branches the API allowed (section 6). Sprout has no merge operation for runs | A bug in those checks |
 | **The code host's automation runs the agent's code, and that merges, pushes or leaks** | **Not something Sprout can prevent.** Sprout refuses workflow edits by default, but existing workflows run scripts the agent *can* edit. The rules below are the real limit | **Every push can start CI, with whatever secrets and write access it has, before anyone has reviewed it.** The owner accepts this |
 | **New code slips in after review** | Publishing stops once a pull request leaves draft or enters merge automation | A moment between that check and the push. Rules on the code host are the backstop |
 | **Tampered git data attacks the publish step** | Only commits cross over, never the agent's `.git` folder, its settings or hooks. They are checked with no token and no internet, and pushed from a fresh repository | A bug in git |
-| **Code is sent elsewhere** | No direct internet. The gateway allows listed hosts only, refuses private addresses, and gives each container its own list. A read-only package mirror is recommended | **Without a mirror, an allowed registry can receive data**, for example by publishing a package. The gateway sees host names, not contents |
+| **Code is sent elsewhere** | **Nothing prevents it by default** (decision 6). An operator can hold commands to listed hosts. The containers with the Claude sign-in or a token for the code host reach only the hosts they need | **Whatever the agent can read can be sent anywhere**: code, also of private repositories, its history, and the issue. Repository code and its dependencies can do that, and so can an agent that follows hidden instructions. The gateway logs host names, not contents. Even with a list, a package registry can receive data |
+| **Commands reach the operator's network** | They get out only through the gateway. It looks up each name itself, refuses every address that is not public, and connects to the very address it checked, so neither a changed DNS entry nor a redirect gets around that. In Kubernetes a NetworkPolicy keeps the gateways to public addresses as well | Machines of the operator that have a public address and trust the cluster by it, unless they are listed in `blockedAddresses`. The node of the run is always refused |
 | **Code moves between repositories** | A run can reach only what both the workspace tracks and the starter can access. Owners can exclude a repository. Private-to-public publishing is refused by default (section 6) | Hidden instructions could make a run open **any** of those repositories, and copy between private ones. The rule is a publication policy, not data-loss prevention |
 | **One user reaches another's run or sign-in** | Every query is limited to the workspace and re-checks membership. Logs also need access to the repositories involved (section 7). Separate networks, volumes and passwords per run | A break-in to the runner reaches every sign-in |
 | **The main app is broken into** | It can only ask the runner for fixed stages | It could start runs on people's accounts, and it already holds code host tokens |
@@ -262,7 +263,7 @@ Once a run has opened a private repository, it can't publish to a public one. Th
 - **Sprout never adds a private repository's name or link to a public pull request**, marked or not. Links between the two appear only on the run page, to people who can access both.
 - **With the setting turned off**, the mark is still kept and shown on the run, and Sprout still doesn't add those names itself.
 
-**This is a publication policy, not data-loss prevention.** It does not cover package registries, a private repository's own CI, or a person copying text. The agent also knows the issue's text and the names of the repositories it may open before any mark is set. A read-only package mirror closes the registry route, and is the recommended setup.
+**This is a publication policy, not data-loss prevention.** It decides what Sprout publishes, and nothing more. **Commands of a run can send a private repository's code to any public address**, because they can use the internet (decision 6). It does not cover a private repository's own CI or a person copying text either. The agent also knows the issue's text and the names of the repositories it may open before any mark is set. To close the way through commands, an operator has to turn `openInternet` off and list nothing but a read-only package mirror.
 
 ### Changing workflow files
 
@@ -287,7 +288,7 @@ Merge, auto-merge, approve, review and *ready* are not part of it, so there is n
 - **Nobody picks them per run.** A run can use every repository the workspace tracks that the starter can access, except ones an owner has excluded. Write access on GitHub lets it change one; read access lets it only read. Projects don't track repositories of their own today.
 - **Repositories are fetched only when needed.** The agent gets the list and asks to **open** one. The API checks the person's access at that moment, sets the private mark if needed, then fetches it from its default branch.
 - Each opened repository has its own folder, starting commit, prefix, token and pull requests. In the first release they must be on the same GitHub connection.
-- The tools image and allowed hosts are set once per workspace, because the tools container starts before any repository is opened.
+- The tools image is set once per workspace, and what commands may reach once per installation, because the tools container starts before any repository is opened.
 - The pull requests link to the issue, and to each other where the private-to-public rule allows. **Merging them is not one step:** GitHub has no merge across repositories, so the descriptions say which goes first.
 
 ### Stacks
@@ -384,7 +385,7 @@ Together these keep the audit trail: who started what, where it could push, and 
 
 The page asks for new entries every 2 seconds while open. That suits the app today, which has no live updates, and needs no change to the proxy.
 
-**Settings.** *Account → Agents*: connect and disconnect Claude Code. *Workspace → Agents*, for owners: turn agents on, exclude repositories, set the branch prefix, tools image and allowed hosts, and the two risky switches, both off: *publish to public repositories after opening private ones* and *change workflow files*. It also shows the branch protection list and warnings. *Admin → Agents*: runner health, an off switch, current runs.
+**Settings.** *Account → Agents*: connect and disconnect Claude Code. *Workspace → Agents*, for owners: turn agents on, exclude repositories, set the branch prefix and tools image, and the two risky switches, both off: *publish to public repositories after opening private ones* and *change workflow files*. It also shows the branch protection list and warnings. *Admin → Agents*: runner health, an off switch, current runs.
 
 ## 10. Installing it
 
@@ -414,7 +415,7 @@ There is no ClusterRole and no `pods/exec`. A break-in to the runner therefore r
 
 **Network limits are tested, not assumed.** Kubernetes accepts NetworkPolicy even when the cluster's network plugin ignores it. The runner therefore starts a test container of each kind that tries to get out directly, and to reach hosts allowed only to another kind. If one succeeds, agents stay off and the admin page says why. An operator can override that with a setting named for what it does: `allowUnrestrictedNetwork`.
 
-**Package mirror.** The recommended source of packages is a read-only mirror the operator runs, set by address. Sprout does not bundle one. Without it, the gateway allows the public registry, and the settings page says that data could leave that way.
+**What commands may reach.** The public internet, unless the operator sets `agents.network.openInternet` to false. Then it is what `agents.network.toolsHosts` lists: the npm registry, or better a read-only package mirror of the operator's own. Sprout does not bundle one. A mirror with a private address has to be in `privateHosts` too, with or without a list.
 
 **Images.** Sprout publishes the runner, the gateway, git and a tools image. The Claude image is built by the operator from a Dockerfile we supply, at a pinned version with automatic updates off (decision 1). Compose does this by itself. Helm users build and push it once per version of Sprout, because it also contains Sprout's own programs around Claude Code.
 
@@ -535,7 +536,7 @@ The details are in [agents-publishing.md](agents-publishing.md).
 - **The starter hears of a run that ended**, unless they or an owner stopped it. It *needs you* if the sign-in has ended or a push is unclear. There is no news yet while a run is still going on.
 - **With several repositories that agents may use, nobody can start one** until *open* exists (step 11). The dialog says so and sends owners to the settings.
 
-Left to later steps: settings for the branch prefix, the tools image and the allowed hosts, which have columns but no page; the operator's own limit on time, which the runner does not tell, so the page names the usual 60 minutes; saying on a pull request's page that it is frozen; and knowing whose account a deleted run was to use. `agent_runs_at_runner` does not say, so changing any sign-in first has the runner stop every deleted run it has not yet confirmed as removed, also those of other people. That is safe, but one that cannot be stopped holds up everyone's changes. Keeping the account in that table would avoid it, and needs a migration.
+Left to later steps: settings for the branch prefix and the tools image, which have columns but no page (that for allowed hosts is not used: the operator decides, see decision 6); the operator's own limit on time, which the runner does not tell, so the page names the usual 60 minutes; saying on a pull request's page that it is frozen; and knowing whose account a deleted run was to use. `agent_runs_at_runner` does not say, so changing any sign-in first has the runner stop every deleted run it has not yet confirmed as removed, also those of other people. That is safe, but one that cannot be stopped holds up everyone's changes. Keeping the account in that table would avoid it, and needs a migration.
 
 ### What step 10 settled
 
@@ -554,16 +555,28 @@ Left to later steps: settings for the branch prefix, the tools image and the all
 - **Images are fetched beforehand**, by a small pod on every node. A pod has two minutes to start, because whoever pressed the button waits for it, and a first download can take longer. A wrong image also shows when it is installed and not when someone signs in.
 - **The runner keeps testing the cluster until it passes**, and then says so in its log. Just after the installation the first test can come too early.
 
+### What the first run on a real installation changed
+
+Its commands could not reach anything, for two reasons:
+
+- **The chart allowed no host at all.** The runner for Docker allowed the npm registry unless told otherwise, but the chart passed on its own empty list. The gateway then rightly refused the registry too.
+- **Node's own `fetch` ignores the usual variables for a proxy.** So corepack, which uses it, looked up the registry itself, and in that container no name can be looked up. Node goes by the variables if `NODE_USE_ENV_PROXY` is 1, from versions 22.21 and 24 on. A tools image with an older Node still needs another way to get pnpm or Yarn.
+
+With that came decision 6 as it is now. Only a host that a container has on its own list can have a private address, so commands do not get to a code host in the operator's network that fetching may reach.
+
+- **Only IPv4 and TCP.** A host that has only IPv6 cannot be reached, and neither can anything over UDP.
+- **A program has to know about the gateway.** Those that ignore the variables, such as `ssh`, find no way out. Git works over http and https.
+
 ## 13. Decisions for the owner
 
-**3, 4, 10 and 11 are decided.** The others are recommendations and still open; 12 is new.
+**3, 4, 6, 10 and 11 are decided.** The others are recommendations and still open; 12 is new.
 
 1. **Who supplies the Claude Code image?** *Recommend:* operators build it from our Dockerfile, and Sprout does not publish one. That avoids distributing it, but operators who host it for others still need to accept Anthropic's Commercial Terms. Publishing an image is easier for Helm users, but makes the project the one distributing it.
 2. **Two containers for each work stage?** *Recommend:* yes. One container is simpler and gives Claude its normal shell, but repository code could then read the Claude sign-in. The cost is that Claude works through a less familiar command tool. The trial should measure that.
 3. **Decided: a run acts without an open browser**, for as long as it lasts, only on its own branches and its own pull requests, in workspace repositories the starter can access.
 4. **Decided: it pushes as often as it wants without asking**, under the workspace's branch prefix. It can open pull requests, in several repositories and as stacks, native ones later. Sprout never merges, approves or marks ready for it. CI running before review is an accepted risk; section 5 says what that means for `main`.
 5. **Whose name is on the pull request?** *Recommend:* the person who started it, marked as made by an agent. Using the app's name would let the starter approve it, but breaks Sprout's rule that the workspace connection only reads.
-6. **Which hosts may the tools container reach?** *Recommend:* a read-only package mirror where the operator has one, otherwise the npm registry, with others added by a workspace owner. Blocking everything is safer, but most projects could not install dependencies.
+6. **Decided: commands can use the internet.** On 24 December 2026 the owner replaced the earlier recommendation, a package mirror or the npm registry and nothing else. The tools container reaches every public address, and nothing on a private network, in the cluster or of another run. **The price is that any code the agent can read can now be sent out**, by repository code, by a dependency, or by an agent that was tricked. An operator can go back to a list. All other containers keep theirs.
 7. **Are logs kept for 30 days, readable by the starter and owners who can access every repository involved, acceptable?** *Recommend:* yes, with a setting for the length.
 8. **GitHub only in the first release?** *Recommend:* yes.
 9. **What if a person pushes to an agent's branch?** *Recommend:* the agent may add to it but no longer rewrite it. Letting it rewrite keeps stacks tidy more easily, but could lose the person's work.

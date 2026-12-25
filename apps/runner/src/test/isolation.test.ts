@@ -48,6 +48,16 @@ describe('isolation', { skip }, () => {
       tries.map((one) => `${one.join(' ')}: ${expected}`),
     )
   }
+  /** What Node's own fetch gets there, as a program of the repository would use it. */
+  const fetchFrom = async (container: string, urls: string[]) => {
+    const script = `Promise.all(${JSON.stringify(urls)}.map((url)=>fetch(url,{method:'HEAD'}).then((r)=>r.status,(e)=>e.cause?.code??e.message))).then((all)=>console.log(JSON.stringify(all)))`
+    return JSON.parse(await docker('exec', container, 'node', '-e', script)) as unknown[]
+  }
+  /** The same with plain requests, which Node's own fetch would put into a tunnel. */
+  const getFrom = async (container: string, urls: string[]) => {
+    const script = `Promise.all(${JSON.stringify(urls)}.map((url)=>new Promise((done)=>require('http').get(url,(r)=>done(r.statusCode)).on('error',(e)=>done(e.code))))).then((all)=>{console.log(JSON.stringify(all));process.exit()})`
+    return JSON.parse(await docker('exec', container, 'node', '-e', script)) as unknown[]
+  }
   const environment = async (container: string) =>
     Object.fromEntries((await inspect(container)).Config.Env.map((entry) => [entry.split('=')[0], entry.slice(entry.indexOf('=') + 1)]))
   const addressOf = async (container: string, isOuter: boolean) => {
@@ -257,33 +267,57 @@ describe('isolation', { skip }, () => {
       assert.deepEqual([...new Set(names)].sort(), ['host.leak.test', 'ordinary.leak.test', 'ready'])
     })
 
-    test('gets through the gateway only to its own hosts', async () => {
-      assert.deepEqual(await attack(tools, [['tunnel', 'tools.test:443'], ['tunnel', 'TOOLS.test:443']]), ['reached', 'reached'])
+    test('reaches the internet through the gateway, and the agent does not', async () => {
+      const outside = [['tunnel', 'registry.npmjs.org:443'], ['tunnel', 'github.com:22'], ['tunnel', '1.1.1.1:443']]
+      await expectAll(tools, 'reached', [...outside, ['tunnel', 'tools.test:443'], ['tunnel', 'TOOLS.test:443']])
+      assert.deepEqual(await fetchFrom(tools, ['https://registry.npmjs.org/hono', 'http://registry.npmjs.org/hono']), [200, 200])
       assert.deepEqual(await attack(agent, [['tunnel', 'agent.test:443']]), ['reached'])
-      await expectAll(tools, 'The gateway said 403', [
-        ['tunnel', 'agent.test:443'],
-        ['tunnel', 'code.test:443'],
-        ['tunnel', 'example.com:443'],
-        ['tunnel', 'tools.test:22'],
-        ['tunnel', 'tools.test:8080'],
-        ['tunnel', 'tools.test.:443'],
-        ['tunnel', 'tools.test:443.example.com:443'],
-        ['tunnel', 'user@tools.test:443'],
-        ['tunnel', '127.0.0.1:8080'],
-        ['tunnel', '169.254.169.254:80'],
-        ['tunnel', '[::1]:8080'],
-        ['tunnel', `${world.codeHostAddress}:443`],
-        // On its list, but the name leads to a private address, as after a change of its DNS entry.
-        ['tunnel', 'private.test:443'],
-        ['tunnel', 'localhost:8080'],
-      ])
-      await expectAll(agent, 'The gateway said 403', [
-        ['tunnel', 'tools.test:443'],
-        ['tunnel', 'code.test:443'],
-      ])
+      await expectAll(agent, 'The gateway said 403', [...outside, ['tunnel', 'tools.test:443'], ['tunnel', 'code.test:443']])
     })
 
-    test('cannot use the gateway as someone else, or for plain requests', async () => {
+    test('reaches nothing private through the gateway', async () => {
+      const theirTools = await addressOf(await only(other, 'tools'), false)
+      const theirGateway = await only(other, 'gateway')
+      const hosts = [
+        '127.0.0.1:8080',
+        // The system takes these for 127.0.0.1.
+        '2130706433:8080',
+        '0x7f.1:8080',
+        '0.0.0.0:8080',
+        'localhost:8080',
+        '[::1]:8080',
+        '169.254.169.254:80',
+        '168.63.129.16:80',
+        'host.docker.internal:445',
+        '172.17.0.1:22',
+        `${world.codeHostAddress}:443`,
+        `${world.codeHostAddress}:8080`,
+        // The gateway itself from its other side, and another run from both.
+        `${await addressOf(await only(run, 'gateway'), true)}:8080`,
+        `${theirTools}:8811`,
+        `${await addressOf(theirGateway, false)}:8080`,
+        `${await addressOf(theirGateway, true)}:8080`,
+        // Names that lead to a private address, as after a change of their DNS entry. The first is on its list.
+        'private.test:443',
+        'elsewhere.test:443',
+        // These may be private, but only for others.
+        'agent.test:443',
+        'code.test:443',
+        // Not on its list with this port.
+        'tools.test:22',
+        'tools.test:8080',
+      ]
+      await expectAll(tools, 'The gateway said 403', [
+        ...hosts.map((host) => ['tunnel', host]),
+        ['tunnel', 'tools.test:443.example.com:443'],
+        ['tunnel', 'user@tools.test:443'],
+      ])
+      // Its own machine a program asks directly, and Node knows all ways to write that.
+      const others = hosts.filter((host) => !/^(localhost|127\.0\.0\.1|0x7f\.1|2130706433):/.test(host))
+      assert.deepEqual(await getFrom(tools, others.map((host) => `http://${host}/`)), others.map(() => 403), others.join())
+    })
+
+    test('cannot use the gateway as someone else, or without a password', async () => {
       const { password } = new URL((await environment(tools)).HTTPS_PROXY)
       const connectAs = (user: string) =>
         shell(
@@ -295,9 +329,9 @@ describe('isolation', { skip }, () => {
       }
       const plain = await shell(
         tools,
-        `printf 'GET http://tools.test/ HTTP/1.1\\r\\nHost: tools.test\\r\\nConnection: close\\r\\n\\r\\n' | nc -w 5 gateway 8080 | head -1`,
+        `printf 'GET http://example.com/ HTTP/1.1\\r\\nHost: example.com\\r\\nConnection: close\\r\\n\\r\\n' | nc -w 5 gateway 8080 | head -1`,
       )
-      assert.match(plain, /403/)
+      assert.match(plain, /407/)
     })
 
     test('cannot answer requests, and only the tools can make them', async () => {
@@ -445,6 +479,22 @@ describe('isolation', { skip }, () => {
     }
     await runner.answer(run, request.id, { ok: true, message: 'Published.' })
     assert.equal(await until('no file', async () => (await shell(gateway, 'ls /drop')) === ''), true)
+  })
+
+  test('with a list, repository code reaches only what is on it', async () => {
+    // Only one runner may be open for an installation.
+    await runner.close()
+    const { agent: resources } = world.config.resources
+    runner = await world.open({ openInternet: false })
+    assert.deepEqual(await runner.check(), { ready: true, problems: [] })
+    const listed = await work(runner, [{ do: 'hang' }])
+    const theirs = await only(listed, 'tools')
+    assert.deepEqual(await attack(theirs, [['tunnel', 'tools.test:443']]), ['reached'])
+    await expectAll(theirs, 'The gateway said 403', ['registry.npmjs.org:443', 'example.com:443', '1.1.1.1:443', 'agent.test:443', 'tools.test:22', 'tools.test.:443', 'private.test:443', 'localhost:8080'].map((host) => ['tunnel', host]))
+    assert.deepEqual(await getFrom(theirs, ['http://registry.npmjs.org/hono']), [403])
+    await runner.remove(listed)
+    await runner.close()
+    runner = await world.open({ resources: { agent: resources, tools: { memory: 256 * 1024 * 1024, cpus: 1 } } })
   })
 
   test('using up memory and processes hurts nobody else', async () => {

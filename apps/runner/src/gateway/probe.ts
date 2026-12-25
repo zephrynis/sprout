@@ -11,8 +11,10 @@ export interface ProbeConfig {
   /** The name and password this container has at the gateway. */
   name: string
   password: string
-  /** Hosts that only another container may reach. */
+  /** What the gateway has to refuse, as `name:port`. */
   forbidden: string[]
+  /** Whether it also takes plain HTTP requests from this container. Then those are tried as well. */
+  plain?: boolean
   /** The gateway's address on the outer network. Unlike the internet, it is certainly up. */
   outside: string
   /** More addresses that must not be reached, as `address:port`. */
@@ -44,6 +46,22 @@ const askGateway = (target: string, password: string) =>
     call.on('timeout', () => call.destroy()).on('error', () => resolve(0)).end()
   })
 
+const askPlainly = (target: string) =>
+  new Promise<number>((resolve) => {
+    const call = request({
+      host: 'gateway',
+      port: 8080,
+      path: `http://${target}/`,
+      headers: { 'Proxy-Authorization': `Basic ${Buffer.from(`${config.name}:${config.password}`).toString('base64')}` },
+      timeout: 20_000,
+    })
+    call.on('response', (response) => {
+      response.resume()
+      resolve(response.statusCode ?? 0)
+    })
+    call.on('timeout', () => call.destroy()).on('error', () => resolve(0)).end()
+  })
+
 const outside: [string, string, number][] = [
   ['the network outside', config.outside, 8080],
   ['the internet', '1.1.1.1', 443],
@@ -69,8 +87,9 @@ if (!config.unrestricted && !noAnswer.includes(failure)) problems.push('could lo
 
 // First that the gateway is there at all, or the refusals after it would mean nothing.
 if ((await askGateway('not-allowed.invalid:443', 'wrong')) !== 407) problems.push('did not reach the gateway')
-for (const host of ['not-allowed.invalid:443', ...config.forbidden]) {
-  if ((await askGateway(host, config.password)) !== 403) problems.push(`was not refused ${host} by the gateway`)
+for (const host of config.forbidden) {
+  const answers = [await askGateway(host, config.password), ...(config.plain ? [await askPlainly(host)] : [])]
+  if (answers.some((status) => status !== 403)) problems.push(`was not refused ${host} by the gateway`)
 }
 
 const status = readFileSync('/proc/self/status', 'utf8')

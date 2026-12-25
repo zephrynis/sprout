@@ -168,11 +168,18 @@ agents:
     # Agents only start if the cluster is seen to enforce NetworkPolicy. With this they start anyway,
     # and code from a repository can then reach your network and the internet.
     allowUnrestrictedNetwork: false
-    # Hosts, as name:port, that the commands of an agent may reach, such as a package mirror. Whatever
-    # can be reached here can also receive data.
-    toolsHosts: []
-    # Those of them that have a private address. Allow the way there below as well.
+    # Lets the commands of an agent reach every public address, to install packages and read
+    # documentation. Code that the agent can read can then be sent anywhere. With false they reach only
+    # `toolsHosts`. Private networks, the cluster and other runs stay out of reach either way.
+    openInternet: true
+    # Hosts, as name:port. With openInternet they only matter for hosts that are private.
+    toolsHosts: ["registry.npmjs.org:443"]
+    # Those of them that have a private address, such as a package mirror. Allow the way there below as well.
     privateHosts: []
+    # Public IPv4 addresses or ranges that commands must not reach all the same, such as other nodes or
+    # machines of yours that trust this cluster. The node a run is on is always among them.
+    blockedAddresses: []
+    #  - 198.51.100.0/24
     # More egress rules for the gateways, as in a NetworkPolicy. They reach only public addresses otherwise.
     extraGatewayEgress: []
     #  - to: [{ ipBlock: { cidr: 10.1.2.3/32 } }]

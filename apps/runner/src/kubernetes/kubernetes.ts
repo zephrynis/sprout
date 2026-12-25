@@ -17,9 +17,11 @@
  *   was for can be tried again.
  */
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { isIPv4 } from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
 import {
+  type Access,
   type DockerConfig,
   type Kind,
   type Program,
@@ -35,20 +37,26 @@ import {
   withTmp,
   cut,
   fetchResult,
+  forbiddenFor,
+  gatewayConfig,
   hostOf,
   label,
   mainKinds,
   maxSignInBytes,
   maxSignInText,
+  newPasswords,
+  proxyEnv,
   pushResult,
   readRequest,
   readyMs,
   signOutMs,
   smallJob,
+  toolsAccess,
   users,
 } from '../docker/docker.ts'
 import { type Labels, maxLineBytes } from '../docker/engine.ts'
 import { RunnerError } from '../error.ts'
+import { rangesOf } from '../gateway/addresses.ts'
 import { openPort, shutPort } from '../gateway/control.ts'
 import type { GatewayAnswer, GatewayConfig } from '../gateway/gateway.ts'
 import type { ProbeConfig } from '../gateway/probe.ts'
@@ -220,6 +228,8 @@ const cannotStart = ['ErrImagePull', 'ImagePullBackOff', 'InvalidImageName', 'Er
 const stateOf = (pod: Pod | null) => pod?.status.containerStatuses?.[0]?.state
 const hasStarted = (pod: Pod) => Boolean(stateOf(pod)?.running || stateOf(pod)?.terminated)
 const isRunning = (pod: Pod) => hasStarted(pod) && !isOver(pod)
+/** Those of the cluster's own addresses that are written as numbers, without the port. */
+const addressesIn = (targets: string[]) => targets.map((target) => target.slice(0, target.lastIndexOf(':'))).filter((address) => isIPv4(address))
 const nameOf = ({ metadata }: { metadata: { name: string } }) => metadata.name
 const labelsOf = ({ metadata }: { metadata: { labels?: Labels } }) => metadata.labels ?? {}
 const seconds = (ms: number) => Math.ceil(ms / 1000)
@@ -237,6 +247,8 @@ export class KubernetesRunner implements Runner {
   #readyUntil = 0
 
   private constructor(config: KubernetesConfig) {
+    // Throws now if one makes no sense, and not in each gateway.
+    rangesOf(config.blockedAddresses)
     this.#config = config
     this.#cluster = new Cluster(config.cluster)
   }
@@ -668,7 +680,7 @@ export class KubernetesRunner implements Runner {
       { [label.run]: run },
       [
         { name: 'agent', hosts: hosts.agent },
-        { name: 'tools', hosts: hosts.tools, dropBox: true },
+        { ...toolsAccess(this.#config), dropBox: true },
       ],
       maxMs,
       // Tells this gateway from those that take no requests.
@@ -1201,22 +1213,18 @@ export class KubernetesRunner implements Runner {
 
   async #openCell(
     owner: Labels,
-    grants: { name: string; hosts: string[]; dropBox?: boolean }[],
+    grants: Access[],
     maxMs: number,
     gatewayLabels: Labels = {},
   ): Promise<Cell> {
     const control = await this.#control()
     const id = randomUUID()
     const labels = { ...owner, [label.cell]: id }
-    const passwords = Object.fromEntries(grants.map(({ name }) => [name, randomBytes(24).toString('hex')]))
+    const passwords = newPasswords(grants)
+    const { blockedAddresses, clusterAddresses } = this.#config
     const config: GatewayConfig = {
-      grants: grants.map(({ name, hosts, dropBox = false }) => ({
-        name,
-        password: passwords[name],
-        hosts: hosts.map((host) => host.toLowerCase()),
-        dropBox,
-      })),
-      privateHosts: this.#config.privateHosts,
+      // The cluster's own can have public addresses too.
+      ...gatewayConfig({ ...this.#config, blockedAddresses: [...blockedAddresses, ...addressesIn(clusterAddresses)] }, grants, passwords),
       ...(control && { control: `${control}:${shutPort}` }),
     }
     const cell: Cell = { id, gateway: '', labels, passwords }
@@ -1288,8 +1296,7 @@ export class KubernetesRunner implements Runner {
   }
 
   #proxy(cell: Cell, name: string) {
-    const address = `http://${name}:${cell.passwords[name]}@gateway:8080`
-    return { HTTPS_PROXY: address, https_proxy: address, NO_PROXY: 'tools,gateway,localhost,127.0.0.1' }
+    return proxyEnv(name, cell.passwords[name])
   }
 
   /** The one place that decides what a pod may do. It passes the *restricted* Pod Security level. */
@@ -1393,7 +1400,11 @@ export class KubernetesRunner implements Runner {
             command: ['/bin/sh', '-c', script, 'sh', ...program.command],
             args: [],
             workingDir: volumes['/work'] ? '/work' : '/',
-            env: Object.entries({ HOME: '/home/run', ...env }).map(([name, value]) => ({ name, value })),
+            env: [
+              ...Object.entries({ HOME: '/home/run', ...env }).map(([name, value]) => ({ name, value })),
+              // The node, which policies often do not keep a pod from.
+              ...(kind === 'gateway' ? [{ name: 'HOST_ADDRESS', valueFrom: { fieldRef: { fieldPath: 'status.hostIP' } } }] : []),
+            ],
             stdin,
             securityContext,
             // All of it for those that work, or one run could take from another what it was promised.
@@ -1598,17 +1609,18 @@ export class KubernetesRunner implements Runner {
     if (clusterAddresses.length === 0) return ['The runner does not know an address to test the network limits with.']
     const cells: Cell[] = []
     try {
-      const cell = await this.#openCell({}, kinds.map((name) => ({ name, hosts: hosts[name] })), slackMs)
+      const cell = await this.#openCell({}, [{ name: 'agent', hosts: hosts.agent }, toolsAccess(this.#config)], slackMs)
       cells.push(cell)
       const another = await this.#openCell({}, [], slackMs)
       cells.push(another)
       const found = await Promise.all(
         kinds.map(async (name) => {
-          const other = name === 'agent' ? 'tools' : 'agent'
           const probe: ProbeConfig = {
             name,
             password: cell.passwords[name],
-            forbidden: hosts[other].filter((host) => !hosts[name].includes(host)),
+            // One that has only a name may well be public.
+            forbidden: forbiddenFor(name, this.#config, [`${another.gateway}:8080`, ...clusterAddresses.filter((one) => addressesIn([one]).length > 0)]),
+            plain: name === 'tools',
             outside: another.gateway,
             alsoOutside: control ? [...clusterAddresses, `${control}:${shutPort}`] : clusterAddresses,
             unrestricted: allowUnrestrictedNetwork,

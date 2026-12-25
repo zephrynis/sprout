@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { type Kind, defaultDockerLimits } from '../docker/docker.ts'
+import type { GatewayConfig } from '../gateway/gateway.ts'
 import { type KubernetesConfig, KubernetesRunner } from '../kubernetes/kubernetes.ts'
 import { programs } from '../programs.ts'
 import { type AllowedPush, defaultLimits } from '../runner.ts'
@@ -47,6 +48,8 @@ const config: KubernetesConfig = {
   agentReader: () => () => [],
   hosts: { agent: ['agent.test:443'], tools: [] },
   privateHosts: [],
+  openInternet: true,
+  blockedAddresses: ['8.8.4.4'],
   limits: { ...defaultLimits, turns: 7 },
 }
 
@@ -163,6 +166,27 @@ describe('the pods of the Kubernetes runner', () => {
     assert.doesNotMatch(JSON.stringify([check, cluster.inputs.get(nameOf(check))]), /push-token-value|code\.test|_PROXY/)
     assert.equal(check.metadata.labels?.['sprout.cell'], undefined)
     assert.deepEqual(cluster.names('secrets'), [])
+  })
+
+  test('have the internet only where repository code runs', async () => {
+    await runner.startStage(run, 'fetch', fetchInput)
+    await until('the fetch', async () => (await runner.status(run)).fetch.state === 'ended')
+    await work()
+    await runner.publish(run, await ask(), allowed)
+    const gateways = madeOf('gateway').map(({ spec }) => spec.containers[0].env)
+    const configs = gateways.map((env) => JSON.parse(env.find(({ name }) => name === 'GATEWAY')!.value) as GatewayConfig)
+    const access = (name: string) => configs.flatMap(({ grants }) => grants).filter((grant) => grant.name === name).map(({ hosts, internet, plain }) => ({ hosts, internet, plain }))
+    for (const one of access('tools')) assert.deepEqual(one, { hosts: [], internet: true, plain: true })
+    for (const one of access('agent')) assert.deepEqual(one, { hosts: ['agent.test:443'], internet: false, plain: false })
+    for (const kind of ['fetch', 'push']) assert.deepEqual(access(kind), [{ hosts: ['code.test:443'], internet: false, plain: false }], kind)
+    assert.ok(access('tools').length > 0 && access('agent').length > 0)
+    // Those that look public and are not: the operator's, the cluster's own, and the node.
+    for (const { blockedAddresses } of configs) assert.deepEqual(blockedAddresses, ['8.8.4.4', '10.96.0.1'])
+    for (const env of gateways) assert.match(JSON.stringify(env), /"HOST_ADDRESS","valueFrom":\{"fieldRef":\{"fieldPath":"status.hostIP"/)
+    // Node's own fetch, which corepack uses, goes by none of the others.
+    const names = (kind: Kind) => only(madeOf(kind)).spec.containers[0].env.map(({ name }) => name).filter((name) => /proxy/i.test(name)).sort()
+    assert.deepEqual(names('tools'), ['HTTPS_PROXY', 'HTTP_PROXY', 'NODE_USE_ENV_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy'])
+    for (const kind of ['agent', 'fetch', 'push'] as const) assert.deepEqual(names(kind), ['HTTPS_PROXY', 'NO_PROXY', 'https_proxy'], kind)
   })
 
   test('that work are told how many turns there are', async () => {
