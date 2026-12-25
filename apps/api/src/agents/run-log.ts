@@ -13,6 +13,7 @@ import { db } from '../db/client.ts'
 import { agentRunBranches, agentRunEvents, agentRunPushes, agentRunRepositories, agentRuns, type integrations, connections } from '../db/schema.ts'
 import { ApiError } from '../http.ts'
 import { findRepository } from '../pulls/repositories.ts'
+import { isThere } from './opening.ts'
 import { findRun, isActive, mayManage } from './runs.ts'
 
 /** The most entries in one answer. */
@@ -101,6 +102,7 @@ function asRequests(rows: Push[]) {
       id: last.id,
       result: last.result,
       reason: last.reason,
+      repository: last.repositoryName,
       at: last.createdAt,
       branches: branches.filter(({ result }) => result === last.result).map((row) => ({ name: row.branchName, commit: row.afterSha, isRewritten: row.rewritten })),
     }
@@ -114,8 +116,9 @@ export async function readLog(auth: Auth, id: string, after: number) {
     const message = `It can quote code, so only ${starterName ? `${starterName}, who started it,` : 'whoever started it'} and workspace owners can read it.`
     return { hidden: { reason: 'member', message } satisfies Hidden }
   }
-  const opened = await db.select().from(agentRunRepositories).where(eq(agentRunRepositories.runId, id)).orderBy(asc(agentRunRepositories.createdAt))
-  const hidden = await whyHidden(auth, opened)
+  const readOpened = () => db.select().from(agentRunRepositories).where(eq(agentRunRepositories.runId, id)).orderBy(asc(agentRunRepositories.createdAt))
+  const before = await readOpened()
+  const hidden = await whyHidden(auth, before)
   if (hidden) return { hidden }
 
   // Before the entries: once a run has ended, no more of them can come.
@@ -135,6 +138,11 @@ export async function readLog(auth: Auth, id: string, after: number) {
       .where(eq(agentRunRepositories.runId, id))
       .orderBy(asc(agentRunBranches.createdAt), asc(agentRunBranches.id)),
   ])
+  // What was just read can quote a repository that was opened only after the first question.
+  const opened = await readOpened()
+  const isNew = ({ id: openedId }: (typeof opened)[number]) => !before.some((one) => one.id === openedId)
+  const hiddenNow = await whyHidden(auth, opened.filter(isNew))
+  if (hiddenNow) return { hidden: hiddenNow }
   const hasMore = events.length > PAGE
   return {
     hidden: null,
@@ -143,6 +151,9 @@ export async function readLog(auth: Auth, id: string, after: number) {
     events: events.slice(0, PAGE).map((event) => ({ sequence: event.sequence, at: event.createdAt, ...eventBody(event) })),
     pushes: asRequests(pushes),
     branches,
-    startedFrom: opened.flatMap(({ name, baseBranch, baseSha }) => (baseSha ? [{ repository: name, branch: baseBranch, commit: baseSha }] : [])),
+    startedFrom: opened.flatMap((one) =>
+      // `at`: when the agent opened it. Null for the one that the run had from the start.
+      isThere(one) ? [{ repository: one.name, branch: one.baseBranch, commit: one.baseSha!, at: run.offered.length > 0 ? one.createdAt : null }] : [],
+    ),
   }
 }

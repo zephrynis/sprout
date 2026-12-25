@@ -169,6 +169,13 @@
       "when": 1798136551173,
       "tag": "0023_agent_run_account_revision",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798203941799,
+      "tag": "0024_agent_several_repositories",
+      "breakpoints": true
     }
   ]
 }

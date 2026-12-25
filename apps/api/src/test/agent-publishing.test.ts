@@ -37,9 +37,12 @@ const { lookAtRuns } = await import('../agents/worker.ts')
 
 const secret = 'runner-secret-for-tests-0123456789'
 const sha = (letter: string) => letter.repeat(40)
-const cleanUrl = 'https://code.test/acme/website.git'
+const urlOf = (name: string) => `https://code.test/${name}.git`
+const cleanUrl = urlOf('acme/website')
 const integrationId = randomUUID()
 const repositoryId = randomUUID()
+/** The other one, acme/api. */
+const apiId = randomUUID()
 const email = '11+ada@users.noreply.127.0.0.1'
 
 let github: Awaited<ReturnType<typeof startPublishingHost>>
@@ -84,7 +87,7 @@ class Runner extends FakeRunner {
     await hooks.arriving?.()
     pushes.push({ request, allowed })
     // The stand-in host speaks plain http, which the runner rightly refuses.
-    const result = await super.publish(id, request, { ...allowed, url: cleanUrl })
+    const result = await super.publish(id, request, { ...allowed, url: urlOf(allowed.repository) })
     await hooks.leaving?.()
     return result
   }
@@ -111,7 +114,11 @@ before(async () => {
     ...{ config: { clientId: app.id }, secrets: sealIntegration(integrationId, { clientSecret: app.secret }) },
   })
   const [installed] = await db.insert(connections).values({ integrationId, ownerType: 'workspace', workspaceId, method: 'app', name: 'acme' }).returning()
-  await db.insert(repositories).values({ id: repositoryId, workspaceId, integrationId, connectionId: installed.id, hostId: '1', name: 'acme/website', private: false })
+  const shown = { workspaceId, integrationId, connectionId: installed.id, private: false }
+  await db.insert(repositories).values([
+    { ...shown, id: repositoryId, hostId: '1', name: 'acme/website' },
+    { ...shown, id: apiId, hostId: '2', name: 'acme/api' },
+  ])
   await db.insert(agentSettings).values({ workspaceId, enabled: true })
   const [account] = await db.insert(agentAccounts).values({ userId: adaId, provider: 'claude', volumeId, status: 'connected' }).returning()
   accountId = account.id
@@ -122,7 +129,8 @@ before(async () => {
       const { allowed } = pushes.at(-1)!
       if (instead) return instead(allowed)
       made++
-      for (const { name, commit } of allowed.branches) github.state.branches.set(name, commit)
+      const { branches } = allowed.repository === 'acme/api' ? github.state.api : github.state
+      for (const { name, commit } of allowed.branches) branches.set(name, commit)
     },
   })
   world.accounts.set(volumeId, { kind: 'fake', expiresAt: null })
@@ -159,7 +167,7 @@ beforeEach(async () => {
   connectionId = await connect(adaId, '11', 'ada')
   await connect(ownerId, '10', 'olga')
   await db.update(agentSettings).set({ allowWorkflowChanges: false })
-  world.repositories.set(cleanUrl, new Map([['main', sha('a')]]))
+  for (const name of ['acme/website', 'acme/api']) world.repositories.set(urlOf(name), new Map([['main', sha('a')]]))
 })
 
 type Part = { name?: string; commit: string; title?: string }
@@ -319,10 +327,99 @@ describe('publishing from a run', () => {
     assert.deepEqual(provenHosts, ['https://github.com'])
   })
 
-  test('says no to everything but publishing', async () => {
+  test('says no to a repository that it was not started with, and to syncing', async () => {
     const run = await startRun([], [{ do: 'ask', request: { kind: 'open', repository: 'acme/api' } }, { do: 'ask', request: { kind: 'sync', repository: 'acme/website' } }])
     await ends(run.id)
     assert.deepEqual(answers.map(({ ok }) => ok), [false, false])
+  })
+
+  /** As if the agent had opened that one, too. */
+  const alsoOpened = async (runId: string, changes: Partial<typeof agentRunRepositories.$inferInsert> = {}) => {
+    await db.insert(agentRunRepositories).values({
+      ...{ runId, repositoryId: apiId, integrationId, hostId: '2', name: 'acme/api', access: 'write', visibility: 'public' },
+      ...{ baseBranch: 'main', baseSha: sha('a'), ...changes },
+    })
+  }
+  /** The same branch in each of these, one after the other. */
+  const inEach = (branchPrefix: string, ...names: string[]) =>
+    names.map((repository, i): AgentStep => ({
+      do: 'ask',
+      request: { kind: 'publish', repository, branches: [{ name: nameOf({ branchPrefix }), commit: sha('bcdef'[i]), title: `For ${repository}`, description: 'What changed.' }] },
+    }))
+  const startInBoth = async (names: string[], changes?: Parameters<typeof alsoOpened>[1]) => {
+    const run = await startRun([])
+    steps.set(run.input, inEach(run.branchPrefix, ...names))
+    await alsoOpened(run.id, changes)
+    return run
+  }
+
+  test('publishes to each repository that it has opened, and keeps their branches apart', async () => {
+    const run = await startInBoth(['acme/website', 'acme/api', 'acme/api'])
+    await ends(run.id)
+    assert.deepEqual(answers.map(({ ok }) => ok), [true, true, true])
+    assert.deepEqual(pushes.map(({ allowed: { repository, branches: [{ expected, commit }] } }) => [repository, expected, commit]), [
+      ['acme/website', null, sha('b')],
+      ['acme/api', null, sha('c')],
+      ['acme/api', sha('c'), sha('d')],
+    ])
+    assert.deepEqual([github.state.pulls, github.state.api.pulls].map((pulls) => pulls.map(({ title }) => title)), [['For acme/website'], ['For acme/api']])
+    const saved = await db
+      .select({ repository: agentRunRepositories.name, commit: agentRunBranches.pushedSha, number: agentRunBranches.pullRequestNumber })
+      .from(agentRunBranches)
+      .innerJoin(agentRunRepositories, eq(agentRunRepositories.id, agentRunBranches.runRepositoryId))
+      .orderBy(asc(agentRunRepositories.name))
+    assert.deepEqual(saved, [
+      { repository: 'acme/api', commit: sha('d'), number: 1 },
+      { repository: 'acme/website', commit: sha('b'), number: 1 },
+    ])
+    const { body } = await ada.get(`/agents/runs/${run.id}/log?after=0`)
+    assert.deepEqual(body.pushes.map(({ repository }: { repository: string }) => repository), ['acme/website', 'acme/api', 'acme/api'])
+  })
+
+  test('publishes nothing where its starter could only read, or what has not arrived', async () => {
+    for (const [changes, why] of [
+      [{ access: 'read' }, /could only read acme\/api/],
+      [{ opening: 'fetching' }, /has not opened it/],
+      [{ baseSha: null }, /has not opened it/],
+    ] as const) {
+      answers = []
+      const run = await startInBoth(['acme/api'], changes)
+      await ends(run.id)
+      assert.equal(answers[0].ok, false)
+      assert.match(answers[0].message, why)
+      assert.deepEqual([pushes, github.writes()], [[], []])
+      await db.delete(agentRuns)
+    }
+  })
+
+  test('once a private one was opened nothing goes to a public one, unless an owner allows that', async () => {
+    const run = await startInBoth(['acme/website', 'acme/website', 'acme/website'])
+    await until('the first', () => answers.length === 1)
+    // As opening does. What was published before stays.
+    await db.update(agentRunRepositories).set({ visibility: 'private' }).where(eq(agentRunRepositories.repositoryId, apiId))
+    await db.update(agentRuns).set({ openedPrivateAt: new Date() }).where(eq(agentRuns.id, run.id))
+    await until('the second', () => answers.length === 2)
+    await db.update(agentSettings).set({ allowPrivateToPublic: true })
+    await ends(run.id)
+    await db.update(agentSettings).set({ allowPrivateToPublic: false })
+    assert.deepEqual(answers.map(({ ok }) => ok), [true, false, true])
+    assert.match(answers[1].message, /is public/)
+    assert.deepEqual(pushes.map(({ allowed }) => allowed.branches[0].commit), [sha('b'), sha('d')])
+  })
+
+  test('a push in one repository of which nobody knows how it ended holds up the others', async () => {
+    const run = await startInBoth(['acme/api', 'acme/website'])
+    instead = ({ branches: [{ name, commit }] }) => {
+      github.state.api.branches.set(name, commit)
+      throw new Error('Lost.')
+    }
+    await until('both answers', () => answers.length === 2)
+    assert.ok(answers.every(({ ok, message }) => !ok && message.includes('A person has to look')))
+    const { body } = await ada.get(`/agents/runs/${run.id}/unclear-push`)
+    assert.deepEqual([body.repository, body.branches.map(({ now }: { now: string }) => now)], ['acme/api', [sha('b')]])
+    assert.equal((await ada.post(`/agents/runs/${run.id}/unclear-push`, { id: body.id, isOurs: true, branches: [{ name: nameOf(run), commit: sha('b') }] })).status, 200)
+    const [branch, ...others] = await db.select({ repositoryId: agentRunRepositories.repositoryId }).from(agentRunBranches).innerJoin(agentRunRepositories, eq(agentRunRepositories.id, agentRunBranches.runRepositoryId))
+    assert.deepEqual([branch.repositoryId, others], [apiId, []])
   })
 
   test('a frozen pull request and a branch that someone moved are refused, saved and told', async () => {
@@ -715,7 +812,7 @@ describe('acting for a run', () => {
 
   test('can open and edit drafts in its repository, and change nothing else', async () => {
     const run = await startRun([])
-    await actForRun(run.id, async (actor, _loaded, repo) => {
+    await actForRun(run.id, 'acme/website', async (actor, _loaded, repo) => {
       const refused: [string, Parameters<typeof actor.request>[1]][] = [
         [pulls(), { method: 'POST', json: { ...json, draft: false } }],
         [pulls(), { method: 'POST', json }],
@@ -741,7 +838,7 @@ describe('acting for a run', () => {
 
   test('decides by itself what only reads, whatever the caller says', async () => {
     const run = await startRun([])
-    await actForRun(run.id, async (actor, _loaded, repo) => {
+    await actForRun(run.id, 'acme/website', async (actor, _loaded, repo) => {
       const api = `${github.baseUrl}/api/v3`
       const site = `${api}/repos/acme/website`
       const graphql = `${github.baseUrl}/api/graphql`
@@ -788,13 +885,13 @@ describe('acting for a run', () => {
 
   test('ends with the run, also for one that is already at work', async () => {
     const run = await startRun([])
-    await actForRun(run.id, async (actor, _loaded, repo) => {
+    await actForRun(run.id, 'acme/website', async (actor, _loaded, repo) => {
       await db.update(agentRuns).set({ stopRequestedAt: new Date() }).where(eq(agentRuns.id, run.id))
       await assert.rejects(githubPublishing.openDraft(actor, repo, { title: 'x', description: 'x', source: 'x', target: 'main' }), { code: 'run_ended' })
     })
     for (const change of [{ stopRequestedAt: new Date() }, { state: 'done' as const }, { state: 'queued' as const }, { pushUntil: new Date(0) }]) {
       await db.update(agentRuns).set({ stopRequestedAt: null, state: 'working', pushUntil: null, ...change }).where(eq(agentRuns.id, run.id))
-      await assert.rejects(actForRun(run.id, async () => assert.fail('used')), { code: 'run_ended' }, JSON.stringify(change))
+      await assert.rejects(actForRun(run.id, 'acme/website', async () => assert.fail('used')), { code: 'run_ended' }, JSON.stringify(change))
     }
     assert.deepEqual(github.writes(), [])
   })

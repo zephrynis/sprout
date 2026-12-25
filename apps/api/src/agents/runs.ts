@@ -6,9 +6,7 @@ import { randomInt } from 'node:crypto'
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { type Auth, requireSession } from '../auth.ts'
-import { actAs, actingAccounts } from '../connections/actor.ts'
-import { asApiError } from '../connections/service.ts'
-import { findProvider } from '../connections/registry.ts'
+import { actAs } from '../connections/actor.ts'
 import { type Database, db } from '../db/client.ts'
 import {
   agentAccounts,
@@ -28,7 +26,6 @@ import {
 } from '../db/schema.ts'
 import { ApiError, notFound } from '../http.ts'
 import { notify } from '../notify.ts'
-import { findRepository } from '../pulls/repositories.ts'
 import type { Run } from './claim.ts'
 import { claudeRevision } from './identity.ts'
 import { BEFORE_NOTE, promptFor } from './prompt.ts'
@@ -38,7 +35,7 @@ import { isProven } from './provider-trial.ts'
 import { publishProblem } from './publish-preview.ts'
 import { type Settling, hasUnclearPush, settleUnclear, showUnclear } from './run-publishing.ts'
 import { runner, runnerInstalled } from './runner.ts'
-import { shownToAgents } from './usable.ts'
+import { type UsableRepository, candidatesFor, readUsable, shownToAgents, someAtOnce } from './usable.ts'
 
 export const ACTIVE = ['queued', 'preparing', 'working'] as const
 export const isActive = ({ state }: Pick<Run, 'state'>) => ACTIVE.some((active) => active === state)
@@ -52,13 +49,14 @@ const refuse = (code: string, message: string) => new ApiError(409, code, messag
 // Whether a run may go on
 
 /**
- * Why the starter may not have an agent work in this repository, as far as Sprout itself knows, or
- * null. Asked when a run starts and again and again while it goes on.
+ * Why the starter may not have an agent work in all of these repositories, as far as Sprout itself knows, or
+ * null. Asked when a run starts and again and again while it goes on, about those it has opened.
  */
 export async function problemWith(
   database: Database,
   who: { workspaceId: string; userId: string | null },
-  repositoryId: string | null,
+  /** Null: the workspace no longer shows it. */
+  repositoryIds: (string | null)[],
 ): Promise<string | null> {
   const [member] = who.userId
     ? await database
@@ -72,27 +70,30 @@ export async function problemWith(
     .from(agentSettings)
     .where(eq(agentSettings.workspaceId, who.workspaceId))
   if (!settings?.enabled) return 'Agents are turned off in this workspace.'
+  if (repositoryIds.length === 0) return null
 
-  const [found] = repositoryId
-    ? await database
-        .select({ repository: repositories, enabled: integrations.enabled, method: connections.method, excludedId: agentExcludedRepositories.id })
-        .from(repositories)
-        .innerJoin(integrations, eq(integrations.id, repositories.integrationId))
-        .innerJoin(connections, eq(connections.id, repositories.connectionId))
-        .leftJoin(
-          agentExcludedRepositories,
-          and(
-            eq(agentExcludedRepositories.workspaceId, repositories.workspaceId),
-            eq(agentExcludedRepositories.integrationId, repositories.integrationId),
-            eq(agentExcludedRepositories.hostId, repositories.hostId),
-          ),
-        )
-        .where(and(eq(repositories.id, repositoryId), eq(repositories.workspaceId, who.workspaceId)))
-    : []
-  if (!found) return 'This workspace no longer shows the repository.'
-  if (!found.enabled) return 'An administrator has turned off the service the repository is on.'
-  if (found.excludedId) return 'An owner has kept agents out of this repository.'
-  if (found.method !== 'app') return 'Agents need this repository to be connected through an installed GitHub App.'
+  const ids = repositoryIds.filter((id) => id !== null)
+  const found = await database
+    .select({ repository: repositories, enabled: integrations.enabled, method: connections.method, excludedId: agentExcludedRepositories.id })
+    .from(repositories)
+    .innerJoin(integrations, eq(integrations.id, repositories.integrationId))
+    .innerJoin(connections, eq(connections.id, repositories.connectionId))
+    .leftJoin(
+      agentExcludedRepositories,
+      and(
+        eq(agentExcludedRepositories.workspaceId, repositories.workspaceId),
+        eq(agentExcludedRepositories.integrationId, repositories.integrationId),
+        eq(agentExcludedRepositories.hostId, repositories.hostId),
+      ),
+    )
+    .where(and(inArray(repositories.id, ids), eq(repositories.workspaceId, who.workspaceId)))
+  const isOne = repositoryIds.length === 1
+  if (found.length < repositoryIds.length) return `This workspace no longer shows ${isOne ? 'the repository' : 'a repository it has opened'}.`
+  for (const { repository, enabled, method, excludedId } of found) {
+    if (!enabled) return `An administrator has turned off the service ${isOne ? 'the repository' : repository.name} is on.`
+    if (excludedId) return `An owner has kept agents out of ${isOne ? 'this repository' : repository.name}.`
+    if (method !== 'app') return `Agents need ${isOne ? 'this repository' : repository.name} to be connected through an installed GitHub App.`
+  }
   return null
 }
 
@@ -101,7 +102,6 @@ export async function problemWith(
 
 interface Wanted {
   issueKey: string
-  repositoryId: string
   note: string
 }
 
@@ -118,16 +118,14 @@ const accountsChanged = () =>
  * Everything a run needs, checked as the person who is about to start it. `shown` are the accounts they
  * agreed to. They never choose one: if Sprout would use others by now, nothing is started.
  */
-async function prepare(auth: Auth, { issueKey, repositoryId, note }: Wanted, shown?: RunAccounts) {
+async function prepare(auth: Auth, { issueKey, note }: Wanted, shown?: RunAccounts) {
   requireSession(auth)
   if (!runnerInstalled()) throw new ApiError(404, 'agents_not_installed', 'Agents are not installed here.')
   const [issue] = await db.select().from(issues).where(and(eq(issues.workspaceId, auth.workspace.id), eq(issues.key, issueKey)))
   if (!issue) throw notFound('Issue')
-  const { repository, integration } = await findRepository(auth, repositoryId)
-  const host = findProvider(integration.provider).code?.agents
-  if (!host) throw refuse('not_supported', `Agents cannot work with ${integration.name} yet.`)
-  const problem = await problemWith(db, { workspaceId: auth.workspace.id, userId: auth.user.id }, repositoryId)
+  const problem = await problemWith(db, { workspaceId: auth.workspace.id, userId: auth.user.id }, [])
   if (problem) throw refuse('agents_off', problem)
+  const candidates = await candidatesFor(auth)
 
   const [account] = await db
     .select()
@@ -135,8 +133,7 @@ async function prepare(auth: Auth, { issueKey, repositoryId, note }: Wanted, sho
     .where(and(eq(agentAccounts.userId, auth.user.id), eq(agentAccounts.provider, 'claude')))
   // First, so that whoever signed out or in again since is shown that, and not only what is missing now.
   if (shown && shown.claude !== claudeRevision(auth.user.id, account)) throw accountsChanged()
-  const [acting] = await actingAccounts(auth, integration, repository.id)
-  if (shown && shown.connectionId !== acting?.connectionId) throw accountsChanged()
+  if (shown && shown.connectionId !== candidates.acting?.connectionId) throw accountsChanged()
   if (account?.status !== 'connected') throw refuse('not_signed_in', 'Connect Claude Code in your account settings first.')
   // Until someone has looked at how it went, it is not known whose sign-in is there.
   if (account.signInId) throw refuse('not_signed_in', 'A sign-in to Claude Code was begun. Finish it or clear it away in your account settings first.')
@@ -144,42 +141,53 @@ async function prepare(auth: Auth, { issueKey, repositoryId, note }: Wanted, sho
     throw refuse('expires_soon', 'Your sign-in to Claude Code ends before the work could be done. Connect it again first.')
   }
 
-  // As themselves, so that nobody gets an agent to read what they cannot.
-  const seen = await actAs(auth, integration, repository.id, (actor) => host.repository(actor, repository), acting?.connectionId).catch(asApiError)
-  if (!seen.canWrite) throw refuse('read_only', `Your ${integration.name} account cannot change ${seen.name}.`)
-  if (!seen.defaultBranch) throw refuse('empty', `${seen.name} has no branch to start from.`)
-  const { input, authors } = await promptFor(db, issue, { name: seen.name, branch: seen.defaultBranch }, note)
-  return { issue, repository, integration, host, account, acting, seen: { ...seen, defaultBranch: seen.defaultBranch }, input, authors }
+  const { acting, usable, leftOut } = await readUsable(auth, candidates)
+  const { input, authors } = await promptFor(db, issue, usable, note)
+  return { issue, account, acting, usable, leftOut, input, authors }
 }
 
 /** What a run would be sent, and everything else its starter agrees to. */
 export async function previewRun(auth: Auth, wanted: Wanted) {
-  const { input, authors, seen, repository, integration, host, account, acting } = await prepare(auth, wanted)
+  const { input, authors, usable, leftOut, account, acting } = await prepare(auth, wanted)
   // While the person reads. Without this, the test could hold up the start.
   void runner.prepare().catch(() => {})
-  const [protection, problem] = await Promise.all([
-    actAs(auth, integration, repository.id, (actor) => host.protection(actor, repository, seen.defaultBranch)).catch(unknownIfRefused),
-    publishProblem(auth, integration, repository),
+  const [all, [settings]] = await Promise.all([
+    someAtOnce(usable, (one) => previewRepository(auth, one, usable.length === 1)),
+    db.select({ allowPrivateToPublic: agentSettings.allowPrivateToPublic }).from(agentSettings).where(eq(agentSettings.workspaceId, auth.workspace.id)),
   ])
   return {
     input,
     /** Goes between `input` and a note, when there is one that is not in it yet. */
     beforeNote: BEFORE_NOTE,
     authors,
-    repository: seen.name,
-    branch: seen.defaultBranch,
+    /** All it can use. With more than one, it opens what it needs. */
+    repositories: all,
+    /** Those that agents may use in this workspace and this run cannot. */
+    leftOut,
+    /** Whether opening a private one ends publishing to public ones. */
+    keepsPrivateApart: !settings?.allowPrivateToPublic,
     /** Whose name its pushes and pull requests carry. */
     account: acting.name,
     /** The kind of Claude account, as Claude Code names it. */
     claudeKind: account.kind,
     /** To be sent back with the start. */
     accounts: { claude: claudeRevision(auth.user.id, account), connectionId: acting.connectionId } satisfies RunAccounts,
-    protection,
-    canPublish: problem === null,
-    /** Why not. */
-    publishProblem: problem,
     usualMinutes: USUAL_RUN_MS / 60_000,
   }
+}
+
+async function previewRepository(auth: Auth, { repository, integration, host, name, branch, visibility, canWrite }: UsableRepository, isOnly: boolean) {
+  const about = { id: repository.id, name, branch, isPrivate: visibility !== 'public', canWrite }
+  if (!canWrite) return { ...about, canPublish: false, publishProblem: `Your account can only read ${name}.`, protection: null }
+  // Among many, most can be private. Those are not asked about any further, because nothing is pushed there.
+  if (!isOnly && !(visibility === 'public' && isProven(integration.baseUrl))) {
+    return { ...about, canPublish: false, publishProblem: `${name} is not a public repository on github.com.`, protection: null }
+  }
+  const [protection, problem] = await Promise.all([
+    actAs(auth, integration, repository.id, (actor) => host.protection(actor, repository, branch)).catch(unknownIfRefused),
+    publishProblem(auth, integration, repository),
+  ])
+  return { ...about, canPublish: problem === null, publishProblem: problem, protection }
 }
 
 const letters = 'abcdefghijkmnpqrstuvwxyz23456789'
@@ -206,7 +214,7 @@ export async function startRun(
   if (ready.input !== input) {
     throw refuse('input_changed', 'The issue has changed since you opened this. Look at what will be sent again, then start it.')
   }
-  const { issue, repository, account, acting, seen } = ready
+  const { issue, account, acting, usable } = ready
   const [settings] = await db
     .select({ branchPrefix: agentSettings.branchPrefix })
     .from(agentSettings)
@@ -237,6 +245,7 @@ export async function startRun(
         accountId: account.id,
         accountRevision: account.revision,
         input,
+        offered: usable.length > 1 ? usable.map(({ repository, name }) => ({ id: repository.id, name })) : [],
         branchPrefix: `${prefix}/${issue.key.toLowerCase()}-${shortId()}`,
         requestId,
       })
@@ -244,16 +253,14 @@ export async function startRun(
       .returning()
     // The other press was a moment faster, and this waited for it.
     if (!run) return (await tx.select().from(agentRuns).where(and(eq(agentRuns.starterId, auth.user.id), eq(agentRuns.requestId, requestId))))[0]
-    await tx.insert(agentRunRepositories).values({
-      runId: run.id,
-      repositoryId: repository.id,
-      integrationId: repository.integrationId,
-      hostId: repository.hostId,
-      name: seen.name,
-      access: 'write',
-      visibility: seen.visibility,
-      baseBranch: seen.defaultBranch,
-    })
+    // The only one is needed in any case, so it is fetched before the work. Of several, the agent opens what it needs.
+    if (usable.length === 1) {
+      const [{ repository, name, visibility, branch }] = usable
+      await tx.insert(agentRunRepositories).values({
+        ...{ runId: run.id, repositoryId: repository.id, integrationId: repository.integrationId, hostId: repository.hostId },
+        ...{ name, access: 'write', visibility, baseBranch: branch },
+      })
+    }
 
     const [current] = await tx.select().from(issues).where(eq(issues.id, issue.id)).for('update')
     if (current && current.status !== 'in_progress') {
@@ -298,8 +305,15 @@ export const mayManage = (auth: Auth, run: Run) => run.starterId === auth.user.i
  * Names of branches are not among them, because the agent chose those.
  */
 async function aboutRun(run: Run) {
-  const [[issue], opened, pulls] = await Promise.all([
+  const [[issue], offered, opened, pulls] = await Promise.all([
     db.select({ key: issues.key, title: issues.title }).from(issues).where(eq(issues.id, run.issueId ?? sql`null`)),
+    run.offered.length === 0
+      ? []
+      : db
+          .select({ isPrivate: repositories.private, canPublishAt: integrations.baseUrl })
+          .from(repositories)
+          .innerJoin(integrations, eq(integrations.id, repositories.integrationId))
+          .where(inArray(repositories.id, run.offered.map(({ id }) => id))),
     db
       .select({ id: repositories.id, name: repositories.name, visibility: agentRunRepositories.visibility, canPublishAt: integrations.baseUrl })
       .from(agentRunRepositories)
@@ -328,7 +342,11 @@ async function aboutRun(run: Run) {
   ])
   return {
     issue: issue ?? null,
-    canPublish: opened.some(({ canPublishAt, visibility }) => visibility === 'public' && isProven(canPublishAt)),
+    canPublish:
+      opened.some(({ canPublishAt, visibility }) => visibility === 'public' && isProven(canPublishAt)) ||
+      offered.some(({ canPublishAt, isPrivate }) => !isPrivate && isProven(canPublishAt)),
+    /** How many it may open by itself. 0 for a run that has the only one from the start. */
+    canOpen: run.offered.length,
     repositories: opened.map(({ id, name, visibility }) => ({
       id,
       name,

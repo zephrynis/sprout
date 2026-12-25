@@ -67,6 +67,7 @@ const publishResult = z.discriminatedUnion('result', [
 /** Hostile: repository code can send these as well. Only its shape has been checked. */
 export type AgentRequest = z.infer<typeof requestSchema>
 export type StageEnd = z.infer<typeof stageEnd>
+export type StageStatus = z.infer<typeof stageStatus>
 /** Hostile, all of it, and it can quote private code. */
 export type RunnerEvent = z.infer<typeof eventSchema>
 
@@ -157,8 +158,8 @@ export const runner = {
   account: (account: string) => call('account', [account], accountSchema.nullable()),
   removeAccount: (account: string) => call('removeAccount', [account], z.object({ output })),
   startFetch: (run: string, input: FetchInput) => call('startStage', [run, 'fetch', input], nothing),
-  /** Without `publish` the agent is not offered to publish. */
-  startWork: (run: string, input: { account: string; prompt: string; publish?: { prefix: string; committerEmail: string } }) => call('startStage', [run, 'work', input], nothing),
+  /** Without `publish` the agent is not offered to publish, and without `canOpen` not to open repositories. */
+  startWork: (run: string, input: { account: string; prompt: string; publish?: { prefix: string; committerEmail: string }; canOpen?: boolean }) => call('startStage', [run, 'work', input], nothing),
   status: (run: string) => call('status', [run], z.object({ fetch: stageStatus, work: stageStatus })),
   /** What there is after the cursor, but not always all of it. */
   events: (run: string, after: number) => call('events', [run, after], z.array(eventSchema)),

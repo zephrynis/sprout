@@ -5,9 +5,39 @@
 import { and, asc, eq } from 'drizzle-orm'
 import type { Database } from '../db/client.ts'
 import { issueEvents, issues, users } from '../db/schema.ts'
+import { isProven } from './provider-trial.ts'
 
 /** The runner takes 200,000 characters. */
 const MAX_COMMENTS = 100_000
+
+/** A repository that the run can use, as the code host described it to the starter. */
+interface Repository {
+  name: string
+  branch: string
+  visibility: string
+  canWrite: boolean
+  integration: { baseUrl: string }
+}
+
+/** Where the code is, or how to get it. */
+function aboutCode(repositories: Repository[]) {
+  if (repositories.length === 1) {
+    const [{ name, branch }] = repositories
+    return `Work on the issue below, in the repository ${name}. Its files are in /work/${name}, on the branch ${branch}.`
+  }
+  const lines = repositories.map(({ name, visibility, canWrite, integration }) => {
+    const isPublic = visibility === 'public'
+    const facts = [...(isPublic ? [] : ['private']), ...(!canWrite ? ['read only'] : isPublic && isProven(integration.baseUrl) ? [] : ['cannot be published to'])]
+    return `- ${name}${facts.length > 0 ? ` (${facts.join(', ')})` : ''}`
+  })
+  return [
+    'Work on the issue below. You can use the repositories in this list, and none of them is here yet. The tool `open` downloads one to /work/<owner>/<name>. Open only those that the work needs.',
+    ...(repositories.some(({ visibility }) => visibility !== 'public')
+      ? ['Once you have opened a private one, Sprout may refuse to publish to public ones for the rest of your work. So do that only if you have to, and publish what is ready before.']
+      : []),
+    `\n${lines.join('\n')}`,
+  ].join('\n')
+}
 
 type Issue = typeof issues.$inferSelect
 
@@ -15,7 +45,7 @@ type Issue = typeof issues.$inferSelect
 export const BEFORE_NOTE = '\n\nNote from the person who started this:\n\n'
 
 /** `authors`: who wrote the parts that are not Sprout's, each once. */
-export async function promptFor(database: Database, issue: Issue, repository: { name: string; branch: string }, note: string) {
+export async function promptFor(database: Database, issue: Issue, repositories: Repository[], note: string) {
   const [author] = issue.createdById ? await database.select({ name: users.name }).from(users).where(eq(users.id, issue.createdById)) : []
   const rows = await database
     .select({ name: users.name, body: issueEvents.body })
@@ -31,7 +61,7 @@ export async function promptFor(database: Database, issue: Issue, repository: { 
   let left = MAX_COMMENTS
   const from = comments.findLastIndex((comment) => (left -= comment.length) < 0) + 1
   const input = [
-    `Work on the issue below, in the repository ${repository.name}. Its files are in /work/${repository.name}, on the branch ${repository.branch}.`,
+    aboutCode(repositories),
     [
       'Use your file tools to read and change files, and the tool `run` for commands, including git and the tests.',
       'Commands can usually reach the internet, for example to install packages or read documentation, but nothing on a private network. Never send code or anything else from here to anyone, except by publishing your work.',
