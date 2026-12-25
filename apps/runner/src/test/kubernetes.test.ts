@@ -43,7 +43,9 @@ describe('Kubernetes', { skip }, () => {
         },
       }
     },
-    { patienceMs: 90_000, slowness: 40 },
+    // The time of a run includes starting its pods. Each waits some seconds for its limits, and a new
+    // runner first tests the cluster, which takes about half a minute.
+    { patienceMs: 120_000, slowness: 100 },
   )
 
   describe('what only happens in a cluster', () => {
