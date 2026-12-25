@@ -239,7 +239,7 @@ describe('starting', () => {
     await becomes(started.body.id, 'done')
   })
 
-  test('reads what it can at the same time, and has the runner get ready meanwhile', async () => {
+  test('reads what it can at the same time, and has the runner get ready meanwhile', async (t) => {
     const key = await createIssue()
     const asked: string[] = []
     let both!: () => void
@@ -256,7 +256,8 @@ describe('starting', () => {
     const { status, body } = await preview(adaClient, key)
     setup.host.state.beforeAnswer = null
     assert.deepEqual([status, body.repositories[0].protection, asked.length], [200, 'missing', 2])
-    assert.equal(prepared, before + 1)
+    // Preview does not wait for the runner to receive the warm-up request.
+    await t.waitFor(() => assert.equal(prepared, before + 1))
   })
 
   test('asks again if the issue changed in the meantime', async () => {
