@@ -21,7 +21,7 @@ import { type FoundPull, findPull } from '../pulls/reading.ts'
 import { isUniqueViolation } from '../routes/auth.ts'
 import { ProviderError } from '../connections/client.ts'
 import type { Run } from './claim.ts'
-import { feedbackParts, introduction, pullPart } from './feedback.ts'
+import { feedbackParts, introduction, pullPart, quote } from './feedback.ts'
 import { BEFORE_NOTE, HOW_TO_WORK, issueText } from './prompt.ts'
 import { unknownIfRefused } from './protection.ts'
 import { publishProblem } from './publish-preview.ts'
@@ -151,7 +151,7 @@ async function prepare(auth: Auth, { pullRequestId, note, leftOut }: Wanted, sho
   const { parts: said, note: missing } = feedbackParts(conversation, checks)
   const always = (text: string) => ({ id: null, label: null, author: null, isOutsider: false, text })
   const parts = [
-    always([introduction(seen.name, pull, baseBranch, HOW_TO_WORK), ...(about ? [`The pull request is for this issue:\n\n${about.text}`] : []), pullPart(pull)].join('\n\n')),
+    always([introduction(seen.name, pull, baseBranch, HOW_TO_WORK), ...(about ? [`The pull request is for this issue:\n\n${quote(about.text, 90_000)}`] : []), pullPart(pull)].join('\n\n')),
     ...said,
     ...(missing ? [always(`(${missing})`)] : []),
   ]
@@ -207,11 +207,8 @@ export async function startFollowUp(
     throw refuse('input_changed', 'Something was said or changed on the pull request since you opened this. Look at what will be sent again, then start it.')
   }
   if (!ready.hasSomethingToDo) throw refuse('nothing_to_do', 'There is nothing for the agent to do. Pick a comment or a check, or write a note.')
-  if (!ready.isDraft) {
-    if (!returnsToDraft) throw refuse('pull_changed', `Pull request #${pull.number} was marked ready for review since you opened this. Look at it again, then start it.`)
-    // As the person, with everything that holds for what people do. Before the run is saved, so that none waits for this.
-    const done = await act(auth, found, { requestId: randomUUID(), connectionId: acting.connectionId, headSha: pull.headSha, action: { kind: 'draft' } })
-    if (done.result !== 'done') throw refuse('not_a_draft', done.message ?? `Pull request #${pull.number} could not be made a draft, so nothing was started.`)
+  if (!ready.isDraft && !returnsToDraft) {
+    throw refuse('pull_changed', `Pull request #${pull.number} was marked ready for review since you opened this. Look at it again, then start it.`)
   }
 
   try {
@@ -238,6 +235,11 @@ export async function startFollowUp(
           const parent = branch.name === pull.sourceBranch ? below : branches.find(({ id }) => id === branch.parentId)
           if (parent) await tx.update(agentRunBranches).set({ parentId: idOf.get(parent.name) }).where(eq(agentRunBranches.id, idOf.get(branch.name)!))
         }
+      },
+      ready.isDraft ? undefined : async () => {
+        // The uncommitted insert owns the prefix, but no worker can see it. A refusal rolls it back.
+        const done = await act(auth, found, { requestId: randomUUID(), connectionId: acting.connectionId, headSha: pull.headSha, action: { kind: 'draft' } })
+        if (done.result !== 'done') throw refuse('not_a_draft', done.message ?? `Pull request #${pull.number} could not be made a draft, so nothing was started.`)
       },
     )
   } catch (error) {

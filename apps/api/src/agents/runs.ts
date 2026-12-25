@@ -10,7 +10,7 @@ import { actAs, actingAccounts } from '../connections/actor.ts'
 import type { Transaction } from '../connections/lock.ts'
 import { asApiError } from '../connections/service.ts'
 import { findProvider } from '../connections/registry.ts'
-import { type Database, db } from '../db/client.ts'
+import { type Database, db, followUpDb } from '../db/client.ts'
 import {
   agentAccounts,
   agentExcludedRepositories,
@@ -267,20 +267,26 @@ export const saveRun = (
   values: Pick<typeof agentRuns.$inferInsert, 'issueId' | 'issueKey' | 'input' | 'branchPrefix' | 'followsId' | 'followsPullNumber' | 'openedPrivateAt'> & { requestId: string },
   from: { baseBranch: string; baseSha?: string | null },
   also: (tx: Transaction, runRepositoryId: string) => Promise<void>,
+  makeDraft?: () => Promise<void>,
 ): Promise<Run> =>
-  db.transaction(async (tx) => {
-    // Asking the code host took a while. From here on neither can change until the run is saved with them.
+  (values.followsId ? followUpDb : db).transaction(async (tx) => {
+    // Asking the code host took a while. Keep the agent account signed in until the run is saved.
     const [stillSignedIn] = await tx
       .select({ id: agentAccounts.id })
       .from(agentAccounts)
       .where(and(eq(agentAccounts.id, account.id), eq(agentAccounts.revision, account.revision), eq(agentAccounts.status, 'connected')))
       .for('share')
-    const [stillConnected] = await tx
-      .select({ config: connections.config })
-      .from(connections)
-      .where(and(eq(connections.id, acting.connectionId), eq(connections.userId, auth.user.id)))
-      .for('share')
-    if (!stillSignedIn || !stillConnected || stillConnected.config.access === 'identify') throw accountsChanged()
+    if (!stillSignedIn) throw accountsChanged()
+    // A draft action can refresh credentials on another connection. Lock the row only after it finishes.
+    const checkConnection = async (lock: boolean) => {
+      const query = tx
+        .select({ config: connections.config })
+        .from(connections)
+        .where(and(eq(connections.id, acting.connectionId), eq(connections.userId, auth.user.id)))
+      const [stillConnected] = await (lock ? query.for('share') : query)
+      if (!stillConnected || stillConnected.config.access === 'identify') throw accountsChanged()
+    }
+    await checkConnection(!makeDraft)
     const [run] = await tx
       .insert(agentRuns)
       .values({
@@ -303,6 +309,10 @@ export const saveRun = (
       })
       .returning({ id: agentRunRepositories.id })
     await also(tx, opened.id)
+    if (makeDraft) {
+      await makeDraft()
+      await checkConnection(true)
+    }
     return run
   })
 

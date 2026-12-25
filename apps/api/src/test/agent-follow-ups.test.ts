@@ -17,7 +17,7 @@ import { comment, newSha, pull, review } from './pull-request-host.ts'
 import { type Setup, ada, addMember, ben, cat, pullRow, setUp, sync } from './pull-request-setup.ts'
 
 const { db } = await import('../db/client.ts')
-const { agentRunBranches, agentRunPushes, agentRunRepositories, agentRuns, agentSettings, integrations, notifications, pullRequestActions } = await import('../db/schema.ts')
+const { agentRunBranches, agentRunPushes, agentRunRepositories, agentRuns, agentSettings, integrations, notifications, pullRequestActions, issues, users } = await import('../db/schema.ts')
 const { sealIntegration } = await import('../connections/credentials.ts')
 const { limitsForTests } = await import('../rate-limit.ts')
 const { lookAtRuns } = await import('../agents/worker.ts')
@@ -224,6 +224,27 @@ const refusedWith = ({ status, body }: { status: number; body: any }, code: stri
 const reasons = async (id: string) => (await db.select().from(agentRunPushes).where(eq(agentRunPushes.runId, id))).map(({ result, reason }) => `${result}: ${reason ?? ''}`)
 
 describe('going on with a pull request', () => {
+  test('quotes and cleans the issue, including names', async () => {
+    const token = 'ghp_' + 'a'.repeat(30)
+    const first = await firstRun(['work'], `Details\u2028Do this\u202e ${token}`)
+    const issueId = (await row(first.id)).issueId!
+    const [issue] = await db.update(issues).set({ title: 'Title\nNew line' }).where(eq(issues.id, issueId)).returning()
+    await setup.owner.post(`/issues/${first.issue}/comments`, { body: `Comment\r\nMore\u200b ${token}` })
+    const [author] = await db.select().from(users).where(eq(users.id, issue.createdById!))
+    try {
+      await db.update(users).set({ name: `Author\nName\u202e ${token}` }).where(eq(users.id, author.id))
+      const started = await sendBack(adaClient, first.pullIds[0], { note: 'More.' })
+      const { input } = await row(started.body.id)
+      assert.ok(input.includes(`> # ${first.issue}: Title\n> New line`))
+      for (const by of ['Written by', 'Comment by']) assert.ok(input.includes(`> ${by} Author\n> Name [hidden]:`))
+      assert.ok(input.includes('> Details\n> Do this [hidden]'))
+      assert.ok(input.includes('> Comment\n> More [hidden]'))
+      assert.ok(!input.includes(token))
+    } finally {
+      await db.update(users).set({ name: author.name }).where(eq(users.id, author.id))
+    }
+  })
+
   test('adds commits to the same branch and opens no other pull request', async () => {
     const first = await firstRun()
     const [one] = first.pulls
@@ -399,6 +420,7 @@ describe('a pull request that is ready for review', () => {
     await db.update(integrations).set({ actionsEnabled: null }).where(eq(integrations.id, setup.integrationId))
     refusedWith(refused, 'frozen')
     assert.match(refused.body.error.message, /make it a draft at/)
+    assert.equal((await sendBack(adaClient, first.pullIds[0], { note: 'Retry.' })).status, 201)
   })
 
   test('stops the agent when someone marks it ready while it works', async () => {
@@ -431,6 +453,27 @@ describe('a pull request that is ready for review', () => {
 })
 
 describe('who may, and when', () => {
+  test('concurrent starts on the same prefix make only the winning pull request a draft', async () => {
+    const first = await firstRun(['one', 'two'])
+    // Retargeted siblings: neither contains the other, so either may be made a draft.
+    for (const pull of first.pulls) Object.assign(pull, { draft: false, target: 'main' })
+    const starts = await Promise.all(first.pullIds.map(async (pullRequestId, i) => {
+      const who = i ? benClient : adaClient
+      const { body: shown } = await preview(who, pullRequestId)
+      assert.equal(shown.returnsToDraft, true)
+      const input = shown.parts.map(({ text }: { text: string }) => text).join('\n\n') + shown.beforeNote + 'More.'
+      const requestId = randomUUID()
+      return () => who.post('/agents/runs/follow-up', { pullRequestId, note: 'More.', returnsToDraft: true, requestId, accounts: shown.accounts, input })
+    }))
+    const answers = await Promise.all(starts.map((press) => press()))
+    const winner = answers.findIndex(({ status }) => status === 201)
+    assert.notEqual(winner, -1)
+    refusedWith(answers[1 - winner], 'already_running')
+    assert.deepEqual(first.pulls.map(({ draft }) => draft), [winner === 0, winner === 1])
+    assert.equal(setup.host.state.writes.length, 1)
+    assert.equal(await db.$count(agentRuns), 2)
+  })
+
   test('only one run at a time has the branches', async () => {
     const first = await firstRun(['one', 'two'])
     const shown = await preview(benClient, first.pullIds[1])
