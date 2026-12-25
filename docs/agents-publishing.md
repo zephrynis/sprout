@@ -47,10 +47,11 @@ If a branch has moved since it was shown, nothing is saved and they have to look
 | --- | --- |
 | Everything, at a code host that is not on the list | Decision and token |
 | A repository that is not public, or where GitHub does not clearly say so | Decision, before a token is made and again right before the push, and again before a pull request is opened or edited |
-| Another repository than the run's | Decision: the address of the push comes from Sprout's own record and GitHub's answer about that repository, never from the agent. The push goes to that address only |
-| Everything, while it is not known how an earlier push ended | Decision |
+| A repository that the run has not opened | Decision: the address of the push comes from Sprout's own record and GitHub's answer about that repository, never from the agent. The push goes to that address only |
+| Everything, in all its repositories, while it is not known how an earlier push ended | Decision |
 | A repository that is a fork or has forks | Decision, also when no commit is new, and again before a pull request is opened or edited |
 | A run that ended, a starter who lost access, a repository that is excluded, not opened or read only | Decision |
+| A public repository, once the run has opened a private one and no owner has allowed that | Decision, before the push and again before a pull request is opened or edited |
 | A branch outside the prefix | Decision, input check of the runner, check and push |
 | The branch that is the default one now, also if a person made one of the run's branches that, or where GitHub does not say which it is | Decision, right before the push is allowed, then push: a look at `HEAD` before anything is sent |
 | A tag, or deleting a branch | Input check of the runner, check and push. Only full `refs/heads/` names and commits are ever pushed |
@@ -67,7 +68,7 @@ If a branch has moved since it was shown, nothing is saved and they have to look
 
 ## The token may reach more than one repository
 
-Sprout asks GitHub for a token for the run's repository alone. **It does not rely on getting one.** On a real install, GitHub listed 103 repositories for such a token. Whether it could really write to them is not known. Until 24 December 2026 Sprout refused every push for that reason. The owner then decided that this listing must not stop a push, because Sprout itself is what keeps an agent to its repository:
+Sprout asks GitHub for a token for one repository alone, the one that is pushed to. **It does not rely on getting one.** On a real install, GitHub listed 103 repositories for such a token. Whether it could really write to them is not known. Until 24 December 2026 Sprout refused every push for that reason. The owner then decided that this listing must not stop a push, because Sprout itself is what keeps an agent to its repository:
 
 - **The agent and the repository's code never get the token.** Only the trusted push step does, in a container of its own that runs nothing from the repository and reaches only the code host.
 - **That step goes to one address**, which Sprout works out itself. The agent cannot name one, git reads no settings from the repository, the clean copy or the environment, and follows no redirects.
@@ -89,7 +90,7 @@ The app that Sprout creates has all of this. An app from an older version may no
 
 ## When something is refused
 
-The dialog that starts a run says beforehand if its repository, account or app is in the way. After that:
+The dialog that starts a run says beforehand if its repository, account or app is in the way. With several repositories it says where the run can push. After that:
 
 | Where | What |
 | --- | --- |
