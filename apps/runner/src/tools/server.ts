@@ -131,9 +131,11 @@ async function publish(copy: Copy, branches: Branch[]): Promise<Outcome> {
   const no = (output: string): Outcome => ({ exitCode: 1, output })
   const deadline = Date.now() + maxSeconds * 1000
   const found = branches.map((branch) => {
-    const refs = [...new Set([branch.name, shortName(branch.name)])].map((name) => `refs/heads/${name}`)
+    // One that was fetched, as when a run goes on with a pull request, has its full name here as well.
+    const full = `${BRANCH_PREFIX}/${shortName(branch.name)}`
+    const refs = [...new Set([branch.name, full, shortName(branch.name)])].map((name) => `refs/heads/${name}`)
     const ref = branch.ref ?? refs.find((one) => commitOf(copy, one))
-    return { ...branch, name: `${BRANCH_PREFIX}/${shortName(branch.name)}`, ref, commit: ref && commitOf(copy, ref) }
+    return { ...branch, name: full, ref, commit: ref && commitOf(copy, ref) }
   })
   const missing = found.findIndex(({ commit }) => !commit)
   if (missing !== -1) return no(`There is no local branch ${branches[missing].name}. Make it and commit to it first.`)
@@ -225,7 +227,7 @@ const publishTool = {
   name: 'publish',
   description:
     'Publishes commits and opens a draft pull request for each branch, or updates the one that is there. This is the only way ' +
-    'to push. First commit your work to a local branch with a short name. Call it once the work is ready, and again after ' +
+    'to push. First commit your work to a local branch with a short name, or to the one you were told to go on with. Call it once the work is ready, and again after ' +
     `later commits. On the code host the branch is called ${BRANCH_PREFIX}/<name>. If something is refused, the answer says why.`,
   inputSchema: {
     type: 'object',

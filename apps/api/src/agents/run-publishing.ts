@@ -98,7 +98,14 @@ async function factsOf(run: Claimed): Promise<RunFacts> {
     db.select().from(agentRunBranches).where(eq(agentRunBranches.runRepositoryId, opened.id)).orderBy(asc(agentRunBranches.createdAt), asc(agentRunBranches.id)),
     pushesOf(db, run.id, ...UNCLEAR),
   ])
-  const nameOf = new Map(branches.map(({ id, name }) => [id, name]))
+  const byId = new Map(branches.map((branch) => [branch.id, branch]))
+  /** One that was taken over can be gone since. Then what was on top of it counts as on top of what is below it. */
+  const belowOf = (parentId: string | null): string | null => {
+    const parent = parentId ? byId.get(parentId) : undefined
+    return !parent ? null : parent.pushedSha !== null ? parent.name : belowOf(parent.parentId)
+  }
+  const followed = now.followsPullNumber === null ? undefined : branches.find(({ takenOver, pullRequestNumber }) => takenOver && pullRequestNumber === now.followsPullNumber)
+  if (now.followsPullNumber !== null && !followed) throw new PublishRefusal('This run cannot publish.')
   return {
     isActive: isActive(now) && !now.stopRequestedAt && (!now.pushUntil || now.pushUntil > new Date()),
     isPermitted: problem === null,
@@ -112,11 +119,10 @@ async function factsOf(run: Claimed): Promise<RunFacts> {
     allowPrivateToPublic: settings?.allowPrivateToPublic ?? false,
     allowWorkflowChanges: settings?.allowWorkflowChanges ?? false,
     committerEmail: now.committerEmail,
-    branches: branches.flatMap(({ name, parentId, pushedSha, changedByOthers, pullRequestNumber, pullAttempt }) =>
-      pushedSha === null
-        ? []
-        : [{ name, below: parentId ? (nameOf.get(parentId) ?? null) : null, commit: pushedSha, changedByOthers, pullNumber: pullRequestNumber, pullAttempt }],
+    branches: branches.flatMap(({ name, parentId, pushedSha, changedByOthers, takenOver, pullRequestNumber, pullAttempt }) =>
+      pushedSha === null ? [] : [{ name, below: belowOf(parentId), commit: pushedSha, changedByOthers, takenOver, pullNumber: pullRequestNumber, pullAttempt }],
     ),
+    continues: followed ? { branch: followed.name, pullNumber: followed.pullRequestNumber! } : null,
   }
 }
 

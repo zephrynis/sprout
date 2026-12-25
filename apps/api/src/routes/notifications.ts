@@ -74,6 +74,8 @@ async function aboutRuns(auth: Auth) {
         startedAt: agentRuns.startedAt,
         endedAt: agentRuns.endedAt,
         issueKey: agentRuns.issueKey,
+        /** The number of the pull request it went on with, or null if it began anew. */
+        follows: agentRuns.followsPullNumber,
       },
       issue: { key: issues.key, title: issues.title, status: issues.status },
     })
@@ -94,7 +96,7 @@ async function aboutRuns(auth: Auth) {
     .orderBy(asc(agentRunRepositories.createdAt), asc(agentRunBranches.createdAt), asc(agentRunBranches.id))
   return rows.map(({ run: { needs, ...run }, ...row }) => {
     const about = opened.filter(({ runId }) => runId === run.id)
-    const pull = about.find(({ pullId }) => pullId !== null)
+    const pull = about.find(({ pullId, pullNumber }) => pullId !== null && (run.follows === null || pullNumber === run.follows))
     return {
       ...row,
       event: needs || run.hasUnclearPush ? ('needs_you' as const) : run.state === 'done' ? ('finished' as const) : ('failed' as const),

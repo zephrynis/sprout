@@ -129,10 +129,11 @@ export async function readLog(auth: Auth, id: string, after: number) {
   const [pushes, branches] = await Promise.all([
     db.select().from(agentRunPushes).where(eq(agentRunPushes.runId, id)).orderBy(asc(agentRunPushes.createdAt), asc(agentRunPushes.id)),
     db
-      .select({ name: agentRunBranches.name, pullNumber: agentRunBranches.pullRequestNumber, repositoryId: agentRunRepositories.repositoryId })
+      .select({ name: agentRunBranches.name, pullNumber: agentRunBranches.pullRequestNumber, repositoryId: agentRunRepositories.repositoryId, startSha: agentRunBranches.startSha })
       .from(agentRunBranches)
       .innerJoin(agentRunRepositories, eq(agentRunRepositories.id, agentRunBranches.runRepositoryId))
-      .where(eq(agentRunRepositories.runId, id))
+      // Without those of an earlier run that it only knows of.
+      .where(and(eq(agentRunRepositories.runId, id), run.followsPullNumber === null ? undefined : eq(agentRunBranches.pullRequestNumber, run.followsPullNumber)))
       .orderBy(asc(agentRunBranches.createdAt), asc(agentRunBranches.id)),
   ])
   const hasMore = events.length > PAGE
@@ -142,7 +143,11 @@ export async function readLog(auth: Auth, id: string, after: number) {
     isOver: !hasMore && (!now || !isActive(now)),
     events: events.slice(0, PAGE).map((event) => ({ sequence: event.sequence, at: event.createdAt, ...eventBody(event) })),
     pushes: asRequests(pushes),
-    branches,
-    startedFrom: opened.flatMap(({ name, baseBranch, baseSha }) => (baseSha ? [{ repository: name, branch: baseBranch, commit: baseSha }] : [])),
+    branches: branches.map(({ startSha: _, ...branch }) => branch),
+    startedFrom: opened.flatMap(({ name, baseBranch, baseSha }) => {
+      // One that goes on with a pull request began at the tip of its branch.
+      const [branch, commit] = run.followsPullNumber === null ? [baseBranch, baseSha] : [branches[0]?.name, branches[0]?.startSha]
+      return branch && commit ? [{ repository: name, branch, commit }] : []
+    }),
   }
 }

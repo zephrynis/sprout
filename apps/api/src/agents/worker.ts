@@ -12,7 +12,7 @@ import { and, asc, eq, inArray, isNotNull, lt, lte, max, notExists, or, sql } fr
 import { ProviderError } from '../connections/client.ts'
 import { loadConnection, repositoryToken, useConnection } from '../connections/credentials.ts'
 import { db } from '../db/client.ts'
-import { agentAccounts, agentRunEvents, agentRunRepositories, agentRuns, agentRunsAtRunner, repositories } from '../db/schema.ts'
+import { agentAccounts, agentRunBranches, agentRunEvents, agentRunRepositories, agentRuns, agentRunsAtRunner, repositories } from '../db/schema.ts'
 import { ApiError } from '../http.ts'
 import { notifyOfRun } from '../notify.ts'
 import { type Claimed, ClaimLost, type Run, mine, mustHoldClaim, save, whileMine } from './claim.ts'
@@ -282,6 +282,33 @@ async function pinCommit(run: Claimed, openedId: string, visibility: string, com
   })
 }
 
+/** Branches at the host, by name. Null: there is none of that name. */
+type Tips = Map<string, string | null>
+
+/**
+ * Takes over the branches of an earlier run as they are now, with whatever people have added. Returns them
+ * with the one to go on with first. Where they were the first time is where they count from: if one moves
+ * after that, the run does not push over it.
+ */
+async function pinTakenOver(run: Claimed, openedId: string, visibility: string, tips: Tips) {
+  return whileMine(run, async (tx) => {
+    await tx.update(agentRunRepositories).set({ visibility }).where(eq(agentRunRepositories.id, openedId))
+    const rows = await tx.select().from(agentRunBranches).where(and(eq(agentRunBranches.runRepositoryId, openedId), eq(agentRunBranches.takenOver, true)))
+    const pinned: { name: string; commit: string }[] = []
+    for (const { id, name, startSha, pullRequestNumber } of rows) {
+      const commit = startSha ?? tips.get(name)
+      if (!commit) {
+        if (pullRequestNumber === run.followsPullNumber) throw new RunProblem(`The branch ${name} is no longer there.`)
+        continue
+      }
+      if (!startSha) await tx.update(agentRunBranches).set({ startSha: commit, pushedSha: commit }).where(eq(agentRunBranches.id, id))
+      if (pullRequestNumber === run.followsPullNumber) pinned.unshift({ name, commit })
+      else pinned.push({ name, commit })
+    }
+    return pinned
+  })
+}
+
 async function fetch(run: Claimed) {
   const opened = await repositoryOf(run)
   const [repository] = opened?.repositoryId ? await db.select().from(repositories).where(eq(repositories.id, opened.repositoryId)) : []
@@ -300,7 +327,20 @@ async function fetch(run: Claimed) {
         const host = provider.code?.agents
         if (!host) throw new RunProblem('Agents cannot work with this code host yet.')
         const now = await host.repository(client, repository)
-        return { ...now, commit: opened.baseSha ?? (await host.branchCommit(client, repository, opened.baseBranch)), url: host.cloneUrl(client.baseUrl, now.name) }
+        const url = host.cloneUrl(client.baseUrl, now.name)
+        if (run.followsPullNumber === null) {
+          return { ...now, url, tips: null, commit: opened.baseSha ?? (await host.branchCommit(client, repository, opened.baseBranch)) }
+        }
+        const taken = await db
+          .select({ name: agentRunBranches.name })
+          .from(agentRunBranches)
+          .where(and(eq(agentRunBranches.runRepositoryId, opened.id), eq(agentRunBranches.takenOver, true)))
+        // Asks for exactly this name. The other way follows a branch that was renamed, to one that is not the run's.
+        const exactly = provider.code!.publishing!
+        const tips: Tips = new Map()
+        for (const { name } of taken) tips.set(name, await exactly.branchCommit(client, repository, name))
+        // As it is now, so that the agent can merge what is new there. What the work started from stays the same.
+        return { ...now, url, tips, commit: await host.branchCommit(client, repository, opened.baseBranch) }
       },
       { answers: true },
     ),
@@ -310,14 +350,20 @@ async function fetch(run: Claimed) {
 
   // Before access is given, and never taken back. If this is tried again, it starts from the same commit.
   if (seen.visibility !== 'public' && !run.openedPrivateAt) await save(run, { openedPrivateAt: new Date() })
-  const commit = await pinCommit(run, opened.id, seen.visibility, seen.commit)
+  const base = { name: opened.baseBranch, commit: seen.commit }
+  // The first is the one that is checked out.
+  let branches: { name: string; commit: string }[]
+  if (seen.tips) {
+    const [followed, ...others] = await pinTakenOver(run, opened.id, seen.visibility, seen.tips)
+    branches = [followed, base, ...others]
+  } else branches = [{ ...base, commit: await pinCommit(run, opened.id, seen.visibility, seen.commit) }]
   const connection = await loadConnection(repository.connectionId)
   if (!connection) throw new RunProblem('This workspace no longer shows the repository.')
   const token = await ask(repositoryToken(connection, repository.hostId))
   await startStage(
     run,
     // Under the name in the text that the starter saw, which says where the files are.
-    () => runner.startFetch(run.id, { repository: opened.name, url: seen.url, branches: [{ name: opened.baseBranch, commit }], token }),
+    () => runner.startFetch(run.id, { repository: opened.name, url: seen.url, branches, token }),
     { invalid: 'The runner cannot fetch this repository. Its address has to start with https://, and its branch needs an ordinary name.' },
   )
 }

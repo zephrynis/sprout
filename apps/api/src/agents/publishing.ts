@@ -27,6 +27,8 @@ export interface RunBranch {
   commit: string
   /** Someone else has changed it, at any time. */
   changedByOthers: boolean
+  /** An earlier run made it, so this one adds to it, never rewrites it, and leaves the text of its pull request alone. */
+  takenOver: boolean
   pullNumber: number | null
   /** Saved by `pullStarting` before Sprout first asked for a draft. Null: it never has, so any that is there is not the run's. */
   pullAttempt: string | null
@@ -58,6 +60,8 @@ export interface RunFacts {
   committerEmail: string
   /** The run's branches in this repository. */
   branches: RunBranch[]
+  /** For a run that goes on with a pull request: that one, which is all it may publish to. */
+  continues: { branch: string; pullNumber: number } | null
 }
 
 /** What the runner's `publish` takes. The same as `AllowedPush` in apps/runner/src/input.ts. */
@@ -115,6 +119,11 @@ export function checkRequest(facts: RunFacts, request: PublishRequest) {
   }
   const outside = request.branches.find(({ name }) => !name.startsWith(`${facts.prefix}/`))
   if (outside) throw new PublishRefusal(`${outside.name} is not one of this run's branches. Their names start with ${facts.prefix}/.`)
+  const other = facts.continues && request.branches.find(({ name }) => name !== facts.continues!.branch)
+  if (other) {
+    const { branch, pullNumber } = facts.continues!
+    throw new PublishRefusal(`This run goes on with pull request #${pullNumber}, so it can only publish to ${branch}, not to ${other.name}. Put your commits on that branch.`)
+  }
   for (const [i, { name }] of request.branches.entries()) {
     const wrong = request.branches.slice(0, i).find((lower) => isOnTopOf(facts, lower.name, name))
     if (wrong) throw new PublishRefusal(`${wrong.name} is on top of ${name}. Name the branches from the bottom to the top.`)
@@ -203,11 +212,18 @@ function refuseDefault({ name, defaultBranch }: Repository, request: PublishRequ
  * but only into one that is a fork of this one or the other way round. GitHub documents no way to find
  * those reliably, and some can be invisible to the starter, so a repository with forks is refused.
  */
-export async function findFrozen(host: PublishingHost, client: ProviderClient, repo: RepoRef, branch: string): Promise<AgentPull | null> {
+export async function findFrozen(
+  host: PublishingHost,
+  client: ProviderClient,
+  repo: RepoRef,
+  branch: string,
+  /** The number of one that is not looked for. */
+  except: number | null = null,
+): Promise<AgentPull | null> {
   refuseThere(await host.repository(client, repo))
   const seen = new Set<string>()
   const waiting = [branch]
-  const isFrozen = (pull: AgentPull) => pull.state === 'open' && (!pull.isDraft || pull.autoMerge || pull.isQueued)
+  const isFrozen = (pull: AgentPull) => pull.number !== except && pull.state === 'open' && (!pull.isDraft || pull.autoMerge || pull.isQueued)
   while (waiting.length > 0) {
     const name = waiting.pop()!
     if (seen.has(name)) continue
@@ -246,6 +262,11 @@ export async function decidePush(
   }
   if (changed.length > 0) throw new PublishRefusal(`Someone else has changed ${changed.join(' and ')}. Sync first.`, changed)
 
+  if (facts.continues) {
+    const { branch, pullNumber } = facts.continues
+    const pull = (await host.pullsFrom(client, repo, branch)).find(({ number }) => number === pullNumber)
+    if (pull?.state !== 'open') throw new PublishRefusal(`Pull request #${pullNumber} is ${pull?.state ?? 'no longer there'}, so nothing is added to it any more.`)
+  }
   // Last, so that as little time as possible passes before the push.
   for (const branch of request.branches) {
     if (recorded(facts, branch.name)?.commit === branch.commit) continue
@@ -267,7 +288,7 @@ export async function decidePush(
         name,
         commit,
         expected: known?.commit ?? null,
-        mayRewrite: !known?.changedByOthers,
+        mayRewrite: !known?.changedByOthers && !known?.takenOver,
         // Also the ones that only this request puts there: a new layer must not take commits from the one it goes under.
         above: facts.branches
           .filter((other) => isOnTopOf(facts, other.name, name) || isOnTopOf(facts, other.name, name, layers))
@@ -352,6 +373,11 @@ export async function updatePulls(
     try {
       const facts = await checkNow()
       const known = recorded(facts, branch.name)
+      // Its commits are there already, and people may have changed its text or target since.
+      if (known?.takenOver) {
+        say('unchanged', known.pullNumber, 'Its title and description were left as they are.')
+        continue
+      }
       const saved = known?.pullAttempt ?? null
       const target = layers.get(branch.name) ?? facts.startingBranch
 

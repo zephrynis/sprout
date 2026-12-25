@@ -64,7 +64,9 @@ export function RunPreview({
             {run.pullRequest && (
               <Link to="/pull-requests/$pullRequestId" params={{ pullRequestId: run.pullRequest.id }} className={styles.change}>
                 <PullStateIcon state="draft" />
-                <span>Draft pull request #{run.pullRequest.number}</span>
+                <span>
+                  {run.follows === null ? 'Draft pull request' : 'Went on with pull request'} #{run.pullRequest.number}
+                </span>
               </Link>
             )}
           </section>
