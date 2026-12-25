@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { ISSUE_STATUS_LABEL, PRIORITY_LABEL, PriorityGlyph, StatusGlyph } from '@/components/issues/issue-meta'
+import { Markdown } from '@/components/pull-requests/markdown'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Button } from '@/components/ui/button/button'
 import { Icon } from '@/components/ui/lib/icons'
@@ -149,7 +150,9 @@ export function IssuePreview({
           </p>
         )}
         {comment ? (
-          <blockquote className={styles.quote}>{comment.body}</blockquote>
+          <blockquote className={notification.agentRunId ? `${styles.quote} ${styles.markdownQuote}` : styles.quote}>
+            {notification.agentRunId ? <Markdown base={null}>{comment.body}</Markdown> : comment.body}
+          </blockquote>
         ) : issue.isPending ? (
           <div className={styles.quote} aria-hidden="true">
             <span className={styles.placeholder} style={{ width: '86%' }} />

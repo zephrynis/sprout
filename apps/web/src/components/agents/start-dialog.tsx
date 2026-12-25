@@ -172,6 +172,16 @@ export function Blocked({
   )
 }
 
+/** What an agent may do with its issue. Also for one that is sent back to a pull request. */
+export function IssueNote() {
+  return (
+    <p className={styles.may}>
+      It can comment on the issue, marked as an agent working for you, read new comments there, and move it between Todo and In progress. Everyone in the workspace can
+      read what it writes, also people who can’t read the repository.
+    </p>
+  )
+}
+
 /** `account_changed` is the same as `accounts_changed`, noticed a moment later. */
 const OUTDATED = ['input_changed', 'accounts_changed', 'account_changed']
 const isOutdated = (error: unknown): error is ApiError => error instanceof ApiError && OUTDATED.includes(error.code)
@@ -305,6 +315,7 @@ function Form({
             <strong>It can’t push or open pull requests here</strong>, so you can read what it did in its log, but the changes themselves are deleted. {preview.publishProblem}
           </p>
         )}
+        <IssueNote />
       </div>
       {!hasChanged && protection}
       {readError && (

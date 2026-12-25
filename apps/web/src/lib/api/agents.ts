@@ -103,6 +103,8 @@ export interface FollowUpPreview extends Pick<RunPreview, 'beforeNote' | 'reposi
   baseBranch: string
   /** It is ready for review, and starting makes it a draft again. */
   returnsToDraft: boolean
+  /** The issue it is for is still there, so the agent can comment on it. */
+  hasIssue: boolean
   /** The name of the code host. */
   host: string
 }
