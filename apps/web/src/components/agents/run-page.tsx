@@ -15,7 +15,7 @@ import { ButtonLink } from '@/components/ui/button-link'
 import { EmptyState } from '@/components/ui/empty-state/empty-state'
 import { Icon, StopGlyph } from '@/components/ui/lib/icons'
 import { Property, PropertyList, PropertySection } from '@/components/ui/property'
-import { type AgentRun, type RunLog as Log, agentRunQuery, isActive, issueAgentsQuery, runLogQuery, runProtectionQuery } from '@/lib/api/agents'
+import { type AgentRun, type RunLog as Log, type RunPull, agentRunQuery, isActive, issueAgentsQuery, runLogQuery, runProtectionQuery } from '@/lib/api/agents'
 import { NotFoundError } from '@/lib/api/client'
 import { ago } from '@/lib/dates'
 import { useSession, useViewer } from '@/lib/session'
@@ -24,7 +24,7 @@ import { HowToProtect, isWarned } from './protection-note'
 import { RunLog } from './run-log'
 import { RunPullLink } from './run-pull-link'
 import styles from './runs.module.css'
-import { elapsed, reasonText, stateOf, summaryOf, useNow } from './runs'
+import { elapsed, hasSeveral, pullName, reasonText, stateOf, summaryOf, useNow } from './runs'
 import { StartDialog } from './start-dialog'
 import { StopDialog, useStopQuestion } from './stop-dialog'
 import { UnclearPush } from './unclear-push'
@@ -147,7 +147,7 @@ function Run({ run }: { run: AgentRun }) {
             </h2>
             {log.data && !log.data.hidden && (
               <span className={styles.quiet}>
-                {isStarter ? 'You' : (run.starter?.name ?? 'Whoever started it')} and workspace owners who can read the repository · kept for 30 days
+                {isStarter ? 'You' : (run.starter?.name ?? 'Whoever started it')} and workspace owners who can read {hasSeveral(run) ? 'every repository it opened' : 'the repository'} · kept for 30 days
               </span>
             )}
           </div>
@@ -178,14 +178,14 @@ function Line({ mark, children }: { mark: ReactNode; children: ReactNode }) {
 /** What it comes down to now, and what to do next. */
 function Outcome({ run, log }: { run: AgentRun; log: Log | undefined }) {
   const needsSignIn = useNeedsSignIn(run)
-  const pulls = run.repositories.flatMap(({ pullRequests }) => pullRequests)
+  const pulls = run.repositories.flatMap(({ name, pullRequests }) => pullRequests.map((pull) => ({ ...pull, label: pullName(run, name, pull) })))
   const branch = <Icon icon={GitBranchIcon} size={16} />
   // Only the log says whether anything was pushed, and not everyone may read it.
   const pushes = log && !log.hidden ? log.pushes : null
   const mayHaveArrived = pushes?.some(({ result }) => result === 'started' || result === 'unknown')
   const whatStays =
     pulls.length > 0
-      ? `Its ${pulls.length === 1 ? 'branch' : 'branches'} and ${pulls.length === 1 ? 'pull request' : 'pull requests'} ${pulls.map(({ number }) => `#${number}`).join(', ')} stay, for you to use or close.`
+      ? `Its ${pulls.length === 1 ? 'branch' : 'branches'} and ${pulls.length === 1 ? 'pull request' : 'pull requests'} ${pulls.map(({ label }) => label).join(', ')} stay, for you to use or close.`
       : mayHaveArrived
         ? 'A push was under way, and may have arrived. Look at its branch.'
         : pushes?.some(({ result }) => result === 'done')
@@ -231,7 +231,7 @@ function Outcome({ run, log }: { run: AgentRun; log: Log | undefined }) {
     lines =
       pulls.length > 0 ? (
         pulls.map((pull) => (
-          <PullLines key={pull.id} pull={pull} />
+          <PullLines key={pull.id} pull={pull} name={pull.label} />
         ))
       ) : (
         <Line mark={branch}>
@@ -257,13 +257,13 @@ function Outcome({ run, log }: { run: AgentRun; log: Log | undefined }) {
   )
 }
 
-function PullLines({ pull }: { pull: AgentRun['repositories'][number]['pullRequests'][number] }) {
+function PullLines({ pull, name }: { pull: RunPull; name: string }) {
   return (
     <>
       <Line mark={<PullStateIcon state={pull.state} />}>
         {pull.state === 'draft'
-          ? `Opened draft pull request #${pull.number}. Review it, then mark it ready yourself.`
-          : `Its pull request #${pull.number} is now ${PULL_STATE_LABEL[pull.state].toLowerCase()}.`}
+          ? `Opened draft pull request ${name}. Review it, then mark it ready yourself.`
+          : `Its pull request ${name} is now ${PULL_STATE_LABEL[pull.state].toLowerCase()}.`}
       </Line>
       {pull.checksState !== 'none' && <Line mark={<CheckGlyph state={pull.checksState} />}>{CHECKS_LABEL[pull.checksState]}</Line>}
     </>
@@ -297,10 +297,14 @@ function StartAgain({ issueKey }: { issueKey: string }) {
 function Side({ run, log }: { run: AgentRun; log: Log | undefined }) {
   const active = isActive(run)
   const now = useNow(active)
-  const protection = useQuery({ ...runProtectionQuery(run.id, useViewer()), enabled: run.canManage })
+  const protection = useQuery({ ...runProtectionQuery(run.id, run.repositories.length, useViewer()), enabled: run.canManage })
   const branches = log && !log.hidden ? log.branches : []
   // Not said while a push is under way, or nobody knows how one ended.
-  const hasPushedNothing = log !== undefined && !log.hidden && branches.length === 0 && log.pushes.every(({ result }) => result === 'refused' || result === 'failed')
+  const hasPushedNothingTo = ({ id, name }: AgentRun['repositories'][number]) =>
+    log !== undefined &&
+    !log.hidden &&
+    branches.every(({ repositoryId }) => repositoryId !== id) &&
+    log.pushes.every(({ result, repository }) => result === 'refused' || result === 'failed' || (hasSeveral(run) && repository !== name))
   return (
     <div className={pullStyles.sections}>
       <PropertySection id="run-facts" title="Run">
@@ -320,8 +324,13 @@ function Side({ run, log }: { run: AgentRun; log: Log | undefined }) {
           </Property>
         </PropertyList>
       </PropertySection>
-      {run.repositories.length > 0 && (
-        <PropertySection id="run-repository" title="Repository">
+      {(run.repositories.length > 0 || hasSeveral(run)) && (
+        <PropertySection id="run-repository" title={hasSeveral(run) ? 'Repositories' : 'Repository'}>
+          {hasSeveral(run) && (
+            <p className={issueStyles.muted}>
+              Opened {run.repositories.length === 0 ? `none${active ? ' yet' : ''}` : run.repositories.length} of {run.canOpen} it can use.
+            </p>
+          )}
           {run.repositories.map((repository) => {
             const rules = protection.data?.find(({ repositoryId }) => repositoryId === repository.id)
             return (
@@ -346,7 +355,7 @@ function Side({ run, log }: { run: AgentRun; log: Log | undefined }) {
                       <RunPullLink pull={pull} />
                     </li>
                   ))}
-                  {hasPushedNothing && repository.pullRequests.length === 0 && <li className={issueStyles.muted}>Nothing pushed{active ? ' yet' : ''}.</li>}
+                  {hasPushedNothingTo(repository) && repository.pullRequests.length === 0 && <li className={issueStyles.muted}>Nothing pushed{active ? ' yet' : ''}.</li>}
                 </ul>
                 {rules && isWarned(rules.protection) && (
                   <p className={styles.warn}>
