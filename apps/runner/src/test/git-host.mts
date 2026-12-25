@@ -6,7 +6,7 @@
  * request with its credentials.
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
@@ -15,6 +15,10 @@ const [, , folder, token] = process.argv
 export interface Plan {
   /** `list`: before a push asks where the branches are. `receive`: before its commits are taken. */
   when: 'list' | 'receive'
+  /** Lets this many such moments pass first. A push asks where the branches are twice. */
+  skip?: number
+  /** Answers with this status instead. */
+  status?: number
   /** Commands of git to run in the repository at that moment. */
   run?: string[][]
   /** Takes the push, and then ends the connection without a word. */
@@ -36,8 +40,10 @@ createServer(async (request, response) => {
 
   const isPush = url.searchParams.get('service') === 'git-receive-pack' || url.pathname.endsWith('/git-receive-pack')
   const moment = !isPush ? null : request.method === 'GET' ? 'list' : 'receive'
-  const plan = planned?.when === moment ? planned : null
-  if (plan) {
+  let plan = planned?.when === moment ? planned : null
+  if (plan?.status) return response.writeHead(plan.status).end()
+  if (plan?.skip) writeFileSync(`${folder}/plan.json`, JSON.stringify({ ...plan, skip: plan.skip - 1 }))
+  else if (plan) {
     rmSync(`${folder}/plan.json`)
     for (const args of plan.run ?? []) spawnSync('git', ['--git-dir', `${folder}/acme/website.git`, ...args], { stdio: 'inherit' })
   }
@@ -61,6 +67,7 @@ createServer(async (request, response) => {
   request.pipe(git.stdin)
   const chunks: Buffer[] = []
   for await (const chunk of git.stdout) chunks.push(chunk as Buffer)
+  if (plan?.skip) plan = null
   if (plan?.loseAnswer) return request.socket.destroy()
   if (plan?.hang) return
   const all = Buffer.concat(chunks)

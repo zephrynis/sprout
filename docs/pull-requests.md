@@ -81,7 +81,7 @@ An app created by an older version of Sprout can only read, and is not told abou
 
 **Admin settings → Integrations** lists what is missing, and has a **Check again** button. Do not create the app again unless it has no webhook and you want one: everyone would have to reconnect.
 
-*Contents: read and write* would also allow pushing code. Sprout only uses it with a person's own sign-in, which can never do more than that person, and only to merge and to update branches. The tokens it uses in the background are limited to reading, whatever the app may do.
+*Contents: read and write* would also allow pushing code. Sprout only uses it with a person's own sign-in, which can never do more than that person, and only to merge, to update branches and to push [what an agent did](agents-publishing.md) to a branch of its own. The tokens it uses in the background are limited to reading, whatever the app may do.
 
 The app does not ask to change workflow files. If GitHub refuses to merge a pull request that touches `.github/workflows`, merge that one on GitHub.
 

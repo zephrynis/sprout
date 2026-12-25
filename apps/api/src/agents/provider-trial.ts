@@ -1,15 +1,17 @@
 /**
- * Whether agents may publish at a code host at all. Pushing rests on things that GitHub's documentation
- * does not promise and that only a trial with the real service can show. They are listed in
- * docs/agents-publishing.md, under "The provider trial".
+ * The code hosts where agents may publish at all. For any other, no token is made and nothing is sent.
  *
- * Until a host is in this list, no token is made and nothing is sent. This is a list in the code and
- * not a setting, so that nobody can turn publishing on without the trial: adding a host is a change
- * that is reviewed together with the results.
+ * Pushing rests on things that only a trial with the real service can show. **For github.com nobody has made
+ * that trial:** the owner of Sprout decided on 24 December 2026 to go without it. What therefore rests on
+ * GitHub's documentation alone is listed in docs/agents-publishing.md, under "The provider trial". Two
+ * things make up for it: every answer that the trial would have looked at is checked each time and anything
+ * unexpected is a refusal, and agents publish only to public repositories (see `whyNotThere`).
+ *
+ * This is a list in the code and not a setting, so that adding a host is a change that is reviewed.
  */
-export const provenHosts: readonly string[] = []
+export const provenHosts: readonly string[] = ['https://github.com']
 
 /** `proven` is another list only in tests, which have a stand-in for the host. */
 export const isProven = (baseUrl: string, proven: readonly string[] = provenHosts) => proven.includes(new URL(baseUrl).origin)
 
-export const notProven = 'Publishing is not available yet: it has not been tried with this code host.'
+export const notProven = 'Agents cannot publish to this code host yet. So far they can on github.com only.'

@@ -25,11 +25,11 @@ export const personToken = 'ghu_the-whole-account'
 export const client = { id: 'Iv1.sprout', secret: 'client-secret' }
 
 const newState = () => ({
-  repo: { id: 1, full_name: 'acme/website', private: true, visibility: 'private', archived: false, push: true, fork: false as boolean | undefined, forks_count: 0 as number | undefined },
+  repo: { id: 1, full_name: 'acme/website', private: false, visibility: 'public' as string | undefined, archived: false, push: true, fork: false as boolean | undefined, forks_count: 0 as number | undefined, default_branch: 'main' as string | null | undefined },
   branches: new Map<string, string>([['main', 'a'.repeat(40)]]),
   pulls: [] as HostPull[],
   /** Changes the answer to a request for a narrower token. */
-  scoped: {} as { status?: number; permissions?: Record<string, string>; selection?: string; repositories?: number[]; token?: string },
+  scoped: {} as { /** What the list of its repositories says. */ private?: boolean; status?: number; permissions?: Record<string, string>; selection?: string; repositories?: number[]; token?: string; /** Its list of installations never ends. */ endless?: boolean },
   narrowTokens: new Set<string>(),
   cancelled: [] as string[],
   cancelFails: false,
@@ -39,6 +39,10 @@ const newState = () => ({
   /** Opens a pull request, and then ends the connection without a word. */
   loseOpening: false,
   noDrafts: false,
+  /** What the app may do where it is installed. */
+  granted: { metadata: 'read', contents: 'write', pull_requests: 'write' } as Record<string, string>,
+  /** Refuses to open one, in GitHub's words. */
+  openingFails: null as { status: number; body: unknown } | null,
   /** Answers these requests with an error that repeats them. */
   fails: null as ((method: string, path: string) => boolean) | null,
 })
@@ -78,13 +82,19 @@ export async function startPublishingHost() {
       return json({ token, expires_at: null, installation: { permissions, repository_selection: scoped.selection ?? 'selected' } })
     }
 
+    // Asked by the app itself.
+    if (path === '/api/v3/app') return json({ permissions: state.granted, events: [] })
+    if (path === '/api/v3/repos/acme/website/installation') return json({ id: 5, account: { id: 9, login: 'acme' }, permissions: state.granted })
+
     const token = request.headers.authorization?.replace('Bearer ', '') ?? ''
     if (path === '/api/v3/user/installations' && state.narrowTokens.has(token)) {
-      return json({ installations: [{ id: 5, account: { id: 9, login: 'acme' } }] })
+      const others = Array.from({ length: state.scoped.endless ? 99 : 0 }, (_, i) => ({ id: 100 + i, account: { id: 9, login: 'acme' }, suspended_at: 'now' }))
+      const first = { id: 5, account: { id: 9, login: 'acme' }, suspended_at: Number(url.searchParams.get('page') ?? 1) > 1 ? 'now' : null }
+      return json({ installations: [first, ...others] })
     }
     if (path === '/api/v3/user/installations/5/repositories' && state.narrowTokens.has(token)) {
       const ids = state.scoped.repositories ?? [1]
-      return json({ repositories: ids.map((id) => ({ id, full_name: `acme/repo-${id}`, private: true })) })
+      return json({ repositories: ids.map((id) => ({ id, full_name: `acme/repo-${id}`, private: state.scoped.private ?? false })) })
     }
     if (token !== personToken) return refuse(401)
 
@@ -121,6 +131,7 @@ export async function startPublishingHost() {
       return sha ? json({ ref: `refs/heads/${name}`, object: { type: 'commit', sha } }) : refuse(404)
     }
     if (method === 'POST' && path === `${root}/pulls`) {
+      if (state.openingFails) return json(state.openingFails.body, state.openingFails.status)
       if (!state.branches.has(body.head) || !state.branches.has(body.base) || (body.draft && state.noDrafts)) return refuse(422)
       if (state.pulls.some((pull) => pull.head === body.head && pull.state === 'OPEN')) return refuse(422)
       const number = state.pulls.length + 1

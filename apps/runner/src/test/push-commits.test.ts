@@ -59,7 +59,7 @@ test('does not follow the code host to another address', async () => {
   const elsewhere = await GitWorld.open()
   try {
     world.plan({ when: 'list', redirect: new URL(elsewhere.url).origin })
-    assert.match(reasonOf(world.publish([{ name: one, commit: world.commit({ a: '1' }) }])), /could not be reached/)
+    assert.match(reasonOf(world.publish([{ name: one, commit: world.commit({ a: '1' }) }])), /an error \(302\)/)
     assert.deepEqual(elsewhere.requests(), [])
   } finally {
     elsewhere.close()
@@ -96,6 +96,23 @@ test('refuses a branch that moved, or is gone', () => {
   assert.equal(world.refs()[ref(one)], undefined)
 })
 
+test('refuses the default branch, also one that became it since the last push, or if there is none', () => {
+  const first = world.commit({ a: '1' })
+  world.publish([{ name: one, commit: first }])
+  world.checkout(world.start)
+  const next = { name: one, commit: world.commit({ a: '2' }), expected: first }
+  const before = world.refs()
+  world.git(world.host, ['symbolic-ref', 'HEAD', ref(one)])
+  assert.match(reasonOf(world.publish([next])), /1-schema is now the default branch/)
+  // Together with another one, neither moves.
+  assert.match(reasonOf(world.publish([next, { name: two, commit: world.commit({ b: '1' }) }])), /1-schema is now the default branch/)
+  world.git(world.host, ['symbolic-ref', 'HEAD', ref('gone')])
+  assert.match(reasonOf(world.publish([next])), /does not say which branch is the default one/)
+  assert.deepEqual(world.refs(), before)
+  world.git(world.host, ['symbolic-ref', 'HEAD', ref('main')])
+  assert.equal(world.publish([next]).result, 'pushed')
+})
+
 /** Two branches that are there, and where both should go next. */
 function stack() {
   const lower = world.commit({ lower: '1' })
@@ -116,11 +133,27 @@ test('moves a stack together', () => {
 
 test('moves nothing if one branch moves while the push is on its way', () => {
   const { next } = stack()
-  // Between Sprout's own look and git's: only the lease can notice.
-  world.plan({ when: 'list', run: [['update-ref', ref(two), world.start]] })
+  // Between Sprout's own look and git's, for the dry run and for the push: only the lease can notice.
+  for (const skip of [0, 1]) {
+    world.plan({ when: 'list', skip, run: [['update-ref', ref(two), world.start]] })
+    const before = world.refs()
+    assert.match(reasonOf(world.publish(next)), /2-api is not where Sprout left it/)
+    onlyChanged(before, { [two]: world.start })
+    world.git(world.host, ['update-ref', ref(two), next[1].expected])
+  }
+})
+
+test('says so when the token can read and not write, and sends nothing', () => {
+  const allowed = world.allowed([{ name: one, commit: world.commit({ a: '1' }) }])
+  const { pack } = world.check(allowed)
   const before = world.refs()
-  assert.match(reasonOf(world.publish(next)), /2-api is not where Sprout left it/)
-  onlyChanged(before, { [two]: world.start })
+  // As a public repository does: the first look needs no permission at all.
+  for (const [status, reason] of [[403, /may not write to the repository \(403\)/], [401, /did not accept the sign-in/], [503, /an error \(503\)/]] as const) {
+    world.plan({ when: 'list', status })
+    assert.match(reasonOf(world.push(allowed, pack)), reason)
+  }
+  assert.equal(world.requests().filter(({ path }) => path.endsWith('/git-receive-pack')).length, 0)
+  assert.deepEqual(world.refs(), before)
 })
 
 test('moves nothing if one branch moves after git has looked', () => {
@@ -143,7 +176,7 @@ test('moves nothing if the code host has a rule against one of them', () => {
   writeFileSync(join(world.host, 'hooks', 'update'), '#!/bin/sh\ncase "$1" in *2-api) echo "no: <script>" >&2; exit 1;; esac\n', { mode: 0o755 })
   const before = world.refs()
   const reason = reasonOf(world.publish(next))
-  assert.match(reason, /turned the push down/)
+  assert.match(reason, /turned the push down.+It said: hook declined$/)
   assert.ok(!reason.includes('script'))
   assert.deepEqual(world.refs(), before)
 })

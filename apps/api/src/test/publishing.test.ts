@@ -1,6 +1,10 @@
 /** What the API lets an agent publish, the token it is pushed with, and the draft pull requests afterwards. */
 import assert from 'node:assert/strict'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto'
+import dns from 'node:dns/promises'
+import http from 'node:http'
+import https from 'node:https'
+import { syncBuiltinESMExports } from 'node:module'
 import { after, before, beforeEach, describe, test } from 'node:test'
 // Both sides must agree on what a push looks like, so this is the runner's own check of it.
 import { allowedPushSchema } from '../../../runner/src/input.ts'
@@ -11,11 +15,13 @@ import { closeDatabase, signUpOwner } from './helpers.ts'
 import { client as app, hostPull, personToken, startPublishingHost } from './publishing-host.ts'
 
 const { withPushToken } = await import('../agents/push-token.ts')
+const { publishProblem } = await import('../agents/publish-preview.ts')
 const { provenHosts } = await import('../agents/provider-trial.ts')
 const { committerEmail, decidePush, findFrozen, publish, settlePush } = await import('../agents/publishing.ts')
 const { actAs } = await import('../connections/actor.ts')
 const { loadConnection, sealConnection, sealIntegration } = await import('../connections/credentials.ts')
 const { githubPublishing: host } = await import('../connections/providers/github-publishing.ts')
+const { eq } = await import('drizzle-orm')
 const { db } = await import('../db/client.ts')
 const { connections, integrations } = await import('../db/schema.ts')
 
@@ -27,6 +33,7 @@ const sha = (letter: string) => letter.repeat(40)
 let github: Awaited<ReturnType<typeof startPublishingHost>>
 let auth: Auth
 const integrationId = randomUUID()
+const privateKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs1', format: 'pem' }).toString()
 const connectionId = randomUUID()
 
 before(async () => {
@@ -36,7 +43,7 @@ before(async () => {
   auth = { user: session.user, sessionId: 'a-session', role: 'owner' } as Auth
   await db.insert(integrations).values({
     ...{ id: integrationId, provider: 'github', name: 'GitHub', baseUrl: github.baseUrl, allowPrivateNetwork: true },
-    ...{ config: { clientId: app.id }, secrets: sealIntegration(integrationId, { clientSecret: app.secret }) },
+    ...{ config: { clientId: app.id, appId: '7' }, secrets: sealIntegration(integrationId, { clientSecret: app.secret, privateKey }) },
   })
   await db.insert(connections).values({
     ...{ id: connectionId, integrationId, ownerType: 'personal', userId: session.user.id, method: 'oauth', name: 'ada' },
@@ -73,7 +80,9 @@ function there(...branches: RunBranch[]) {
 }
 
 /** A run whose records are kept in memory, and a push that moves the stand-in's branches. */
-function run(given: Partial<RunFacts> = {}, push?: (allowed: AllowedPush) => Promise<PushResult>, proven: readonly string[] | undefined = [github.baseUrl]) {
+function run(given: Partial<RunFacts> = {}, push?: (allowed: AllowedPush) => Promise<PushResult>, list: readonly string[] | null = [github.baseUrl]) {
+  // Null: as the real caller does it.
+  const proven = list ?? undefined
   const facts = factsWith(given)
   const log: string[] = []
   const pushes: AllowedPush[] = []
@@ -193,8 +202,27 @@ describe('what may be pushed', () => {
     await assert.rejects(decide(factsWith({ openedPrivate: true }), request), /is public/)
     await decide(factsWith(), request)
     await decide(factsWith({ openedPrivate: true, allowPrivateToPublic: true }), request)
-    Object.assign(github.state.repo, { private: true, visibility: 'internal' })
-    await decide(factsWith({ openedPrivate: true }), request)
+  })
+
+  test('refuses every repository that is not surely public', async () => {
+    const request = ask({ name: one, commit: sha('b') })
+    const changes: Partial<typeof github.state.repo>[] = [
+      { private: true, visibility: 'private' }, { private: true, visibility: 'internal' },
+      // Where the two do not agree, or one is missing.
+      { private: true, visibility: 'public' }, { visibility: 'private' }, { visibility: undefined },
+    ]
+    for (const change of changes) {
+      github.reset()
+      Object.assign(github.state.repo, change)
+      const what = JSON.stringify(change)
+      for (const facts of [factsWith(), factsWith({ openedPrivate: true, allowPrivateToPublic: true })]) await assert.rejects(decide(facts, request), /only to public repositories/, what)
+      const { publish: go, pushes, log } = run()
+      assert.match((await go(request)).answer.message, /only to public repositories/, what)
+      assert.match(log.join(), /^refused/)
+      assert.deepEqual([pushes, github.writes()], [[], []])
+      // Not even a token is asked for.
+      assert.ok(github.state.requests.every(({ path }) => !path.includes('/applications/')), what)
+    }
   })
 })
 
@@ -273,9 +301,50 @@ describe('the token for a push', () => {
     assert.notEqual(seen, personToken)
     assert.deepEqual(github.state.cancelled, [seen])
     const { body } = github.state.requests.find(({ path }) => path.endsWith('/scoped'))!
-    assert.deepEqual(body, { access_token: personToken, target: 'acme', repository_ids: [1], permissions: { contents: 'write' } })
+    assert.deepEqual(body, { access_token: personToken, target: 'acme', repository_ids: [1], permissions: { metadata: 'read', contents: 'write' } })
     await narrow(true)
-    assert.deepEqual(github.state.requests.findLast(({ path }) => path.endsWith('/scoped'))!.body.permissions, { contents: 'write', workflows: 'write' })
+    assert.deepEqual(github.state.requests.findLast(({ path }) => path.endsWith('/scoped'))!.body.permissions, { metadata: 'read', contents: 'write', workflows: 'write' })
+    // Whether GitHub repeats what every token has does not matter.
+    github.state.scoped = { permissions: { contents: 'write' } }
+    assert.ok(await narrow())
+  })
+
+  test('says what is wrong when GitHub makes none, or another one', async () => {
+    const cases: [typeof github.state.scoped, RegExp][] = [
+      [{ status: 401 }, /client secret/],
+      [{ status: 404 }, /\(404\).+Connecting the GitHub account again/],
+      [{ status: 422 }, /\(422\).+"Contents: read and write"/],
+      [{ permissions: { metadata: 'read', contents: 'write', issues: 'read' } }, /for chosen repositories, with metadata: read, contents: write, issues: read/],
+      [{ selection: 'all' }, /for all repositories/],
+      [{ repositories: [1, 2] }, /it lists 2\./],
+      [{ private: true }, /only to public repositories/],
+      // The one repository is right, but not every installation was looked at.
+      [{ endless: true }, /it lists more than 1\./],
+    ]
+    for (const [scoped, reason] of cases) {
+      github.reset()
+      github.state.scoped = scoped
+      await assert.rejects(narrow(false, async () => assert.fail('used')), { name: 'Error', message: reason }, JSON.stringify(scoped))
+    }
+    github.reset()
+    github.state.fails = (_method, path) => path === '/api/v3/user/installations'
+    await assert.rejects(narrow(false, async () => assert.fail('used')), /could not check which repositories.+\(500\)/)
+    assert.equal(github.state.cancelled.length, 1)
+  })
+
+  test('is made from the sign-in as it is now, and only while it is the same account', async () => {
+    const loaded = (await loadConnection(connectionId))!
+    const go = () => withPushToken(loaded, repo, { workflows: false }, async (token) => token, [github.baseUrl])
+    const set = (changes: object) => db.update(connections).set(changes).where(eq(connections.id, connectionId))
+    // What was read earlier has a token that was renewed since.
+    const old = { ...loaded, connection: { ...loaded.connection, secrets: sealConnection(connectionId, { accessToken: 'ghu_ended' }) } }
+    assert.ok(await withPushToken(old, repo, { workflows: false }, async (token) => token, [github.baseUrl]))
+    await set({ accountId: '12' })
+    try {
+      await assert.rejects(go(), /no longer theirs/)
+    } finally {
+      await set({ accountId: '11' })
+    }
   })
 
   test('is cancelled when the push fails too, and failing to cancel it hides nothing', async () => {
@@ -329,6 +398,38 @@ describe('the token for a push', () => {
   })
 })
 
+test('says before the start why a run could not publish', async () => {
+  const ask = async (proven: readonly string[] = [github.baseUrl]) => {
+    const { integration } = (await loadConnection(connectionId))!
+    return publishProblem(auth, integration, { id: randomUUID(), ...repo } as Parameters<typeof publishProblem>[2], proven)
+  }
+  assert.match((await ask([]))!, /cannot publish to this code host yet/)
+  const { granted } = github.state
+  for (const lacks of ['contents', 'pull_requests']) {
+    github.state.granted = { ...granted, [lacks]: 'read' }
+    assert.match((await ask())!, /The GitHub App needs/, lacks)
+  }
+  github.reset()
+  assert.equal(await ask(), null)
+  const changes: [Partial<typeof github.state.repo>, RegExp][] = [[{ private: true, visibility: 'private' }, /only to public/], [{ forks_count: 1 }, /has forks/]]
+  for (const [change, reason] of changes) {
+    github.reset()
+    Object.assign(github.state.repo, change)
+    assert.match((await ask())!, reason)
+  }
+  github.reset()
+  github.state.fails = () => true
+  assert.match((await ask())!, /could not find out.+\(500\)/)
+  github.reset()
+  await db.update(connections).set({ method: 'token' }).where(eq(connections.id, connectionId))
+  try {
+    assert.match((await ask())!, /connected with an access token/)
+  } finally {
+    await db.update(connections).set({ method: 'oauth' }).where(eq(connections.id, connectionId))
+  }
+  assert.deepEqual(github.writes(), [])
+})
+
 describe('publishing', () => {
   test('opens linked drafts from the bottom up, and updates them the next time', async () => {
     const { publish: go, facts, log } = run()
@@ -350,6 +451,39 @@ describe('publishing', () => {
       'PATCH /api/v3/repos/acme/website/pulls/n',
     ])
     assert.ok(github.writes().every(({ body }) => !('state' in body)))
+  })
+
+  test('never pushes to a branch that was made the default one since the last push', async () => {
+    for (const moment of ['between', 'while deciding']) {
+      github.reset()
+      const { publish: go, pushes, log } = run()
+      assert.equal((await go(ask({ name: one, commit: sha('b') }))).answer.ok, true)
+      const promote = () => void (github.state.repo.default_branch = one)
+      if (moment === 'between') promote()
+      else github.state.before = (_method, path) => void (path === '/api/graphql' && promote())
+      const written = github.writes().length
+      // Its commit is unchanged, so nothing else would notice. Nor does another branch go without it.
+      for (const request of [ask({ name: one, commit: sha('c') }), ask({ name: one, commit: sha('c') }, { name: two, commit: sha('d') })]) {
+        const { answer } = await go(request)
+        assert.equal(answer.ok, false, moment)
+        assert.match(answer.message, /1-schema is now the default branch/, moment)
+      }
+      assert.deepEqual([pushes.length, github.writes().length, github.state.branches.get(one)], [1, written, sha('b')], moment)
+      assert.match(log.at(-1)!, /^refused : /)
+      github.state.before = null
+      github.state.repo.default_branch = 'main'
+      assert.equal((await go(ask({ name: one, commit: sha('c') }))).answer.ok, true, moment)
+    }
+  })
+
+  test('pushes nothing if GitHub does not say which branch is the default one', async () => {
+    for (const missing of [undefined, null, '']) {
+      github.reset()
+      github.state.repo.default_branch = missing
+      const { publish: go, pushes } = run()
+      assert.match((await go(ask({ name: one, commit: sha('b') }))).answer.message, /does not say which branch/)
+      assert.deepEqual([pushes, github.writes()], [[], []])
+    }
   })
 
   test('puts a new layer between two others', async () => {
@@ -419,13 +553,13 @@ describe('publishing', () => {
 
   test('writes nothing if the repository or the run changed while it was looking', async () => {
     for (const pullNumber of [1, null]) {
-      for (const change of ['public', 'read only', 'stopped']) {
+      for (const change of ['private', 'read only', 'stopped']) {
         github.reset()
         if (pullNumber) github.state.pulls = [hostPull({ number: 1, head: one })]
-        const one_ = run({ openedPrivate: true, branches: there(branch(one, sha('b'), { pullNumber })) }, async (allowed) => {
+        const one_ = run({ branches: there(branch(one, sha('b'), { pullNumber })) }, async (allowed) => {
           github.state.before = (_method, path) => {
             if (path !== '/api/graphql') return
-            if (change === 'public') Object.assign(github.state.repo, { private: false, visibility: 'public' })
+            if (change === 'private') Object.assign(github.state.repo, { private: true, visibility: 'private' })
             else if (change === 'read only') github.state.repo.push = false
             else one_.facts.isActive = false
           }
@@ -455,6 +589,27 @@ describe('publishing', () => {
     assert.equal(pulls.length, 1)
     assert.ok(github.writes().every(({ body }) => body.draft === true))
     assert.deepEqual(github.state.pulls, [])
+  })
+
+  test('says why GitHub opened no draft, without repeating it, and tells the starter', async () => {
+    const said = (message: string) => ({ message: 'Validation Failed', errors: [{ resource: 'PullRequest', code: 'custom', message }] })
+    const cases: [number, unknown, RegExp][] = [
+      [422, said(`No commits between main and ${one}`), /nothing that the target does not have/],
+      [422, said('A pull request already exists for acme:x.'), /there is one already/],
+      [422, said('Draft pull requests are not supported in this repository.'), /Drafts are not available/],
+      [422, { message: 'Validation Failed', errors: [{ resource: 'PullRequest', field: 'head', code: 'invalid' }] }, /does not find one of the two branches/],
+      [403, { message: 'Resource not accessible by integration' }, /"Pull requests: read and write"/],
+    ]
+    for (const [status, body, reason] of cases) {
+      github.reset()
+      github.state.openingFails = { status, body }
+      const { answer, warnings, pulls } = await run().publish(ask({ name: one, commit: sha('b') }))
+      assert.equal(answer.ok, true)
+      assert.equal(pulls[0].number, null)
+      for (const text of [answer.message, warnings.join()]) assert.match(text, reason)
+      assert.match(warnings[0], /was pushed, but got no pull request/)
+      assert.ok(!answer.message.includes('Validation Failed') && !answer.message.includes('Resource not'))
+    }
   })
 
   test('warns when a pull request left draft during the push, and does not touch it', async () => {
@@ -541,25 +696,71 @@ describe('publishing', () => {
     })
     github.state.pulls = [hostPull({ number: 1, head: one })]
     const { answer, warnings } = await go(ask({ name: one, commit: sha('c') }))
-    assert.equal(warnings.length, 1)
-    assert.match(warnings[0], /could not check whether a pull request with .+1-schema/)
+    assert.equal(warnings.length, 2)
+    assert.match(warnings[0], /was pushed, but got no pull request/)
+    assert.match(warnings[1], /could not check whether a pull request with .+1-schema/)
     // The push did arrive, and the agent is told both.
     assert.equal(answer.ok, true)
-    assert.ok(answer.message.includes(warnings[0]))
+    assert.ok(answer.message.includes(warnings[1]))
   })
 
-  test('is off until the code host has been tried', async () => {
-    assert.deepEqual(provenHosts, [], 'Adding a host needs the results of the trial in docs/agents-publishing.md')
-    for (const proven of [provenHosts, ['https://github.com']]) {
+  test('is off for every code host but github.com', async () => {
+    assert.deepEqual(provenHosts, ['https://github.com'], 'Adding another host needs the trial in docs/agents-publishing.md, or a decision like the one there')
+    for (const proven of [provenHosts, []]) {
       const { publish: go, log, pushes } = run({}, undefined, proven)
       const { answer } = await go(ask({ name: one, commit: sha('b') }))
-      assert.match(answer.message, /not available yet/)
+      assert.match(answer.message, /cannot publish to this code host yet/)
       assert.match(log.join(), /^refused/)
       assert.deepEqual(pushes, [])
     }
     // Without a list, as the real caller does it, and also for the token alone.
-    await assert.rejects(withPushToken((await loadConnection(connectionId))!, repo, { workflows: false }, async () => assert.fail('used')), /not available yet/)
+    await assert.rejects(withPushToken((await loadConnection(connectionId))!, repo, { workflows: false }, async () => assert.fail('used')), /cannot publish to this code host yet/)
     assert.deepEqual(github.state.requests, [])
+  })
+
+  test('is on for github.com, at the addresses that GitHub documents', async (t) => {
+    const asked = new Set<string>()
+    // Every request to GitHub ends at the stand-in, which has the addresses of an Enterprise Server.
+    const { request } = http
+    t.mock.method(dns, 'lookup', async () => [{ address: '140.82.112.3', family: 4 }])
+    t.mock.method(https, 'request', (url: URL, options: http.RequestOptions, done: (response: http.IncomingMessage) => void) => {
+      asked.add(`${options.method} ${url.origin}${url.pathname.replace(/\/\d+(?=\/|$)/g, '/n')}`)
+      const path = url.pathname === '/graphql' ? '/api/graphql' : `/api/v3${url.pathname}`
+      const { lookup: _, ...rest } = options
+      return request(`${github.baseUrl}${path}${url.search}`, rest, done)
+    })
+    syncBuiltinESMExports()
+    const set = (baseUrl: string, allowPrivateNetwork: boolean) => db.update(integrations).set({ baseUrl, allowPrivateNetwork }).where(eq(integrations.id, integrationId))
+    await set('https://github.com', false)
+    try {
+      const { publish: go, pushes, move } = run({}, async (allowed) => {
+        // What the runner would really get.
+        assert.ok(allowedPushSchema.safeParse(allowed).success)
+        return move(allowed)
+      }, null)
+      const { answer, warnings } = await go(ask({ name: one, commit: sha('b') }))
+      assert.deepEqual([answer.ok, warnings], [true, []], answer.message)
+      assert.equal((await go(ask({ name: one, commit: sha('c'), title: 'Another' }))).answer.ok, true)
+      assert.equal(pushes[0].url, 'https://github.com/acme/website.git')
+      assert.deepEqual(github.state.pulls.map(({ head, draft, title }) => [head, draft, title]), [[one, true, 'Another']])
+      assert.equal(github.state.narrowTokens.size, 0)
+      const api = 'https://api.github.com'
+      assert.deepEqual([...asked].sort(), [
+        `DELETE ${api}/applications/${app.id}/token`,
+        `GET ${api}/repos/acme/website`,
+        `GET ${api}/repos/acme/website/git/ref/heads/${one}`,
+        `GET ${api}/user/installations`,
+        `GET ${api}/user/installations/n/repositories`,
+        `PATCH ${api}/repos/acme/website/pulls/n`,
+        `POST ${api}/applications/${app.id}/token/scoped`,
+        `POST ${api}/graphql`,
+        `POST ${api}/repos/acme/website/pulls`,
+      ])
+    } finally {
+      await set(github.baseUrl, true)
+      t.mock.restoreAll()
+      syncBuiltinESMExports()
+    }
   })
 
   test('repeats nothing secret of what the code host says when it fails', async (t) => {

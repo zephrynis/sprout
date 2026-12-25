@@ -27,10 +27,15 @@ export interface AgentPull {
 export interface PublishingHost {
   repository(client: ProviderClient, repo: RepoRef): Promise<{
     name: string
+    /** Something says that it is public. For being careful with what goes there. */
     isPublic: boolean
+    /** Everything says that it is public, and nothing is missing. For what may only be done where that is so. */
+    isSurelyPublic: boolean
     canWrite: boolean
     /** It is a fork or has forks, or nobody can say. Its branches can then have pull requests into other repositories. */
     mayHaveForks: boolean
+    /** As it is now: people can make any branch the default one. Null if GitHub does not say. */
+    defaultBranch: string | null
   }>
   /** The commit a branch is at, or null if there is none of that name. */
   branchCommit(client: ProviderClient, repo: RepoRef, branch: string): Promise<string | null>
@@ -109,6 +114,19 @@ async function readPulls(client: ProviderClient, repo: RepoRef, query: string, b
   }))
 }
 
+/**
+ * Why GitHub did not open a draft, in words of our own: its answer can repeat what was sent. The texts are
+ * GitHub's as they are today. If they change, only the explanation gets worse.
+ */
+function whyNoDraft(data: unknown) {
+  const said = JSON.stringify(z.object({ message: z.unknown(), errors: z.unknown() }).partial().safeParse(data).data ?? {})
+  if (/No commits between/i.test(said)) return 'It has nothing that the target does not have already.'
+  if (/pull request already exists/i.test(said)) return 'GitHub says that there is one already.'
+  if (/draft pull requests are not supported/i.test(said)) return 'Drafts are not available for this repository.'
+  if (/"field":"(head|base)"/.test(said)) return 'GitHub does not find one of the two branches.'
+  return 'Drafts may not be available for this repository.'
+}
+
 export const githubPublishing: PublishingHost = {
   async repository(client, repo) {
     const { data } = await client.api(repoPath(repo))
@@ -123,6 +141,7 @@ export const githubPublishing: PublishingHost = {
         archived: z.boolean().optional(),
         fork: z.boolean().optional(),
         forks_count: z.number().optional(),
+        default_branch: z.string().nullish(),
         permissions: z.object({ push: z.boolean() }).optional(),
       }),
       data,
@@ -132,8 +151,10 @@ export const githubPublishing: PublishingHost = {
       name: row.full_name,
       // Whether to be careful, so it counts as public as soon as anything says so.
       isPublic: !row.private || row.visibility === 'public',
+      isSurelyPublic: !row.private && row.visibility === 'public',
       canWrite: row.permissions?.push === true && !row.archived,
       mayHaveForks: row.fork !== false || row.forks_count !== 0,
+      defaultBranch: row.default_branch || null,
     }
   },
 
@@ -151,11 +172,13 @@ export const githubPublishing: PublishingHost = {
   pullsInto: (client, repo, branch) => readPulls(client, repo, PULLS_INTO, branch),
 
   async openDraft(actor, repo, { title, description, source, target }) {
-    const { data } = await actor.api(`${repoPath(repo)}/pulls`, {
+    const response = await actor.request(`${actor.apiUrl}${repoPath(repo)}/pulls`, {
       method: 'POST',
       json: { title, body: description, head: source, base: target, draft: true },
     })
-    return parsed(actor, z.object({ number: z.number() }), data).number
+    if (response.status === 422) throw new ProviderError('unavailable', whyNoDraft(response.data), 422)
+    if (response.status !== 201) throw actor.failure(response)
+    return parsed(actor, z.object({ number: z.number() }), response.data).number
   },
 
   async edit(actor, repo, number, { title, description, target }) {

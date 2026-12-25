@@ -111,7 +111,7 @@ before(async () => {
     ...{ config: { clientId: app.id }, secrets: sealIntegration(integrationId, { clientSecret: app.secret }) },
   })
   const [installed] = await db.insert(connections).values({ integrationId, ownerType: 'workspace', workspaceId, method: 'app', name: 'acme' }).returning()
-  await db.insert(repositories).values({ id: repositoryId, workspaceId, integrationId, connectionId: installed.id, hostId: '1', name: 'acme/website', private: true })
+  await db.insert(repositories).values({ id: repositoryId, workspaceId, integrationId, connectionId: installed.id, hostId: '1', name: 'acme/website', private: false })
   await db.insert(agentSettings).values({ workspaceId, enabled: true })
   const [account] = await db.insert(agentAccounts).values({ userId: adaId, provider: 'claude', volumeId, status: 'connected' }).returning()
   accountId = account.id
@@ -167,7 +167,7 @@ const nameOf = (run: { branchPrefix: string }, name = 'schema') => `${run.branch
 let counter = 0
 
 /** A run that has fetched and works from the next look on. Its agent asks for each of these, one after the other. */
-async function startRun(asks: Part[][], last: AgentStep[] = []) {
+async function startRun(asks: Part[][], last: AgentStep[] = [], visibility = 'public') {
   const id = randomUUID()
   const branchPrefix = `sprout/spr-${++counter}-k3f9ab`
   const input = `Work ${id}`
@@ -185,7 +185,7 @@ async function startRun(asks: Part[][], last: AgentStep[] = []) {
     .values({ id, workspaceId, issueKey: 'SPR-1', starterId: adaId, connectionId, accountId, accountRevision: 0, input, branchPrefix, requestId: randomUUID(), state: 'preparing', startedAt: new Date() })
     .returning()
   await db.insert(agentRunRepositories).values({
-    ...{ runId: id, repositoryId, integrationId, hostId: '1', name: 'acme/website', access: 'write', visibility: 'private' },
+    ...{ runId: id, repositoryId, integrationId, hostId: '1', name: 'acme/website', access: 'write', visibility },
     ...{ baseBranch: 'main', baseSha: sha('a') },
   })
   const branches = [{ name: 'main', commit: sha('a') }]
@@ -283,17 +283,40 @@ describe('publishing from a run', () => {
     ])
   })
 
-  test('is switched off without the provider trial: the agent is not offered it, and asking gets a no', async () => {
+  test('is not offered where the repository is not public, and asking gets a no', async () => {
+    // Private from the start, and made private while the agent worked.
+    for (const visibility of ['private', 'internal', 'unknown', 'public']) {
+      ;[works, answers] = [[], []]
+      Object.assign(github.state.repo, { private: true, visibility: 'private' })
+      const run = await startRun([[{ commit: sha('b') }]], [], visibility)
+      await ends(run.id)
+      assert.equal(works[0].publish !== undefined, visibility === 'public', visibility)
+      assert.match(answers[0].message, /only to public repositories/)
+      assert.deepEqual([pushes, github.writes()], [[], []])
+      const { body } = await ada.get(`/agents/runs/${run.id}/log?after=0`)
+      assert.deepEqual([body.pushes[0].result, body.pushes[0].reason], ['refused', answers[0].message])
+      await db.delete(agentRuns)
+    }
+  })
+
+  test('tells the starter on the page of the run why there is no pull request', async () => {
+    github.state.openingFails = { status: 403, body: {} }
+    const run = await startRun([[{ commit: sha('b') }]])
+    await ends(run.id)
+    assert.match((await ada.get(`/agents/runs/${run.id}`)).body.warnings.join(), /was pushed, but got no pull request.+"Pull requests: read and write"/)
+  })
+
+  test('is switched off for other code hosts: the agent is not offered it, and asking gets a no', async () => {
     const run = await startRun([[{ commit: sha('b') }]])
     await ends(run.id, 'done', [])
     assert.equal(works[0].publish, undefined)
     assert.equal((await row(run.id)).committerEmail, null)
-    assert.match((await said(run.id))[0], /not available yet/)
+    assert.match((await said(run.id))[0], /cannot publish to this code host yet/)
     assert.deepEqual([pushes, github.writes(), github.state.requests], [[], [], []])
     assert.deepEqual(await pushRows(), ['refused schema'])
     // That is also how it is without saying anything about it.
     const { provenHosts } = await import('../agents/provider-trial.ts')
-    assert.deepEqual(provenHosts, [])
+    assert.deepEqual(provenHosts, ['https://github.com'])
   })
 
   test('says no to everything but publishing', async () => {
@@ -476,7 +499,7 @@ describe('when something goes away in the middle', () => {
       await ends(run.id, 'done', [])
       assert.equal(github.state.requests.length, asked, left)
       assert.deepEqual(answers.map(({ ok }) => ok), [true], left)
-      assert.match(answers[0].message, /^Pushed, but the pull requests could not be opened or updated\. .+not available yet/, left)
+      assert.match(answers[0].message, /^Pushed, but the pull requests could not be opened or updated\. .+cannot publish to this code host yet/, left)
       assert.deepEqual(await pushRows(), ['done schema'], left)
     }
   })

@@ -161,7 +161,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
   - The runner (`apps/runner`) with its Docker backend, and signing in to Claude Code from the account settings. That was tested with stand-ins and refused codes, not yet with a real account.
   - A Kubernetes backend for the runner, and values for it in the Helm chart, off by default. Tested in a local cluster with stand-ins.
   - Fetching a repository and working on an issue in containers, with a queue, limits, stopping and going on after restarts. Tested with the real git and Claude Code, but only with a stand-in for Anthropic's API.
-  - Publishing what an agent did as draft pull requests: checks, push, recovery, and settling a push of which nobody knows how it ended. Switched off until [a trial with the real GitHub](docs/agents-publishing.md#the-provider-trial).
+  - Publishing what an agent did as draft pull requests: checks, push, recovery, and settling a push of which nobody knows how it ended. Only for public repositories on github.com, and [not tried with the real GitHub](docs/agents-publishing.md#the-provider-trial).
   - Screens: starting an agent from an issue, following and stopping its run, its log for people who can read the code, warnings about unprotected branches, workspace settings, and news in the inbox.
   - Can be [installed on Kubernetes](docs/agents-kubernetes.md) with the Helm chart. Tried on a local cluster with the real images, except for a dummy in place of Claude Code.
   - Still missing: that trial, and a supported way to install it with Compose.

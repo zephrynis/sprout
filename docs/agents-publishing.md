@@ -1,6 +1,6 @@
 # Publishing an agent's work: how the parts fit together
 
-This is step 7 in [the design](agents-design.md#12-delivery): how what an agent committed becomes a draft pull request. **It is switched off:** without [the provider trial](#the-provider-trial) Sprout makes no token and sends nothing, and agents are not offered to publish. The rules themselves are in [section 6 of the design](agents-design.md#6-git-access).
+This is step 7 in [the design](agents-design.md#12-delivery): how what an agent committed becomes a draft pull request. **It works on github.com, and only for public repositories.** Nobody has tried it with the real GitHub: the owner decided to [go without that trial](#the-provider-trial). For any other code host Sprout makes no token and sends nothing, and agents are not offered to publish. What the GitHub App needs is [below](#what-it-needs-at-github). The rules themselves are in [section 6 of the design](agents-design.md#6-git-access).
 
 ## The parts
 
@@ -16,7 +16,8 @@ This is step 7 in [the design](agents-design.md#12-delivery): how what an agent 
 | Run | `apps/api/src/agents/run-publishing.ts` | Takes the agent's requests, keeps the records, finds out what became of a push after a restart, and lets a person settle an unclear one |
 | Acting | `actForRun` in `apps/api/src/connections/actor.ts` | The starter's account without their browser, while the run goes on. Its actor changes nothing but by opening drafts and editing a title, description or target, and reads only what publishing asks about the repository. It decides that from the request itself. The code it runs is trusted all the same: it also gets the starter's connection, to make the token for the push |
 | Token | `apps/api/src/agents/push-token.ts` | Makes a token for one repository, checks what GitHub made, and asks GitHub to cancel it afterwards |
-| Switch | `apps/api/src/agents/provider-trial.ts` | The code hosts where publishing has been tried. Empty |
+| Switch | `apps/api/src/agents/provider-trial.ts` | The code hosts where agents may publish: `https://github.com` |
+| Before the start | `apps/api/src/agents/publish-preview.ts` | Tells the starter why a run could not publish. Allows nothing |
 | GitHub | `apps/api/src/connections/providers/github-publishing.ts` | The few requests this needs. Merging, approving and marking ready are not among them |
 
 ## From a request to an answer
@@ -44,11 +45,13 @@ If a branch has moved since it was shown, nothing is saved and they have to look
 
 | Refused | By |
 | --- | --- |
-| Everything, at a code host that has not been tried | Decision and token |
+| Everything, at a code host that is not on the list | Decision and token |
+| A repository that is not public, or where GitHub does not clearly say so | Decision, before a token is made and again right before the push, the token, and again before a pull request is opened or edited |
 | Everything, while it is not known how an earlier push ended | Decision |
 | A repository that is a fork or has forks | Decision, also when no commit is new, and again before a pull request is opened or edited |
 | A run that ended, a starter who lost access, a repository that is excluded, not opened or read only | Decision |
 | A branch outside the prefix | Decision, input check of the runner, check and push |
+| The branch that is the default one now, also if a person made one of the run's branches that, or where GitHub does not say which it is | Decision, right before the push is allowed, then push: a look at `HEAD` before anything is sent |
 | A tag, or deleting a branch | Input check of the runner, check and push. Only full `refs/heads/` names and commits are ever pushed |
 | A branch that exists already, or moved | Decision, then push: a look at the branches and a lease on each |
 | Rewriting a branch that others changed | Check and push |
@@ -60,6 +63,28 @@ If a branch has moved since it was shown, nothing is saved and they have to look
 | Another committer **email**. The committer's name, and everything about the author, is free text and proves nothing | Check |
 | Submodules and Git LFS, in any commit, by the same rule as when fetching | Check |
 | Too much of anything | See [Limits](#limits) |
+
+## What it needs at GitHub
+
+The app that Sprout creates has all of this. An app from an older version may not: see [Changing an existing GitHub App](pull-requests.md#changing-an-existing-github-app).
+
+- **Repository permissions of the app:** *Contents* and *Pull requests: read and write*, *Metadata: read-only*. The owner of each account it is installed on has to have approved them.
+- **The app is installed** on the account that has the repository, with the repository among the chosen ones, and the workspace shows it through that installation.
+- **The starter has signed in to GitHub through the app**, to act and not only to say who they are. An access token will not do. They need write access to the repository.
+- **The repository** is public, not archived, no fork, and has no forks.
+- *Workflows: read and write* only where a workspace [lets agents change workflow files](agents-design.md). With that switch on and without the permission, GitHub makes no token and every push is refused.
+
+## When something is refused
+
+The dialog that starts a run says beforehand if its repository, account or app is in the way. After that:
+
+| Where | What |
+| --- | --- |
+| The activity on the page of the run | Each push that was refused, with the reason |
+| The top of that page | Why commits that were pushed got no pull request. For the starter only |
+| The log of the API | `Run <id> could not publish: <reason>` |
+
+Reasons name the status that GitHub answered with. A push begins with a dry run, which sends nothing. So if the token cannot write, that is a refusal with a reason, and not a push of which nobody knows how it ended.
 
 ## Who made a branch
 
@@ -106,29 +131,39 @@ Docker keeps `/tmp` in memory. So while it checks, **a host needs up to 2.6 GB m
 
 ## The provider trial
 
-`provenHosts` in `provider-trial.ts` is empty, and both `publish` and `withPushToken` refuse a host that is not in it. There is no setting for it. Adding `https://github.com` is a change to the code, to be reviewed with the results of all of these, tried with a throwaway account and repository:
+**It was skipped.** The plan was to try all of this with a throwaway account and repository before anything is published on github.com. On 24 December 2026 the owner of Sprout decided to switch publishing on without that, for public repositories only. `provenHosts` in `provider-trial.ts` therefore has `https://github.com`. There is no setting for it, and another host still needs the trial, or a decision like this one.
 
-1. GitHub narrows a person's token to one repository and *Contents: write*, and its answer says so in the form that `push-token.ts` expects.
-2. `/user/installations` and its lists of repositories show the narrowed token only that repository. If they show everything the person can reach, every push is refused.
-3. The narrowed token cannot read or change another repository of the person, or open a pull request.
-4. Git can push with it, with `--atomic` and leases, also to a branch that does not exist yet.
-5. Cancelling it ends it, and leaves the person's own sign-in and its renewal working. How long it lasts if it is not cancelled.
-6. With and without `workflows`, also for a push that brings in workflow changes which are already on the main branch.
-7. `forks_count` includes forks that the person cannot see. This takes a second account, which makes a private fork of a private repository that both can read. Read with the first account, which must get 404 for the fork itself, the count has to go from 0 to 1. Also how long that takes. If the fork is not counted, [the refusal of repositories with forks](#pull-requests-in-other-repositories) does not hold, and the host must not be added.
+What rests on [GitHub's documentation](https://docs.github.com/en/rest) alone, as read on that day, and what happens if it is not so:
+
+| What GitHub says | If it is not so |
+| --- | --- |
+| [`POST /applications/{client_id}/token/scoped`](https://docs.github.com/en/rest/apps/apps#create-a-scoped-access-token) narrows a person's token to `repository_ids` and `permissions`, and answers 200 with `token` and `installation`, which has `permissions` and `repository_selection` | Refused, unless the answer has exactly the permissions that were asked for and says `selected` |
+| [`GET /user/installations`](https://docs.github.com/en/rest/apps/installations) and the lists of repositories below it go by the token that asks. **The documentation does not say outright that a narrowed token only gets its own repository there** | Every push is refused, with the number of repositories it lists. **This is the likeliest reason for a first run to fail** |
+| The narrowed token can do nothing in other repositories, and cannot open pull requests | **Nothing notices.** Sprout goes by the two answers above. The token only ever gets to the container that pushes, which runs no code of the repository |
+| Git takes the token as a password for the user `x-access-token`, if the app has *Contents* | Refused, with the status, by the look at the branches or the dry run |
+| Git's `--atomic` and leases | Refused without `--atomic`. Leases are checked by git here, and by GitHub as it takes the push |
+| [`DELETE /applications/{client_id}/token`](https://docs.github.com/en/rest/apps/oauth-applications#delete-an-app-token) ends that one token. The person's own sign-in is ended by another address, `/grant` | If it ended more, the person would have to connect GitHub again after a push. If it fails, the log says so and the token works until GitHub ends it. User tokens last 8 hours unless the app turned that off; that this holds for narrowed ones is not documented |
+| [`POST /repos/{owner}/{repo}/pulls`](https://docs.github.com/en/rest/pulls/pulls#create-a-pull-request) with `draft`. Public repositories have drafts on every plan | No pull request, and the starter is told. Never an ordinary one instead |
+| A push without the *Workflows* permission is taken if it only brings in workflow files that are on the main branch already | GitHub turns the push down, and its reason is shown |
+| [All forks of a public repository are public](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/about-permissions-and-visibility-of-forks), so `forks_count` has none that the starter cannot see | A frozen pull request in such a fork could be missed. This is why private repositories, where that is not so, are left out |
+
+These were checked against the real GitHub on that day, by reading only and with an ordinary token: the shape of a repository, a branch and the answer to the question about pull requests, and what git says when a token is not accepted.
+
+**To allow private repositories, make the trial.** It has to show the first four lines, with a second account for the third, that cancelling leaves the person's sign-in and its renewal working, and that `forks_count` goes up when the second account makes a private fork that the first cannot see.
 
 ## Left to later steps
 
-1. **The provider trial**, and then adding the host to the list.
-2. **Kubernetes:** its backend needs the check, the two volumes, `published`, and the same limits. The tests in `contract.ts` cover the calls.
-3. ***sync*** (step 12). Until then, a branch that someone else has moved stays refused for the rest of the run, also after a person has confirmed a branch that is at another commit than the one that was pushed.
-4. **GitHub App:** the `workflows` permission, for workspaces that let agents change workflow files. Until the app has it, their pushes are refused.
-5. **The link to Sprout's own copy of a pull request:** a run saves the number, and not yet `pull_request_id`.
+1. **Private repositories**, after [the trial](#the-provider-trial).
+2. ***sync*** (step 12). Until then, a branch that someone else has moved stays refused for the rest of the run, also after a person has confirmed a branch that is at another commit than the one that was pushed.
+3. **GitHub App:** the `workflows` permission, for workspaces that let agents change workflow files. Until the app has it, their pushes are refused.
+4. **The link to Sprout's own copy of a pull request:** a run saves the number, and not yet `pull_request_id`.
 
 ## Not verified
 
-- **Anything on the real GitHub.** Pushes went to real git behind a local web server, and the API was a stand-in made from GitHub's documentation. Publishing stays off until [the trial](#the-provider-trial).
+- **Making a token, pushing with it and opening a draft on the real GitHub.** Pushes went to real git behind a local web server, and the API was a stand-in made from GitHub's documentation. [The table above](#the-provider-trial) says what depends on it.
 - **That a token is always cancelled.** Sprout asks once. If that fails, or Sprout is ended before, the token works until GitHub ends it.
-- Whether `forks_count` includes forks that the starter cannot see. [The trial](#the-provider-trial) has to show it.
+- **A repository that is made private during the check or the push.** Whether it is public is a look and not a lock, as with forks. What was pushed by then stays, and no pull request is opened.
+- **A branch that is made the default one in the moment between the push's own look and git's push.** Git has no lease on that, so it is not noticed.
 - Large repositories, and pushes near the size limit.
 - **How well Claude uses the tool**, and how good the titles are that the command server makes for what the agent left unpublished. It takes them from the last commit.
 - A push that ends the whole time of a run: if the run is over before its drafts were opened, the branch is there without one.

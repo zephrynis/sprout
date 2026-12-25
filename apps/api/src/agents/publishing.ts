@@ -149,11 +149,27 @@ export function layersOf(facts: RunFacts, request: PublishRequest) {
   )
 }
 
-/** See `findFrozen`. Nothing at all is written there, not even a draft for commits that are pushed already. */
-function refuseForks({ name, mayHaveForks }: { name: string; mayHaveForks: boolean }) {
+type Repository = Awaited<ReturnType<PublishingHost['repository']>>
+
+/**
+ * Why agents publish nothing at all to a repository, not even a draft for commits that are pushed already,
+ * or null.
+ *
+ * - Only to public ones. That GitHub limits a token as it says has not been tried (see `provider-trial.ts`),
+ *   and this keeps private code out of it.
+ * - None with forks. See `findFrozen`.
+ */
+export function whyNotThere({ name, isSurelyPublic, mayHaveForks }: Repository): string | null {
+  if (!isSurelyPublic) return `${name} is not public, or GitHub does not say that it is. Agents publish only to public repositories.`
   if (mayHaveForks) {
-    throw new PublishRefusal(`${name} is a fork or has forks, so its branches could have pull requests in other repositories, which Sprout cannot find. Agents cannot publish there yet.`)
+    return `${name} is a fork or has forks, so its branches could have pull requests in other repositories, which Sprout cannot find. Agents cannot publish there yet.`
   }
+  return null
+}
+
+function refuseThere(repository: Repository) {
+  const why = whyNotThere(repository)
+  if (why) throw new PublishRefusal(why)
 }
 
 /** Whether Sprout may write anything to this repository now. Asked again before each write. */
@@ -164,8 +180,19 @@ async function checkRepository(host: PublishingHost, client: ProviderClient, rep
   if (isPublic && facts.openedPrivate && !facts.allowPrivateToPublic) {
     throw new PublishRefusal(`${name} is public, and this run has opened a private repository. This workspace does not allow publishing from one to the other.`)
   }
-  refuseForks(repository)
-  return name
+  refuseThere(repository)
+  return repository
+}
+
+/**
+ * A run may rewrite its own branches, but people can make one of them the repository's default branch at
+ * any time. The commit it is at does not show that, so it is asked for anew before every push.
+ */
+function refuseDefault({ name, defaultBranch }: Repository, request: PublishRequest) {
+  if (!defaultBranch) throw new PublishRefusal(`GitHub does not say which branch of ${name} is the default one, so nothing can be published there.`)
+  if (request.branches.some((branch) => branch.name === defaultBranch)) {
+    throw new PublishRefusal(`${defaultBranch} is now the default branch of ${name}. Agents never push to that one.`)
+  }
 }
 
 /**
@@ -178,7 +205,7 @@ async function checkRepository(host: PublishingHost, client: ProviderClient, rep
  * those reliably, and some can be invisible to the starter, so a repository with forks is refused.
  */
 export async function findFrozen(host: PublishingHost, client: ProviderClient, repo: RepoRef, branch: string): Promise<AgentPull | null> {
-  refuseForks(await host.repository(client, repo))
+  refuseThere(await host.repository(client, repo))
   const seen = new Set<string>()
   const waiting = [branch]
   const isFrozen = (pull: AgentPull) => pull.state === 'open' && (!pull.isDraft || pull.autoMerge || pull.isQueued)
@@ -209,7 +236,7 @@ export async function decidePush(
   request: PublishRequest,
 ): Promise<Omit<AllowedPush, 'token'>> {
   checkRequest(facts, request)
-  const name = await checkRepository(host, client, repo, facts)
+  await checkRepository(host, client, repo, facts)
 
   const changed: string[] = []
   for (const branch of request.branches) {
@@ -226,11 +253,14 @@ export async function decidePush(
     const frozen = await findFrozen(host, client, repo, branch.name)
     if (frozen) throw new PublishRefusal(whyFrozen(frozen))
   }
+  // Read again, because all of that took time. The runner looks once more right before it pushes.
+  const repository = await checkRepository(host, client, repo, facts)
+  refuseDefault(repository, request)
 
   const layers = layersOf(facts, request)
   return {
     repository: facts.repository,
-    url: host.gitUrl(client, name),
+    url: host.gitUrl(client, repository.name),
     prefix: facts.prefix,
     branches: request.branches.map(({ name, commit }) => {
       const known = recorded(facts, name)
@@ -414,7 +444,10 @@ async function open(
     }
     if (error.status === 422) {
       // Never tried again as an ordinary one: that would be ready to merge.
-      throw new PublishRefusal(`GitHub did not open a draft pull request from ${input.source} into ${input.target}. The commits were pushed. Drafts may not be available for this repository.`)
+      throw new PublishRefusal(`GitHub did not open a draft pull request from ${input.source} into ${input.target}. The commits were pushed. ${error.message}`)
+    }
+    if (error.status === 403 && !error.retryAt) {
+      throw new PublishRefusal(`GitHub did not let Sprout open a pull request from ${input.source} (403). The commits were pushed. The GitHub App needs "Pull requests: read and write" there, and the account has to be allowed to open pull requests.`)
     }
     throw error
   }
@@ -485,6 +518,8 @@ export async function publish(
     const before = await steps.facts()
     // Without this a request that makes no sense would cost a token.
     checkRequest(before, request)
+    // Nor for a repository where nothing may be published. All of it is looked at again right before the push.
+    await checkRepository(host, actor, repo, before)
     const wanted = layersOf(before, request)
     layers = wanted
     result = await steps.withToken(before.allowWorkflowChanges, async (token) => {
@@ -539,5 +574,7 @@ async function afterPush(
     const done = { opened: 'a draft was opened', updated: 'its text or target was updated', unchanged: 'is up to date', skipped: 'nothing was changed', unknown: 'not known' }[how]
     return `${branch}: ${number === null ? 'no pull request' : `pull request #${number}`}, ${done}.${note ? ` ${note}` : ''}`
   })
-  return { answer: { ok: true, message: ['Pushed.', ...lines, ...warnings].join('\n').slice(0, 10_000) }, pulls, warnings }
+  // The agent is told in the lines. The starter would otherwise see a push and no word about what is missing.
+  const missing = pulls.flatMap(({ branch, number, note }) => (number === null && note ? [`${branch} was pushed, but got no pull request then. ${note}`] : []))
+  return { answer: { ok: true, message: ['Pushed.', ...lines, ...warnings].join('\n').slice(0, 10_000) }, pulls, warnings: [...missing, ...warnings] }
 }

@@ -29,12 +29,24 @@ const refused = (reason: string): PublishResult => ({ result: 'refused', reason 
 
 const defaultMaxMs = 5 * 60_000
 
+/** Why the code host could not be asked, from what git says. In words of our own, but for the status. */
+function whyNoAnswer(stderr: string) {
+  if (/CONNECT tunnel failed/.test(stderr)) return 'The gateway of this run did not let git reach the code host.'
+  const status = /The requested URL returned error: (\d{3})/.exec(stderr)?.[1]
+  // Git asks for a password when it gets a 401.
+  if (status === '401' || /could not read (Username|Password)|Authentication failed/.test(stderr)) return 'The code host did not accept the sign-in that was made for this push.'
+  if (status === '403') return 'The code host says that the sign-in made for this push may not write to the repository (403).'
+  if (status) return `The code host answered git with an error (${status}).`
+  return 'The repository could not be reached.'
+}
+
 export function pushCommits(options: PushOptions): PublishResult {
   const { allowed, commits, cleanCopy, pack, temp, protocol = 'https' } = options
   const { url, token, prefix, branches } = allowed
   const credentials = Buffer.from(`x-access-token:${token}`).toString('base64')
   // Git passes on what the code host says, and that can repeat the request.
-  const log = (text: string) => options.log?.(text.replaceAll(token, '[hidden]').replaceAll(credentials, '[hidden]'))
+  const hide = (text: string) => text.replaceAll(token, '[hidden]').replaceAll(credentials, '[hidden]')
+  const log = (text: string) => options.log?.(hide(text))
   const deadline = performance.now() + (options.maxMs ?? defaultMaxMs)
   if (branches.length === 0 || branches.some(({ name, commit }) => !name.startsWith(`${prefix}/`) || /^0*$/.test(commit))) {
     return refused(`Only branches under ${prefix}/ can be published.`)
@@ -76,31 +88,52 @@ export function pushCommits(options: PushOptions): PublishResult {
   const notAllowed = moves.find(({ isAllowed }) => !isAllowed)
   if (notAllowed) return refused(`${notAllowed.name} can only be added to.`)
 
+  let said = ''
   // Git calls a branch that is already at the new commit up to date, wherever it was meant to be before.
   // One that someone else has just made there would then pass for the run's own.
   const look = () => {
-    const { status, stdout } = git.try(['ls-remote', '--quiet', '--end-of-options', url, ...moves.map(({ ref }) => ref)])
-    return status === 0 ? new Map(stdout.split('\n').map((line) => line.split('\t').reverse() as [string, string])) : null
+    const { status, stdout, stderr } = git.try(['ls-remote', '--quiet', '--symref', '--end-of-options', url, 'HEAD', ...moves.map(({ ref }) => ref)])
+    said = stderr
+    if (status !== 0) return null
+    const lines = stdout.split('\n')
+    return {
+      refs: new Map(lines.filter((line) => !line.startsWith('ref: ')).map((line) => line.split('\t').reverse() as [string, string])),
+      /** The full name of the default branch. */
+      main: lines.map((line) => /^ref: (refs\/heads\/.+)\tHEAD$/.exec(line)?.[1]).find(Boolean),
+    }
   }
   const now = look()
-  if (!now) return refused('The repository could not be reached, or did not accept the sign-in.')
-  const moved = moves.find(({ ref, expected }) => (now.get(ref) ?? null) !== expected)
+  if (!now) return refused(`${whyNoAnswer(said)} Nothing was sent.`)
+  // The API has looked at this too, but the check comes in between and can take minutes.
+  if (!now.main) return refused('The code host does not say which branch is the default one. Nothing was sent.')
+  const promoted = moves.find(({ ref }) => ref === now.main)
+  if (promoted) return refused(`${promoted.name} is now the default branch of the repository. Agents never push to that one.`)
+  const moved = moves.find(({ ref, expected }) => (now.refs.get(ref) ?? null) !== expected)
   if (moved) return refused(`${moved.name} is not where Sprout left it. Sync first.`)
 
-  const push = git.try([
-    'push',
-    '--porcelain',
-    '--atomic',
-    '--no-verify',
-    // Nothing after the colon: it must not exist yet.
-    ...moves.map(({ ref, expected }) => `--force-with-lease=${ref}:${expected ?? ''}`),
-    '--end-of-options',
-    url,
-    ...moves.map(({ ref, commit }) => `${commit}:${ref}`),
-  ])
-  if (push.status !== 0 && push.stderr.includes('does not support --atomic')) {
-    return refused('The code host cannot move several branches together, so nothing was pushed.')
+  const pushWith = (...more: string[]) =>
+    git.try([
+      'push',
+      ...more,
+      '--porcelain',
+      '--atomic',
+      '--no-verify',
+      // Nothing after the colon: it must not exist yet.
+      ...moves.map(({ ref, expected }) => `--force-with-lease=${ref}:${expected ?? ''}`),
+      '--end-of-options',
+      url,
+      ...moves.map(({ ref, commit }) => `${commit}:${ref}`),
+    ])
+  // Anyone can read a public repository, so that the look above worked says nothing about writing. This asks
+  // for it and sends nothing. If the push itself failed in this way, nobody could say what became of it.
+  const trial = pushWith('--dry-run')
+  if (trial.status !== 0) {
+    if (trial.stderr.includes('does not support --atomic')) return refused('The code host cannot move several branches together, so nothing was pushed.')
+    const stale = moves.find(({ ref }) => trial.stdout.split('\n').some((line) => line.includes(`:${ref}\t`) && line.includes('(stale info)')))
+    return refused(stale ? `${stale.name} is not where Sprout left it. Sync first.` : `${whyNoAnswer(trial.stderr)} Nothing was sent.`)
   }
+
+  const push = pushWith()
   const answers = new Map(
     push.stdout.split('\n').flatMap((line) => {
       const [flag, refs, summary] = line.split('\t')
@@ -112,10 +145,13 @@ export function pushCommits(options: PushOptions): PublishResult {
   if (push.status !== 0 && all.every(({ flag, summary }) => flag === '!' && /^\[(remote )?rejected\]/.test(summary ?? ''))) {
     // Unless one is where it was meant to go. Then this may be the answer to a second try.
     const later = look()
-    if (!later || moves.some(({ ref, commit, expected }) => commit !== expected && later.get(ref) === commit)) return { result: 'unknown' }
+    if (!later || moves.some(({ ref, commit, expected }) => commit !== expected && later.refs.get(ref) === commit)) return { result: 'unknown' }
     const stale = all.find(({ summary }) => summary?.includes('(stale info)'))
     if (stale) return refused(`${stale.name} is not where Sprout left it. Sync first.`)
-    return refused('The code host turned the push down, for example because of a rule of the repository.')
+    // Such as "push declined due to repository rule violations". It comes from outside, so it is kept short and plain.
+    const why = all.map(({ summary }) => /^\[remote rejected\] \((.+)\)$/.exec(summary ?? '')?.[1]).find((one) => one && !/atomic/.test(one))
+    const plain = why && hide(why).replace(/[^\w .,:;/'`()[\]@+-]+/g, ' ').trim().slice(0, 200)
+    return refused(`The code host turned the push down, for example because of a rule of the repository.${plain ? ` It said: ${plain}` : ''}`)
   }
   const isDone = push.status === 0 && all.every(({ flag, commit, expected }) => (flag === '=' ? commit === expected : flag !== undefined && ' +*'.includes(flag)))
   if (!isDone) return { result: 'unknown' }

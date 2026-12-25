@@ -1,6 +1,6 @@
 # Installing agents on Kubernetes
 
-How to add agents to a Sprout that is installed with the [Helm chart](../charts/sprout/README.md). They are **off by default**. With them, people can sign in to Claude Code and have it work on issues. [Publishing what it did is still switched off](agents-publishing.md#the-provider-trial), so its changes stay in the run. What agents protect against, and how, is in the [design](agents-design.md).
+How to add agents to a Sprout that is installed with the [Helm chart](../charts/sprout/README.md). They are **off by default**. With them, people can sign in to Claude Code and have it work on issues. It opens draft pull requests in public repositories on github.com. In any other its changes stay in the run and are deleted with it. That part has [not been tried with the real GitHub](agents-publishing.md#the-provider-trial). What agents protect against, and how, is in the [design](agents-design.md).
 
 ## What you need
 
@@ -20,6 +20,7 @@ The runner tests the first two before anything starts. If one is missing, nothin
 **In Sprout**
 
 - An [encryption key](../charts/sprout/README.md#encryption-key) and an HTTPS address, because agents only work on repositories connected through an installed [GitHub App](integrations.md).
+- For pull requests, [what publishing needs at GitHub](agents-publishing.md#what-it-needs-at-github). An app that Sprout created has the permissions already, unless an older version made it.
 
 **For yourself**
 
@@ -98,6 +99,7 @@ kubectl -n sprout-agents logs deployment/sprout-runner
 | `ImagePullBackOff` in the agents' namespace | `kubectl -n sprout-agents describe pod <name>` says which image. Check its address, and the pull secret in **that** namespace |
 | `A pod did not start in time` | No node has room, or no volume could be made. `kubectl -n sprout-agents get events` says which |
 | *Agents are not working on this installation right now* in Sprout | The runner's log says why |
+| It worked, and there is no pull request | The page of the run says why, and so does `kubectl -n sprout logs deployment/sprout-api` after `could not publish`. See [When something is refused](agents-publishing.md#when-something-is-refused) |
 | No **Agents** page in the account settings | The API runs without agents. Check that the upgrade had `agents.enabled: true` |
 
 The runner tests the cluster again by itself, so there is no need to restart it after a change.
