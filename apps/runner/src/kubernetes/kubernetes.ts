@@ -42,6 +42,7 @@ import {
   maxSignInText,
   pushResult,
   readRequest,
+  prepareMs,
   readyMs,
   signOutMs,
   smallJob,
@@ -235,6 +236,9 @@ export class KubernetesRunner implements Runner {
   /** Requests by gateway, for as long as it is followed. Its output is not kept for ever. */
   readonly #heard = new Map<string, Map<RequestId, AgentRequest>>()
   #readyUntil = 0
+  #checking: ReturnType<Runner['check']> | null = null
+  /** When `prepare` may begin the next check. */
+  #prepareFrom = 0
 
   private constructor(config: KubernetesConfig) {
     this.#config = config
@@ -252,11 +256,23 @@ export class KubernetesRunner implements Runner {
   async close() {
     this.#closed.abort()
     await Promise.all(this.#watches.values())
+    this.#cluster.close()
   }
 
-  async check() {
+  /** Whoever asks while a check is under way gets the result of that one. */
+  check() {
+    this.#checking ??= this.#checkAll().finally(() => (this.#checking = null))
+    return this.#checking
+  }
+
+  async prepare() {
+    if (Date.now() >= Math.max(this.#readyUntil, this.#prepareFrom)) void this.check()
+  }
+
+  async #checkAll() {
     const problems = await this.#probe().catch((error: Error) => [`Kubernetes does not work: ${error.message}`])
     this.#readyUntil = problems.length === 0 ? Date.now() + readyMs : 0
+    this.#prepareFrom = Date.now() + prepareMs
     return { ready: problems.length === 0, problems }
   }
 
@@ -647,18 +663,31 @@ export class KubernetesRunner implements Runner {
     return (isNew: boolean) =>
       this.#lock(account, async () => {
         await this.#mustBeFree(account)
-        const details = (await this.#hasAccount(account)) && (await this.#accountDetails(account))
-        if (!details) throw new RunnerError('not_found', 'This account is not signed in.')
-        if (details.expiresAt && Date.parse(details.expiresAt) < (isNew ? Date.now() + this.#config.limits.totalMs : await this.#deadline(run))) {
-          throw new RunnerError('expires_soon', 'This sign-in ends before the run could be over.')
+        const signedOut = () => new RunnerError('not_found', 'This account is not signed in.')
+        if (!(await this.#hasAccount(account))) throw signedOut()
+        const prepareAccount = async () => {
+          const details = await this.#accountDetails(account)
+          if (!details) throw signedOut()
+          if (details.expiresAt && Date.parse(details.expiresAt) < (isNew ? Date.now() + this.#config.limits.totalMs : await this.#deadline(run))) {
+            throw new RunnerError('expires_soon', 'This sign-in ends before the run could be over.')
+          }
+          // Also before, in case an earlier run could not be cleared up after.
+          await this.#clearAccount(account)
         }
-        // Also before, in case an earlier run could not be cleared up after.
-        await this.#clearAccount(account)
-        await this.#newRun(run, isNew, () => this.#work(run, input))
+        // Takes two pods, one after the other. Meanwhile the pods that never see the account can start.
+        const accountReady = prepareAccount()
+        accountReady.catch(() => {})
+        try {
+          await this.#newRun(run, isNew, () => this.#work(run, input, accountReady))
+        } finally {
+          // Those pods use the account, so it stays locked until they are gone.
+          await accountReady.catch(() => {})
+        }
       })
   }
 
-  async #work(run: RunId, { account, prompt, publish }: WorkInput) {
+  /** The agent starts only once `accountReady` has resolved. If it rejects, everything is taken away again. */
+  async #work(run: RunId, { account, prompt, publish }: WorkInput, accountReady: Promise<void>) {
     const { hosts, programs, resources, limits } = this.#config
     const commandLimit = { COMMAND_SECONDS: String(Math.max(1, Math.floor((limits.silenceMs * 0.9) / 1000))) }
     const deadline = await this.#deadline(run)
@@ -694,6 +723,7 @@ export class KubernetesRunner implements Runner {
         withErrors: true,
         maxMs: maxMs + slackMs,
       })
+      await accountReady
       return this.#start(
         'agent',
         {
@@ -1598,10 +1628,14 @@ export class KubernetesRunner implements Runner {
     if (clusterAddresses.length === 0) return ['The runner does not know an address to test the network limits with.']
     const cells: Cell[] = []
     try {
-      const cell = await this.#openCell({}, kinds.map((name) => ({ name, hosts: hosts[name] })), slackMs)
-      cells.push(cell)
-      const another = await this.#openCell({}, [], slackMs)
-      cells.push(another)
+      const opened = await Promise.allSettled([
+        this.#openCell({}, kinds.map((name) => ({ name, hosts: hosts[name] })), slackMs),
+        this.#openCell({}, [], slackMs),
+      ])
+      // Also if the other one failed, so that it is taken away below.
+      for (const one of opened) if (one.status === 'fulfilled') cells.push(one.value)
+      for (const one of opened) if (one.status === 'rejected') throw one.reason
+      const [cell, another] = cells
       const found = await Promise.all(
         kinds.map(async (name) => {
           const other = name === 'agent' ? 'tools' : 'agent'
@@ -1633,7 +1667,7 @@ export class KubernetesRunner implements Runner {
       if (error instanceof RunnerError) return [error.message]
       throw error
     } finally {
-      for (const { id } of cells) await this.#removeCell(id)
+      await Promise.all(cells.map(({ id }) => this.#removeCell(id)))
     }
   }
 

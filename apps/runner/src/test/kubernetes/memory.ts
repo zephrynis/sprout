@@ -35,6 +35,8 @@ export class Memory {
   readonly behaviours: Partial<Record<Kind, Behaviour>>
   /** Every pod that was ever made, as it was asked for. */
   readonly made: StoredPod[] = []
+  /** How long a pod takes to start, in milliseconds. */
+  startsAfter: (kind: Kind) => number = () => 10
   /** What each pod got on standard input, by its name. */
   readonly inputs = new Map<string, unknown>()
 
@@ -75,7 +77,7 @@ export class Memory {
     this.#all.set(key, made)
     if (kind === 'pods') this.made.push(made as StoredPod)
     // Neither starts at once, as in a cluster.
-    if (kind === 'pods' || kind === 'secrets') setTimeout(() => this.#start(name), 10)
+    if (kind === 'pods' || kind === 'secrets') setTimeout(() => this.#start(name), kind === 'pods' ? this.startsAfter(kindOf(made)) : 10)
     return made
   }
 
@@ -121,6 +123,8 @@ export class Memory {
     const secret = pod.spec.volumes.find((volume) => volume.secret)?.secret?.secretName
     const input = secret && this.#all.get(`secrets/${secret}`)
     if (secret && !input) return
+    // The Secret came first, and the pod is not ready for it yet.
+    if (Date.now() - Date.parse(pod.metadata.creationTimestamp) < this.startsAfter(kindOf(pod)) - 5) return
     if (input) this.inputs.set(name, JSON.parse(input.stringData?.line ?? 'null'))
     pod.status = { phase: 'Running', podIP: '10.0.0.1', containerStatuses: [{ state: { running: { startedAt: now() } } }] }
     const { prints = [], ends } = this.behaviours[kindOf(pod)]?.(pod) ?? {}

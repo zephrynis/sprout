@@ -23,6 +23,8 @@ export interface AgentRun {
   /** Null once it was deleted. */
   issue: { key: string; title: string } | null
   state: RunState
+  /** While it is prepared: null until the repository is being fetched, and `work` once that is done. */
+  stage: 'fetch' | 'work' | null
   isStopping: boolean
   starter: { id: string; name: string } | null
   /** Only for people who can manage it. */
@@ -194,7 +196,12 @@ export const issueAgentsQuery = (issueKey: string, viewer: string) =>
     queryKey: keyFor(viewer, 'issue', issueKey),
     queryFn: () => agentsApi.forIssue(issueKey, viewer),
     enabled: viewer !== '',
-    refetchInterval: ({ state }) => (state.data?.run && isActive(state.data.run) ? 5_000 : false),
+    refetchInterval: ({ state }) => {
+      const run = state.data?.run
+      if (!run || !isActive(run)) return false
+      // More often until it works, because that is what someone who has just started it waits for.
+      return run.state === 'working' || state.status === 'error' ? 5_000 : LOOK_AGAIN
+    },
   })
 
 export const agentRunQuery = (id: string, viewer: string) =>
@@ -253,13 +260,26 @@ export const protectionQuery = (viewer: string) =>
 // Changes
 
 /**
+ * What an issue's page shows once this run is known, before it is read again. Another one that still goes on
+ * may be the one to show, which only the API decides.
+ */
+export function withRun(shown: IssueAgents | undefined, run: AgentRun): IssueAgents | undefined {
+  if (!shown) return shown
+  const { run: before } = shown
+  const takesItsPlace = !before || before.id === run.id || (!isActive(before) && before.createdAt < run.createdAt)
+  return takesItsPlace ? { ...shown, run } : shown
+}
+
+/**
  * A run on an issue's page and on its own are the same one, and starting one moves the issue. `viewer` is who
  * changed it: an answer that comes once someone else is signed in is not kept.
  */
 export const showRunChange = (queryClient: QueryClient, run: AgentRun, viewer: string) => {
   if (viewerIn(queryClient) !== viewer) return
   queryClient.setQueryData(agentRunQuery(run.id, viewer).queryKey, run)
-  void queryClient.invalidateQueries({ queryKey: issueAgentsQuery(run.issueKey, viewer).queryKey })
+  const { queryKey } = issueAgentsQuery(run.issueKey, viewer)
+  queryClient.setQueryData(queryKey, (shown) => withRun(shown, run))
+  void queryClient.invalidateQueries({ queryKey })
   void queryClient.invalidateQueries({ queryKey: ['issues', 'detail', run.issueKey] })
   void queryClient.invalidateQueries({ queryKey: ['issues', 'list'] })
 }

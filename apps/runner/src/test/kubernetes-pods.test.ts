@@ -170,6 +170,67 @@ describe('the pods of the Kubernetes runner', () => {
     assert.deepEqual(cluster.inputs.get(nameOf(only(cluster.pods('agent')))), { prompt: 'Do it', turns: 7 })
   })
 
+  describe('starting work', () => {
+    test('sets up the rest while the account is prepared, but the agent waits for that', async () => {
+      cluster.startsAfter = (kind) => (kind === 'account' || kind === 'clear' ? 150 : 10)
+      const isOver = (kind: Kind) => madeOf(kind).length > 0 && madeOf(kind).every(({ status }) => status.phase === 'Succeeded')
+      const starting = work()
+      await until('the tools', () => cluster.pods('tools')[0]?.status.phase === 'Running')
+      assert.deepEqual([isOver('account'), madeOf('clear').length, madeOf('agent').length], [false, 0, 0])
+      await until('the agent', () => madeOf('agent').length > 0)
+      assert.deepEqual([isOver('account'), isOver('clear')], [true, true])
+      await starting
+    })
+
+    test('leaves nothing behind if nobody is signed in or the account cannot be cleared', async () => {
+      cluster.startsAfter = (kind) => (kind === 'account' ? 100 : 10)
+      cluster.behaviours.account = () => ({ prints: [{ signedIn: false }], ends: 0 })
+      await assert.rejects(work(), { code: 'not_found' })
+      cluster.behaviours.account = () => ({ prints: [{ signedIn: true }], ends: 0 })
+      cluster.behaviours.clear = () => ({ ends: 1 })
+      await assert.rejects(work(), /clear container/)
+      assert.deepEqual([madeOf('agent'), cluster.names('pods'), cluster.names('networkpolicies'), cluster.names('configmaps')], [[], [], [], []])
+      assert.deepEqual(cluster.names('persistentvolumeclaims'), [`${name}-account-${account}`])
+      cluster.behaviours.clear = () => ({ ends: 0 })
+      await work()
+    })
+
+    test('keeps the account locked until its pods are gone, also if the rest fails first', async () => {
+      cluster.startsAfter = (kind) => (kind === 'account' ? 200 : 10)
+      cluster.behaviours.gateway = () => ({ ends: 1 })
+      await assert.rejects(work())
+      assert.deepEqual(cluster.names('pods'), [])
+    })
+  })
+
+  describe('the test of the network', () => {
+    /** One test takes two. */
+    const probes = () => madeOf('probe').length
+
+    test('is made once for all who wait for it, and ahead for someone who is about to start', async () => {
+      await runner.prepare()
+      await runner.prepare()
+      assert.deepEqual(await Promise.all([runner.check(), runner.check()]), [{ ready: true, problems: [] }, { ready: true, problems: [] }])
+      await work()
+      await runner.prepare()
+      assert.equal(probes(), 2)
+    })
+
+    test('holds up the start until it has ended well, and is not repeated at once if it fails', async () => {
+      cluster.behaviours.probe = () => ({ prints: [['reached the internet']], ends: 0 })
+      await runner.prepare()
+      await assert.rejects(work(), { code: 'not_ready' })
+      assert.equal(probes(), 2)
+      await runner.prepare()
+      assert.equal(probes(), 2)
+      assert.deepEqual([madeOf('agent'), madeOf('tools')], [[], []])
+      // Starting itself always makes sure.
+      await assert.rejects(work(), { code: 'not_ready' })
+      assert.equal(probes(), 4)
+      assert.deepEqual(cluster.names('pods'), [])
+    })
+  })
+
   describe('a check that outlives its runner', () => {
     test('is waited for and used, and not done again', async () => {
       cluster.behaviours.check = () => ({})

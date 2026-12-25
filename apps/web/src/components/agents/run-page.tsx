@@ -32,6 +32,8 @@ import { UnclearPush } from './unclear-push'
 /** One run of an agent: its state and what to do about it, then everything it said and did. */
 export function RunPage({ runId, onOpenNavigation }: { runId: string; onOpenNavigation: () => void }) {
   const query = useQuery(agentRunQuery(runId, useViewer()))
+  // Asked for together with the run, which it would otherwise wait for. `Run` is what shows it.
+  useQuery({ ...runLogQuery(runId, useViewer()), notifyOnChangeProps: [] })
   const run = query.data
   const stopping = useStopQuestion(run)
   const canStop = run !== undefined && isActive(run) && run.canManage

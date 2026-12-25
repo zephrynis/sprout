@@ -11,7 +11,7 @@ import type { Cursor, RunId, Runner, RunnerEvent } from './runner.ts'
 
 /** What the API needs. Each call checks its own arguments. */
 const calls = [
-  ...(['check', 'startSignIn', 'signIn', 'enterCode', 'cancelSignIn', 'account', 'removeAccount'] as const),
+  ...(['check', 'prepare', 'startSignIn', 'signIn', 'enterCode', 'cancelSignIn', 'account', 'removeAccount'] as const),
   ...(['startStage', 'status', 'events', 'stop', 'remove', 'list'] as const),
   ...(['requests', 'publish', 'published', 'answer'] as const),
 ] satisfies (keyof Runner)[]

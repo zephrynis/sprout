@@ -19,13 +19,18 @@ import { whyNotThere } from './publishing.ts'
 const NEEDED = { contents: 'write', pull_requests: 'write' }
 
 async function problemThere(actor: ActorClient, host: PublishingHost, integration: Integration, repository: RepositoryRow) {
+  const provider = findProvider(integration.provider)
+  const { app } = provider
+  const canUseApp = app && actor.connection.method === 'oauth'
+  // Asked at the same time, but what the repository says comes first.
+  const asked = canUseApp ? (async () => appAnswer(app, new ProviderClient(provider, integration), appCredentials(integration), integration, repository))() : null
+  asked?.catch(() => {})
   const why = whyNotThere(await host.repository(actor, repository))
   if (why) return why
-  const provider = findProvider(integration.provider)
-  if (!provider.app || actor.connection.method !== 'oauth') {
+  if (!asked) {
     return `Agents can only push for someone who has signed in to ${integration.name} through its app. This account is connected with an access token.`
   }
-  const { granted } = await appAnswer(provider.app, new ProviderClient(provider, integration), appCredentials(integration), integration, repository)
+  const { granted } = await asked
   if (lacking(NEEDED, granted).length === 0) return null
   return 'The GitHub App needs "Contents: read and write" and "Pull requests: read and write" for this repository. Its owner sets them, and the owner of the account approves them.'
 }

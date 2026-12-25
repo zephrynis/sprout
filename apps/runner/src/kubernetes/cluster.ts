@@ -5,7 +5,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
-import { type RequestOptions, request } from 'node:https'
+import { Agent, type RequestOptions, request } from 'node:https'
 import type { Duplex } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Labels } from '../docker/engine.ts'
@@ -104,6 +104,8 @@ export interface LogOptions {
 const maxLineBytes = 32_000_000
 
 const callMs = 30_000
+/** How long a connection waits for the next read. Less than the cluster's API or anything before it would keep it. */
+const idleMs = 20_000
 /** Only for calls that stay open. Kubernetes ends a watch by itself after this. */
 const watchSeconds = 240
 
@@ -133,9 +135,20 @@ export const isOver = ({ status }: Pod) =>
 
 export class Cluster {
   readonly #access: ClusterAccess
+  /**
+   * Only for reads, of which there are several each second while a run goes on: a new connection takes longer
+   * than the read itself. A kept one can break just as it is used again, and then nobody knows whether a
+   * change was made. So changes, and what stays open, get a connection of their own.
+   */
+  readonly #reads = new Agent({ keepAlive: true, maxFreeSockets: 8, timeout: idleMs })
 
   constructor(access: ClusterAccess) {
     this.#access = access
+  }
+
+  /** Lets go of connections that wait for another read. */
+  close() {
+    this.#reads.destroy()
   }
 
   async #options(method: string, path: string, headers: Record<string, string | number> = {}): Promise<RequestOptions> {
@@ -157,19 +170,38 @@ export class Cluster {
     return `${api[kind].path}/namespaces/${this.#access.namespace}/${kind}${name && `/${name}`}`
   }
 
-  async #open(method: string, path: string, { body, type = 'application/json', signal }: { body?: object; type?: string; signal?: AbortSignal } = {}) {
+  async #open(
+    method: string,
+    path: string,
+    { body, type = 'application/json', signal, agent = false }: { body?: object; type?: string; signal?: AbortSignal; agent?: Agent | false } = {},
+  ): Promise<IncomingMessage> {
     const text = body && JSON.stringify(body)
     const options = await this.#options(method, path, text ? { 'Content-Type': type, 'Content-Length': Buffer.byteLength(text) } : {})
-    const response = await new Promise<IncomingMessage>((resolve, reject) => {
-      request({ ...options, signal }).on('response', resolve).on('error', reject).end(text)
-    })
+    let isKept = false
+    let response: IncomingMessage
+    try {
+      response = await new Promise<IncomingMessage>((resolve, reject) => {
+        const call = request({ ...options, agent, signal })
+        call.on('response', resolve)
+        call.on('error', (error) => {
+          isKept = call.reusedSocket
+          reject(error)
+        })
+        call.end(text)
+      })
+    } catch (error) {
+      // The other side had closed it in the meantime. Only reads use one again, so asking anew does no harm.
+      if (isKept && !signal?.aborted) return this.#open(method, path, { body, type, signal })
+      throw error
+    }
     const status = response.statusCode ?? 0
     if (status >= 300) throw new ClusterError(status, `Kubernetes: ${messageOf(await readAll(response))}`)
     return response
   }
 
   async #call<T>(method: string, path: string, options: { body?: object; type?: string } = {}): Promise<T> {
-    return JSON.parse(await readAll(await this.#open(method, path, { ...options, signal: AbortSignal.timeout(callMs) }))) as T
+    const agent = method === 'GET' && this.#reads
+    return JSON.parse(await readAll(await this.#open(method, path, { ...options, agent, signal: AbortSignal.timeout(callMs) }))) as T
   }
 
   create<K extends keyof Kinds>(kind: K, name: string, labels: Labels, body: object, metadata: object = {}): Promise<Kinds[K]> {
