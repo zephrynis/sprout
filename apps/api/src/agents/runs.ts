@@ -155,6 +155,8 @@ async function prepare(auth: Auth, { issueKey, repositoryId, note }: Wanted, sho
 /** What a run would be sent, and everything else its starter agrees to. */
 export async function previewRun(auth: Auth, wanted: Wanted) {
   const { input, authors, seen, repository, integration, host, account, acting } = await prepare(auth, wanted)
+  // While the person reads. Without this, the test could hold up the start.
+  void runner.prepare().catch(() => {})
   const [protection, problem] = await Promise.all([
     actAs(auth, integration, repository.id, (actor) => host.protection(actor, repository, seen.defaultBranch)).catch(unknownIfRefused),
     publishProblem(auth, integration, repository),
@@ -348,6 +350,8 @@ export async function showRun(auth: Auth, id: string) {
     id: run.id,
     issueKey: run.issueKey,
     state: run.state,
+    /** While it is prepared: null until the repository is being fetched, and `work` once that is done. */
+    stage: run.state === 'preparing' ? run.stage : null,
     isStopping: isActive(run) && run.stopRequestedAt !== null,
     starter: run.starterId && starterName ? { id: run.starterId, name: starterName } : null,
     endReason: isManager ? run.endReason : null,

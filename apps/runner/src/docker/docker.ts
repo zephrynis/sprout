@@ -173,6 +173,8 @@ export const mainKinds: Kind[] = ['signIn', 'fetch', 'push', 'agent']
 const minEngine = 28
 const pidsLimit = 512
 export const readyMs = 60 * 60_000
+/** So that a check that fails is not made over and over only because pages are opened. */
+export const prepareMs = 60_000
 /** Signing in prints a few lines. Like all output it is kept on the host's disk. */
 export const maxSignInBytes = 1_000_000
 /** The most characters of it that are passed on. */
@@ -296,6 +298,9 @@ export class DockerRunner implements Runner {
   readonly #ends = new Map<string, StageEnd>()
   readonly #signedIn = new Map<SignInId, AccountDetails | null>()
   #readyUntil = 0
+  #checking: ReturnType<Runner['check']> | null = null
+  /** When `prepare` may begin the next check. */
+  #prepareFrom = 0
 
   private constructor(config: DockerConfig) {
     this.#config = config
@@ -317,9 +322,20 @@ export class DockerRunner implements Runner {
     await Promise.all(this.#watches.values())
   }
 
-  async check() {
+  /** Whoever asks while a check is under way gets the result of that one. */
+  check() {
+    this.#checking ??= this.#checkAll().finally(() => (this.#checking = null))
+    return this.#checking
+  }
+
+  async prepare() {
+    if (Date.now() >= Math.max(this.#readyUntil, this.#prepareFrom)) void this.check()
+  }
+
+  async #checkAll() {
     const problems = await this.#problems().catch((error: Error) => [`Docker does not work: ${error.message}`])
     this.#readyUntil = problems.length === 0 ? Date.now() + readyMs : 0
+    this.#prepareFrom = Date.now() + prepareMs
     return { ready: problems.length === 0, problems }
   }
 

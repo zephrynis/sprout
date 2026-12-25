@@ -22,6 +22,7 @@ import {
   useStartClaudeSignIn,
 } from '@/lib/api/queries'
 import { fullDate } from '@/lib/dates'
+import { CODE_STATUS, codeState } from './sign-in-code'
 
 /** The accounts a person's agents work with. So far that is Claude Code. */
 export function AgentsPage() {
@@ -256,14 +257,6 @@ function EndedSignIn({
   )
 }
 
-/** What the program added since the code was sent, which is why it did not take it. */
-function answerTo(sentAt: string | null, output: string) {
-  if (sentAt === null || sentAt === output) return undefined
-  // Only the end of a long output is kept, so its start can be gone.
-  const added = output.startsWith(sentAt) ? output.slice(sentAt.length) : (output.trim().split('\n').at(-1) ?? '')
-  return added.trim() || undefined
-}
-
 /** What the program prints, its link, and where the code goes. */
 function SignIn({
   signIn,
@@ -276,9 +269,10 @@ function SignIn({
 }) {
   const enter = useEnterClaudeCode()
   const [code, setCode] = useState('')
-  /** What the program had printed when the code was sent. Until that changes, it is still checking. */
+  /** See `codeState`. */
   const [sentAt, setSentAt] = useState<string | null>(null)
-  const isChecking = enter.isPending || sentAt === signIn.output
+  const state = codeState(enter.isPending, sentAt, signIn.output)
+  const isChecking = state === 'checking'
   const address = /https:\/\/\S+/.exec(signIn.output)?.[0]
 
   function submit(event: FormEvent) {
@@ -311,7 +305,7 @@ function SignIn({
         maxLength={5000}
         disabled={!address}
         hint="Goes straight to Claude Code. Sprout does not save it."
-        error={enter.isError ? messageOf(enter.error, 'The code could not be passed on. Try again.') : answerTo(sentAt, signIn.output)}
+        error={enter.isError ? messageOf(enter.error, 'The code could not be passed on. Try again.') : undefined}
       />
       <div className="flex flex-wrap items-center gap-2">
         <SettingsButton data-primary type="submit" disabled={!code.trim() || isChecking}>
@@ -321,7 +315,7 @@ function SignIn({
           Cancel
         </SettingsButton>
         <p role="status" className="text-sm text-muted-foreground">
-          {isChecking && 'Claude Code is checking the code…'}
+          {!enter.isError && CODE_STATUS[state]}
         </p>
       </div>
     </form>

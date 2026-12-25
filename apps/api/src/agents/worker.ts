@@ -27,6 +27,8 @@ const HOUR = 60 * MINUTE
 
 const LOOK_EVERY = SECOND
 const LOOK_AGAIN_AFTER = 2 * SECOND
+/** While it is prepared. Its next stage waits for this, and fetching often takes only a moment. */
+const LOOK_SOON_AFTER = SECOND / 2
 const CLAIM_FOR = 30 * SECOND
 const RENEW_EVERY = 10 * SECOND
 const RETRY_AFTER = 10 * SECOND
@@ -133,6 +135,7 @@ async function look(run: Claimed, proven?: readonly string[]) {
   try {
     if (isActive(run)) await advance(run, proven)
     else await clearUp(run)
+    if (run.state === 'preparing') wait = LOOK_SOON_AFTER
     if (run.failingSince) await save(run, { failingSince: null })
     // It has just ended and nothing of it is to be kept.
     if (run.removeAt && run.removeAt <= new Date()) wait = 0

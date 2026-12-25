@@ -184,6 +184,8 @@ async function overview(userId: string) {
     if (attempt) signIn = { id: signInId, ...attempt }
     else account = await find(userId)
   }
+  // Signing in is likely to come next, and would have to wait for this.
+  if (account?.status !== 'connected' && !signIn) void runner.prepare().catch(() => {})
   return {
     installed: true,
     claude: {

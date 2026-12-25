@@ -147,6 +147,8 @@ export class FakeRunner implements Runner {
     return { ready: problems.length === 0, problems }
   }
 
+  async prepare() {}
+
   async startSignIn(account: AccountId, method: SignInMethod) {
     parse(idSchema, account)
     parse(signInMethodSchema, method)
