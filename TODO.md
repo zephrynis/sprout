@@ -138,6 +138,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [x] Teams: list, create, join
 - [x] Issues: list, read, create, update, with a timeline entry for status, assignee and label changes
 - [x] Comments and one-level replies on issues
+- [x] Markdown in descriptions, comments and what agents say, without HTML or remote pictures
 - [x] Members list; labels and projects can be listed and created
 - [x] Database migrations, applied when the API starts; demo seed script
 - [x] Docker Compose services for the API and Postgres, in development and production

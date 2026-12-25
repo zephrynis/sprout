@@ -1,11 +1,13 @@
 .markdown {
   min-width: 0;
-  color: color-mix(in oklab, var(--foreground) 92%, var(--surface));
-  font-size: var(--text-base);
+  /* Where it is shown can set these two, whatever order the styles load in. */
+  color: var(--markdown-color, color-mix(in oklab, var(--foreground) 92%, var(--surface)));
+  font-size: var(--markdown-size, var(--text-base));
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
 .markdown > * { margin: 0; }
+.markdown > .asWritten { white-space: pre-wrap; }
 .markdown > * + * { margin-top: 12px; }
 .markdown :is(h3, h4, h5, h6) { margin-bottom: 0; color: var(--foreground); font-size: var(--text-base); font-weight: 600; line-height: 1.4; }
 .markdown > * + :is(h3, h4, h5, h6) { margin-top: 20px; }
@@ -20,6 +22,7 @@
 .markdown li > :is(ul, ol) { margin-top: 4px; }
 .markdown li > p { margin: 0; }
 .markdown li:has(> input[type="checkbox"]) { margin-left: -20px; list-style: none; }
+.markdown li:has(> input[type="checkbox"]) > :is(ul, ol) { padding-left: 42px; }
 .markdown input[type="checkbox"] { margin: 0 6px 0 0; accent-color: var(--control-on); vertical-align: -1px; }
 .markdown code { padding: 1px 5px; border-radius: 5px; background: var(--surface-muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; }
 .markdown pre { overflow-x: auto; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--background); font-size: var(--text-sm); line-height: 1.55; overflow-wrap: normal; scrollbar-width: thin; }

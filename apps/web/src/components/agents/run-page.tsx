@@ -4,6 +4,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { type ReactNode, useState } from 'react'
 import noteStyles from '@/components/connections/connections.module.css'
 import issueStyles from '@/components/issues/issue-properties.module.css'
+import { Markdown } from '@/components/markdown/markdown'
 import boxStyles from '@/components/pull-requests/merge-box.module.css'
 import { CHECKS_LABEL, CheckGlyph, PULL_STATE_LABEL, PullStateIcon } from '@/components/pull-requests/pull-meta'
 import pullStyles from '@/components/pull-requests/pull-properties.module.css'
@@ -132,7 +133,7 @@ function Run({ run }: { run: AgentRun }) {
           {summary?.kind === 'message' && (
             <div className={styles.summary}>
               <h2>What the agent said at the end</h2>
-              <p>{summary.text}</p>
+              <Markdown breaks>{summary.text}</Markdown>
             </div>
           )}
         </section>
