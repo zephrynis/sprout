@@ -84,6 +84,8 @@ export const workInputSchema = z.strictObject({
       committerEmail: oneLine(320),
     })
     .optional(),
+  /** Whether the agent may ask for repositories while it works. Without it, asking is not offered to it. */
+  canOpen: z.boolean().optional(),
 })
 export type WorkInput = z.infer<typeof workInputSchema>
 
