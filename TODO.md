@@ -57,7 +57,10 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
   - Opened from the inbox button and the issues list. Sets team, title, description, status, priority, assignee and labels, then opens the new issue.
   - Sets the project too. Still missing: a deadline field.
 - [x] Workspace-wide Issues page (`/issues`), with the same search and filters
-- [ ] Board view of issues
+- [x] Board view of issues, on the team and workspace Issues pages
+  - A column per status with the same search, filters and sorting as the list. Dragging a card to another column changes its status, as does the status button on the card.
+  - Which view is shown is kept in the address (`?view=board`).
+  - Still missing: a board on the project page, and putting cards in an order of your own.
 - [ ] Team Triage page
 
 ## Pull requests
