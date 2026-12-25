@@ -43,6 +43,7 @@
 .titleCount { color: var(--text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .actions { display: flex; flex: none; align-items: center; gap: 8px; }
 .menuButton { display: none !important; margin-left: -6px; border-radius: 10px !important; }
+.viewToggle { flex: none; }
 .newCompact { display: none !important; }
 
 /* Content */
@@ -62,6 +63,7 @@
   .header { min-height: 40px; padding-top: 8px; }
   .menuButton, .newCompact { width: 40px !important; min-width: 40px; height: 40px !important; min-height: 40px; }
   .menuButton { margin-left: -8px; }
+  .header .viewToggle { --tg-h: 40px; }
 }
 
 /* Phones: the sidebar is in a drawer, so the header carries its menu button. */

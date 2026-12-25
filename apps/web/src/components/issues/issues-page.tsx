@@ -1,20 +1,30 @@
-import { AlertCircleIcon, Menu01Icon, PlusSignIcon, Search01Icon, Task01Icon } from '@hugeicons/core-free-icons'
+import {
+  AlertCircleIcon,
+  KanbanIcon,
+  LeftToRightListBulletIcon,
+  Menu01Icon,
+  PlusSignIcon,
+  Search01Icon,
+  Task01Icon,
+} from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button/button'
 import { EmptyState } from '@/components/ui/empty-state/empty-state'
 import { Icon } from '@/components/ui/lib/icons'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group/toggle-group'
 import { Tooltip } from '@/components/ui/tooltip/tooltip'
 import type { Team } from '@/lib/api/client'
 import { issuesQuery } from '@/lib/api/queries'
 import type { IssueStatus } from '@/lib/types'
 import { CreateIssueDialog } from './create-issue-dialog'
+import { IssueBoard, IssueBoardLoading } from './issue-board'
 import { IssueToolbar, useIssueFiltersInAddress } from './issue-filters'
 import { IssueList, IssueListLoading } from './issue-list'
 import type { IssueSearch } from './issue-search'
 import styles from './issues-page.module.css'
 
-/** Every issue in the workspace, or in one team, grouped by status, with search, filters and sorting. */
+/** Every issue in the workspace, or in one team, as a list or a board, with search, filters and sorting. */
 export function IssuesPage({
   search,
   onSearch,
@@ -47,6 +57,8 @@ export function IssuesPage({
   const all = useMemo(() => issues.data ?? [], [issues.data])
   const filters = useIssueFiltersInAddress(all, search, onSearch)
 
+  const board = search.view === 'board'
+
   const newIssue = (
     <>
       <Button size="sm" data-primary="" className={styles.newWide} onClick={() => setCreating({})}>
@@ -70,7 +82,7 @@ export function IssuesPage({
 
   let body
   if (issues.isPending) {
-    body = <IssueListLoading />
+    body = board ? <IssueBoardLoading /> : <IssueListLoading />
   } else if (issues.isError) {
     body = (
       <EmptyState
@@ -114,6 +126,15 @@ export function IssuesPage({
         }
       />
     )
+  } else if (board) {
+    body = (
+      <IssueBoard
+        issues={filters.visible}
+        sort={filters.sorting?.sort}
+        statuses={filters.filters.statuses}
+        onCreate={(status) => setCreating({ status })}
+      />
+    )
   } else {
     body = <IssueList issues={filters.visible} sort={filters.sorting?.sort} onCreate={(status) => setCreating({ status })} />
   }
@@ -141,7 +162,23 @@ export function IssuesPage({
             </span>
           )}
         </div>
-        <div className={styles.actions}>{newIssue}</div>
+        <div className={styles.actions}>
+          <ToggleGroup
+            label="Layout"
+            size="sm"
+            value={board ? 'board' : 'list'}
+            onValueChange={(value) => onSearch({ view: value === 'board' ? 'board' : undefined })}
+            className={styles.viewToggle}
+          >
+            <ToggleGroupItem value="list" label="List">
+              <Icon icon={LeftToRightListBulletIcon} size={16} />
+            </ToggleGroupItem>
+            <ToggleGroupItem value="board" label="Board">
+              <Icon icon={KanbanIcon} size={16} />
+            </ToggleGroupItem>
+          </ToggleGroup>
+          {newIssue}
+        </div>
       </header>
 
       <IssueToolbar issues={all} state={filters} searchLabel="Search issues" searchRef={searchRef} />

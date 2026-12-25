@@ -21,8 +21,10 @@ export interface IssueSearch {
   assignee?: string
   label?: string
   sort?: IssueSort
+  /** Left out for the list. */
+  view?: 'board'
 }
-export const ISSUE_SEARCH_KEYS = ['q', 'status', 'assignee', 'label', 'sort'] as const satisfies (keyof IssueSearch)[]
+export const ISSUE_SEARCH_KEYS = ['q', 'status', 'assignee', 'label', 'sort', 'view'] as const satisfies (keyof IssueSearch)[]
 
 const DEFAULT_SORT: IssueSort = 'priority'
 /** "Unassigned" in the address. */
@@ -46,6 +48,7 @@ export function readIssueSearch(search: Record<string, unknown>): IssueSearch {
     ...(assignee && { assignee }),
     ...(label && { label }),
     ...(sort && sort !== DEFAULT_SORT && { sort }),
+    ...(search.view === 'board' && { view: 'board' }),
   }
 }
 
