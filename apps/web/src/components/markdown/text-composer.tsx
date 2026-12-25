@@ -6,7 +6,7 @@ import { Markdown } from './markdown'
 import styles from './text-composer.module.css'
 
 /**
- * Where text for the code host is written. What was typed stays until it has been sent: `onSubmit`
+ * Where Markdown is written, with a preview. What was typed stays until it has been sent: `onSubmit`
  * resolves to whether that worked. Ctrl/Cmd+Enter sends.
  */
 export function TextComposer({
@@ -19,7 +19,9 @@ export function TextComposer({
   onChange,
   autoFocus = false,
   allowEmpty = false,
-  base,
+  base = null,
+  breaks,
+  maxLength = 60_000,
   note,
 }: {
   label: string
@@ -33,7 +35,10 @@ export function TextComposer({
   autoFocus?: boolean
   allowEmpty?: boolean
   /** What links in the preview are relative to. */
-  base: string | null
+  base?: string | null
+  /** Whether the preview keeps single line breaks, as the text will once it is sent. */
+  breaks?: boolean
+  maxLength?: number
   note?: ReactNode
 }) {
   const [body, setBody] = useState(initial)
@@ -93,7 +98,7 @@ export function TextComposer({
       onKeyDown={onKeyDown}
     >
       {isPreview ? (
-        <div className={styles.preview}>{body.trim() ? <Markdown base={base}>{body}</Markdown> : <p>Nothing to show.</p>}</div>
+        <div className={styles.preview}>{body.trim() ? <Markdown base={base} breaks={breaks}>{body}</Markdown> : <p>Nothing to show.</p>}</div>
       ) : (
         <textarea
           ref={textarea}
@@ -102,7 +107,7 @@ export function TextComposer({
           onChange={(event) => change(event.target.value)}
           placeholder={label}
           aria-label={label}
-          maxLength={60_000}
+          maxLength={maxLength}
           className={issueStyles.input}
         />
       )}

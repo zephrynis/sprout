@@ -13,6 +13,7 @@ import type { ReactNode } from 'react'
 import noteStyles from '@/components/connections/connections.module.css'
 import activityStyles from '@/components/issues/issue-activity.module.css'
 import issueStyles from '@/components/issues/issue-properties.module.css'
+import { Markdown } from '@/components/markdown/markdown'
 import { PullStateIcon } from '@/components/pull-requests/pull-meta'
 import { Icon } from '@/components/ui/lib/icons'
 import { type AgentRun, type RunLog as Log, type RunPush, isActive } from '@/lib/api/agents'
@@ -73,7 +74,7 @@ function Body({ entry, startsOpen }: { entry: Entry; startsOpen: boolean }) {
     case 'step':
       return <p className={styles.line}>{entry.text}</p>
     case 'message':
-      return <p className={styles.message}>{entry.text}</p>
+      return <Markdown breaks className={styles.message}>{entry.text}</Markdown>
     case 'command':
       return (
         <Fold summary={<code>{entry.command}</code>} failed={entry.exitCode === 0 ? undefined : entry.exitCode === null ? 'Ended early' : `Exit ${entry.exitCode}`} startsOpen={startsOpen}>
@@ -124,7 +125,7 @@ function Mark({ entry }: { entry: Entry }) {
   return <Icon icon={icon} size={14} />
 }
 
-/** What the agent said and did. All of it is text from outside, and is only ever shown as text. */
+/** What the agent said and did. All of it is text from outside: its messages are shown as Markdown without HTML, the rest as text. */
 export function RunLog({ run, log }: { run: AgentRun; log: Log }) {
   const now = useNow(false)
   if (log.hidden) {

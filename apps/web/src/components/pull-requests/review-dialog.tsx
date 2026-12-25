@@ -6,6 +6,7 @@ import formStyles from '@/components/ui/form-dialog.module.css'
 import { Icon } from '@/components/ui/lib/icons'
 import SegmentedControl from '@/components/ui/segmented-control/segmented-control'
 import { Textarea } from '@/components/ui/textarea/textarea'
+import { plainText } from '@/lib/plain-text'
 import { AccountChanged } from './acting-as'
 import mergeStyles from './merge-dialog.module.css'
 import styles from './review-dialog.module.css'
@@ -86,7 +87,7 @@ export function ReviewDialog({
                     <span className={styles.place}>
                       {comment.path}:{comment.line}
                     </span>
-                    <span className={styles.text}>{comment.body}</span>
+                    <span className={styles.text}>{plainText(comment.body)}</span>
                     <button
                       type="button"
                       aria-label={`Remove the comment on ${comment.path} line ${comment.line}`}

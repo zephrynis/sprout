@@ -7,7 +7,7 @@ import { PullStateIcon } from '@/components/pull-requests/pull-meta'
 import { Badge } from '@/components/ui/badge/badge'
 import { Icon } from '@/components/ui/lib/icons'
 import type { AgentNotification } from '@/lib/api/client'
-import { BarButton, PreviewBar } from './issue-preview'
+import { BarButton, PreviewBar } from './preview-parts'
 import styles from './issue-preview.module.css'
 import { AGENT_VERB, describeRunEnd } from './notifications'
 

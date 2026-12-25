@@ -11,6 +11,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { CreateIssueDialog } from '@/components/issues/create-issue-dialog'
 import { IssueListLoading } from '@/components/issues/issue-list'
+import { EditableMarkdown } from '@/components/markdown/editable-markdown'
 import { Button } from '@/components/ui/button/button'
 import { EditableText } from '@/components/ui/editable-text'
 import { EmptyState } from '@/components/ui/empty-state/empty-state'
@@ -55,14 +56,7 @@ function LoadedProject({ project, onCreate }: { project: Project; onCreate: (sta
             className={styles.title}
           />
           <ProjectSummary project={project} />
-          <EditableText
-            value={project.description}
-            onCommit={(description) => change({ description })}
-            label="Description"
-            placeholder="Add a description…"
-            multiline
-            className={styles.description}
-          />
+          <EditableMarkdown value={project.description} onSave={(description) => update.mutateAsync({ description })} maxLength={20_000} />
         </section>
 
         <aside className={styles.side} aria-label="Project properties">

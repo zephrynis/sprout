@@ -7,6 +7,7 @@ import {
   UserIcon,
 } from '@hugeicons/core-free-icons'
 import { useState } from 'react'
+import { Markdown } from '@/components/markdown/markdown'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Icon } from '@/components/ui/lib/icons'
 import type { ActivityEvent, ActivityType, Attachment, IssueStatus } from '@/lib/types'
@@ -47,7 +48,7 @@ function Comment({
         <span className={styles.actor}>{event.actor}</span>
         <span className={styles.time}>{event.time}</span>
       </header>
-      {event.body && <p className={styles.commentBody}>{event.body}</p>}
+      {event.body && <Markdown breaks className={styles.commentBody}>{event.body}</Markdown>}
       <AttachmentList attachments={event.attachments} className={styles.files} />
 
       {replies.length > 0 && (
@@ -60,7 +61,7 @@ function Comment({
                   <span className={styles.actor}>{reply.actor}</span>
                   <span className={styles.time}>{reply.time}</span>
                 </div>
-                {reply.body && <p className={styles.commentBody}>{reply.body}</p>}
+                {reply.body && <Markdown breaks className={styles.commentBody}>{reply.body}</Markdown>}
                 <AttachmentList attachments={reply.attachments} className={styles.files} />
               </div>
             </li>
