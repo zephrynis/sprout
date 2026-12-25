@@ -155,8 +155,7 @@ type Repository = Awaited<ReturnType<PublishingHost['repository']>>
  * Why agents publish nothing at all to a repository, not even a draft for commits that are pushed already,
  * or null.
  *
- * - Only to public ones. That GitHub limits a token as it says has not been tried (see `provider-trial.ts`),
- *   and this keeps private code out of it.
+ * - Only to public ones, as long as nobody has tried all of this with the real GitHub (see `provider-trial.ts`).
  * - None with forks. See `findFrozen`.
  */
 export function whyNotThere({ name, isSurelyPublic, mayHaveForks }: Repository): string | null {
@@ -458,7 +457,7 @@ export interface PublishSteps {
   actor: ActorClient
   repo: RepoRef
   facts(): Promise<RunFacts>
-  /** Gives a token that can push to this repository only, for as long as `use` takes. See `push-token.ts`. */
+  /** Gives a token to push with, for as long as `use` takes. It may reach other repositories. See `push-token.ts`. */
   withToken<T>(workflows: boolean, use: (token: string) => Promise<T>): Promise<T>
   /** The runner's `publish`. */
   push(allowed: AllowedPush): Promise<PushResult>

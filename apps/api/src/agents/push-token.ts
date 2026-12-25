@@ -1,11 +1,13 @@
 /**
- * The token an agent's commits are pushed with: made from the starter's own sign-in for one push and
- * for one repository. See docs/agents-design.md, section 6.
+ * The token an agent's commits are pushed with: made from the starter's own sign-in for one push. Sprout
+ * asks GitHub to limit it to one repository. See docs/agents-design.md, section 6.
  *
  * Sprout asks GitHub to cancel it afterwards, once. That can fail, and never happens if Sprout is ended
  * in between. The token then works until GitHub ends it.
  *
- * It is not what keeps the agent to its own branches, because GitHub cannot limit a token to those.
+ * It is not what keeps the agent to its own branches, because GitHub cannot limit a token to those. Nor
+ * does Sprout rely on it for the repository: on a real install, GitHub listed 103 for such a token. What
+ * does is that only the push container gets it, which goes to the one address that `decidePush` gives it.
  */
 import { z } from 'zod'
 import { ProviderClient, ProviderError } from '../connections/client.ts'
@@ -33,7 +35,8 @@ function whyNoToken(status: number, wanted: Record<string, string>) {
 }
 
 /**
- * `use` gets the token only if GitHub confirms that it can do what is needed and nothing else.
+ * `use` gets the token only if GitHub confirms that it has the permissions that are needed and no others.
+ * It may reach more repositories than `repo`, so `use` must give it to nothing but the push.
  * Otherwise this throws. There is no way to push with the person's own token instead.
  *
  * Whoever calls this has to know that the connection belongs to the person who started the run.
@@ -64,7 +67,7 @@ export async function withPushToken<T>(
     throw no('The code host account this run was started with is no longer there, or no longer theirs.')
   }
   const personToken = await currentToken(latest)
-  // GitHub asks for "metadata" to list the token's repositories, which is done below. Every app has it.
+  // Every app has "metadata".
   const wanted: Record<string, string> = { metadata: 'read', contents: 'write', ...(workflows ? { workflows: 'write' } : {}) }
   const response = await client.request(`${client.apiUrl}/applications/${encodeURIComponent(clientId)}/token/scoped`, {
     method: 'POST',
@@ -81,27 +84,20 @@ export async function withPushToken<T>(
   try {
     const permissions = installation?.permissions ?? {}
     const isExact =
-      installation?.repository_selection === 'selected' &&
+      installation &&
       Object.entries(permissions).every(([name, level]) => wanted[name] === level) &&
       // Whether it repeats "metadata", which every token has, does not matter.
       Object.entries(wanted).every(([name, level]) => name === 'metadata' || permissions[name] === level)
     if (!isExact) {
       const got = Object.entries(permissions).map(([name, level]) => `${name}: ${level}`).filter((text) => /^[a-z_]+: [a-z]+$/.test(text))
-      const about = installation ? `for ${installation.repository_selection === 'selected' ? 'chosen' : 'all'} repositories, with ${got.join(', ') || 'no permissions'}` : 'without saying what it can do'
+      const about = installation ? `with ${got.join(', ') || 'no permissions'}` : 'without saying what it can do'
       throw no(`GitHub made a token with other permissions than Sprout asked for, so it was not used: ${about}.`)
     }
 
-    const { repositories, truncated } = await provider.code!
-      .listRepositories(new ProviderClient(provider, integration, token), 'oauth')
-      .catch((error: unknown) => {
-        // As an answer about this token. The person's own sign-in is not what was refused.
-        if (error instanceof ProviderError) throw no(`Sprout could not check which repositories the token for this push reaches, so it was not used. ${error.message}`, error.status)
-        throw error
-      })
-    if (truncated || repositories.length !== 1 || repositories[0].id !== repo.hostId) {
-      throw no(`GitHub made a token that is not limited to this repository, so it was not used: it lists ${truncated ? 'more than ' : ''}${repositories.length}.`)
+    // Not a refusal: how far the token reaches is not what keeps a push to its repository.
+    if (installation.repository_selection !== 'selected') {
+      console.warn('GitHub did not limit a token for a push to chosen repositories. Sprout uses it for the one repository of the run only.')
     }
-    if (repositories[0].private) throw no('GitHub says that this repository is private. Agents publish only to public repositories.')
     return await use(token)
   } finally {
     try {

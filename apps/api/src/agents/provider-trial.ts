@@ -3,9 +3,9 @@
  *
  * Pushing rests on things that only a trial with the real service can show. **For github.com nobody has made
  * that trial:** the owner of Sprout decided on 24 December 2026 to go without it. What therefore rests on
- * GitHub's documentation alone is listed in docs/agents-publishing.md, under "The provider trial". Two
- * things make up for it: every answer that the trial would have looked at is checked each time and anything
- * unexpected is a refusal, and agents publish only to public repositories (see `whyNotThere`).
+ * GitHub's documentation alone is listed in docs/agents-publishing.md, under "The provider trial". Agents
+ * publish only to public repositories (see `whyNotThere`), and the token for a push never leaves the
+ * trusted push step, because GitHub may not limit it to one repository.
  *
  * This is a list in the code and not a setting, so that adding a host is a change that is reviewed.
  */

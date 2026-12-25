@@ -258,6 +258,41 @@ test('refuses to rewrite what others have changed, also without the check', () =
   assert.equal(world.refs()[ref(one)], theirs)
 })
 
+test('goes only to the address it was given, whatever the settings, the files or the environment say', () => {
+  const elsewhere = 'http://127.0.0.1:9/'
+  const commit = world.commit({
+    '.gitconfig': `[url "${elsewhere}"]\n\tinsteadOf = ${world.url}\n`,
+    '.git-config/config': `[remote "origin"]\n\turl = ${elsewhere}\n`,
+  })
+  const allowed = world.allowed([{ name: one, commit }])
+  const { pack } = world.check(allowed)
+  const settings = [
+    [`url.${elsewhere}.insteadOf`, world.url],
+    [`url.${elsewhere}.pushInsteadOf`, world.url],
+    ['remote.origin.url', elsewhere],
+    ['remote.origin.pushUrl', elsewhere],
+    ['http.proxy', elsewhere],
+  ]
+  // Not even in the clean copy, which the agent cannot write to.
+  for (const folder of [world.work, world.clean]) for (const [key, value] of settings) world.git(folder, ['config', key, value])
+  const config = join(world.folder, 'hostile.config')
+  writeFileSync(config, `[url "${elsewhere}"]\n\tinsteadOf = ${world.url}\n`)
+  const env = { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_SYSTEM: config, GIT_CONFIG_PARAMETERS: `'url.${elsewhere}.insteadOf'='${world.url}'` }
+  const before = world.requests().length
+  Object.assign(process.env, env)
+  try {
+    assert.equal(world.push(allowed, pack).result, 'pushed')
+  } finally {
+    for (const name of Object.keys(env)) delete process.env[name]
+  }
+  assert.equal(world.refs()[ref(one)], commit)
+  const asked = world.requests().slice(before)
+  assert.ok(asked.length > 0 && asked.every(({ path }) => path.startsWith('/acme/website.git/')))
+  // To show that these settings are not harmless.
+  assert.notEqual(world.try(world.work, ['ls-remote', world.url]).status, 0)
+  assert.equal(world.requests().length, before + asked.length)
+})
+
 test('runs nothing that the agent left in its repository or its files', () => {
   const marker = join(world.folder, 'hacked').replaceAll('\\', '/')
   const command = `touch '${marker}'`

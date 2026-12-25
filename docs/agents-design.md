@@ -216,7 +216,7 @@ Sprout's rule today is that the workspace's connection only reads, and every cha
 
 - A pasted GitHub token cannot be narrowed, so the first release needs people to sign in through the GitHub App.
 - **The token is not the safeguard.** GitHub cannot limit one to a branch, and [its permission list](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps) puts merging a pull request under *Contents: write*, with nothing further needed. The same permission updates any branch that is not protected. So the limit has to be in who holds the token and what they do with it.
-- **No narrowed token, no push.** If narrowing fails, or GitHub reports more than one repository or other permissions than asked for, the push is refused. Sprout never falls back to the person's full token.
+- **No narrowed token, no push.** If narrowing fails, or GitHub reports other permissions than asked for, the push is refused. Sprout never falls back to the person's full token. How many repositories the token reaches is not a reason to refuse (the owner's decision of 24 December 2026): [what that leaves open](agents-publishing.md#the-token-may-reach-more-than-one-repository).
 
 ### Which branches belong to a run
 
