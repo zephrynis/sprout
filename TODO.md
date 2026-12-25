@@ -163,6 +163,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
   - Fetching a repository and working on an issue in containers, with a queue, limits, stopping and going on after restarts. Tested with the real git and Claude Code, but only with a stand-in for Anthropic's API.
   - Publishing what an agent did as draft pull requests: checks, push, recovery, and settling a push of which nobody knows how it ended. Only for public repositories on github.com, and [not tried with the real GitHub](docs/agents-publishing.md#the-provider-trial).
   - Screens: starting an agent from an issue, following and stopping its run, its log for people who can read the code, warnings about unprotected branches, workspace settings, and news in the inbox.
+  - Sending an agent back to a pull request it opened, with the open comments and failing checks. It adds commits to the same branch. If someone else pushes there while it works, it cannot publish any more until *sync* exists.
   - Can be [installed on Kubernetes](docs/agents-kubernetes.md) with the Helm chart. Tried on a local cluster with the real images, except for a dummy in place of Claude Code.
   - Still missing: that trial, and a supported way to install it with Compose.
 - [ ] Issue relations: blocked by / blocking, related issues (the API returns these empty)
