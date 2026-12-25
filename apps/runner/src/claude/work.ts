@@ -13,7 +13,7 @@ export const workFlags = [
   ...['--tools', 'Read,Edit,Write,Glob,Grep'],
   '--strict-mcp-config',
   ...['--permission-mode', 'dontAsk'],
-  ...['--allowedTools', 'Read,Edit,Write,mcp__sprout_tools__run,mcp__sprout_tools__publish'],
+  ...['--allowedTools', ['Read', 'Edit', 'Write', ...['run', 'publish', 'comment', 'read_comments', 'set_status'].map((name) => `mcp__sprout_tools__${name}`)].join()],
   '--no-session-persistence',
   ...['--output-format', 'stream-json'],
   '--verbose',

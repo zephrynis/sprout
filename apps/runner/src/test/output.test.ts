@@ -43,6 +43,21 @@ test('takes an answer that is not worded as the command server would for a failu
   }
 })
 
+test('shows what it did with the issue as commands', () => {
+  const tool = (name: string) => `mcp__sprout_tools__${name}`
+  const outputs = read(
+    use('a', tool('comment'), { body: 'I begin.', reply_to: 'x' }),
+    use('b', tool('read_comments'), {}),
+    use('c', tool('set_status'), { status: 'todo' }),
+    ...['a', 'b', 'c'].map((id) => result(id, 'Exit code: 0\nfine')),
+  )
+  assert.deepEqual(outputs.map((output) => 'event' in output && output.event.kind === 'command' && [output.event.command, output.event.output]), [
+    ['comment I begin.', 'fine'],
+    ['read_comments', 'fine'],
+    ['set_status todo', 'fine'],
+  ])
+})
+
 test('is not upset by lines that are cut off or have another shape', () => {
   assert.deepEqual(read('', '{"type":"assis', 'null', '3', '[]', {}, { type: 'assistant' }, { type: 'user', message: { content: 'text' } }, { type: 'assistant', message: { content: [{}] } }), [])
 })

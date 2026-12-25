@@ -84,6 +84,8 @@ export const workInputSchema = z.strictObject({
       committerEmail: oneLine(320),
     })
     .optional(),
+  /** Whether the agent is offered to read and write comments on the run's issue, and to set its status. */
+  issue: z.boolean().optional(),
 })
 export type WorkInput = z.infer<typeof workInputSchema>
 
@@ -122,6 +124,19 @@ export const agentAskSchema = z.discriminatedUnion('kind', [
       .max(50)
       .refine((branches) => unique(branches, (branch) => branch.name), { message: 'Names a branch twice' }),
   }),
+  // These three name no issue: it is always the one the run was started from, which only the API knows.
+  z.strictObject({
+    kind: z.literal('comment'),
+    body: z.string().min(1).max(10_000),
+    /** The comment it answers. */
+    replyTo: z.uuid().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('read_comments'),
+    /** Only those after this one. Otherwise all since the run was started. */
+    after: z.uuid().optional(),
+  }),
+  z.strictObject({ kind: z.literal('set_status'), status: z.enum(['todo', 'in_progress']) }),
 ])
 export type AgentAsk = z.infer<typeof agentAskSchema>
 

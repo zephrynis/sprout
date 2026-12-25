@@ -12,7 +12,7 @@ interface Block {
   text?: string
   id?: string
   name?: string
-  input?: { command?: unknown; branches?: unknown }
+  input?: { command?: unknown; branches?: unknown; body?: unknown; status?: unknown }
   tool_use_id?: string
   content?: string | { text?: string }[]
 }
@@ -31,10 +31,14 @@ interface Entry {
 
 const runTool = 'mcp__sprout_tools__run'
 const publishTool = 'mcp__sprout_tools__publish'
+const issueTools = ['comment', 'read_comments', 'set_status'].map((tool) => `mcp__sprout_tools__${tool}`)
 
 /** What the log shows for a use of a tool that has a result to show, or null. */
 function commandOf({ name, input }: Block) {
   if (name === runTool) return String(input?.command ?? '')
+  if (name && issueTools.includes(name)) {
+    return [name.slice('mcp__sprout_tools__'.length), ...[input?.body, input?.status].filter((value) => typeof value === 'string')].join(' ')
+  }
   if (name !== publishTool) return null
   const branches = Array.isArray(input?.branches) ? (input.branches as ({ name?: unknown } | null)[]) : []
   return ['publish', ...branches.map((branch) => String(branch?.name ?? ''))].join(' ')

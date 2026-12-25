@@ -696,7 +696,7 @@ export class DockerRunner implements Runner {
       })
   }
 
-  async #work(run: RunId, { account, prompt, publish }: WorkInput) {
+  async #work(run: RunId, { account, prompt, publish, issue }: WorkInput) {
     const { hosts, programs, resources, limits } = this.#config
     const commandLimit = { COMMAND_SECONDS: String(Math.max(1, Math.floor((limits.silenceMs * 0.9) / 1000))) }
     // The request label tells this gateway from those that take no requests.
@@ -722,6 +722,7 @@ export class DockerRunner implements Runner {
           ...commandLimit,
           DROP_BOX: `http://tools:${cell.passwords.tools}@gateway:8080`,
           ...(publish && { BRANCH_PREFIX: publish.prefix, COMMITTER_EMAIL: publish.committerEmail }),
+          ...(issue && { ISSUE_TOOLS: '1' }),
           // Repository code can read this, so it only gets what is needed to check the token.
           TOOLS_TOKEN_SHA256: createHash('sha256').update(token).digest('hex'),
         },
