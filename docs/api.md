@@ -114,7 +114,7 @@ A token acts as its owner in the workspace it was created in. Requests made with
 | --- | --- |
 | `GET /issues?teamId=&projectId=` | List issues, optionally for one team or one project |
 | `POST /issues` | Create an issue |
-| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue. Reading includes its linked pull requests |
+| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue. Reading includes its linked pull requests. An entry of its `activity` that has an `agentRunId`, also a reply, was made by an agent for the `actor`, in that run |
 | `POST /issues/:key/comments` | Add a comment, or a reply with `parentId` |
 
 ### Pull requests
@@ -172,7 +172,7 @@ Every request here needs the header `X-Sprout-Viewer: <user id>.<workspace id>`:
 | `POST /agents/runs/preview` | The exact text (`input`) that an agent would be sent about an issue (`issueKey`, `repositoryId`, optional `note`), its `authors`, what comes between it and a note (`beforeNote`), whose `account` it would publish with, whether it can (`canPublish`) or why not (`publishProblem`), and the branch's `protection`. `accounts` names exactly which sign-in to Claude Code (`claude`) and which connection (`connectionId`) it would use. Starts nothing |
 | `POST /agents/runs` | Start work: the same fields, the `input` and the `accounts` that were shown, and a new `requestId` for each press of the button. 409 `input_changed` if the issue has changed since, and `accounts_changed` if it would use other accounts by now |
 | `GET /agents/runs/follow-up?pullRequestId=<id>` | What a pull request's page shows: the last `run` on it, or null if no agent opened it |
-| `POST /agents/runs/follow-up/preview` | What an agent would be told if it were sent back to a pull request (`pullRequestId`). `parts` are pieces of text, to be joined by an empty line. Those with an `id` can be left out, and `isOutsider` says that someone outside the repository wrote it. `returnsToDraft` if the pull request is ready for review. The rest is as for `/agents/runs/preview`. Starts nothing. 409 with the reason if it is not possible, such as `already_running`, `frozen`, `not_open` or `unclear_push` |
+| `POST /agents/runs/follow-up/preview` | What an agent would be told if it were sent back to a pull request (`pullRequestId`). `parts` are pieces of text, to be joined by an empty line. Those with an `id` can be left out, and `isOutsider` says that someone outside the repository wrote it. `returnsToDraft` if the pull request is ready for review, and `hasIssue` if the agent can comment on its issue. The rest is as for `/agents/runs/preview`. Starts nothing. 409 with the reason if it is not possible, such as `already_running`, `frozen`, `not_open` or `unclear_push` |
 | `POST /agents/runs/follow-up` | Send it back: `pullRequestId`, an optional `note`, the ids that are `leftOut`, and `returnsToDraft` and `accounts` as shown. `input` is the text as shown, and `requestId` a new one for each press of the button. Makes the pull request a draft if it is not. 409 `input_changed` or `pull_changed` if things are no longer as shown, and `nothing_to_do` without any part or note |
 | `GET /agents/runs/:id` | Its `state` (`queued`, `preparing`, `working`, `done`, `failed`, `stopped` or `timed_out`), whether it `isStopping`, who started it and when. `follows` has the `number` of the pull request it goes on with and the run before (`runId`), or is null. Also its `issue`, and its `repositories` with the pull requests that the workspace shows. `endReason` and `hasUnclearPush` are only for the starter and owners, and `warnings` and `needs` (`sign_in`) only for the starter |
 | `GET /agents/runs/:id/log?after=<sequence>` | What the agent said and did since an entry (`events`), and its `pushes` and `branches`. `isOver` once there will be no more. For the starter and owners whose own account at the code host can read every repository the run opened. Everyone else gets only `hidden`, with the `reason` |
@@ -185,7 +185,7 @@ Every request here needs the header `X-Sprout-Viewer: <user id>.<workspace id>`:
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /notifications` | The signed-in user's inbox, newest first. With `?include=pull_requests` also those about pull requests, which have `pullRequest` and `event` instead of `issue`, and with `?include=pull_requests,agents` those about agents' runs you started, which have `run` and `event` (`finished`, `failed` or `needs_you`) |
+| `GET /notifications` | The signed-in user's inbox, newest first. `agentRunId` is set if an agent did it for the `actor`. With `?include=pull_requests` also those about pull requests, which have `pullRequest` and `event` instead of `issue`, and with `?include=pull_requests,agents` those about agents' runs you started, which have `run` and `event` (`finished`, `failed` or `needs_you`) |
 | `PATCH /notifications/:id` | Mark one read or unread |
 | `POST /notifications/read-all` | Mark all read |
 | `DELETE /notifications/:id` | Delete one |
