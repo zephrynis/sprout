@@ -1,4 +1,4 @@
-/* Title and description: plain text until hovered or focused, then a quiet field. */
+/* Titles: plain text until hovered or focused, then a quiet field. */
 /* :where, so the class a page adds for its own type always wins. */
 :where(.editable) {
   box-sizing: border-box;
@@ -17,7 +17,6 @@
   outline: none;
   transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
 }
-.editable::placeholder { color: var(--text-muted); }
 .editable:focus { border-color: var(--border-strong); background: var(--surface-raised); }
 @media (hover: hover) and (pointer: fine) {
   .editable:hover:not(:focus) { background: color-mix(in oklab, var(--surface-muted) 60%, var(--surface)); }

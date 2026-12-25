@@ -1,55 +1,20 @@
-import { AlertCircleIcon, ArrowLeft01Icon, ArrowUpRight01Icon, Delete02Icon, Mail01Icon, Search01Icon } from '@hugeicons/core-free-icons'
+import { AlertCircleIcon, ArrowUpRight01Icon, Delete02Icon, Mail01Icon, Search01Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { ISSUE_STATUS_LABEL, PRIORITY_LABEL, PriorityGlyph, StatusGlyph } from '@/components/issues/issue-meta'
-import { Markdown } from '@/components/pull-requests/markdown'
+import { Markdown } from '@/components/markdown/markdown'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Button } from '@/components/ui/button/button'
 import { Icon } from '@/components/ui/lib/icons'
-import { Tooltip } from '@/components/ui/tooltip/tooltip'
 import { NotFoundError, type IssueNotification } from '@/lib/api/client'
 import { issueQuery, teamsQuery } from '@/lib/api/queries'
+import { plainText } from '@/lib/plain-text'
 import { currentUserName } from '@/lib/session'
 import type { Issue, IssueStatus } from '@/lib/types'
 import styles from './issue-preview.module.css'
 import { findComment } from './notifications'
-
-/** A quiet square icon button with a tooltip, for the preview's top bar. */
-export function BarButton({ label, icon, onClick }: { label: string; icon: typeof Mail01Icon; onClick: () => void }) {
-  return (
-    <Tooltip content={label}>
-      <button type="button" className={styles.iconButton} aria-label={label} onClick={onClick}>
-        <Icon icon={icon} size={16} />
-      </button>
-    </Tooltip>
-  )
-}
-
-export function PreviewBar({ onBack, children, actions }: { onBack: () => void; children: ReactNode; actions: ReactNode }) {
-  return (
-    <div className={styles.previewBar}>
-      <button type="button" className={styles.back} onClick={onBack} aria-label="Back to inbox">
-        <Icon icon={ArrowLeft01Icon} size={16} />
-        <span>Inbox</span>
-      </button>
-      <div className={styles.previewCrumb}>{children}</div>
-      <div className={styles.previewActions}>{actions}</div>
-    </div>
-  )
-}
-
-export function EventHeader({ actor, verb, time }: { actor: string; verb: string; time: string }) {
-  return (
-    <div className={styles.event}>
-      <Avatar name={actor} size="sm" className={styles.eventAvatar} />
-      <p className={styles.eventText}>
-        <span className={styles.eventActor}>{actor}</span> {verb}
-        <span className={styles.eventTime}> · {time === 'now' ? 'just now' : `${time} ago`}</span>
-      </p>
-    </div>
-  )
-}
+import { BarButton, EventHeader, PreviewBar } from './preview-parts'
 
 function describeEvent(event: Issue['activity'][number]) {
   switch (event.type) {
@@ -93,7 +58,7 @@ function RecentActivity({ issue }: { issue: Issue }) {
                   </span>
                 )}
               </span>
-              {event.body && <span className={styles.recentBody}>{event.body}</span>}
+              {event.body && <span className={styles.recentBody}>{plainText(event.body)}</span>}
             </span>
             <span className={styles.recentTime}>{event.time}</span>
           </li>
@@ -146,12 +111,12 @@ export function IssuePreview({
         {comment?.parent && (
           <p className={styles.replyTo}>
             In reply to <span className={styles.replyToName}>{comment.parent.actor}</span>
-            {comment.parent.body && <span className={styles.replyToBody}>: {comment.parent.body}</span>}
+            {comment.parent.body && <span className={styles.replyToBody}>: {plainText(comment.parent.body)}</span>}
           </p>
         )}
         {comment ? (
-          <blockquote className={notification.agentRunId ? `${styles.quote} ${styles.markdownQuote}` : styles.quote}>
-            {notification.agentRunId ? <Markdown base={null}>{comment.body}</Markdown> : comment.body}
+          <blockquote className={`${styles.quote} ${styles.markdownQuote}`}>
+            <Markdown breaks>{comment.body}</Markdown>
           </blockquote>
         ) : issue.isPending ? (
           <div className={styles.quote} aria-hidden="true">
@@ -268,8 +233,8 @@ export function IssuePreview({
                       ))}
                     </ul>
                   )}
-                  {issue.data.description ? (
-                    <p className={styles.description}>{issue.data.description}</p>
+                  {issue.data.description.trim() ? (
+                    <Markdown breaks className={styles.description}>{issue.data.description}</Markdown>
                   ) : (
                     <p className={styles.descriptionEmpty}>No description.</p>
                   )}

@@ -10,6 +10,7 @@ import * as Menu from '@radix-ui/react-dropdown-menu'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
+import { EditableMarkdown } from '@/components/markdown/editable-markdown'
 import { TeamMark } from '@/components/teams/team-mark'
 import { Button } from '@/components/ui/button/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
@@ -50,14 +51,7 @@ function LoadedIssue({ issue }: { issue: Issue }) {
             required
             className={styles.title}
           />
-          <EditableText
-            value={issue.description}
-            onCommit={(description) => change({ description })}
-            label="Description"
-            placeholder="Add a description…"
-            multiline
-            className={styles.description}
-          />
+          <EditableMarkdown value={issue.description} onSave={(description) => updateIssue.mutateAsync({ description })} maxLength={20_000} />
         </section>
 
         <aside className={styles.side} aria-label="Issue properties">

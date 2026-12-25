@@ -9,7 +9,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
-import { Markdown } from '@/components/pull-requests/markdown'
+import { Markdown } from '@/components/markdown/markdown'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Icon } from '@/components/ui/lib/icons'
 import type { ActivityEvent, ActivityType, Attachment, IssueStatus } from '@/lib/types'
@@ -56,16 +56,6 @@ function Actor({ by }: { by: Written }) {
   )
 }
 
-/** Agents write Markdown, and can be made to write anything, so theirs is shown like text from a code host. */
-function Text({ by, children }: { by: Written; children: string }) {
-  if (!by.agentRunId) return <p className={styles.commentBody}>{children}</p>
-  return (
-    <Markdown base={null} className={styles.agentBody}>
-      {children}
-    </Markdown>
-  )
-}
-
 function Comment({
   event,
   onReply,
@@ -82,7 +72,7 @@ function Comment({
         <Actor by={event} />
         <span className={styles.time}>{event.time}</span>
       </header>
-      {event.body && <Text by={event}>{event.body}</Text>}
+      {event.body && <Markdown breaks className={styles.commentBody}>{event.body}</Markdown>}
       <AttachmentList attachments={event.attachments} className={styles.files} />
 
       {replies.length > 0 && (
@@ -95,7 +85,7 @@ function Comment({
                   <Actor by={reply} />
                   <span className={styles.time}>{reply.time}</span>
                 </div>
-                {reply.body && <Text by={reply}>{reply.body}</Text>}
+                {reply.body && <Markdown breaks className={styles.commentBody}>{reply.body}</Markdown>}
                 <AttachmentList attachments={reply.attachments} className={styles.files} />
               </div>
             </li>
