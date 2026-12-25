@@ -157,8 +157,10 @@ through OAuth. Taken from `publicUrl`, or else from the ingress host.
   "storage" (dict "className" $agents.storage.className "work" $agents.storage.work "clean" $agents.storage.clean "account" $agents.storage.account)
   "limits" $agents.limits
   "resources" $agents.resources
+  "openInternet" (ne (toString $agents.network.openInternet) "false")
   "toolsHosts" $agents.network.toolsHosts
   "privateHosts" $agents.network.privateHosts
+  "blockedAddresses" ($agents.network.blockedAddresses | default list)
   "pods" (dict
     "imagePullPolicy" $agents.pods.imagePullPolicy
     "imagePullSecrets" (.Values.imagePullSecrets | default list)

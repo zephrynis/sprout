@@ -2,6 +2,7 @@
  * Starts the runner with Docker. A supported way to install all this comes with step 9 of
  * docs/agents-design.md.
  */
+import { networkInterfaces } from 'node:os'
 import { claudeHosts } from './claude/programs.ts'
 import { claudeReader } from './claude/output.ts'
 import { DockerRunner, type Resources, defaultDockerLimits } from './docker/docker.ts'
@@ -25,6 +26,9 @@ const resources = (name: string, { memory, cpus }: Resources): Resources => ({
 })
 /** Hosts as `name:port`, with commas in between. */
 const hosts = (name: string, otherwise: string[]) => env[name]?.split(',').map((host) => host.trim()).filter(Boolean) ?? otherwise
+/** This machine's own, which can be public. Only right where the runner is not in a container itself. */
+const ownAddresses = Object.values(networkInterfaces()).flatMap((all = []) => all.filter(({ family }) => family === 'IPv4').map(({ address }) => address))
+if (!['', 'open', 'listed'].includes(env.TOOLS_NETWORK ?? '')) throw new Error('TOOLS_NETWORK must be open or listed.')
 
 const runner = await DockerRunner.open({
   name: env.SPROUT_RUNNER_NAME || 'sprout-agents',
@@ -36,9 +40,11 @@ const runner = await DockerRunner.open({
     tools: env.TOOLS_IMAGE || 'sprout-agents-tools',
   }),
   agentReader: claudeReader,
-  // Without a mirror of its own, whatever the tools can reach here can also receive data. See section 10.
+  // Whatever the tools can reach can also receive data. See section 10 of docs/agents-design.md.
+  openInternet: env.TOOLS_NETWORK !== 'listed',
   hosts: { agent: claudeHosts, tools: hosts('TOOLS_HOSTS', ['registry.npmjs.org:443']) },
   privateHosts: hosts('PRIVATE_HOSTS', []),
+  blockedAddresses: [...hosts('BLOCKED_ADDRESSES', []), ...ownAddresses],
   ...defaultDockerLimits,
   limits: {
     ...defaultLimits,

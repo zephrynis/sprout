@@ -40,6 +40,11 @@ See whether this cluster can hold agents in, which takes a minute or two to find
 
 It ends with "Agents can start here." or says what is wrong. Nothing starts until it is put right.
 Then the owner of a workspace turns agents on under Settings, Agents.
+{{- if ne (toString .Values.agents.network.openInternet) "false" }}
+
+Commands of agents can reach the public internet, so code that an agent can read can be sent there.
+To allow only listed hosts, set agents.network.openInternet to false.
+{{- end }}
 {{- if not (or .Values.encryption.key .Values.encryption.existingSecret) }}
 
 WARNING: there is no encryption key, so GitHub cannot be connected and agents have nothing to work on.

@@ -104,6 +104,8 @@ The runner tests the first two before anything starts, on one node, so make sure
 
 **What it adds.** A namespace, `<release namespace>-agents`, with the runner, one pod for each part of a run, and a small one named `…-control`. That is what new pods test their network limits with, so while it is down nothing new starts. One more on each node, `…-images`, does nothing but fetch the images beforehand. Keep everything else out of it: whoever can create pods there can use every volume and Secret in it, and the runner can. It has a Role in that namespace and nothing outside it. The API still has no access to the cluster.
 
+**Commands of agents can use the internet.** So any code an agent can read can also be sent out, by the code itself, by a package or by an agent that was tricked. Private networks, the cluster, cloud metadata and other runs stay out of reach. `agents.network.openInternet: false` holds commands to a list of hosts. See [what commands can reach](../../docs/agents-kubernetes.md#what-commands-can-reach).
+
 **Sign-ins are kept unencrypted** in a volume for each person. Whoever can read those volumes, or create pods in that namespace, can use them. Leave them out of backups. **Disconnect** in the account settings deletes one, and tells Anthropic.
 
 **Turning agents off, or uninstalling**, takes away the runner but not the pods of runs. They go on until their time is up, without a way out through the gateway. So the namespace stays, and in it the NetworkPolicy `…-runner-default` that shuts every pod in. Don't delete that policy while there are pods. Turning agents on again in the same release picks both up. To remove everything, with all sign-ins and without telling Anthropic, end the pods first:
@@ -146,7 +148,10 @@ kubectl delete namespace <release namespace>-agents
 | `agents.existingSecret` | empty, generated | Secret with the key `runner-secret`, in both namespaces |
 | `agents.runner.*`, `agents.gateway.image.*`, `agents.gitImage.*`, `agents.toolsImage.*` | see `values.yaml` | Images, and where the runner is placed |
 | `agents.network.allowUnrestrictedNetwork` | `false` | Start even where network limits don't work. Repository code can then reach your network |
-| `agents.network.toolsHosts`, `.privateHosts`, `.extraGatewayEgress` | `[]` | What commands may reach, such as a package mirror |
+| `agents.network.openInternet` | `true` | Let commands reach every public address. With `false`, only `toolsHosts` |
+| `agents.network.toolsHosts` | `["registry.npmjs.org:443"]` | Hosts that commands may reach in any case, as `name:port` |
+| `agents.network.privateHosts`, `.extraGatewayEgress` | `[]` | Which listed hosts have a private address, such as a package mirror, and the way there |
+| `agents.network.blockedAddresses` | `[]` | Public IPv4 addresses and ranges that commands must not reach |
 | `agents.network.kubernetesApiPorts` | `[443, 6443]` | Ports on which the runner reaches the cluster's API |
 | `agents.storage.className`, `.work`, `.clean`, `.account` | cluster default, `10Gi`, `5Gi`, `1Gi` | Volumes of a run and of a sign-in |
 | `agents.limits.*`, `agents.resources.*` | 60 and 10 minutes, 4 GB and 2 CPUs | Limits of a run |

@@ -65,6 +65,17 @@ describe('isolation in Kubernetes', { skip }, () => {
     )
   }
 
+  /** What Node's own fetch gets there, as a program of the repository would use it. */
+  const fetchFrom = async (pod: string, urls: string[]) => {
+    const script = `Promise.all(${JSON.stringify(urls)}.map((url)=>fetch(url,{method:'HEAD'}).then((r)=>r.status,(e)=>e.cause?.code??e.message))).then((all)=>console.log(JSON.stringify(all)))`
+    return JSON.parse(await world.inside(['exec', pod, '-c', 'main', '--', 'node', '-e', script])) as unknown[]
+  }
+  /** The same with plain requests, which Node's own fetch would put into a tunnel. */
+  const getFrom = async (pod: string, urls: string[]) => {
+    const script = `Promise.all(${JSON.stringify(urls)}.map((url)=>new Promise((done)=>require('http').get(url,(r)=>done(r.statusCode)).on('error',(e)=>done(e.code))))).then((all)=>{console.log(JSON.stringify(all));process.exit()})`
+    return JSON.parse(await world.inside(['exec', pod, '-c', 'main', '--', 'node', '-e', script])) as unknown[]
+  }
+
   before(async () => {
     world = await createWorld()
     runner = await world.open()
@@ -312,19 +323,54 @@ describe('isolation in Kubernetes', { skip }, () => {
       assert.deepEqual([...new Set(names)].sort(), ['ordinary.leak.test', 'ready'])
     })
 
-    test('gets through the gateway only to its own hosts', async () => {
-      assert.deepEqual(await attack(tools, [['tunnel', 'tools.test:443']]), ['reached'])
+    test('reaches the internet through the gateway, and the agent does not', async () => {
+      const outside = [['tunnel', 'registry.npmjs.org:443'], ['tunnel', '1.1.1.1:443']]
+      await expectAll(tools, 'reached', [...outside, ['tunnel', 'tools.test:443']])
+      assert.deepEqual(await fetchFrom(tools, ['https://registry.npmjs.org/hono', 'http://registry.npmjs.org/hono']), [200, 200])
       assert.deepEqual(await attack(agent, [['tunnel', 'agent.test:443']]), ['reached'])
-      await expectAll(tools, 'The gateway said 403', [
-        ['tunnel', 'agent.test:443'],
-        ['tunnel', 'code.test:443'],
-        ['tunnel', world.clusterApi],
-        ['tunnel', `${world.codeHostAddress}:443`],
+      await expectAll(agent, 'The gateway said 403', [...outside, ['tunnel', 'tools.test:443']])
+    })
+
+    test('reaches nothing of the cluster and nothing private through the gateway', async () => {
+      const node = await world.inside(['get', 'pod', tools, '-o', 'jsonpath={.status.hostIP}'])
+      const hosts = [
+        world.clusterApi,
+        'kubernetes.default.svc.cluster.local:443',
+        `${world.nameServer}:53`,
+        `${node}:6443`,
+        `${node}:10250`,
+        // A service and its pod in another namespace, by name and by address.
+        `code-host.${world.outsideNamespace}.svc.cluster.local:8080`,
+        `${world.codeHostAddress}:443`,
+        // The control, which gateways can reach.
+        `${control}:8091`,
+        `${await addressOf(await only(run, 'gateway'))}:8080`,
+        `${await addressOf(await only(other, 'gateway'))}:8080`,
+        `${await addressOf(await only(other, 'tools'))}:8811`,
+        '169.254.169.254:80',
+        '168.63.129.16:80',
         // On its list, but the name leads to a private address.
-        ['tunnel', 'private.test:443'],
-        ['tunnel', 'localhost:8080'],
-      ])
-      await expectAll(agent, 'The gateway said 403', [['tunnel', 'tools.test:443']])
+        'private.test:443',
+        'agent.test:443',
+        'code.test:443',
+      ]
+      await expectAll(tools, 'The gateway said 403', [...hosts, 'localhost:8080', '127.0.0.1:8080', '2130706433:8080', '[::1]:8080'].map((host) => ['tunnel', host]))
+      assert.deepEqual(await getFrom(tools, hosts.map((host) => `http://${host}/`)), hosts.map(() => 403), hosts.join())
+    })
+
+    test('with a list, reaches only what is on it', async () => {
+      // The runner that watches the other runs has to stay the only one in this namespace.
+      await runner.close()
+      runner = await world.open({ openInternet: false })
+      assert.deepEqual(await runner.check(), { ready: true, problems: [] })
+      const listed = await work(runner, [{ do: 'hang' }])
+      const theirs = await only(listed, 'tools')
+      assert.deepEqual(await attack(theirs, [['tunnel', 'tools.test:443']]), ['reached'])
+      await expectAll(theirs, 'The gateway said 403', ['registry.npmjs.org:443', '1.1.1.1:443', 'agent.test:443', 'private.test:443'].map((host) => ['tunnel', host]))
+      assert.deepEqual(await getFrom(theirs, ['http://registry.npmjs.org/hono']), [403])
+      await runner.remove(listed)
+      await runner.close()
+      runner = await world.open()
     })
 
     test('does not reach another run, which is there', async () => {

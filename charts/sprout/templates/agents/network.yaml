@@ -18,7 +18,8 @@ spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
 ---
-# Gateways reach the internet, and look up names. They check each host against the list for that run.
+# Gateways reach the internet, and look up names. They check each address themselves, and hosts
+# against the list of whoever asks. See apps/runner/src/gateway/addresses.ts, which leaves out more.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -44,8 +45,12 @@ spec:
               - 100.64.0.0/10
               - 127.0.0.0/8
               - 169.254.0.0/16
+              # Azure's service for each machine.
+              - 168.63.129.16/32
               - 172.16.0.0/12
+              - 192.0.0.0/24
               - 192.168.0.0/16
+              - 198.18.0.0/15
     # The port that all others must not reach. A gateway shows that it is there: see control.yaml.
     - to:
         - podSelector:

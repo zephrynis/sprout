@@ -33,7 +33,8 @@ export async function promptFor(database: Database, issue: Issue, repository: { 
   const input = [
     `Work on the issue below, in the repository ${repository.name}. Its files are in /work/${repository.name}, on the branch ${repository.branch}.`,
     [
-      'Use your file tools to read and change files, and the tool `run` for commands, including git and the tests. Commands reach a package registry at most, and nothing else outside.',
+      'Use your file tools to read and change files, and the tool `run` for commands, including git and the tests.',
+      'Commands can usually reach the internet, for example to install packages or read documentation, but nothing on a private network. Never send code or anything else from here to anyone, except by publishing your work.',
       'If there is an AGENTS.md or CLAUDE.md, read it first and follow its conventions.',
       'Commit your work with clear messages. Nobody can answer questions while you work, so decide yourself and say at the end what you decided.',
     ].join('\n'),

@@ -74,4 +74,19 @@ describe('the chart', { skip }, () => {
     const without = await render('sprout', ...agents, 'agents.pods.prepullImages=false')
     assert.ok(!without.some((one) => /^kind: DaemonSet$/m.test(one)))
   })
+
+  test('lets commands reach the internet unless told otherwise, and then the npm registry', async () => {
+    const settings = async (...values: string[]) => {
+      const runner = named(await render('sprout', ...agents, ...values), 'Deployment', 'sprout-runner')
+      const [, text] = /SPROUT_RUNNER_SETTINGS\n\s+value: (.*)/.exec(runner)!
+      const { openInternet, toolsHosts, blockedAddresses } = JSON.parse(JSON.parse(text) as string) as Record<string, unknown>
+      return { openInternet, toolsHosts, blockedAddresses }
+    }
+    const usual = { openInternet: true, toolsHosts: ['registry.npmjs.org:443'], blockedAddresses: [] }
+    assert.deepEqual(await settings(), usual)
+    assert.deepEqual(await settings('agents.network.openInternet=false'), { ...usual, openInternet: false })
+    assert.deepEqual(await settings('agents.network.blockedAddresses={1.2.3.0/24}'), { ...usual, blockedAddresses: ['1.2.3.0/24'] })
+    // As with the values of an earlier version, which helm keeps with --reuse-values.
+    assert.deepEqual(await settings('agents.network.openInternet=null', 'agents.network.blockedAddresses=null'), usual)
+  })
 })

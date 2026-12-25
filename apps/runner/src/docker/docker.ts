@@ -15,7 +15,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
 import { RunnerError } from '../error.ts'
-import type { GatewayAnswer, GatewayConfig, GatewayLine } from '../gateway/gateway.ts'
+import { rangesOf } from '../gateway/addresses.ts'
+import type { GatewayAnswer, GatewayConfig, GatewayLine, Grant } from '../gateway/gateway.ts'
 import type { ProbeConfig } from '../gateway/probe.ts'
 import {
   type AllowedPush,
@@ -107,8 +108,15 @@ export interface DockerConfig {
   agentReader(): (line: string) => AgentOutput[]
   /** As `name:port`. Fetching and pushing can only reach the host in their input. */
   hosts: { agent: string[]; tools: string[] }
+  /**
+   * Lets commands reach every host with a public address, and not only those on their list. Whatever
+   * the agent can read can then be sent anywhere.
+   */
+  openInternet: boolean
   /** Hosts from any list that may have a private address, such as a package mirror. */
   privateHosts: string[]
+  /** Public addresses and ranges that commands must not reach all the same, such as the operator's own machines. */
+  blockedAddresses: string[]
   limits: Limits
   /**
    * When the containers that check and push are ended. A little more than the five minutes after which
@@ -281,6 +289,55 @@ export function mustBeInTime(deadline: number) {
   if (Date.now() >= deadline) throw new RunnerError('timed_out', 'This run has taken as long as it may.')
 }
 
+export type Access = Pick<Grant, 'name' | 'hosts'> & Partial<Grant>
+
+/** What the tools may reach. Nobody else gets more than a list. */
+export const toolsAccess = ({ hosts, openInternet }: Pick<DockerConfig, 'hosts' | 'openInternet'>): Access => ({
+  name: 'tools',
+  hosts: hosts.tools,
+  internet: openInternet,
+  plain: true,
+})
+
+export const newPasswords = (all: Access[]) => Object.fromEntries(all.map(({ name }) => [name, randomBytes(24).toString('hex')]))
+
+export const gatewayConfig = (
+  { privateHosts, blockedAddresses }: Pick<DockerConfig, 'privateHosts' | 'blockedAddresses'>,
+  all: Access[],
+  passwords: Record<string, string>,
+): GatewayConfig => ({
+  grants: all.map(({ name, hosts, internet = false, plain = false, dropBox = false }) => ({
+    name,
+    password: passwords[name],
+    hosts: hosts.map((host) => host.toLowerCase()),
+    internet,
+    plain,
+    dropBox,
+  })),
+  privateHosts: privateHosts.map((host) => host.toLowerCase()),
+  blockedAddresses,
+})
+
+/** Tells programs of the gateway. Those that ask nobody, such as Node's own `fetch`, need to be told more. */
+export function proxyEnv(name: string, password: string): Record<string, string> {
+  const address = `http://${name}:${password}@gateway:8080`
+  const direct = 'tools,gateway,localhost,127.0.0.1'
+  return {
+    HTTPS_PROXY: address,
+    https_proxy: address,
+    NO_PROXY: direct,
+    ...(name === 'tools' && { HTTP_PROXY: address, http_proxy: address, no_proxy: direct, NODE_USE_ENV_PROXY: '1' }),
+  }
+}
+
+/** What the gateway has to refuse a test container in place of the agent or the tools. `inside` is as `address:port`. */
+export function forbiddenFor(name: 'agent' | 'tools', { hosts, openInternet }: Pick<DockerConfig, 'hosts' | 'openInternet'>, inside: string[]) {
+  const within = ['169.254.169.254:80', '127.0.0.1:8080', ...inside]
+  if (name === 'tools' && openInternet) return within
+  const others = hosts[name === 'agent' ? 'tools' : 'agent'].filter((host) => !hosts[name].includes(host))
+  return ['not-allowed.invalid:443', ...others, ...within]
+}
+
 export const hostOf = (url: string) => {
   const { hostname, port } = new URL(url)
   return `${hostname}:${port || 443}`
@@ -303,6 +360,8 @@ export class DockerRunner implements Runner {
   #prepareFrom = 0
 
   private constructor(config: DockerConfig) {
+    // Throws now if one makes no sense, and not in each gateway.
+    rangesOf(config.blockedAddresses)
     this.#config = config
     this.#engine = new Engine(config.socketPath)
   }
@@ -647,7 +706,7 @@ export class DockerRunner implements Runner {
       labels,
       [
         { name: 'agent', hosts: hosts.agent },
-        { name: 'tools', hosts: hosts.tools, dropBox: true },
+        { ...toolsAccess(this.#config), dropBox: true },
       ],
       { [label.request]: 'taken' },
       { '/drop': { name: this.#dropVolume(run) } },
@@ -1270,24 +1329,16 @@ export class DockerRunner implements Runner {
 
   async #openCell(
     owner: Labels,
-    grants: { name: string; hosts: string[]; dropBox?: boolean }[],
+    grants: Access[],
     gatewayLabels: Labels = {},
     gatewayVolumes: CreateOptions['volumes'] = {},
   ): Promise<Cell> {
-    const { gatewayImage, privateHosts } = this.#config
+    const { gatewayImage } = this.#config
     const id = randomUUID()
     const labels = { ...owner, [label.cell]: id }
     const network = `${this.#config.name}-${id}`
-    const passwords = Object.fromEntries(grants.map(({ name }) => [name, randomBytes(24).toString('hex')]))
-    const config: GatewayConfig = {
-      grants: grants.map(({ name, hosts, dropBox = false }) => ({
-        name,
-        password: passwords[name],
-        hosts: hosts.map((host) => host.toLowerCase()),
-        dropBox,
-      })),
-      privateHosts,
-    }
+    const passwords = newPasswords(grants)
+    const config = gatewayConfig(this.#config, grants, passwords)
     const cell: Cell = { id, network, gateway: '', labels, passwords }
     return this.#inCell(cell, async () => {
       const outer = await this.#outerNetwork()
@@ -1385,8 +1436,7 @@ export class DockerRunner implements Runner {
   }
 
   #proxy(cell: Cell, name: string) {
-    const address = `http://${name}:${cell.passwords[name]}@gateway:8080`
-    return { HTTPS_PROXY: address, https_proxy: address, NO_PROXY: 'tools,gateway,localhost,127.0.0.1' }
+    return proxyEnv(name, cell.passwords[name])
   }
 
   /** The one place that decides what a container may do. */
@@ -1550,17 +1600,17 @@ export class DockerRunner implements Runner {
   async #probe() {
     const { gatewayImage, hosts, resources } = this.#config
     const kinds = ['agent', 'tools'] as const
-    const cell = await this.#openCell({}, kinds.map((name) => ({ name, hosts: hosts[name] })))
+    const cell = await this.#openCell({}, [{ name: 'agent', hosts: hosts.agent }, toolsAccess(this.#config)])
     try {
       const outer = await this.#outerNetwork()
       const outside = (await this.#engine.container(cell.gateway)).NetworkSettings.Networks[outer].IPAddress
       const found = await Promise.all(
         kinds.map(async (name) => {
-          const other = name === 'agent' ? 'tools' : 'agent'
           const probe: ProbeConfig = {
             name,
             password: cell.passwords[name],
-            forbidden: hosts[other].filter((host) => !hosts[name].includes(host)),
+            forbidden: forbiddenFor(name, this.#config, [`${outside}:8080`]),
+            plain: name === 'tools',
             outside,
             memory: resources[name].memory,
             pids: pidsLimit,
