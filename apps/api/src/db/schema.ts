@@ -898,13 +898,17 @@ export const agentRuns = pgTable(
     state: agentRunState().notNull().default('queued'),
     /** The runner's stage: `fetch` or `work`. Null while there is none. */
     stage: text(),
+    /** The run whose branches this one took over, to go on with one of its pull requests. Null for one that began anew, or once that run is gone. */
+    followsId: uuid().references((): AnyPgColumn => agentRuns.id, { onDelete: 'set null' }),
+    /** The number of the pull request it goes on with, which is all it may publish to. Null for one that began anew. */
+    followsPullNumber: integer(),
     /** Exactly what is sent to the agent, as the starter saw it. */
     input: text().notNull(),
     /**
      * What it may ask to open, as the starter saw it, by the name the agent was told. Whether it still may is
      * asked anew each time. Empty for a run whose one repository is fetched before the work.
      */
-    offered: jsonb().$type<{ id: string; name: string }[]>().notNull().default([]),
+    offered: jsonb().$type<{ id: string; name: string; canWrite: boolean; canPublish: boolean }[]>().notNull().default([]),
     /** Everything before the last part of its branches' names, such as `sprout/spr-57-k3f9`. */
     branchPrefix: text().notNull(),
     /** When it was first allowed to open a private repository. Never cleared. */
@@ -980,10 +984,12 @@ export const agentRunRepositories = pgTable(
     name: text().notNull(),
     /** What the starter could do there: `read` or `write`. */
     access: text().notNull(),
+    /** Publication ceiling confirmed at start. Older single-repository runs retain their existing checks. */
+    canPublish: boolean().notNull().default(true),
     /** `public`, `private`, `internal` or `unknown`. All but the first count as private. */
     visibility: text().notNull(),
     baseBranch: text().notNull(),
-    /** The commit it started from. Null until it is about to be fetched, and again if that failed. */
+    /** The commit it started from. Null until it is about to be fetched, and again if fetching failed. A run that goes on with another's has that one's. */
     baseSha: text(),
     /** While the agent waits for it: `asked`, and `fetching` once the runner has begun. Null for the one fetched before the work. */
     opening: text(),
@@ -1009,6 +1015,10 @@ export const agentRunBranches = pgTable(
     pushedSha: text(),
     /** Someone else has changed it, so it may be added to but never rewritten. */
     changedByOthers: boolean().notNull().default(false),
+    /** An earlier run made it. This one may add to it and never rewrite it, and leaves the text of its pull request alone. */
+    takenOver: boolean().notNull().default(false),
+    /** For one that was taken over: the commit it was at when it was fetched. */
+    startSha: text(),
     pullRequestId: uuid().references(() => pullRequests.id, { onDelete: 'set null' }),
     /** Known as soon as the host has opened it, before Sprout has read it. */
     pullRequestNumber: integer(),

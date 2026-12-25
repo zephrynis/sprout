@@ -95,7 +95,7 @@ export function timelineOf(run: AgentRun, log: ReadableLog): Entry[] {
     ...steps.filter(({ isFirst }) => !isFirst),
     ...log.events.filter((event) => event !== summary).map((event) => ({ ...event, key: `event-${event.sequence}` })),
     ...log.pushes.map((push) => ({ kind: 'push' as const, key: `push-${push.id}`, at: push.at, push })),
-    ...run.repositories.flatMap(({ name, pullRequests }) =>
+    ...(run.follows ? [] : run.repositories).flatMap(({ name, pullRequests }) =>
       pullRequests.map((pull) => ({ kind: 'pull' as const, key: `pull-${pull.id}`, at: pull.openedAt, pull, repository: name })),
     ),
   ]
@@ -104,4 +104,18 @@ export function timelineOf(run: AgentRun, log: ReadableLog): Entry[] {
   const first = steps.filter(({ isFirst }) => isFirst)
   if (isActive(run) || !run.endedAt) return [...first, ...happened]
   return [...first, ...happened, { kind: 'step', key: 'end', at: run.endedAt, text: RUN_STATE[run.state].label }]
+}
+
+/** What a run did to the pull request it went on with. `pushes`: null for someone who may not read its log. */
+export function followUpOutcome(run: Pick<AgentRun, 'state' | 'follows'>, pushes: Pick<RunPush, 'result' | 'reason'>[] | null) {
+  const pull = `pull request #${run.follows!.number}`
+  if (pushes === null) return `It went on with ${pull}. Look there for what it added.`
+  const isDone = run.state === 'done'
+  if (pushes.some(({ result }) => result === 'started' || result === 'unknown')) return `A push to ${pull} was under way, and may have arrived. Look at its branch.`
+  if (pushes.some(({ result }) => result === 'done')) {
+    return isDone ? `Added commits to ${pull}. Review them, then mark it ready yourself.` : `The commits it had added to ${pull} stay.`
+  }
+  const last = pushes.at(-1)
+  const why = last?.result === 'refused' && last.reason ? ` Its last push was refused: ${last.reason}` : ''
+  return `${isDone ? 'It finished without adding' : 'It had not added'} anything to ${pull}.${why}`
 }

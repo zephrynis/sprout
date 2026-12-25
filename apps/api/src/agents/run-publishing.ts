@@ -71,8 +71,8 @@ export async function preparePublishing(run: Claimed, proven?: readonly string[]
   const { connection, integration, provider } = loaded
   if (!provider.code?.publishing || !isProven(integration.baseUrl, proven)) return null
   // As read when the run began. It is read again for every request. One that opens repositories itself may find a public one.
-  const opened = await db.select({ visibility: agentRunRepositories.visibility }).from(agentRunRepositories).where(eq(agentRunRepositories.runId, run.id))
-  if (run.offered.length === 0 && !opened.some(({ visibility }) => visibility === 'public')) return null
+  const opened = await db.select({ visibility: agentRunRepositories.visibility, canPublish: agentRunRepositories.canPublish }).from(agentRunRepositories).where(eq(agentRunRepositories.runId, run.id))
+  if (!run.offered.some((one) => one.canPublish) && !opened.some(({ visibility, canPublish }) => canPublish && visibility === 'public')) return null
   const email = run.committerEmail ?? committerEmail({ id: connection.accountId!, name: connection.accountName! }, integration.baseUrl)
   if (!run.committerEmail) await save(run, { committerEmail: email })
   return { prefix: run.branchPrefix, committerEmail: email }
@@ -91,6 +91,9 @@ async function factsOf(run: Claimed, repository: string): Promise<RunFacts> {
     throw new PublishRefusal(`${opened.name} was not public when this run opened it, or GitHub did not say that it was. Agents publish only to public repositories.`)
   }
   if (opened.access !== 'write') throw new PublishRefusal(`The person who started this run could only read ${opened.name} when it was opened, so nothing can be published there.`)
+  if (!opened.canPublish || (now.offered.length && !now.offered.some((one) => one.id === opened.repositoryId && one.name === opened.name && one.canWrite && one.canPublish))) {
+    throw new PublishRefusal(`This run was not authorized to publish to ${opened.name}.`)
+  }
   if (!now.committerEmail) throw new PublishRefusal('This run cannot publish.')
   const [problem, [settings], branches, unclear] = await Promise.all([
     problemWith(db, { workspaceId: now.workspaceId, userId: now.starterId }, [opened.repositoryId]),
@@ -98,7 +101,14 @@ async function factsOf(run: Claimed, repository: string): Promise<RunFacts> {
     db.select().from(agentRunBranches).where(eq(agentRunBranches.runRepositoryId, opened.id)).orderBy(asc(agentRunBranches.createdAt), asc(agentRunBranches.id)),
     pushesOf(db, run.id, ...UNCLEAR),
   ])
-  const nameOf = new Map(branches.map(({ id, name }) => [id, name]))
+  const byId = new Map(branches.map((branch) => [branch.id, branch]))
+  /** One that was taken over can be gone since. Then what was on top of it counts as on top of what is below it. */
+  const belowOf = (parentId: string | null): string | null => {
+    const parent = parentId ? byId.get(parentId) : undefined
+    return !parent ? null : parent.pushedSha !== null ? parent.name : belowOf(parent.parentId)
+  }
+  const followed = now.followsPullNumber === null ? undefined : branches.find(({ takenOver, pullRequestNumber }) => takenOver && pullRequestNumber === now.followsPullNumber)
+  if (now.followsPullNumber !== null && !followed) throw new PublishRefusal('This run cannot publish.')
   return {
     isActive: isActive(now) && !now.stopRequestedAt && (!now.pushUntil || now.pushUntil > new Date()),
     isPermitted: problem === null,
@@ -112,11 +122,10 @@ async function factsOf(run: Claimed, repository: string): Promise<RunFacts> {
     allowPrivateToPublic: settings?.allowPrivateToPublic ?? false,
     allowWorkflowChanges: settings?.allowWorkflowChanges ?? false,
     committerEmail: now.committerEmail,
-    branches: branches.flatMap(({ name, parentId, pushedSha, changedByOthers, pullRequestNumber, pullAttempt }) =>
-      pushedSha === null
-        ? []
-        : [{ name, below: parentId ? (nameOf.get(parentId) ?? null) : null, commit: pushedSha, changedByOthers, pullNumber: pullRequestNumber, pullAttempt }],
+    branches: branches.flatMap(({ name, parentId, pushedSha, changedByOthers, takenOver, pullRequestNumber, pullAttempt }) =>
+      pushedSha === null ? [] : [{ name, below: belowOf(parentId), commit: pushedSha, changedByOthers, takenOver, pullNumber: pullRequestNumber, pullAttempt }],
     ),
+    continues: followed ? { branch: followed.name, pullNumber: followed.pullRequestNumber! } : null,
   }
 }
 

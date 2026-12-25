@@ -55,6 +55,8 @@ export interface Review {
   verdict: 'approved' | 'changes_requested' | 'commented'
   body: string
   at: Date
+  /** See `Comment`. */
+  isOutsider?: boolean
 }
 
 export interface PullDetail extends PullSummary {
@@ -95,6 +97,8 @@ export interface Comment {
   createdAt: Date
   editedAt: Date | null
   url: string | null
+  /** The host says that this person does not belong to the repository. Missing where it does not say. */
+  isOutsider?: boolean
 }
 
 export type Side = 'old' | 'new'
@@ -214,6 +218,14 @@ export interface ActingHost {
  */
 export type Protection = 'protected' | 'missing' | 'unknown'
 
+/** A check that failed, with what it had to say. All of it is untrusted: the code that was checked can have printed it. */
+export interface FailedCheck {
+  id: string
+  name: string
+  /** Null if there is nothing to read, or this account may not. */
+  output: string | null
+}
+
 /** What agents need to know about a repository. Only reads. */
 export interface AgentHost {
   /** As whoever the client belongs to sees it. */
@@ -226,6 +238,8 @@ export interface AgentHost {
   /** The commit a branch is at, or null if there is no such branch. */
   branchCommit(client: ProviderClient, repo: RepoRef, branch: string): Promise<string | null>
   protection(client: ProviderClient, repo: RepoRef, branch: string): Promise<Protection>
+  /** `isComplete`: false if there may be more that failed, or if some checks could not be read. */
+  failedChecks(client: ProviderClient, repo: RepoRef, commit: string): Promise<{ checks: FailedCheck[]; isComplete: boolean }>
   /** Where git fetches it from. */
   cloneUrl(baseUrl: string, name: string): string
 }

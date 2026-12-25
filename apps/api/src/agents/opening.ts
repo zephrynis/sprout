@@ -14,7 +14,7 @@ import { ProviderError } from '../connections/client.ts'
 import { loadConnection, repositoryToken, useConnection } from '../connections/credentials.ts'
 import type { Transaction } from '../connections/lock.ts'
 import { db } from '../db/client.ts'
-import { agentRunRepositories, agentRuns, agentSettings, repositories } from '../db/schema.ts'
+import { agentRunBranches, agentRunRepositories, agentRuns, agentSettings, repositories } from '../db/schema.ts'
 import { ApiError } from '../http.ts'
 import type { RepositoryRow } from '../pulls/repositories.ts'
 import { type Claimed, type Run, mustHoldClaim, whileMine } from './claim.ts'
@@ -51,7 +51,7 @@ async function ask<T>(question: Promise<T>): Promise<T> {
  * What there is to fetch, asked as the starter themselves, so that no agent reads what they cannot. This
  * client only reads. `from`: where to start, if that is fixed already. Otherwise it is the default branch.
  */
-export function readToFetch(run: Run, repository: RepositoryRow, from: { branch: string; commit: string | null } | null) {
+export function readToFetch(run: Run, repository: RepositoryRow, from: { branch: string; commit: string | null; follow?: string | null } | null) {
   if (!run.connectionId) throw new CannotFetch('The code host account it was started with has been disconnected.')
   return ask(
     useConnection(
@@ -65,9 +65,16 @@ export function readToFetch(run: Run, repository: RepositoryRow, from: { branch:
         const { name, visibility, canWrite, defaultBranch } = await host.repository(client, repository)
         const branch = from?.branch ?? defaultBranch
         if (!branch) throw new CannotFetch(`${name} has no branch to start from.`)
-        const commit = from?.commit ?? (await host.branchCommit(client, repository, branch))
+        const tips = from?.follow ? new Map<string, string | null>() : null
+        if (tips && from?.follow) {
+          const taken = await db.select({ name: agentRunBranches.name }).from(agentRunBranches)
+            .where(and(eq(agentRunBranches.runRepositoryId, from.follow), eq(agentRunBranches.takenOver, true)))
+          // Exact names only: do not follow renames to another branch.
+          for (const { name } of taken) tips.set(name, await provider.code!.publishing!.branchCommit(client, repository, name))
+        }
+        const commit = (tips ? null : from?.commit) ?? (await host.branchCommit(client, repository, branch))
         if (!commit) throw new CannotFetch(`${name} has no branch ${branch}.`)
-        return { name, visibility, canWrite, branch, commit, url: host.cloneUrl(client.baseUrl, name) }
+        return { tips, name, visibility, canWrite, branch, commit, url: host.cloneUrl(client.baseUrl, name) }
       },
       { answers: true },
     ),
@@ -82,7 +89,7 @@ export async function tokenToFetch(repository: RepositoryRow) {
 }
 
 /** What the agent has to know about a repository that is there now. */
-async function describe(run: Run, { name, baseBranch, access, visibility }: Opened) {
+async function describe(run: Run, { name, baseBranch, access, visibility, canPublish }: Opened) {
   const [settings] = await db
     .select({ allowPrivateToPublic: agentSettings.allowPrivateToPublic })
     .from(agentSettings)
@@ -90,6 +97,7 @@ async function describe(run: Run, { name, baseBranch, access, visibility }: Open
   return [
     `${name} is at /work/${name}, on the branch ${baseBranch}.`,
     ...(access === 'write' ? [] : ['It can only be read, so nothing can be published there.']),
+    ...(visibility === 'public' && access === 'write' && !canPublish ? ['Nothing can be published there.'] : []),
     ...(visibility === 'public' ? [] : ['It is private.']),
     ...(visibility === 'public' || settings?.allowPrivateToPublic ? [] : ['From now on this run can publish nothing to public repositories.']),
   ].join(' ')
@@ -151,7 +159,8 @@ export async function handleOpen(run: Claimed, request: { id: string; repository
       await tx.update(agentRuns).set({ openedPrivateAt: new Date() }).where(eq(agentRuns.id, run.id))
     }
     const values = {
-      ...{ repositoryId: repository.id, access: seen.canWrite ? 'write' : 'read', visibility: seen.visibility },
+      ...{ repositoryId: repository.id, access: offered.canWrite && seen.canWrite ? 'write' : 'read', visibility: seen.visibility },
+      canPublish: offered.canPublish === true && offered.canWrite && seen.canWrite && seen.visibility === 'public',
       ...{ baseBranch: seen.branch, baseSha: seen.commit, opening: 'asked' },
     }
     const [row] = await tx

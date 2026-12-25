@@ -392,6 +392,19 @@ describe('publishing from a run', () => {
     }
   })
 
+  test('a writable public repository cannot exceed its offer even when another may publish', async () => {
+    const run = await startInBoth(['acme/api', 'acme/website'])
+    // The opened row alone would allow this. The original offer must still be checked.
+    const offered = [
+      { id: apiId, name: 'acme/api', canWrite: true, canPublish: false },
+      { id: repositoryId, name: 'acme/website', canWrite: true, canPublish: true },
+    ]
+    await db.update(agentRuns).set({ offered }).where(eq(agentRuns.id, run.id))
+    await ends(run.id)
+    assert.match(answers[0].message, /not authorized to publish to acme\/api/)
+    assert.deepEqual(pushes.map(({ allowed }) => allowed.repository), ['acme/website'])
+  })
+
   test('once a private one was opened nothing goes to a public one, unless an owner allows that', async () => {
     const run = await startInBoth(['acme/website', 'acme/website', 'acme/website'])
     await until('the first', () => answers.length === 1)

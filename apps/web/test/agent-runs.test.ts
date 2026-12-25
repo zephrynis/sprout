@@ -16,7 +16,8 @@ const vite = await createServer({
 })
 after(() => vite.close())
 const { readRunLog, withRun } = await vite.ssrLoadModule('/src/lib/api/agents.ts')
-const { doingNow, isStillAbout, pullName, reasonText, summaryOf, timelineOf } = await vite.ssrLoadModule('/src/components/agents/runs.ts')
+const { isChosen, whatIsSent } = await vite.ssrLoadModule('/src/components/agents/follow-up.ts')
+const { doingNow, followUpOutcome, isStillAbout, pullName, reasonText, summaryOf, timelineOf } = await vite.ssrLoadModule('/src/components/agents/runs.ts')
 
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 12, minute)).toISOString()
 const said = (sequence: number, text = `${sequence}`) => ({ sequence, at: at(sequence), kind: 'message', text })
@@ -104,4 +105,30 @@ test('says what it waits for until the agent works', () => {
   assert.equal(doingNow({ state: 'working', stage: null, canOpen: 0 }), 'Working…')
   // Nothing is fetched up front if it opens what it needs.
   for (const stage of [null, 'work']) assert.ok(!/repository/.test(doingNow({ state: 'preparing', stage, canOpen: 3 })))
+})
+
+test('a run that goes on with a pull request does not say that it opened it', () => {
+  const pull = { id: 'q', number: 7, title: '', state: 'draft', checksState: 'none', openedAt: at(3) }
+  const repositories = [{ id: 'r', name: 'a/b', isPrivate: false, pullRequests: [pull] }]
+  const follows = { number: 7, runId: null }
+  assert.ok(!timelineOf(run('done', { repositories, follows }), page([said(1)])).some(({ kind }: { kind: string }) => kind === 'pull'))
+
+  const outcome = (state: string, pushes: object[] | null) => followUpOutcome({ state, follows }, pushes)
+  const push = (result: string, reason: string | null = null) => ({ result, reason })
+  assert.match(outcome('done', [push('refused', 'No.'), push('done')]), /^Added commits to pull request #7\./)
+  assert.match(outcome('done', [push('refused', 'Someone has changed it.')]), /without adding anything to pull request #7\. .*Someone has changed it\./)
+  assert.match(outcome('stopped', [push('done')]), /stay/)
+  assert.match(outcome('failed', []), /had not added anything/)
+  assert.match(outcome('stopped', [push('unknown')]), /may have arrived/)
+  // Nothing is claimed to someone who may not read the log.
+  assert.match(outcome('done', null), /Look there/)
+})
+
+test('an agent is sent back with what was chosen, and with what outsiders wrote only if someone wants it', () => {
+  const part = (id: string | null, isOutsider = false) => ({ id, label: id, author: null, isOutsider, text: `Text ${id}` })
+  const preview = { parts: [part(null), part('a'), part('b', true)], beforeNote: ' Note: ' }
+  assert.deepEqual(whatIsSent(preview, {}, ''), { input: 'Text null\n\nText a', leftOut: ['b'], hasSomethingToDo: true })
+  assert.deepEqual(whatIsSent(preview, { a: false, b: true }, 'Hi'), { input: 'Text null\n\nText b Note: Hi', leftOut: ['a'], hasSomethingToDo: true })
+  assert.equal(whatIsSent(preview, { a: false }, '').hasSomethingToDo, false)
+  assert.ok(isChosen(part(null, true), {}))
 })

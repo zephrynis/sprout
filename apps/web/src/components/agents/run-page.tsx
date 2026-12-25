@@ -24,7 +24,8 @@ import { HowToProtect, isWarned } from './protection-note'
 import { RunLog } from './run-log'
 import { RunPullLink } from './run-pull-link'
 import styles from './runs.module.css'
-import { elapsed, hasSeveral, pullName, reasonText, stateOf, summaryOf, useNow } from './runs'
+import { elapsed, hasSeveral, pullName, followUpOutcome, reasonText, stateOf, summaryOf, useNow } from './runs'
+import { SendBack } from './send-back'
 import { StartDialog } from './start-dialog'
 import { StopDialog, useStopQuestion } from './stop-dialog'
 import { UnclearPush } from './unclear-push'
@@ -183,8 +184,9 @@ function Outcome({ run, log }: { run: AgentRun; log: Log | undefined }) {
   // Only the log says whether anything was pushed, and not everyone may read it.
   const pushes = log && !log.hidden ? log.pushes : null
   const mayHaveArrived = pushes?.some(({ result }) => result === 'started' || result === 'unknown')
-  const whatStays =
-    pulls.length > 0
+  const whatStays = run.follows
+    ? followUpOutcome(run, pushes)
+    : pulls.length > 0
       ? `Its ${pulls.length === 1 ? 'branch' : 'branches'} and ${pulls.length === 1 ? 'pull request' : 'pull requests'} ${pulls.map(({ label }) => label).join(', ')} stay, for you to use or close.`
       : mayHaveArrived
         ? 'A push was under way, and may have arrived. Look at its branch.'
@@ -229,7 +231,12 @@ function Outcome({ run, log }: { run: AgentRun; log: Log | undefined }) {
     )
   } else if (run.state === 'done') {
     lines =
-      pulls.length > 0 ? (
+      run.follows ? (
+        <>
+          <Line mark={branch}>{followUpOutcome(run, pushes)}</Line>
+          {pulls.map(({ id, checksState }) => checksState !== 'none' && <ChecksLine key={id} state={checksState} />)}
+        </>
+      ) : pulls.length > 0 ? (
         pulls.map((pull) => (
           <PullLines key={pull.id} pull={pull} name={pull.label} />
         ))
@@ -250,9 +257,25 @@ function Outcome({ run, log }: { run: AgentRun; log: Log | undefined }) {
           <ButtonLink to="/pull-requests/$pullRequestId" params={{ pullRequestId: pulls[0].id }} data-primary="" className={styles.button}>
             Review pull request
           </ButtonLink>
+          <SendBackTo pulls={pulls} />
         </div>
       )}
-      {isUnfinished && (needsSignIn ? <div className={boxStyles.buttons}><ConnectClaude isPrimary /></div> : run.issue && <StartAgain issueKey={run.issue.key} />)}
+      {isUnfinished &&
+        (needsSignIn ? (
+          <div className={boxStyles.buttons}>
+            <ConnectClaude isPrimary />
+          </div>
+        ) : (
+          <>
+            {pulls.length > 0 && (
+              <div className={boxStyles.buttons}>
+                <SendBackTo pulls={pulls} />
+              </div>
+            )}
+            {/* That would open another pull request beside the one this was about. */}
+            {run.issue && !run.follows && <StartAgain issueKey={run.issue.key} />}
+          </>
+        ))}
     </section>
   )
 }
@@ -265,9 +288,24 @@ function PullLines({ pull, name }: { pull: RunPull; name: string }) {
           ? `Opened draft pull request ${name}. Review it, then mark it ready yourself.`
           : `Its pull request ${name} is now ${PULL_STATE_LABEL[pull.state].toLowerCase()}.`}
       </Line>
-      {pull.checksState !== 'none' && <Line mark={<CheckGlyph state={pull.checksState} />}>{CHECKS_LABEL[pull.checksState]}</Line>}
+      {pull.checksState !== 'none' && <ChecksLine state={pull.checksState} />}
     </>
   )
+}
+
+const ChecksLine = ({ state }: { state: Exclude<RunPull['checksState'], 'none'> }) => <Line mark={<CheckGlyph state={state} />}>{CHECKS_LABEL[state]}</Line>
+
+/** Goes on with one of a run's pull requests, for whoever presses it and with their own accounts. */
+function SendBackTo({ pulls }: { pulls: RunPull[] }) {
+  const navigate = useNavigate()
+  return pulls.map((pull) => (
+    <SendBack
+      key={pull.id}
+      pull={pull}
+      label={pulls.length > 1 ? `Send agent back to #${pull.number}` : undefined}
+      onStarted={({ id }) => void navigate({ to: '/runs/$runId', params: { runId: id } })}
+    />
+  ))
 }
 
 /** Another run on the same issue, for whoever presses it and with their own accounts. */
@@ -322,6 +360,13 @@ function Side({ run, log }: { run: AgentRun; log: Log | undefined }) {
               `${run.issueKey}, deleted`
             )}
           </Property>
+          {run.follows?.runId && (
+            <Property label="Goes on from">
+              <Link to="/runs/$runId" params={{ runId: run.follows.runId }} className={noteStyles.link}>
+                Earlier run
+              </Link>
+            </Property>
+          )}
         </PropertyList>
       </PropertySection>
       {(run.repositories.length > 0 || hasSeveral(run)) && (

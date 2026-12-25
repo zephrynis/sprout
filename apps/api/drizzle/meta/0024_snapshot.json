@@ -1,5 +1,5 @@
 {
-  "id": "6faec16e-8c36-40a9-8b57-7def561905d0",
+  "id": "0b280b30-aff5-4ea9-b5c6-0d0217056af8",
   "prevId": "a62bd85a-5b3a-4fa6-9abd-bf558f5cbef9",
   "version": "7",
   "dialect": "postgresql",
@@ -266,6 +266,19 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
+        },
+        "taken_over": {
+          "name": "taken_over",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "start_sha": {
+          "name": "start_sha",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "pull_request_id": {
           "name": "pull_request_id",
@@ -696,12 +709,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "opening": {
-          "name": "opening",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -851,18 +858,23 @@
           "primaryKey": false,
           "notNull": false
         },
+        "follows_id": {
+          "name": "follows_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "follows_pull_number": {
+          "name": "follows_pull_number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "input": {
           "name": "input",
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "offered": {
-          "name": "offered",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
         },
         "branch_prefix": {
           "name": "branch_prefix",
@@ -1118,6 +1130,19 @@
           "tableTo": "agent_accounts",
           "columnsFrom": [
             "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "agent_runs_follows_id_agent_runs_id_fk": {
+          "name": "agent_runs_follows_id_agent_runs_id_fk",
+          "tableFrom": "agent_runs",
+          "tableTo": "agent_runs",
+          "columnsFrom": [
+            "follows_id"
           ],
           "columnsTo": [
             "id"

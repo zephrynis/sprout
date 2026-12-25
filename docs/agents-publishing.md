@@ -18,6 +18,7 @@ This is step 7 in [the design](agents-design.md#12-delivery): how what an agent 
 | Token | `apps/api/src/agents/push-token.ts` | Asks GitHub for a token for one repository, checks its permissions, and asks GitHub to cancel it afterwards |
 | Switch | `apps/api/src/agents/provider-trial.ts` | The code hosts where agents may publish: `https://github.com` |
 | Before the start | `apps/api/src/agents/publish-preview.ts` | Tells the starter why a run could not publish. Allows nothing |
+| Going on | `apps/api/src/agents/follow-ups.ts` | Starts a run that takes over the branches of an earlier one. What it is told is put together in `feedback.ts` |
 | GitHub | `apps/api/src/connections/providers/github-publishing.ts` | The few requests this needs. Merging, approving and marking ready are not among them |
 
 ## From a request to an answer
@@ -41,6 +42,10 @@ If nobody knows how a push ended and a branch has moved, or cannot be read, the 
 
 If a branch has moved since it was shown, nothing is saved and they have to look again. It takes someone who can change the repository. Who settled it and when is kept with the push. The page of the run has a box for this.
 
+## Going on with a pull request
+
+A [follow-up run](agents-design.md#what-step-13-settled) has the prefix, the starting commit and the branches of the run before, marked as `taken_over`. Their commits are written down when they are fetched, whoever made them. From then on the same rules hold as for every run, and three more: it can publish only to the branch of its pull request, only while that is open, and it never rewrites a branch it took over. It changes nothing about the pull request itself.
+
 ## Which part refuses what
 
 | Refused | By |
@@ -56,7 +61,8 @@ If a branch has moved since it was shown, nothing is saved and they have to look
 | The branch that is the default one now, also if a person made one of the run's branches that, or where GitHub does not say which it is | Decision, right before the push is allowed, then push: a look at `HEAD` before anything is sent |
 | A tag, or deleting a branch | Input check of the runner, check and push. Only full `refs/heads/` names and commits are ever pushed |
 | A branch that exists already, or moved | Decision, then push: a look at the branches and a lease on each |
-| Rewriting a branch that others changed | Check and push |
+| Rewriting a branch that others changed, or that an earlier run made | Check and push |
+| Another branch than that of the pull request a run goes on with, or one whose pull request was merged or closed | Decision |
 | A frozen pull request | Decision, and again before a pull request is edited |
 | Commits of an upper layer in the branch below | Check |
 | History from before the starting commit | Check |
@@ -98,7 +104,7 @@ The dialog that starts a run says beforehand if its repository, account or app i
 | The top of that page | Why commits that were pushed got no pull request. For the starter only |
 | The log of the API | `Run <id> could not publish: <reason>` |
 
-**A refused push can be tried again only while the run goes on:** the agent can publish again, and what is still unpublished when it ends is tried once more. After that there is no way to publish it. The files of a run that ended normally or was stopped are deleted at once, with its commits, even if every push was refused. Those of a run that failed or ran out of time stay for 24 hours, but Sprout has no way to publish from them. *Start again* is a new run, which starts from the beginning.
+**A refused push can be tried again only while the run goes on:** the agent can publish again, and what is still unpublished when it ends is tried once more. After that there is no way to publish it. The files of a run that ended normally or was stopped are deleted at once, with its commits, even if every push was refused. Those of a run that failed or ran out of time stay for 24 hours, but Sprout has no way to publish from them. *Start again* is a new run, which starts from the beginning. *Send agent back* goes on from what is on the pull request.
 
 Reasons name the status that GitHub answered with. A push begins with a dry run, which sends nothing. So if the token cannot write, that is a refusal with a reason, and not a push of which nobody knows how it ended.
 

@@ -608,6 +608,34 @@ describe('several repositories', () => {
     assert.equal((await openedBy(id))[0].access, 'read')
   })
 
+  for (const restriction of ['read only', 'private']) {
+    test(`a repository that was ${restriction} cannot gain publishing rights before open`, async () => {
+      const repo = setup.host.state.repos[1]
+      const original = { private: repo.private, writers: repo.writers }
+      const key = await createIssue()
+      steps[key] = [open('acme/api')]
+      try {
+        repo.private = restriction === 'private'
+        if (!repo.private) repo.writers = []
+        const { input, accounts } = (await preview(adaClient, key)).body
+        const { id } = (await start(adaClient, key)).body
+        const offer = (await row(id)).offered.find(({ id }) => id === apiId)!
+        assert.deepEqual([offer.canWrite, offer.canPublish], [repo.private, false])
+
+        repo.private = false
+        delete repo.writers
+        const stale = await adaClient.post('/agents/runs', { issueKey: key, requestId: randomUUID(), input, accounts })
+        assert.deepEqual([stale.status, stale.body.error.code], [409, 'input_changed'])
+        await becomes(id, 'done')
+        const [opened] = await openedBy(id)
+        assert.deepEqual([opened.visibility, opened.access, opened.canPublish], ['public', restriction === 'private' ? 'write' : 'read', false])
+        assert.match((await logOf(id))[0], /nothing can be published there/i)
+      } finally {
+        Object.assign(repo, original)
+      }
+    })
+  }
+
   test('what was not offered, has been excluded or cannot be read by now is not opened, and the run goes on', async () => {
     const key = await createIssue()
     steps[key] = [open('acme/secret'), open('acme/api'), { do: 'say', text: 'Still here.' }]

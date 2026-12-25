@@ -102,7 +102,7 @@ const SIGN_IN = ['not_signed_in', 'expires_soon']
 const ACCOUNT = ['no_account', 'identity_only', 'expired']
 
 /** What is missing, and where to get it. */
-function Refused({ error, onRetry, onClose }: { error: Error; onRetry: () => void; onClose: () => void }) {
+export function Refused({ error, onRetry, onClose }: { error: Error; onRetry: () => void; onClose: () => void }) {
   const code = error instanceof ApiError ? error.code : ''
   if (SIGN_IN.includes(code)) {
     return (
@@ -129,7 +129,7 @@ function Refused({ error, onRetry, onClose }: { error: Error; onRetry: () => voi
   )
 }
 
-function Blocked({
+export function Blocked({
   title,
   children,
   action,

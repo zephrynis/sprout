@@ -21,7 +21,8 @@ const secrets = [
   /(?<=\b[a-z][a-z+.-]*:\/\/[^\s/:@]*:)[^\s/@]+(?=@)/g,
 ]
 
-const clean = (text: string) =>
+/** Takes out what looks like a token or a key. */
+export const clean = (text: string) =>
   // Postgres does not store this character.
   secrets.reduce((left, pattern) => left.replace(pattern, '[hidden]'), text).replaceAll('\0', '\uFFFD')
 
