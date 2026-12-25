@@ -1,7 +1,6 @@
 /**
  * Runs commands for the agent, beside the code of the repository, and hands over what it wants to
- * publish or to do on its issue: an MCP server with a few tools. *open* and *sync* come with later
- * steps of docs/agents-design.md.
+ * open, publish or do on its issue: an MCP server with several tools. *sync* comes with a later step of docs/agents-design.md.
  *
  * **Nothing here is trusted by anyone else.** The commands run as the same user, so repository code
  * can read all this process knows, end it, or answer in its place. It therefore only gets the hash
@@ -21,7 +20,7 @@ const maxOutput = 30_000
 // The agent is another user in the same group, and has to be able to change what is made here.
 process.umask(0o002)
 
-const { TOOLS_TOKEN_SHA256 = '', COMMAND_SECONDS, DROP_BOX, BRANCH_PREFIX, COMMITTER_EMAIL, ISSUE_TOOLS, ...commandEnv } = process.env
+const { TOOLS_TOKEN_SHA256 = '', COMMAND_SECONDS, DROP_BOX, BRANCH_PREFIX, COMMITTER_EMAIL, ISSUE_TOOLS, CAN_OPEN, ...commandEnv } = process.env
 const maxSeconds = Number(COMMAND_SECONDS) || 300
 
 interface Copy {
@@ -31,29 +30,42 @@ interface Copy {
   clean: string
 }
 
-/** Each repository that was fetched gets a working copy at /work/<owner>/<name>. */
-function prepareWorkingCopies(): Copy[] {
+function configureGit() {
   // Both folders belong to other users, which git would otherwise refuse. The name is for commits, and
   // only commits from this address can be published.
   const email = JSON.stringify(COMMITTER_EMAIL ?? 'agent@sprout.invalid')
   const config = `[safe]\n\tdirectory = *\n[user]\n\tname = Sprout agent\n\temail = ${email}\n[gc]\n\tauto = 0\n`
   writeFileSync(`${process.env.HOME}/.gitconfig`, config)
-  return readdirSync('/clean')
-    .filter((name) => name.endsWith('.git'))
-    .map((name) => {
-      const repository = decodeURIComponent(name.slice(0, -'.git'.length))
-      const folder = `/work/${repository}`
-      if (!existsSync(folder)) {
-        mkdirSync(dirname(folder), { recursive: true })
-        // The history stays where it is, because /clean never loses anything during a run.
-        const { status } = spawnSync('git', ['clone', '--quiet', '--shared', `/clean/${name}`, folder], { stdio: 'inherit' })
-        if (status !== 0) throw new Error('Could not make a working copy.')
-      }
-      return { repository, folder, clean: `/clean/${name}` }
-    })
 }
 
-const copies = prepareWorkingCopies()
+/** In the order they were opened. */
+const copies: Copy[] = []
+
+/** What was fetched and has no working copy yet. */
+const fetched = () =>
+  readdirSync('/clean')
+    .filter((name) => name.endsWith('.git'))
+    .map((name) => ({ repository: decodeURIComponent(name.slice(0, -'.git'.length)), clean: `/clean/${name}` }))
+    .filter(({ clean }) => !copies.some((copy) => copy.clean === clean))
+
+/** Makes a working copy at /work/<owner>/<name>. */
+function addCopy({ repository, clean }: Omit<Copy, 'folder'>, mayBeThere: boolean) {
+  const folder = `/work/${repository}`
+  const isThere = existsSync(folder)
+  if (isThere && !mayBeThere) throw new Error(`There is something at ${folder} already. Move it away, then open the repository again.`)
+  if (!isThere) {
+    mkdirSync(dirname(folder), { recursive: true })
+    // The history stays where it is, because /clean never loses anything during a run.
+    const { status } = spawnSync('git', ['clone', '--quiet', '--shared', clean, folder], { stdio: 'inherit' })
+    if (status !== 0) throw new Error(`Could not make a working copy at ${folder}.`)
+  }
+  copies.push({ repository, folder, clean })
+}
+
+configureGit()
+// An attempt to start this can have failed after it had made them.
+for (const one of fetched()) addCopy(one, true)
+// Where it starts does not change when more are opened.
 const home = copies.length === 1 ? copies[0].folder : '/work'
 const shell = existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh'
 
@@ -137,8 +149,9 @@ interface Branch {
   ref?: string
 }
 
-/** What was published last under each name. Only for `publishRest`: Sprout goes by its own records. */
-const published = new Map<string, Branch & { commit: string }>()
+/** What was published last under each name, by working copy. Only for `publishRest`: Sprout goes by its own records. */
+const publishedFrom = new Map<Copy, Map<string, Branch & { commit: string }>>()
+const publishedOf = (copy: Copy) => publishedFrom.get(copy) ?? publishedFrom.set(copy, new Map()).get(copy)!
 
 const git = (folder: string, ...args: string[]) => {
   const { status, stdout, stderr } = spawnSync('git', args, { cwd: folder, env: commandEnv, encoding: 'utf8', maxBuffer: 50_000_000, timeout: 120_000 })
@@ -150,7 +163,22 @@ const withoutKnown = ({ folder, clean }: Copy) => git(folder, '--git-dir', clean
 /** The agent may leave out what comes before the last part of the name, or not. */
 const shortName = (name: string) => (name.startsWith(`${BRANCH_PREFIX}/`) ? name.slice(BRANCH_PREFIX!.length + 1) : name)
 
-/** Hands over the commits and then the request, and waits for what Sprout says about it. */
+/** Has Sprout fetch a repository, and makes a working copy of it. */
+async function open(repository: string): Promise<Outcome> {
+  const answer = await askSprout({ kind: 'open', repository }, Date.now() + maxSeconds * 1000, 'It is taking long. Open it again to go on waiting.')
+  if (answer.exitCode !== 0) return answer
+  // Sprout does not mind how it is written.
+  const isIt = (one: { repository: string }) => one.repository.toLowerCase() === repository.toLowerCase()
+  const added = fetched().find(isIt)
+  try {
+    if (added) addCopy(added, false)
+  } catch (error) {
+    return no((error as Error).message)
+  }
+  return copies.some(isIt) ? answer : no('Its files have not arrived. Open it again.')
+}
+
+/** Hands over the commits and then the request, and waits for the answer. */
 async function publish(copy: Copy, branches: Branch[]): Promise<Outcome> {
   const deadline = Date.now() + maxSeconds * 1000
   const found = branches.map((branch) => {
@@ -180,7 +208,7 @@ async function publish(copy: Copy, branches: Branch[]): Promise<Outcome> {
       branches: found.map(({ name, commit, title, description }) => ({ name, commit, title: title.slice(0, 300), description: description.slice(0, 60_000) })),
     }
     const outcome = await askSprout(request, deadline, 'It is taking long, and nobody knows yet how it ended. Publish again to find out.')
-    if (outcome.exitCode === 0) for (const { name, commit, title, description } of found) published.set(name, { name, commit: commit!, title, description })
+    if (outcome.exitCode === 0) for (const { name, commit, title, description } of found) publishedOf(copy).set(name, { name, commit: commit!, title, description })
     return outcome
   } finally {
     rmSync(file, { force: true })
@@ -195,6 +223,7 @@ async function publishRest() {
   const outputs: string[] = []
   for (const copy of BRANCH_PREFIX && DROP_BOX ? copies : []) {
     const known = withoutKnown(copy)
+    const published = publishedOf(copy)
     const count = (...revisions: string[]) => Number(git(copy.folder, 'rev-list', '--count', ...revisions).lines[0] ?? 0)
     const contains = (upper: string, lower: string) => git(copy.folder, 'merge-base', '--is-ancestor', lower, upper).ok
     const done = [...published.values()]
@@ -256,9 +285,21 @@ const publishTool = {
           required: ['name', 'title', 'description'],
         },
       },
-      repository: { type: 'string', description: `One of: ${copies.map(({ repository }) => repository).join(', ')}. Can be left out if there is only one.` },
+      repository: { type: 'string', description: CAN_OPEN ? 'One that you have opened, as owner/name. Can be left out if there is only one.' : `${copies[0]?.repository ?? ''}, which is also meant if this is left out.` },
     },
     required: ['branches'],
+  },
+}
+
+const openTool = {
+  name: 'open',
+  description:
+    'Downloads a repository to /work/<owner>/<name>, so that you can read and change it there. Your task says which ones there ' +
+    'are. Open only those that the work needs. If one is private, publish what is ready in public ones first: after that it may be refused.',
+  inputSchema: {
+    type: 'object',
+    properties: { repository: { type: 'string', description: 'As owner/name.' } },
+    required: ['repository'],
   },
 }
 
@@ -302,7 +343,7 @@ const issueTools = [
     },
   },
 ]
-const tools = [tool, ...(BRANCH_PREFIX && DROP_BOX ? [publishTool] : []), ...(ISSUE_TOOLS && DROP_BOX ? issueTools : [])]
+const tools = [tool, ...(CAN_OPEN && DROP_BOX ? [openTool] : []), ...(BRANCH_PREFIX && DROP_BOX ? [publishTool] : []), ...(ISSUE_TOOLS && DROP_BOX ? issueTools : [])]
 
 const isId = (value: unknown) => typeof value === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
 
@@ -350,8 +391,14 @@ async function answer({ method, params }: Message): Promise<{ result: object } |
   // `src/claude/output.ts` reads the code from here.
   const say = ({ exitCode, output }: Outcome) => ({ result: { content: [{ type: 'text', text: `Exit code: ${exitCode}\n${output}` }], isError: exitCode !== 0 } })
 
+  if (params!.name === openTool.name) {
+    const { repository } = params!.arguments ?? {}
+    if (typeof repository !== 'string') return { error: { code: -32602, message: 'The repository must be text.' } }
+    return say(await open(repository))
+  }
   if (params!.name === publishTool.name) {
-    const { branches, repository = copies[0]?.repository } = params!.arguments ?? {}
+    const { branches, repository = copies.length === 1 ? copies[0].repository : undefined } = params!.arguments ?? {}
+    if (repository === undefined) return { error: { code: -32602, message: copies.length === 0 ? 'No repository is open.' : 'Say which repository.' } }
     const copy = copies.find((one) => one.repository === repository)
     if (!copy) return { error: { code: -32602, message: 'There is no such repository here.' } }
     if (!Array.isArray(branches) || branches.length === 0 || !branches.every(isBranch)) {

@@ -203,7 +203,7 @@ function Form({
         </p>
         {preview.hasIssue && <IssueNote />}
       </div>
-      <ProtectionNote protection={preview.protection} repository={repository} branch={preview.baseBranch} />
+      <ProtectionNote repositories={[{ protection: preview.protection, name: repository, branch: preview.baseBranch }]} />
       {readError && !isReading && (
         <p role="alert" className={styles.reason}>
           {readError}{' '}

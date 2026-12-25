@@ -25,6 +25,7 @@ import { ApiError, notFound } from '../http.ts'
 import { findRepository } from '../pulls/repositories.ts'
 import { type Claimed, ClaimLost, type Run, mine, save, whileMine } from './claim.ts'
 import { answerAboutIssue } from './issue-requests.ts'
+import { handleOpen, isThere, openedAs } from './opening.ts'
 import { isProven } from './provider-trial.ts'
 import {
   type AllowedPush,
@@ -40,7 +41,7 @@ import {
   unclearMessage,
 } from './publishing.ts'
 import { withPushToken } from './push-token.ts'
-import { type AgentRequest, RunnerRefusal, runner } from './runner.ts'
+import { type AgentRequest, RunnerRefusal, type StageStatus, runner } from './runner.ts'
 import { isActive, problemWith } from './runs.ts'
 
 type PushRow = typeof agentRunPushes.$inferSelect
@@ -48,6 +49,8 @@ type Database = typeof db | Transaction
 
 /** The most warnings kept of one run. The first ones say what went wrong first. */
 const MAX_WARNINGS = 50
+
+const notOpened = (repository: string) => `This run cannot publish to ${repository}, because it has not opened it.`
 
 /** While a run has one of these, it can publish nothing else. */
 const UNCLEAR = ['started', 'unknown']
@@ -59,12 +62,6 @@ const pushesOf = (database: Database, runId: string, ...results: string[]) =>
     .where(and(eq(agentRunPushes.runId, runId), inArray(agentRunPushes.result, results)))
     .orderBy(asc(agentRunPushes.createdAt), asc(agentRunPushes.id))
 
-async function openedBy(database: Database, runId: string) {
-  // A run works in one repository until *open* exists.
-  const [opened] = await database.select().from(agentRunRepositories).where(eq(agentRunRepositories.runId, runId))
-  return opened ?? null
-}
-
 /**
  * What the agent needs to be able to publish, or null if this run cannot. Its commits have to come from
  * the address that is fixed here, whatever the starter's account is called later.
@@ -74,8 +71,9 @@ export async function preparePublishing(run: Claimed, proven?: readonly string[]
   if (!loaded?.connection.accountId || !loaded.connection.accountName) return null
   const { connection, integration, provider } = loaded
   if (!provider.code?.publishing || !isProven(integration.baseUrl, proven)) return null
-  // As read when the run began. It is read again for every request.
-  if ((await openedBy(db, run.id))?.visibility !== 'public') return null
+  // As read when the run began. It is read again for every request. One that opens repositories itself may find a public one.
+  const opened = await db.select({ visibility: agentRunRepositories.visibility, canPublish: agentRunRepositories.canPublish }).from(agentRunRepositories).where(eq(agentRunRepositories.runId, run.id))
+  if (!run.offered.some((one) => one.canPublish) && !opened.some(({ visibility, canPublish }) => canPublish && visibility === 'public')) return null
   const email = run.committerEmail ?? committerEmail({ id: connection.accountId!, name: connection.accountName! }, integration.baseUrl)
   if (!run.committerEmail) await save(run, { committerEmail: email })
   return { prefix: run.branchPrefix, committerEmail: email }
@@ -85,16 +83,21 @@ export async function preparePublishing(run: Claimed, proven?: readonly string[]
 // What is known
 
 /** Read anew each time, because people can change all of it while a request is handled. */
-async function factsOf(run: Claimed): Promise<RunFacts> {
+async function factsOf(run: Claimed, repository: string): Promise<RunFacts> {
   const [now] = await db.select().from(agentRuns).where(mine(run))
   if (!now) throw new ClaimLost()
-  const opened = await openedBy(db, run.id)
-  if (opened && opened.visibility !== 'public') {
-    throw new PublishRefusal(`${opened.name} was not public when this run began, or GitHub did not say that it was. Agents publish only to public repositories.`)
+  const opened = await openedAs(db, run.id, repository)
+  if (!opened || !isThere(opened)) throw new PublishRefusal(notOpened(repository))
+  if (opened.visibility !== 'public') {
+    throw new PublishRefusal(`${opened.name} was not public when this run opened it, or GitHub did not say that it was. Agents publish only to public repositories.`)
   }
-  if (!opened?.baseSha || !now.committerEmail) throw new PublishRefusal('This run cannot publish.')
+  if (opened.access !== 'write') throw new PublishRefusal(`The person who started this run could only read ${opened.name} when it was opened, so nothing can be published there.`)
+  if (!opened.canPublish || (now.offered.length && !now.offered.some((one) => one.id === opened.repositoryId && one.name === opened.name && one.canWrite && one.canPublish))) {
+    throw new PublishRefusal(`This run was not authorized to publish to ${opened.name}.`)
+  }
+  if (!now.committerEmail) throw new PublishRefusal('This run cannot publish.')
   const [problem, [settings], branches, unclear] = await Promise.all([
-    problemWith(db, { workspaceId: now.workspaceId, userId: now.starterId }, opened.repositoryId),
+    problemWith(db, { workspaceId: now.workspaceId, userId: now.starterId }, [opened.repositoryId]),
     db.select().from(agentSettings).where(eq(agentSettings.workspaceId, now.workspaceId)),
     db.select().from(agentRunBranches).where(eq(agentRunBranches.runRepositoryId, opened.id)).orderBy(asc(agentRunBranches.createdAt), asc(agentRunBranches.id)),
     pushesOf(db, run.id, ...UNCLEAR),
@@ -115,7 +118,7 @@ async function factsOf(run: Claimed): Promise<RunFacts> {
     repository: opened.name,
     prefix: now.branchPrefix,
     startingBranch: opened.baseBranch,
-    startingCommit: opened.baseSha,
+    startingCommit: opened.baseSha!,
     openedPrivate: now.openedPrivateAt !== null,
     allowPrivateToPublic: settings?.allowPrivateToPublic ?? false,
     allowWorkflowChanges: settings?.allowWorkflowChanges ?? false,
@@ -168,7 +171,8 @@ async function saveResult(run: Claimed, requestId: string, result: PushResult | 
       for (const row of rows) await change(row, { result: result.result, reason })
       return
     }
-    const opened = await openedBy(tx, run.id)
+    // Its branches are all in one repository, whose name was saved before the push.
+    const opened = await openedAs(tx, run.id, rows[0]?.repositoryName ?? '')
     const pushed = result.branches.flatMap((branch) => {
       const row = rows.find(({ branchName }) => branchName === branch.name)
       return row ? [{ ...branch, row }] : []
@@ -191,7 +195,7 @@ async function warn(run: Claimed, warnings: string[]) {
 async function lookAtBranches(run: Run, rows: PushRow[]): Promise<PushResult> {
   const branches = rows.map(({ branchName, beforeSha }) => ({ name: branchName, expected: beforeSha }))
   try {
-    return await actForRun(run.id, (actor, { provider }, repo) =>
+    return await actForRun(run.id, rows[0].repositoryName, (actor, { provider }, repo) =>
       settlePush(provider.code!.publishing!, actor, repo, { branches: branches as AllowedPush['branches'] }),
     )
   } catch (error) {
@@ -246,15 +250,16 @@ async function warnIfStopped(run: Claimed, branches: string[]) {
 // Requests of the agent
 
 /** Handles the oldest request that has no answer yet, if there is one. `proven` is only for tests. */
-export async function handleRequest(run: Claimed, proven?: readonly string[]) {
+export async function handleRequest(run: Claimed, fetch: StageStatus, proven?: readonly string[]) {
   const [request] = await runner.requests(run.id)
   if (!request) return
   if (request.kind === 'comment' || request.kind === 'read_comments' || request.kind === 'set_status') {
     return runner.answer(run.id, request.id, await answerAboutIssue(run, request))
   }
-  if (request.kind !== 'publish') {
-    return runner.answer(run.id, request.id, { ok: false, message: 'This is not possible yet. Work with the repository that is there.' })
-  }
+  // One at a time and under the claim, like a push. So a push to a public repository is over before a private one is
+  // opened, and whatever comes after that sees the mark.
+  if (request.kind === 'open') return handleOpen(run, request, fetch)
+  if (request.kind !== 'publish') return runner.answer(run.id, request.id, { ok: false, message: 'This is not possible yet.' })
   const earlier = await earlierResult(run, request.id)
   const { answer, warnings } = await publishAs(run, request, earlier, proven)
   await warn(run, warnings)
@@ -265,7 +270,8 @@ export async function handleRequest(run: Claimed, proven?: readonly string[]) {
 
 async function publishAs(run: Claimed, request: Extract<AgentRequest, { kind: 'publish' }>, earlier: PushResult | null, proven?: readonly string[]) {
   try {
-    return await actForRun(run.id, (actor, loaded, repo) => {
+    if (!(await openedAs(db, run.id, request.repository))) throw new ApiError(403, 'not_opened', notOpened(request.repository))
+    return await actForRun(run.id, request.repository, (actor, loaded, repo) => {
       const host = loaded.provider.code?.publishing
       if (!host) throw new ApiError(403, 'not_supported', 'Agents cannot publish to this code host yet.')
       const withToken: PublishSteps['withToken'] = (workflows, use) => withPushToken(loaded, repo, { workflows }, use, proven)
@@ -294,7 +300,7 @@ const logRefusal = (run: Run, reason: string) => console.warn(`Run ${run.id} cou
 async function saveRefusal(run: Claimed, request: AgentRequest & PublishRequest, reason: string, changed: string[]) {
   logRefusal(run, reason)
   await whileMine(run, async (tx) => {
-    const opened = await openedBy(tx, run.id)
+    const opened = await openedAs(tx, run.id, request.repository)
     await tx.insert(agentRunPushes).values(
       request.branches.map(({ name, commit }) => ({
         ...{ runId: run.id, repositoryName: request.repository, branchName: name, publishRequestId: request.id },
@@ -313,7 +319,7 @@ async function saveRefusal(run: Claimed, request: AgentRequest & PublishRequest,
 function recordsOf(run: Claimed, request: AgentRequest & PublishRequest): Omit<PublishSteps, 'host' | 'actor' | 'repo' | 'withToken' | 'proven'> {
   const changeBranch = (name: string, changes: Partial<typeof agentRunBranches.$inferInsert>) =>
     whileMine(run, async (tx) => {
-      const opened = await openedBy(tx, run.id)
+      const opened = await openedAs(tx, run.id, request.repository)
       const [changed] = await tx
         .update(agentRunBranches)
         .set(changes)
@@ -322,7 +328,7 @@ function recordsOf(run: Claimed, request: AgentRequest & PublishRequest): Omit<P
       if (!changed) throw new Error('This is not a branch of the run.')
     })
   return {
-    facts: () => factsOf(run),
+    facts: () => factsOf(run, request.repository),
     started: (allowed, layers) =>
       whileMine(run, async (tx, now) => {
         // Locked, so a stop comes either before this and is seen, or after it. Then `push` looks once more.
@@ -382,8 +388,8 @@ export interface Settling {
 async function readUnclear(auth: Auth, run: Run) {
   requireSession(auth)
   const rows = await pushesOf(db, run.id, 'unknown')
-  const opened = await openedBy(db, run.id)
-  if (rows.length === 0 || !opened) throw new ApiError(404, 'nothing_unclear', 'It is known how every push of this run ended.')
+  const opened = rows.length > 0 ? await openedAs(db, run.id, rows[0].repositoryName) : null
+  if (!opened) throw new ApiError(404, 'nothing_unclear', 'It is known how every push of this run ended.')
   if (!opened.repositoryId) throw notFound('Repository')
   const { repository, integration } = await findRepository(auth, opened.repositoryId)
   const host: PublishingHost | undefined = findProvider(integration.provider).code?.publishing

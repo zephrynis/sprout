@@ -180,8 +180,15 @@
     {
       "idx": 25,
       "version": "7",
-      "when": 1798205557460,
-      "tag": "0025_agent_issue_comments",
+      "when": 1798208554358,
+      "tag": "0025_agent_several_repositories",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798210053059,
+      "tag": "0026_agent_issue_comments",
       "breakpoints": true
     }
   ]

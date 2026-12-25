@@ -87,3 +87,22 @@ test('says how it ended, in words of its own', () => {
   const [other] = end({ ...failed, api_error_status: 529 })
   assert.ok('end' in other && other.end.outcome === 'failed' && other.end.reason === 'error' && other.end.message.includes('529'))
 })
+
+test('names the repository that was opened or published to', () => {
+  const branches = [{ name: 'schema' }, { name: 'api' }]
+  assert.deepEqual(
+    read(
+      use('a', 'mcp__sprout_tools__open', { repository: 'acme/api' }),
+      result('a', 'Exit code: 0\nacme/api is at /work/acme/api.'),
+      use('b', 'mcp__sprout_tools__publish', { repository: 'acme/api', branches }),
+      result('b', 'Exit code: 1\nNo.'),
+      use('c', 'mcp__sprout_tools__publish', { branches }),
+      result('c', 'Exit code: 0\nPushed.'),
+    ),
+    [
+      { event: { kind: 'command', command: 'open acme/api', exitCode: 0, output: 'acme/api is at /work/acme/api.' } },
+      { event: { kind: 'command', command: 'publish schema api in acme/api', exitCode: 1, output: 'No.' } },
+      { event: { kind: 'command', command: 'publish schema api', exitCode: 0, output: 'Pushed.' } },
+    ],
+  )
+})

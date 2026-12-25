@@ -275,7 +275,8 @@ describe('going on with a pull request', () => {
     const shown = (await adaClient.get(`/agents/runs/${id}`)).body
     assert.deepEqual(shown.repositories[0].pullRequests.map(({ number }: { number: number }) => number), [one.number])
     const { startedFrom, branches } = (await adaClient.get(`/agents/runs/${id}/log`)).body
-    assert.deepEqual(startedFrom, [{ repository: 'acme/website', branch: first.branches[0], commit: first.commits[0] }])
+    // Follow-ups start at the existing tip, not at a repository opened mid-run.
+    assert.deepEqual(startedFrom, [{ repository: 'acme/website', branch: first.branches[0], commit: first.commits[0], at: null }])
     assert.deepEqual(branches.map(({ name }: { name: string }) => name), first.branches)
     assert.equal((await adaClient.get(`/agents/runs/follow-up?pullRequestId=${first.pullIds[0]}`)).body.run.id, id)
   })
@@ -540,6 +541,15 @@ describe('who may, and when', () => {
     const first = await firstRun()
     await db.update(agentRunPushes).set({ result: 'unknown' }).where(eq(agentRunPushes.runId, first.id))
     refusedWith(await preview(adaClient, first.pullIds[0]), 'unclear_push')
+  })
+
+  test('inherits a private offer even when nothing private was opened', async () => {
+    const first = await firstRun()
+    await db.update(agentRuns).set({ offeredPrivate: true }).where(eq(agentRuns.id, first.id))
+    const { body } = await sendBack(adaClient, first.pullIds[0], { note: 'More.' })
+    const next = await row(body.id)
+    assert.equal(next.offeredPrivate, true)
+    assert.equal(next.openedPrivateAt, null)
   })
 
   test('takes over that a private repository was opened, and its limits', async () => {

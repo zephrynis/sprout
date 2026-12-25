@@ -42,7 +42,9 @@ export interface AgentRun {
   usualMinutes: number
   /** The pull request it goes on with, and the run before it, if that is still there. Null for a run that began anew. */
   follows: { number: number; runId: string | null } | null
-  /** Those the workspace shows, with the pull requests that everyone here can see. */
+  /** How many repositories it may open as it needs them. 0: it has had its only one from the start. */
+  canOpen: number
+  /** Those it has opened and the workspace shows, with the pull requests that everyone here can see. */
   repositories: { id: string; name: string; isPrivate: boolean; pullRequests: RunPull[] }[]
   createdAt: string
   startedAt: string | null
@@ -57,24 +59,39 @@ export interface IssueAgents {
   run: AgentRun | null
 }
 
+export interface PreviewRepository {
+  id: string
+  name: string
+  /** The default one. */
+  branch: string
+  isPrivate: boolean
+  /** Whether the person can change it at the code host. */
+  canWrite: boolean
+  canPublish: boolean
+  /** Why not. */
+  publishProblem: string | null
+  /** Null if nobody asked, because nothing is pushed there. */
+  protection: Protection | null
+}
+
 export interface RunPreview {
   /** Exactly what would be sent, without a note. */
   input: string
   /** What Sprout puts between that and a note. */
   beforeNote: string
   authors: string[]
-  repository: string
-  branch: string
+  /** Everything it could use. With more than one, it opens those it needs. */
+  repositories: PreviewRepository[]
+  /** Agents may use these here, and this run could not. */
+  leftOut: { name: string; why: 'other_account' | 'no_access' | 'empty' }[]
+  /** Once it has opened a private one, it can no longer push to public ones. */
+  keepsPrivateApart: boolean
   /** The person's account at the code host. */
   account: string
   /** The kind of Claude account, e.g. "Claude Max". */
   claudeKind: string | null
   /** Exactly which accounts these are. Sent back with the start, which is refused if they have changed. */
   accounts: { claude: string; connectionId: string }
-  protection: Protection
-  canPublish: boolean
-  /** Why not. */
-  publishProblem: string | null
   usualMinutes: number
 }
 
@@ -95,7 +112,10 @@ export interface FollowUpPart {
   text: string
 }
 
-export interface FollowUpPreview extends Pick<RunPreview, 'beforeNote' | 'repository' | 'branch' | 'account' | 'claudeKind' | 'accounts' | 'protection' | 'usualMinutes'> {
+export interface FollowUpPreview extends Pick<RunPreview, 'beforeNote' | 'account' | 'claudeKind' | 'accounts' | 'usualMinutes'> {
+  repository: string
+  branch: string
+  protection: Protection
   /** With an empty line between them, exactly what would be sent. */
   parts: FollowUpPart[]
   number: number
@@ -120,6 +140,7 @@ export interface RunPush {
   id: string
   result: 'started' | 'done' | 'refused' | 'failed' | 'unknown'
   reason: string | null
+  repository: string
   at: string
   branches: { name: string; commit: string | null; isRewritten: boolean }[]
 }
@@ -132,7 +153,8 @@ export interface ReadableLog {
   events: RunEvent[]
   pushes: RunPush[]
   branches: { name: string; pullNumber: number | null; repositoryId: string | null }[]
-  startedFrom: { repository: string; branch: string; commit: string }[]
+  /** `at`: when the agent opened it. Null for the one it had from the start. */
+  startedFrom: { repository: string; branch: string; commit: string; at: string | null }[]
 }
 
 export type RunLog = ReadableLog | { hidden: { reason: 'member' | 'account' | 'no_access'; message: string } }
@@ -182,12 +204,12 @@ const as = (viewer: string) => ({ 'X-Sprout-Viewer': viewer })
 export const agentsApi = {
   forIssue: (issueKey: string, viewer: string) =>
     request<IssueAgents>('GET', `/agents/runs?issueKey=${segment(issueKey)}`, undefined, as(viewer)),
-  preview: (input: { issueKey: string; repositoryId: string }, viewer: string) =>
+  preview: (input: { issueKey: string }, viewer: string) =>
     request<RunPreview>('POST', '/agents/runs/preview', input, as(viewer)),
   start: ({
     viewer,
     ...input
-  }: { viewer: string; issueKey: string; repositoryId: string; note: string; input: string; requestId: string } & Pick<RunPreview, 'accounts'>) =>
+  }: { viewer: string; issueKey: string; note: string; input: string; requestId: string } & Pick<RunPreview, 'accounts'>) =>
     request<AgentRun>('POST', '/agents/runs', input, as(viewer)),
   forPull: (pullRequestId: string, viewer: string) =>
     request<PullAgents>('GET', `/agents/runs/follow-up?pullRequestId=${segment(pullRequestId)}`, undefined, as(viewer)),
@@ -289,8 +311,9 @@ export const runLogQuery = (id: string, viewer: string) =>
       state.status === 'error' ? TRY_AGAIN : !state.data || state.data.hidden || state.data.isOver ? false : LOOK_AGAIN,
   })
 
-export const runProtectionQuery = (id: string, viewer: string) =>
-  queryOptions({ queryKey: keyFor(viewer, 'run-protection', id), queryFn: () => agentsApi.runProtection(id, viewer), staleTime: 5 * 60_000 })
+/** `opened`: how many repositories it has, because each new one has rules of its own. */
+export const runProtectionQuery = (id: string, opened: number, viewer: string) =>
+  queryOptions({ queryKey: keyFor(viewer, 'run-protection', id, String(opened)), queryFn: () => agentsApi.runProtection(id, viewer), staleTime: 5 * 60_000 })
 /** Does not change by itself while someone looks at it, because they answer for what they see. */
 export const unclearPushQuery = (id: string, viewer: string) =>
   queryOptions({

@@ -1,5 +1,5 @@
 {
-  "id": "425629da-2ab5-46d6-9d7e-565eed55ed0d",
+  "id": "b8967f71-1f15-472a-b867-2a9357675faa",
   "prevId": "0b280b30-aff5-4ea9-b5c6-0d0217056af8",
   "version": "7",
   "dialect": "postgresql",
@@ -691,6 +691,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "can_publish": {
+          "name": "can_publish",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
         "visibility": {
           "name": "visibility",
           "type": "text",
@@ -705,6 +712,12 @@
         },
         "base_sha": {
           "name": "base_sha",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "opening": {
+          "name": "opening",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -876,6 +889,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "offered": {
+          "name": "offered",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
         "branch_prefix": {
           "name": "branch_prefix",
           "type": "text",
@@ -906,13 +926,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'[]'::jsonb"
-        },
-        "issue_answers": {
-          "name": "issue_answers",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
         },
         "limits": {
           "name": "limits",
@@ -1957,18 +1970,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "agent_run_id": {
-          "name": "agent_run_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "agent_request_id": {
-          "name": "agent_request_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "target": {
           "name": "target",
           "type": "text",
@@ -2052,32 +2053,10 @@
           ],
           "onDelete": "set null",
           "onUpdate": "no action"
-        },
-        "issue_events_agent_run_id_agent_runs_id_fk": {
-          "name": "issue_events_agent_run_id_agent_runs_id_fk",
-          "tableFrom": "issue_events",
-          "tableTo": "agent_runs",
-          "columnsFrom": [
-            "agent_run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "issue_events_agentRunId_agentRequestId_unique": {
-          "name": "issue_events_agentRunId_agentRequestId_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "agent_run_id",
-            "agent_request_id"
-          ]
-        }
-      },
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false

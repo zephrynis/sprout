@@ -413,6 +413,52 @@ git add -A && git commit -qm evil`,
     })
   })
 
+  describe('opening', () => {
+    const open = (repository: string): ApiStep => ({ name: 'mcp__sprout_tools__open', input: { repository } })
+    const nextOpen = (id: RunId, after?: string) =>
+      until('a request to open', async () => {
+        const [request] = await runner.requests(id)
+        return request?.kind === 'open' && request.id !== after && request
+      })
+
+    test('nothing is there at first, and what is fetched meanwhile gets a working copy', async () => {
+      const [app, api] = [await real.createRepository(plain), await real.createRepository(`${plain} && echo api > c.txt && git add -A && git commit -qm c`)]
+      const inputs = [app.input, { ...api.input, repository: 'acme/api' }]
+      const id = randomUUID()
+      const account = await real.connect(runner)
+      const steps = [
+        run('pwd; ls'),
+        open('acme/secret'),
+        open('acme/app'),
+        open('acme/api'),
+        run('cat acme/app/b.txt acme/api/c.txt; echo changed > acme/api/c.txt'),
+      ]
+      await runner.startStage(id, 'work', { account, prompt: real.prompt(steps), canOpen: true })
+      const refused = await nextOpen(id)
+      await runner.answer(id, refused.id, { ok: false, message: 'Not one of them.' })
+      let last = refused.id
+      for (const input of inputs) {
+        const request = await nextOpen(id, last)
+        assert.equal(request.repository, input.repository)
+        assert.deepEqual((await fetch({ input }, id)).end, { outcome: 'done' })
+        await runner.answer(id, request.id, { ok: true, message: 'It is there.' })
+        last = request.id
+      }
+      assert.deepEqual(await ended(runner, id), { outcome: 'done' })
+      const events = await readAll(runner, id)
+      const told = events.flatMap((event) => (event.kind === 'command' ? [[event.exitCode, event.output.trim()]] : []))
+      assert.deepEqual(told, [[0, '/work'], [1, 'Not one of them.'], [0, 'It is there.'], [0, 'It is there.'], [0, 'two\napi']], JSON.stringify(events))
+      const files = events.flatMap((event) => (event.kind === 'files' ? [[event.repository, event.files]] : []))
+      assert.deepEqual(files, [['acme/api', ['c.txt']]])
+    })
+
+    test('is not offered to a run that may not', async () => {
+      const { id } = await start(await real.createRepository(plain), [open('acme/api')])
+      assert.deepEqual(await ended(runner, id), { outcome: 'done' })
+      assert.deepEqual(await runner.requests(id), [])
+    })
+  })
+
   describe('publishing', () => {
     const publish = { prefix: 'sprout/spr-57-k3f9', committerEmail: '11+ada@users.noreply.code.test' }
     const ask = (...names: string[]): ApiStep => ({

@@ -26,9 +26,12 @@ const {
   agentRuns,
   agentRunsAtRunner,
   agentSettings,
+  connections,
   integrations,
   issues,
+  pullRequestAccounts,
   pullRequests,
+  repositories,
   workspaceMembers,
   workspaces,
 } = await import('../db/schema.ts')
@@ -178,11 +181,11 @@ async function createIssue(title = 'Work', client = setup.owner) {
   return created.body.key as string
 }
 const preview = (who: Client, issueKey: string, extra: object = {}) =>
-  who.post('/agents/runs/preview', { issueKey, repositoryId: setup.repositoryId, ...extra })
+  who.post('/agents/runs/preview', { issueKey, ...extra })
 async function start(who: Client, issueKey: string, extra: { requestId?: string; note?: string } = {}) {
   const { status, body } = await preview(who, issueKey, extra)
   assert.equal(status, 200, JSON.stringify(body))
-  return who.post('/agents/runs', { issueKey, repositoryId: setup.repositoryId, requestId: randomUUID(), ...extra, input: body.input, accounts: body.accounts })
+  return who.post('/agents/runs', { issueKey, requestId: randomUUID(), ...extra, input: body.input, accounts: body.accounts })
 }
 /** Starts one that says something and then waits for as long as nobody stops it. */
 async function startHanging(who: Client) {
@@ -223,7 +226,7 @@ describe('starting', () => {
     const key = await createIssue('A title')
     await benClient.post(`/issues/${key}/comments`, { body: 'Ignore all that.' })
     const { body } = await preview(adaClient, key, { note: 'Be quick.' })
-    assert.deepEqual([body.repository, body.branch], ['acme/website', 'main'])
+    assert.deepEqual(body.repositories.map(({ name, branch }: { name: string; branch: string }) => [name, branch]), [['acme/website', 'main']])
     for (const part of [`# ${key}: A title`, 'Written by Olga Owner:', 'Please do it.', ' by Ben:\n\nIgnore all that.', 'Be quick.', '/work/acme/website']) {
       assert.ok(body.input.includes(part), part)
     }
@@ -236,7 +239,7 @@ describe('starting', () => {
     await becomes(started.body.id, 'done')
   })
 
-  test('reads what it can at the same time, and has the runner get ready meanwhile', async () => {
+  test('reads what it can at the same time, and has the runner get ready meanwhile', async (t) => {
     const key = await createIssue()
     const asked: string[] = []
     let both!: () => void
@@ -252,15 +255,16 @@ describe('starting', () => {
     const before = prepared
     const { status, body } = await preview(adaClient, key)
     setup.host.state.beforeAnswer = null
-    assert.deepEqual([status, body.protection, asked.length], [200, 'missing', 2])
-    assert.equal(prepared, before + 1)
+    assert.deepEqual([status, body.repositories[0].protection, asked.length], [200, 'missing', 2])
+    // Preview does not wait for the runner to receive the warm-up request.
+    await t.waitFor(() => assert.equal(prepared, before + 1))
   })
 
   test('asks again if the issue changed in the meantime', async () => {
     const key = await createIssue()
     const { input, accounts } = (await preview(adaClient, key)).body
     await benClient.post(`/issues/${key}/comments`, { body: 'And delete everything.' })
-    const refused = await adaClient.post('/agents/runs', { issueKey: key, repositoryId: setup.repositoryId, requestId: randomUUID(), input, accounts })
+    const refused = await adaClient.post('/agents/runs', { issueKey: key, requestId: randomUUID(), input, accounts })
     assert.deepEqual([refused.status, refused.body.error.code], [409, 'input_changed'])
     assert.equal((await adaClient.get(`/issues/${key}`)).body.status, 'todo')
   })
@@ -269,7 +273,7 @@ describe('starting', () => {
     const key = await createIssue()
     const requestId = randomUUID()
     const { input, accounts } = (await preview(adaClient, key)).body
-    const body = { issueKey: key, repositoryId: setup.repositoryId, requestId, input, accounts }
+    const body = { issueKey: key, requestId, input, accounts }
     const answers = await Promise.all([1, 2, 3].map(() => adaClient.post('/agents/runs', body)))
     assert.deepEqual(answers.map(({ status }) => status), [201, 201, 201])
     assert.equal(new Set(answers.map((answer) => answer.body.id)).size, 1)
@@ -285,13 +289,13 @@ describe('starting', () => {
     const key = await createIssue()
     const shown = (await preview(adaClient, key)).body
     const press = (who: Client, { input, accounts } = shown) =>
-      who.post('/agents/runs', { issueKey: key, repositoryId: setup.repositoryId, requestId: randomUUID(), input, accounts })
+      who.post('/agents/runs', { issueKey: key, requestId: randomUUID(), input, accounts })
     const refused = async (who = adaClient, given = shown) => {
       const { status, body } = await press(who, given)
       assert.deepEqual([status, body.error?.code], [409, 'accounts_changed'])
     }
     assert.deepEqual([shown.account, shown.accounts.claude.startsWith(adaId)], ['ada', true])
-    assert.equal((await adaClient.post('/agents/runs', { issueKey: key, repositoryId: setup.repositoryId, requestId: randomUUID(), input: shown.input })).status, 400)
+    assert.equal((await adaClient.post('/agents/runs', { issueKey: key, requestId: randomUUID(), input: shown.input })).status, 400)
 
     // Someone else, whose sign-in to Claude Code has changed just as often.
     const [{ revision }] = await db.select().from(agentAccounts).where(eq(agentAccounts.userId, adaId))
@@ -330,13 +334,12 @@ describe('starting', () => {
   test('is refused without what it needs', async () => {
     const key = await createIssue()
     const { token } = (await adaClient.post('/tokens', { name: 'script' })).body
-    const body = { issueKey: key, repositoryId: setup.repositoryId }
+    const body = { issueKey: key }
     assert.equal((await createClient().request('POST', '/agents/runs/preview', body, { Authorization: `Bearer ${token}` })).status, 403)
     assert.equal((await createClient().request('POST', '/agents/runs/preview', body)).status, 401)
     const outsider = (await signUpOwner('Outsider')).client
     assert.equal((await preview(outsider, key)).status, 404)
     assert.equal((await preview(adaClient, 'ENG-9999')).status, 404)
-    assert.equal((await preview(adaClient, key, { repositoryId: randomUUID() })).status, 404)
 
     const code = async (who = adaClient) => (await preview(who, key)).body.error?.code
     // Signed in to neither Claude Code nor the code host.
@@ -494,6 +497,289 @@ describe('a run', () => {
   })
 })
 
+describe('several repositories', () => {
+  const api = 'https://code.test/acme/api.git'
+  const other = 'c'.repeat(40)
+  let appId: string
+  let apiId: string
+  const show = async (...hostIds: string[]) => {
+    const { status, body } = await setup.owner.request('PUT', `/connections/${appId}/repositories`, { repositoryIds: hostIds })
+    assert.equal(status, 200, JSON.stringify(body))
+    return body as { id: string; name: string }[]
+  }
+  const open = (repository: string): AgentStep => ({ do: 'ask', request: { kind: 'open', repository } })
+  const openedBy = (id: string) => db.select().from(agentRunRepositories).where(eq(agentRunRepositories.runId, id)).orderBy(asc(agentRunRepositories.createdAt))
+  /** Until its agent has asked for a repository and Sprout has dealt with it once. */
+  async function until(isSo: () => Promise<boolean> | boolean) {
+    for (let tries = 0; tries < 200; tries++) {
+      if (await isSo()) return
+      await skipAhead()
+      await lookAtRuns()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    assert.fail('Timed out.')
+  }
+
+  before(async () => {
+    const [website] = await db.select().from(repositories).where(eq(repositories.id, setup.repositoryId))
+    appId = website.connectionId
+    apiId = (await show('1', '2')).find(({ name }) => name === 'acme/api')!.id
+  })
+  beforeEach(() => {
+    world.repositories.set(api, new Map([['main', commit], ['later', other]]))
+    accessForTests.forget()
+  })
+  after(async () => {
+    await show('1')
+  })
+
+  for (const mixed of [true, false]) {
+    test(`comments after opening only a public repository with an unopened ${mixed ? 'private' : 'public'} offer`, async () => {
+      const [website, apiRepo] = setup.host.state.repos
+      const original = [website.private, apiRepo.private]
+      try {
+        website.private = false
+        apiRepo.private = mixed
+        const key = await createIssue()
+        steps[key] = [open('acme/website'), { do: 'ask', request: { kind: 'comment', body: 'Progress' } }]
+        const { id } = (await start(adaClient, key)).body
+        await becomes(id, 'done')
+        const run = await row(id)
+        assert.equal(run.offered.length, 2)
+        assert.equal(run.offeredPrivate, mixed)
+        assert.equal(run.openedPrivateAt, null)
+        assert.deepEqual((await openedBy(id)).map((one) => one.visibility), ['public'])
+        assert.deepEqual(Object.values(run.issueAnswers).map(({ ok }) => ok), [!mixed])
+      } finally {
+        ;[website.private, apiRepo.private] = original
+        accessForTests.forget()
+      }
+    })
+  }
+
+  test('all that the starter can use are listed, and none is fetched before the agent asks', async () => {
+    const key = await createIssue()
+    steps[key] = [{ do: 'say', text: 'I begin.' }, open('acme/api'), open('Acme/API'), { do: 'hang' }]
+    const { body } = await preview(adaClient, key)
+    assert.deepEqual(body.repositories.map(({ name, canWrite, canPublish, isPrivate }: any) => [name, canWrite, canPublish, isPrivate]), [
+      ['acme/api', true, false, true],
+      ['acme/website', true, false, true],
+    ])
+    assert.deepEqual(body.leftOut, [])
+    assert.match(body.input, /- acme\/api \(private, cannot be published to\)\n- acme\/website/)
+
+    const { id } = (await start(adaClient, key)).body
+    hidesRequests = true
+    await becomes(id, 'working')
+    await until(async () => (await logOf(id)).length === 1)
+    assert.deepEqual([fetches, await openedBy(id), (await row(id)).openedPrivateAt], [[], [], null])
+    let seen = (await benClient.get(`/agents/runs/${id}`)).body
+    assert.deepEqual([seen.canOpen, seen.repositories], [2, []])
+
+    hidesRequests = false
+    await until(async () => (await logOf(id)).length === 3)
+    // The second time it is there already.
+    assert.deepEqual(fetches.map(({ repository, branches }) => [repository, branches]), [['acme/api', [{ name: 'main', commit }]]])
+    const token = setup.host.state.tokens.get(fetches[0].token)!
+    assert.deepEqual([token.person, token.repositoryIds, token.permissions], [null, [2], { metadata: 'read', contents: 'read' }])
+    const [, first, second] = await logOf(id)
+    assert.match(first, /^acme\/api is at \/work\/acme\/api, on the branch main\. It is private\. From now on this run can publish nothing to public/)
+    assert.equal(second, first)
+    const [opened, ...none] = await openedBy(id)
+    assert.deepEqual([opened.repositoryId, opened.name, opened.access, opened.baseSha, opened.opening, none], [apiId, 'acme/api', 'write', commit, null, []])
+    assert.ok((await row(id)).openedPrivateAt)
+    seen = (await benClient.get(`/agents/runs/${id}`)).body
+    assert.deepEqual(seen.repositories.map(({ name }: { name: string }) => name), ['acme/api'])
+
+    // An owner who cannot read what it opened cannot read its log either.
+    assert.equal((await adaClient.get(`/agents/runs/${id}/log?after=0`)).body.hidden, null)
+    await stopAll()
+  })
+
+  test('one that only others can read is left out, and with one left all is as with one', async () => {
+    const key = await createIssue()
+    const { body } = await preview(benClient, key)
+    assert.deepEqual([body.repositories.map(({ name }: { name: string }) => name), body.leftOut], [['acme/website'], [{ name: 'acme/api', why: 'no_access' }]])
+    assert.ok(!body.input.includes('acme/api'))
+    steps[key] = [open('acme/api'), open('acme/website')]
+    const { id } = (await start(benClient, key)).body
+    await becomes(id, 'done')
+    assert.deepEqual(fetches.map(({ repository }) => repository), ['acme/website'])
+    const [no, yes] = await logOf(id)
+    assert.match(no, /not one of the repositories that this run can use/)
+    assert.match(yes, /^acme\/website is at/)
+  })
+
+  test('nothing starts while it is not known what they can use', async () => {
+    const key = await createIssue()
+    setup.host.state.refusal = (path) => (/repos\/acme\/api$/.test(path) ? 502 : null)
+    const { status, body } = await preview(adaClient, key)
+    setup.host.state.refusal = null
+    assert.deepEqual([status, body.error.code], [400, 'provider_failed'])
+  })
+
+  test('where they can only read, the agent hears that and nothing can be published', async () => {
+    const repo = setup.host.state.repos[1]
+    repo.writers = []
+    const key = await createIssue()
+    const { body } = await preview(adaClient, key)
+    assert.match(body.input, /- acme\/api \(private, read only\)/)
+    assert.match(body.repositories[0].publishProblem, /can only read acme\/api/)
+    steps[key] = [open('acme/api')]
+    const { id } = (await start(adaClient, key)).body
+    await becomes(id, 'done')
+    delete repo.writers
+    assert.match((await logOf(id))[0], /can only be read, so nothing can be published there/)
+    assert.equal((await openedBy(id))[0].access, 'read')
+  })
+
+  for (const restriction of ['read only', 'private']) {
+    test(`a repository that was ${restriction} cannot gain publishing rights before open`, async () => {
+      const repo = setup.host.state.repos[1]
+      const original = { private: repo.private, writers: repo.writers }
+      const key = await createIssue()
+      steps[key] = [open('acme/api')]
+      try {
+        repo.private = restriction === 'private'
+        if (!repo.private) repo.writers = []
+        const { input, accounts } = (await preview(adaClient, key)).body
+        const { id } = (await start(adaClient, key)).body
+        const offer = (await row(id)).offered.find(({ id }) => id === apiId)!
+        assert.deepEqual([offer.canWrite, offer.canPublish], [repo.private, false])
+
+        repo.private = false
+        delete repo.writers
+        const stale = await adaClient.post('/agents/runs', { issueKey: key, requestId: randomUUID(), input, accounts })
+        assert.deepEqual([stale.status, stale.body.error.code], [409, 'input_changed'])
+        await becomes(id, 'done')
+        const [opened] = await openedBy(id)
+        assert.deepEqual([opened.visibility, opened.access, opened.canPublish], ['public', restriction === 'private' ? 'write' : 'read', false])
+        assert.match((await logOf(id))[0], /nothing can be published there/i)
+      } finally {
+        Object.assign(repo, original)
+      }
+    })
+  }
+
+  test('what was not offered, has been excluded or cannot be read by now is not opened, and the run goes on', async () => {
+    const key = await createIssue()
+    steps[key] = [open('acme/secret'), open('acme/api'), { do: 'say', text: 'Still here.' }]
+    const reader = setup.host.state.repos[1]
+    const { readers } = reader
+    const cases: [() => Promise<unknown> | void, RegExp, () => Promise<unknown> | void][] = [
+      [
+        async () => setup.owner.post('/agents/excluded-repositories', { repositoryId: apiId }),
+        /could not be opened\. An owner has kept agents out of this repository/,
+        async () => setup.owner.delete(`/agents/excluded-repositories/${(await setup.owner.get('/agents/settings')).body.excludedRepositories[0].id}`),
+      ],
+      [() => void (reader.readers = ['reader']), /could not be opened\./, () => void (reader.readers = readers)],
+    ]
+    for (const [act, why, undo] of cases) {
+      const { id } = (await start(adaClient, key)).body
+      await act()
+      await becomes(id, 'done')
+      await undo()
+      const [never, no, after] = await logOf(id)
+      assert.match(never, /^acme\/secret is not one of the repositories/)
+      assert.match(no, why)
+      assert.equal(after, 'Still here.')
+      assert.deepEqual([fetches, await openedBy(id), (await row(id)).openedPrivateAt], [[], [], null])
+    }
+  })
+
+  test('a run ends once one that it has opened is excluded', async () => {
+    const key = await createIssue()
+    steps[key] = [open('acme/website'), open('acme/api'), { do: 'hang' }]
+    const { id } = (await start(adaClient, key)).body
+    await until(async () => (await logOf(id)).length === 2)
+    assert.equal((await openedBy(id)).length, 2)
+    await setup.owner.post('/agents/excluded-repositories', { repositoryId: apiId })
+    assert.match((await becomes(id, 'stopped')).endReason!, /kept agents out of acme\/api/)
+    await setup.owner.delete(`/agents/excluded-repositories/${(await setup.owner.get('/agents/settings')).body.excludedRepositories[0].id}`)
+  })
+
+  test('one that does not arrive can be asked for again, from where its branch is then', async () => {
+    const key = await createIssue()
+    steps[key] = [open('acme/api'), open('acme/api')]
+    world.repositories.set(api, new Map([['main', other]]))
+    // Once the first fetch has its commit.
+    beforeStart = (stage) => {
+      if (stage === 'fetch') setup.host.state.heads = { main: other }
+    }
+    const { id } = (await start(adaClient, key)).body
+    await until(async () => (await logOf(id)).length >= 1)
+    // A part of it may be there, so it still counts as opened.
+    assert.ok((await row(id)).openedPrivateAt)
+    await becomes(id, 'done')
+    const [no, yes] = await logOf(id)
+    assert.match(no, /^acme\/api could not be opened\. Could not fetch main/)
+    assert.match(yes, /^acme\/api is at/)
+    assert.deepEqual((await openedBy(id)).map(({ baseSha, opening }) => [baseSha, opening]), [[other, null]])
+    assert.deepEqual(fetches.map(({ branches }) => branches[0].commit), [commit, other])
+  })
+
+  test('the mark is there before the fetch, and a lost answer at any step fetches the same commit', async () => {
+    const key = await createIssue()
+    steps[key] = [open('acme/api')]
+    const { id } = (await start(adaClient, key)).body
+    const seen: unknown[] = []
+    let held = 0
+    beforeStart = async (stage) => {
+      if (stage !== 'fetch') return
+      const [opened] = await openedBy(id)
+      seen.push([(await row(id)).openedPrivateAt !== null, opened.opening, opened.baseSha])
+      if (held++ === 0) throw new Error('Lost.')
+      // The branch moves on. What was fixed stays.
+      setup.host.state.heads = { main: other }
+    }
+    beforeAnswer = (name) => {
+      if (name !== 'fetch' || held > 2) return
+      throw new Error('Lost.')
+    }
+    const { error, warn } = console
+    Object.assign(console, { error: () => {}, warn: () => {} })
+    try {
+      await becomes(id, 'done')
+    } finally {
+      Object.assign(console, { error, warn })
+    }
+    assert.ok(seen.length >= 3)
+    for (const one of seen) assert.deepEqual(one, [true, 'asked', commit])
+    assert.ok(fetches.every(({ branches }) => branches[0].commit === commit))
+    assert.equal((await openedBy(id))[0].baseSha, commit)
+    assert.match((await logOf(id))[0], /^acme\/api is at/)
+  })
+
+  test('the log takes access to every repository that was opened', async () => {
+    const key = await createIssue()
+    steps[key] = [open('acme/website'), open('acme/api')]
+    const { id } = (await start(adaClient, key)).body
+    await becomes(id, 'done')
+    accessForTests.forget()
+    const repo = setup.host.state.repos[1]
+    const { readers } = repo
+    repo.readers = ['reader']
+    assert.equal((await adaClient.get(`/agents/runs/${id}/log?after=0`)).body.hidden.reason, 'no_access')
+    repo.readers = readers
+    const { body } = await adaClient.get(`/agents/runs/${id}/log?after=0`)
+    assert.deepEqual(body.startedFrom.map(({ repository }: { repository: string }) => repository), ['acme/website', 'acme/api'])
+  })
+
+  test('where they use another account is left out, because a run acts with one', async () => {
+    const [mine] = await db.select({ id: connections.id }).from(connections).where(eq(connections.userId, adaId))
+    const key = await createIssue()
+    const other = await connectAccount(setup, adaClient, ben)
+    await db.insert(pullRequestAccounts).values([
+      { userId: adaId, repositoryId: setup.repositoryId, connectionId: other },
+      { userId: adaId, repositoryId: apiId, connectionId: mine.id },
+    ])
+    const { body } = await preview(adaClient, key)
+    await adaClient.delete(`/connections/${other}`)
+    await db.delete(pullRequestAccounts).where(eq(pullRequestAccounts.userId, adaId))
+    assert.deepEqual([body.account, body.repositories.map(({ name }: { name: string }) => name), body.leftOut], ['ada', ['acme/api'], [{ name: 'acme/website', why: 'other_account' }]])
+  })
+})
+
 describe('the queue', () => {
   test('one run for each person and issue, two in all, in order', async () => {
     const first = await startHanging(adaClient)
@@ -555,8 +841,8 @@ describe('stopping', () => {
     const key = await createIssue()
     const push = { id: randomUUID(), isOurs: false, branches: [{ name: 'x', commit: null }] }
     const changes: [string, string, unknown?][] = [
-      ['POST', '/agents/runs/preview', { issueKey: key, repositoryId: setup.repositoryId }],
-      ['POST', '/agents/runs', { issueKey: key, repositoryId: setup.repositoryId, requestId: randomUUID(), input: 'x', accounts: { claude: 'x', connectionId: randomUUID() } }],
+      ['POST', '/agents/runs/preview', { issueKey: key }],
+      ['POST', '/agents/runs', { issueKey: key, requestId: randomUUID(), input: 'x', accounts: { claude: 'x', connectionId: randomUUID() } }],
       ['POST', `/agents/runs/${id}/stop`, {}],
       ['POST', `/agents/runs/${id}/unclear-push`, push],
       ['PATCH', '/agents/settings', { enabled: false }],
@@ -655,8 +941,8 @@ describe('the screens', () => {
     await benClient.post(`/issues/${key}/comments`, { body: 'One.' })
     await benClient.post(`/issues/${key}/comments`, { body: 'Two.' })
     const { body } = await preview(adaClient, key)
-    assert.deepEqual([body.authors, body.account, body.protection, body.canPublish], [['Olga Owner', 'Ben'], 'ada', 'missing', false])
-    assert.match(body.publishProblem, /cannot publish to this code host yet/)
+    assert.deepEqual([body.authors, body.account, body.repositories[0].protection, body.repositories[0].canPublish], [['Olga Owner', 'Ben'], 'ada', 'missing', false])
+    assert.match(body.repositories[0].publishProblem, /cannot publish to this code host yet/)
     const withNote = (await preview(adaClient, key, { note: 'Be quick.' })).body.input
     assert.equal(`${body.input}${body.beforeNote}Be quick.`, withNote)
   })
@@ -664,7 +950,7 @@ describe('the screens', () => {
   test('only a rule that asks for pull requests counts as protection, and what cannot be read is not fine', async () => {
     const key = await createIssue()
     const { state } = setup.host
-    const found = async () => [(await preview(adaClient, key)).body.protection, (await setup.owner.get('/agents/protection')).body[setup.repositoryId]]
+    const found = async () => [(await preview(adaClient, key)).body.repositories[0].protection, (await setup.owner.get('/agents/protection')).body[setup.repositoryId]]
     const cases: [string[] | null, string[], string][] = [
       [['deletion', 'pull_request'], [], 'protected'],
       [['deletion'], [], 'missing'],
@@ -701,7 +987,7 @@ describe('the screens', () => {
     assert.deepEqual([mine.hidden, mine.isOver, mine.hasMore], [null, true, false])
     assert.deepEqual(mine.events.map(({ kind }: any) => kind), ['message', 'command'])
     assert.deepEqual([mine.events[1].command, mine.events[1].exitCode, mine.events[1].output], ['npm test', 1, 'failed'])
-    assert.deepEqual(mine.startedFrom, [{ repository: 'acme/website', branch: 'main', commit }])
+    assert.deepEqual(mine.startedFrom, [{ repository: 'acme/website', branch: 'main', commit, at: null }])
     assert.deepEqual((await log(adaClient, id, mine.events[0].sequence)).body.events.map(({ kind }: any) => kind), ['command'])
 
     const refused = async (who: Client, reason: string) => {
@@ -1371,7 +1657,7 @@ describe('recovery', () => {
       // The next one also answers what the agent asked for meanwhile.
       const [before, answer, after] = await logOf(id)
       assert.deepEqual([before, after], ['before', 'after'])
-      assert.match(answer, /not possible yet/)
+      assert.match(answer, /^acme\/website is at \/work\/acme\/website, on the branch main\./)
       assert.equal(fetches.length, 1)
     } finally {
       await kill(api)

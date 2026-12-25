@@ -1,6 +1,6 @@
 /** How a run is put in words, and its log in order. */
 import { useEffect, useState } from 'react'
-import { type AgentRun, type ReadableLog, type RunEvent, type RunPush, type RunState, isActive } from '@/lib/api/agents'
+import { type AgentRun, type ReadableLog, type RunEvent, type RunPull, type RunPush, type RunState, isActive } from '@/lib/api/agents'
 
 export const RUN_STATE: Record<RunState, { label: string; tone: 'neutral' | 'info' | 'success' | 'danger' }> = {
   queued: { label: 'Waiting', tone: 'neutral' },
@@ -14,8 +14,10 @@ export const RUN_STATE: Record<RunState, { label: string; tone: 'neutral' | 'inf
 export const stateOf = (run: AgentRun) => (run.isStopping ? { label: 'Stopping', tone: 'neutral' as const } : RUN_STATE[run.state])
 
 /** What goes on while nothing is in the log yet. Most of the time before the work is containers starting. */
-export function doingNow({ state, stage }: Pick<AgentRun, 'state' | 'stage'>) {
+export function doingNow({ state, stage, canOpen }: Pick<AgentRun, 'state' | 'stage' | 'canOpen'>) {
   if (state !== 'preparing') return 'Working…'
+  // It fetches nothing before the agent asks.
+  if (canOpen > 0) return 'Starting the agent’s containers…'
   if (stage === null) return 'Starting a container to fetch the repository…'
   return stage === 'fetch' ? 'Fetching the repository…' : 'Starting the agent’s containers…'
 }
@@ -62,10 +64,15 @@ export const reasonText = (reason: string) =>
     return at.toDateString() === new Date().toDateString() ? clock.format(at) : dayAndClock.format(at)
   })
 
+/** Which repository something is about has to be said once there can be more than one. */
+export const hasSeveral = (run: Pick<AgentRun, 'canOpen'>) => run.canOpen > 0
+/** "#12", or "acme/api#12" where the number alone would not say which one it is. */
+export const pullName = (run: Pick<AgentRun, 'canOpen'>, repository: string, { number }: Pick<RunPull, 'number'>) => `${hasSeveral(run) ? repository : ''}#${number}`
+
 export type Entry = { key: string; at: string } & (
   | { kind: 'step'; text: string }
   | { kind: 'push'; push: RunPush }
-  | { kind: 'pull'; pull: AgentRun['repositories'][number]['pullRequests'][number] }
+  | { kind: 'pull'; pull: RunPull; repository: string }
   | Extract<RunEvent, { kind: 'message' }>
   | Extract<RunEvent, { kind: 'command' }>
   | Extract<RunEvent, { kind: 'files' }>
@@ -80,18 +87,21 @@ export function summaryOf(run: AgentRun, log: ReadableLog) {
 /** Everything that happened, oldest first. */
 export function timelineOf(run: AgentRun, log: ReadableLog): Entry[] {
   const summary = summaryOf(run, log)
+  const startedAt = run.startedAt ?? run.createdAt
+  const steps = log.startedFrom.map(({ repository, branch, commit, at }) => ({
+    kind: 'step' as const, key: `start-${repository}`, at: at ?? startedAt, text: `${at ? 'Opened' : 'Started from'} ${repository}, ${branch} at ${commit.slice(0, 7)}`, isFirst: at === null,
+  }))
   const happened: Entry[] = [
+    ...steps.filter(({ isFirst }) => !isFirst),
     ...log.events.filter((event) => event !== summary).map((event) => ({ ...event, key: `event-${event.sequence}` })),
     ...log.pushes.map((push) => ({ kind: 'push' as const, key: `push-${push.id}`, at: push.at, push })),
-    // One that it goes on with was opened by an earlier run.
-    ...(run.follows ? [] : run.repositories.flatMap(({ pullRequests }) => pullRequests)).map((pull) => ({ kind: 'pull' as const, key: `pull-${pull.id}`, at: pull.openedAt, pull })),
+    ...(run.follows ? [] : run.repositories).flatMap(({ name, pullRequests }) =>
+      pullRequests.map((pull) => ({ kind: 'pull' as const, key: `pull-${pull.id}`, at: pull.openedAt, pull, repository: name })),
+    ),
   ]
   // The sort keeps the order of those from the same moment.
   happened.sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime())
-  const startedAt = run.startedAt ?? run.createdAt
-  const first = log.startedFrom.map(({ repository, branch, commit }) => ({
-    kind: 'step' as const, key: `start-${repository}`, at: startedAt, text: `Started from ${repository}, ${branch} at ${commit.slice(0, 7)}`,
-  }))
+  const first = steps.filter(({ isFirst }) => isFirst)
   if (isActive(run) || !run.endedAt) return [...first, ...happened]
   return [...first, ...happened, { kind: 'step', key: 'end', at: run.endedAt, text: RUN_STATE[run.state].label }]
 }

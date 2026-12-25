@@ -66,7 +66,7 @@ async function change(tx: Transaction, run: Run, request: Exclude<IssueRequest, 
   if (!issue) return no(GONE)
   if (request.kind === 'comment') {
     const opened = await tx.select({ visibility: agentRunRepositories.visibility }).from(agentRunRepositories).where(eq(agentRunRepositories.runId, run.id))
-    if (run.openedPrivateAt || !opened.length || opened.some(({ visibility }) => visibility !== 'public')) {
+    if (run.offeredPrivate || run.openedPrivateAt || !opened.length || opened.some(({ visibility }) => visibility !== 'public')) {
       return no('Only runs with public repositories can post comments. Everyone in the workspace can read them, even without access to private code.')
     }
   }

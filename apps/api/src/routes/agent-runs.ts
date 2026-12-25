@@ -11,7 +11,6 @@ import { LIMITS, countAttempt } from '../rate-limit.ts'
 
 const wanted = {
   issueKey: z.string().min(1).max(50),
-  repositoryId: z.uuid(),
   /** Something to add for the agent. */
   note: z.string().trim().max(10_000).default(''),
 }

@@ -220,6 +220,7 @@ export async function startFollowUp(
       ready,
       {
         ...{ issueId: before.issueId, issueKey: before.issueKey, input, branchPrefix: before.branchPrefix, requestId },
+        offeredPrivate: before.offeredPrivate || ready.seen.visibility !== 'public',
         ...{ followsId: before.id, followsPullNumber: pull.number, openedPrivateAt: before.openedPrivateAt },
       },
       { baseBranch, baseSha: opened.baseSha },

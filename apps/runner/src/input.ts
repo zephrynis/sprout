@@ -86,6 +86,8 @@ export const workInputSchema = z.strictObject({
     .optional(),
   /** Whether the agent is offered to read and write comments on the run's issue, and to set its status. */
   issue: z.boolean().optional(),
+  /** Whether the agent may ask for repositories while it works. Without it, asking is not offered to it. */
+  canOpen: z.boolean().optional(),
 })
 export type WorkInput = z.infer<typeof workInputSchema>
 

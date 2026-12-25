@@ -84,7 +84,7 @@ async function openRun(id: string) {
 }
 
 /**
- * Runs something as the person who started a run, in the repository the run works in, without their
+ * Runs something as the person who started a run, in one repository that the run has opened, without their
  * browser. Pressing Start gave the permission. It is for this one account, and ends with the run.
  *
  * The limits hold for what is sent through `actor`, whoever builds the request. They do not hold for
@@ -92,13 +92,18 @@ async function openRun(id: string) {
  * `withPushToken`, which makes a narrow token from it, and for finding the provider. So `use` is trusted
  * code of Sprout's, and must not pass `loaded` on to anything else, or anything the agent wrote into it.
  */
-export async function actForRun<T>(runId: string, use: (actor: ActorClient, loaded: LoadedConnection, repo: RepoRef) => Promise<T>): Promise<T> {
+export async function actForRun<T>(
+  runId: string,
+  /** The name the run opened it under. */
+  opened: string,
+  use: (actor: ActorClient, loaded: LoadedConnection, repo: RepoRef) => Promise<T>,
+): Promise<T> {
   const run = await openRun(runId)
   const [repository] = await db
     .select({ hostId: repositories.hostId, name: repositories.name, integrationId: repositories.integrationId })
     .from(agentRunRepositories)
     .innerJoin(repositories, eq(repositories.id, agentRunRepositories.repositoryId))
-    .where(eq(agentRunRepositories.runId, runId))
+    .where(and(eq(agentRunRepositories.runId, runId), eq(agentRunRepositories.name, opened)))
   if (!repository) throw new ApiError(403, 'no_repository', 'This workspace no longer shows the repository.')
   const noAccount = () => new ApiError(403, 'no_account', 'The code host account this run was started with is no longer there, or no longer theirs.')
   if (!run.connectionId) throw noAccount()
