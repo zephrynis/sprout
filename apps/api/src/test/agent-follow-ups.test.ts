@@ -236,7 +236,10 @@ describe('going on with a pull request', () => {
       const started = await sendBack(adaClient, first.pullIds[0], { note: 'More.' })
       const { input } = await row(started.body.id)
       assert.ok(input.includes(`> # ${first.issue}: Title\n> New line`))
-      for (const by of ['Written by', 'Comment by']) assert.ok(input.includes(`> ${by} Author\n> Name [hidden]:`))
+      assert.ok(input.includes('> Written by Author\n> Name [hidden]:'))
+      assert.match(input, /> Comment [0-9a-f-]{36} by Author\n> Name \[hidden\]:/)
+      // It can work with the issue, and is told how.
+      assert.match(input, /\n[^>\n]+the tool `comment`/)
       assert.ok(input.includes('> Details\n> Do this [hidden]'))
       assert.ok(input.includes('> Comment\n> More [hidden]'))
       assert.ok(!input.includes(token))

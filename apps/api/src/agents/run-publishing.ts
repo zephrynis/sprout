@@ -24,6 +24,7 @@ import { agentRunBranches, agentRunPushes, agentRunRepositories, agentRuns, agen
 import { ApiError, notFound } from '../http.ts'
 import { findRepository } from '../pulls/repositories.ts'
 import { type Claimed, ClaimLost, type Run, mine, save, whileMine } from './claim.ts'
+import { answerAboutIssue } from './issue-requests.ts'
 import { isProven } from './provider-trial.ts'
 import {
   type AllowedPush,
@@ -248,6 +249,9 @@ async function warnIfStopped(run: Claimed, branches: string[]) {
 export async function handleRequest(run: Claimed, proven?: readonly string[]) {
   const [request] = await runner.requests(run.id)
   if (!request) return
+  if (request.kind === 'comment' || request.kind === 'read_comments' || request.kind === 'set_status') {
+    return runner.answer(run.id, request.id, await answerAboutIssue(run, request))
+  }
   if (request.kind !== 'publish') {
     return runner.answer(run.id, request.id, { ok: false, message: 'This is not possible yet. Work with the repository that is there.' })
   }

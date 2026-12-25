@@ -597,7 +597,8 @@ async function afterPush(
   }
   const lines = pulls.map(({ branch, number, result: how, note }) => {
     const done = { opened: 'a draft was opened', updated: 'its text or target was updated', unchanged: 'is up to date', skipped: 'nothing was changed', unknown: 'not known' }[how]
-    return `${branch}: ${number === null ? 'no pull request' : `pull request #${number}`}, ${done}.${note ? ` ${note}` : ''}`
+    const address = number === null ? '' : ` ${host.pullUrl(actor, repo.name, number)}`
+    return `${branch}: ${number === null ? 'no pull request' : `pull request #${number}`}, ${done}.${note ? ` ${note}` : ''}${address}`
   })
   // The agent is told in the lines. The starter would otherwise see a push and no word about what is missing.
   const missing = pulls.flatMap(({ branch, number, note }) => (number === null && note ? [`${branch} was pushed, but got no pull request then. ${note}`] : []))

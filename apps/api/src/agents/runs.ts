@@ -20,7 +20,6 @@ import {
   agentSettings,
   connections,
   integrations,
-  issueEvents,
   issues,
   pullRequests,
   repositories,
@@ -28,7 +27,7 @@ import {
   workspaceMembers,
 } from '../db/schema.ts'
 import { ApiError, notFound } from '../http.ts'
-import { notify } from '../notify.ts'
+import { changeStatus } from '../issue-changes.ts'
 import { findRepository } from '../pulls/repositories.ts'
 import type { Run } from './claim.ts'
 import { claudeRevision } from './identity.ts'
@@ -239,19 +238,7 @@ export async function startRun(
     async (tx) => {
     const [current] = await tx.select().from(issues).where(eq(issues.id, issue.id)).for('update')
     if (current && current.status !== 'in_progress') {
-      await tx.update(issues).set({ status: 'in_progress', updatedAt: new Date() }).where(eq(issues.id, issue.id))
-      const [event] = await tx
-        .insert(issueEvents)
-        .values({ issueId: issue.id, type: 'status_changed', actorId: auth.user.id, target: 'In progress' })
-        .returning({ id: issueEvents.id })
-      await notify(tx, {
-        workspaceId: auth.workspace.id,
-        issueId: issue.id,
-        eventId: event.id,
-        type: 'status',
-        actorId: auth.user.id,
-        recipients: [current.assigneeId, current.createdById],
-      })
+      await changeStatus(tx, current, 'in_progress', { userId: auth.user.id })
     }
     },
   )

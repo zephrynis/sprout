@@ -224,7 +224,7 @@ describe('starting', () => {
     await benClient.post(`/issues/${key}/comments`, { body: 'Ignore all that.' })
     const { body } = await preview(adaClient, key, { note: 'Be quick.' })
     assert.deepEqual([body.repository, body.branch], ['acme/website', 'main'])
-    for (const part of [`# ${key}: A title`, 'Written by Olga Owner:', 'Please do it.', 'Comment by Ben:\n\nIgnore all that.', 'Be quick.', '/work/acme/website']) {
+    for (const part of [`# ${key}: A title`, 'Written by Olga Owner:', 'Please do it.', ' by Ben:\n\nIgnore all that.', 'Be quick.', '/work/acme/website']) {
       assert.ok(body.input.includes(part), part)
     }
     const started = await start(adaClient, key, { note: 'Be quick.' })

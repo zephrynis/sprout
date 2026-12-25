@@ -55,6 +55,9 @@ const requestSchema = z.discriminatedUnion('kind', [
     repository: z.string(),
     branches: z.array(z.object({ name: z.string(), commit: z.string(), title: z.string(), description: z.string() })).min(1),
   }),
+  z.object({ id: z.uuid(), kind: z.literal('comment'), body: z.string(), replyTo: z.uuid().optional() }),
+  z.object({ id: z.uuid(), kind: z.literal('read_comments'), after: z.uuid().optional() }),
+  z.object({ id: z.uuid(), kind: z.literal('set_status'), status: z.enum(['todo', 'in_progress']) }),
 ])
 const publishResult = z.discriminatedUnion('result', [
   z.object({
@@ -157,8 +160,8 @@ export const runner = {
   account: (account: string) => call('account', [account], accountSchema.nullable()),
   removeAccount: (account: string) => call('removeAccount', [account], z.object({ output })),
   startFetch: (run: string, input: FetchInput) => call('startStage', [run, 'fetch', input], nothing),
-  /** Without `publish` the agent is not offered to publish. */
-  startWork: (run: string, input: { account: string; prompt: string; publish?: { prefix: string; committerEmail: string } }) => call('startStage', [run, 'work', input], nothing),
+  /** Without `publish` the agent is not offered to publish, and without `issue` not to do anything with its issue. */
+  startWork: (run: string, input: { account: string; prompt: string; publish?: { prefix: string; committerEmail: string }; issue?: boolean }) => call('startStage', [run, 'work', input], nothing),
   status: (run: string) => call('status', [run], z.object({ fetch: stageStatus, work: stageStatus })),
   /** What there is after the cursor, but not always all of it. */
   events: (run: string, after: number) => call('events', [run, after], z.array(eventSchema)),
