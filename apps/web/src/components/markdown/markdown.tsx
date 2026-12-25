@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react'
+import { createContext, memo, useContext, useMemo } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import styles from './markdown.module.css'
@@ -38,6 +38,8 @@ function safeAddress(address: string | undefined, base: string | null) {
   return url && ['https:', 'http:', 'mailto:'].includes(url.protocol) ? url.href : null
 }
 
+const InsideLink = createContext(false)
+
 function componentsFor(base: string | null): Components {
   const link = (address: string | undefined, content: React.ReactNode) => {
     const href = safeAddress(address, base)
@@ -50,8 +52,11 @@ function componentsFor(base: string | null): Components {
     )
   }
   return {
-    a: ({ href, children: content }) => link(href, content),
-    img: ({ src, alt }) => link(typeof src === 'string' ? src : undefined, `Image: ${alt || 'no description'}`),
+    a: ({ href, children: content }) => link(href, <InsideLink.Provider value={true}>{content}</InsideLink.Provider>),
+    img: function Image({ src, alt }) {
+      const label = `Image: ${alt || 'no description'}`
+      return useContext(InsideLink) ? <span>{label}</span> : link(typeof src === 'string' ? src : undefined, label)
+    },
     table: ({ children: content }) => (
       <div className={styles.table}>
         <table>{content}</table>
@@ -98,11 +103,12 @@ export const Markdown = memo(function Markdown({
   className?: string
 }) {
   const content = useMemo(() => {
-    if (isHostile(children)) return null
+    const text = children.replace(/\r\n?/g, '\n')
+    if (isHostile(text)) return null
     try {
       // Called rather than rendered, so that text it fails on does not take the page down with it.
       // Addresses are checked above, where each is used.
-      return ReactMarkdown({ children, remarkPlugins: breaks ? PLUGINS_WITH_BREAKS : PLUGINS, skipHtml: true, components: componentsFor(base), urlTransform: (url) => url })
+      return ReactMarkdown({ children: text, remarkPlugins: breaks ? PLUGINS_WITH_BREAKS : PLUGINS, skipHtml: true, components: componentsFor(base), urlTransform: (url) => url })
     } catch {
       return null
     }

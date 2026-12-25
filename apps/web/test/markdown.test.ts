@@ -33,6 +33,23 @@ test('leaves out HTML, unsafe links and remote pictures', () => {
   assert.match(html, /<a href="https:\/\/e\.example\/p\.png"[^>]*>Image: pic<\/a>/)
 })
 
+test('linked images keep only the enclosing link, even through emphasis', () => {
+  for (const image of ['![badge](badge.svg)', '*![badge](badge.svg)*']) {
+    const html = render('[' + image + '](status)', { base: 'https://example.com/' })
+    assert.equal(html.match(/<a /g)?.length, 1)
+    assert.match(html, /href="https:\/\/example\.com\/status"[^>]*>.*Image: badge.*<\/a>/)
+    assert.doesNotMatch(html, /badge\.svg|<img/)
+  }
+})
+
+test('the table guard and parser agree on line endings', () => {
+  const rows = ['|a'.repeat(100), '|-'.repeat(100), ...Array(205).fill('|x')]
+  for (const newline of ['\r\n', '\r']) {
+    assert.match(render(rows.join(newline)), /asWritten/)
+    assert.equal(render('one' + newline + 'two', { breaks: true }), render('one\ntwo', { breaks: true }))
+  }
+})
+
 test('keeps single line breaks only where asked to', () => {
   assert.doesNotMatch(render('one\ntwo'), /<br/)
   assert.match(render('one\n*two\nthree*', { breaks: true }), /one<br\/>\s*<em>two<br\/>\s*three<\/em>/)
