@@ -13,11 +13,16 @@ import styles from './thread-card.module.css'
 import type { PullActions } from './use-pull'
 
 /** Who wrote something and when, linked to its place at the host. */
-export function Byline({ name, at, url, suffix, isBot }: { name: string; at: string; url?: string | null; suffix?: ReactNode; isBot?: boolean }) {
+export function Byline({ name, at, url, suffix, isBot, isByAgent }: { name: string; at: string; url?: string | null; suffix?: ReactNode; isBot?: boolean; isByAgent?: boolean }) {
   return (
     <span className={styles.byline}>
       <span className={activityStyles.actor}>{name}</span>
       {isBot && <span className={styles.bot}>Bot</span>}
+      {isByAgent && (
+        <span className={styles.bot} title={`Written by an agent, in the name of ${name}`}>
+          Agent
+        </span>
+      )}
       {suffix}
       {url ? (
         <a className={activityStyles.time} href={url} target="_blank" rel="noreferrer" title={`${ago(at)}. Open at the host.`}>
@@ -45,6 +50,7 @@ export function CommentBody({ comment, pull, actions }: { comment: PullComment; 
           at={comment.createdAt}
           url={comment.url}
           isBot={comment.isBot}
+          isByAgent={comment.isByAgent}
         />
         {comment.editedAt && <span className={styles.edited}>edited</span>}
         {mayEdit && mode === null && (

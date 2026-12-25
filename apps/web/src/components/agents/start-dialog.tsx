@@ -107,7 +107,7 @@ const SIGN_IN = ['not_signed_in', 'expires_soon']
 const ACCOUNT = ['no_account', 'identity_only', 'expired']
 
 /** What is missing, and where to get it. */
-function Refused({ error, onRetry, onClose }: { error: Error; onRetry: () => void; onClose: () => void }) {
+export function Refused({ error, onRetry, onClose }: { error: Error; onRetry: () => void; onClose: () => void }) {
   const code = error instanceof ApiError ? error.code : ''
   if (SIGN_IN.includes(code)) {
     return (
@@ -297,6 +297,12 @@ function Form({
           <p className={styles.may}>
             Can work in <strong>{preview.repository}</strong>, push to its own branches and open draft pull requests as{' '}
             <strong>{preview.account}</strong>, without asking again. It uses {claude}, for up to {preview.usualMinutes} minutes. Sprout never merges for it.
+            {preview.reviewsDrafts && (
+              <>
+                {' '}
+                When it has finished, <strong>another agent reviews each draft</strong> with the same Claude account and comments on it as <strong>{preview.account}</strong>.
+              </>
+            )}
           </p>
         ) : (
           <p className={styles.may}>

@@ -17,6 +17,7 @@ const vite = await createServer({
 after(() => vite.close())
 const { readRunLog, withRun } = await vite.ssrLoadModule('/src/lib/api/agents.ts')
 const { doingNow, isStillAbout, reasonText, summaryOf, timelineOf } = await vite.ssrLoadModule('/src/components/agents/runs.ts')
+const { describeRun, describeRunEnd, runTitle } = await vite.ssrLoadModule('/src/components/inbox/notifications.ts')
 
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 12, minute)).toISOString()
 const said = (sequence: number, text = `${sequence}`) => ({ sequence, at: at(sequence), kind: 'message', text })
@@ -94,4 +95,19 @@ test('says what it waits for until the agent works', () => {
   assert.equal(new Set(said).size, 3)
   assert.equal(said[1], 'Fetching the repository…')
   assert.equal(doingNow({ state: 'working', stage: null }), 'Working…')
+})
+
+test('a review keeps what its agent said last in the log, because the review itself says it', () => {
+  const log = page([said(1), said(2, '<review>{}</review>')])
+  assert.equal(summaryOf(run('done', { kind: 'review' }), log), null)
+  assert.equal(timelineOf(run('done', { kind: 'review' }), log).length, 3)
+})
+
+test('the inbox tells a review from work on an issue', () => {
+  const entry = (more: object) => ({ event: 'finished', run: { kind: 'review', issueKey: '#12', verdict: null, endReason: null, hasUnclearPush: false, ...more } })
+  assert.equal(runTitle(entry({})), 'Review of pull request #12')
+  assert.equal(describeRun(entry({})), 'finished its review')
+  assert.equal(describeRunEnd(entry({ verdict: 'changes_needed' })), 'Changes needed.')
+  assert.equal(describeRun(entry({ kind: 'work' })), 'finished its work')
+  assert.equal(describeRun({ ...entry({}), event: 'failed' }), 'could not finish')
 })

@@ -1,4 +1,4 @@
-import { Alert02Icon, AlertCircleIcon, ArrowLeft01Icon, Clock01Icon, GitBranchIcon, Menu01Icon, PlayIcon, Search01Icon } from '@hugeicons/core-free-icons'
+import { Alert02Icon, AlertCircleIcon, ArrowLeft01Icon, CheckmarkCircle02Icon, Clock01Icon, Comment01Icon, GitBranchIcon, Menu01Icon, PlayIcon, Search01Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { type ReactNode, useState } from 'react'
@@ -15,7 +15,7 @@ import { ButtonLink } from '@/components/ui/button-link'
 import { EmptyState } from '@/components/ui/empty-state/empty-state'
 import { Icon, StopGlyph } from '@/components/ui/lib/icons'
 import { Property, PropertyList, PropertySection } from '@/components/ui/property'
-import { type AgentRun, type RunLog as Log, agentRunQuery, isActive, issueAgentsQuery, runLogQuery, runProtectionQuery } from '@/lib/api/agents'
+import { type AgentRun, type RunLog as Log, type RunReview, agentRunQuery, isActive, issueAgentsQuery, runLogQuery, runProtectionQuery } from '@/lib/api/agents'
 import { NotFoundError } from '@/lib/api/client'
 import { ago } from '@/lib/dates'
 import { useSession, useViewer } from '@/lib/session'
@@ -24,7 +24,7 @@ import { HowToProtect, isWarned } from './protection-note'
 import { RunLog } from './run-log'
 import { RunPullLink } from './run-pull-link'
 import styles from './runs.module.css'
-import { elapsed, reasonText, stateOf, summaryOf, useNow } from './runs'
+import { AGENT_VERDICT, elapsed, reasonText, stateOf, summaryOf, useNow } from './runs'
 import { StartDialog } from './start-dialog'
 import { StopDialog, useStopQuestion } from './stop-dialog'
 import { UnclearPush } from './unclear-push'
@@ -50,6 +50,17 @@ export function RunPage({ runId, onOpenNavigation }: { runId: string; onOpenNavi
           <Icon icon={Menu01Icon} size={18} />
         </Button>
         <nav aria-label="Breadcrumb" className={page.crumbs}>
+          {run?.review?.pullRequest && (
+            <>
+              <Link to="/pull-requests/$pullRequestId" params={{ pullRequestId: run.review.pullRequest.id }} className={page.back} aria-label={`Back to pull request #${run.review.number}`}>
+                <Icon icon={ArrowLeft01Icon} size={16} />
+                <span>#{run.review.number}</span>
+              </Link>
+              <span className={page.crumbSep} aria-hidden="true">
+                /
+              </span>
+            </>
+          )}
           {run?.issue && (
             <>
               <Link to="/issues/$issueKey" params={{ issueKey: run.issue.key }} className={page.back} aria-label={`Back to ${run.issue.key}`}>
@@ -62,7 +73,7 @@ export function RunPage({ runId, onOpenNavigation }: { runId: string; onOpenNavi
             </>
           )}
           <span className={page.crumbNumber} aria-current="page">
-            Agent run
+            {run?.review ? 'Agent review' : 'Agent run'}
           </span>
         </nav>
         <div className={page.headerActions}>{stop && <span className={page.wide}>{stop}</span>}</div>
@@ -112,16 +123,19 @@ function Run({ run }: { run: AgentRun }) {
     <div className={page.scroll}>
       <div className={page.layout}>
         <section className={page.head} aria-label="Run">
-          <h1 className={`${page.title} ${page.fixedTitle}`}>{run.issue?.title ?? `Work on ${run.issueKey}`}</h1>
+          <h1 className={`${page.title} ${page.fixedTitle}`}>{run.review ? `Review of ${run.review.pullRequest?.title ?? `pull request #${run.review.number}`}` : (run.issue?.title ?? `Work on ${run.issueKey}`)}</h1>
           <p className={page.facts}>
             <Badge tone={tone} dot pill>
               {label}
             </Badge>
             <span>
-              {run.starter?.name ?? 'Someone who has left'} started it {ago(run.createdAt)}
+              {run.review?.isAutomatic
+                ? `Began by itself after a run of ${run.starter?.name ?? 'someone who has left'}`
+                : `${run.starter?.name ?? 'Someone who has left'} ${run.review ? 'asked for it' : 'started it'}`}{' '}
+              {ago(run.createdAt)}
             </span>
           </p>
-          <Outcome run={run} log={log.data} />
+          {run.review ? <ReviewOutcome run={run} review={run.review} /> : <Outcome run={run} log={log.data} />}
           {warnings.map((warning) => (
             <p key={warning} className={`${noteStyles.note} ${styles.anywhere}`} data-tone="warning">
               {warning}
@@ -172,6 +186,56 @@ function Line({ mark, children }: { mark: ReactNode; children: ReactNode }) {
       {mark}
       <span>{children}</span>
     </li>
+  )
+}
+
+/** The same for a review, which changes nothing and leaves nothing behind but its comments. */
+function ReviewOutcome({ run, review }: { run: AgentRun; review: RunReview }) {
+  const needsSignIn = useNeedsSignIn(run)
+  const { verdict, findings, pullRequest } = review
+  let line: ReactNode
+  if (run.state === 'queued') {
+    line = (
+      <Line mark={<Icon icon={Clock01Icon} size={16} className={boxStyles.waiting} />}>
+        Waiting for its turn. Only one run at a time works for each person, and only a few on this server. It starts by itself.
+      </Line>
+    )
+  } else if (run.isStopping) {
+    line = <Line mark={<Icon icon={StopGlyph} size={16} className={boxStyles.waiting} />}>Stopping. A review that is already being posted may still arrive.</Line>
+  } else if (run.state === 'failed' || run.state === 'timed_out') {
+    line = <Line mark={<CheckGlyph state="failing" />}>{run.endReason ? reasonText(run.endReason) : 'It could not finish.'}</Line>
+  } else if (run.state === 'stopped') {
+    line = (
+      <Line mark={<Icon icon={StopGlyph} size={16} />}>
+        {run.endReason ? `Sprout stopped it. ${reasonText(run.endReason)}` : 'It was stopped before it had finished.'} Nothing was posted.
+      </Line>
+    )
+  } else if (verdict) {
+    line = (
+      <>
+        <Line mark={<Icon icon={verdict === 'no_issues' ? CheckmarkCircle02Icon : Comment01Icon} size={16} />}>
+          {AGENT_VERDICT[verdict]}
+          {findings ? `, with ${findings} ${findings === 1 ? 'finding' : 'findings'}` : ''}. It is posted as a comment, which neither approves nor blocks.
+        </Line>
+        {review.isOutdated && <Line mark={<Icon icon={Alert02Icon} size={16} />}>Out of date: something was pushed since.</Line>}
+      </>
+    )
+  } else return null
+  return (
+    <section className={`${boxStyles.box} ${styles.outcome}`} aria-label="Outcome">
+      <ul className={boxStyles.lines}>{line}</ul>
+      {!isActive(run) && (needsSignIn || pullRequest) && (
+        <div className={boxStyles.buttons}>
+          {needsSignIn ? (
+            <ConnectClaude isPrimary />
+          ) : (
+            <ButtonLink to="/pull-requests/$pullRequestId" params={{ pullRequestId: pullRequest!.id }} data-primary="" className={styles.button}>
+              Open pull request
+            </ButtonLink>
+          )}
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -297,10 +361,10 @@ function StartAgain({ issueKey }: { issueKey: string }) {
 function Side({ run, log }: { run: AgentRun; log: Log | undefined }) {
   const active = isActive(run)
   const now = useNow(active)
-  const protection = useQuery({ ...runProtectionQuery(run.id, useViewer()), enabled: run.canManage })
+  const protection = useQuery({ ...runProtectionQuery(run.id, useViewer()), enabled: run.canManage && !run.review })
   const branches = log && !log.hidden ? log.branches : []
   // Not said while a push is under way, or nobody knows how one ended.
-  const hasPushedNothing = log !== undefined && !log.hidden && branches.length === 0 && log.pushes.every(({ result }) => result === 'refused' || result === 'failed')
+  const hasPushedNothing = !run.review && log !== undefined && !log.hidden && branches.length === 0 && log.pushes.every(({ result }) => result === 'refused' || result === 'failed')
   return (
     <div className={pullStyles.sections}>
       <PropertySection id="run-facts" title="Run">
@@ -309,7 +373,19 @@ function Side({ run, log }: { run: AgentRun; log: Log | undefined }) {
             {run.startedAt === null ? 'Not started' : active ? `${elapsed(run, now)} of at most ${run.usualMinutes}` : elapsed(run, now)}
           </Property>
           <Property label="Program">Claude Code</Property>
-          <Property label="Issue">
+          {run.review && (
+            <Property label="Pull request">
+              {run.review.pullRequest ? (
+                <Link to="/pull-requests/$pullRequestId" params={{ pullRequestId: run.review.pullRequest.id }} className={noteStyles.link}>
+                  #{run.review.number}
+                </Link>
+              ) : (
+                `#${run.review.number}`
+              )}
+            </Property>
+          )}
+          {run.review?.commit && <Property label="Commit">{run.review.commit.slice(0, 7)}</Property>}
+          {!run.review && <Property label="Issue">
             {run.issue ? (
               <Link to="/issues/$issueKey" params={{ issueKey: run.issue.key }} className={noteStyles.link}>
                 {run.issue.key}
@@ -317,7 +393,7 @@ function Side({ run, log }: { run: AgentRun; log: Log | undefined }) {
             ) : (
               `${run.issueKey}, deleted`
             )}
-          </Property>
+          </Property>}
         </PropertyList>
       </PropertySection>
       {run.repositories.length > 0 && (
