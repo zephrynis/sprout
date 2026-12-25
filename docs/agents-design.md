@@ -72,6 +72,7 @@ Headless use on a plan is currently normal use: Anthropic's [help article](https
 ```ts
 interface Runner {
   check(): Promise<{ ready: boolean; problems: string[] }>        // includes a real network test
+  prepare(): Promise<void>                                        // begins that test early if it is due
   startSignIn(account: AccountId, method: 'subscription' | 'console'): Promise<SignInId>
   signIn(id: SignInId): Promise<SignInStatus>                     // output so far, and how it ended
   enterCode(id: SignInId, code: string): Promise<void>
@@ -545,6 +546,8 @@ Left to later steps: settings for the branch prefix and the tools image, which h
 - **What shuts pods in outlives the chart.** Pods of a run go on without the runner, so Helm keeps the policy that shuts all in, as it keeps the namespace. All other policies only open something, so they can go at any time.
 - **What a killed runner leaves is cleared up by the next.** It deletes the Secret of every pod it finds. A pod cannot start without its Secret. So nothing was handed over if there never was one, which shows because an empty one can be made in its place, or if Kubernetes says that the pod ended before its program started. Then the note that work or a push had begun is taken back, and it can be tried again. In every other case it counts as begun. A volume that was not made yet is made at the next start.
 - **Policies by run, not only by kind.** Fixed policies cannot tell the pods of one run from those of another, so the runner adds one for each private network. That is why its Role covers `networkpolicies`. It gains nothing by it: whoever can create pods there can already make one that counts as a gateway. The policy that shuts everything in belongs to the chart, so one that is missing or late never opens anything.
+- **Much of the wait before an agent works is pods starting**, seven for each run: a gateway and the fetch, then two short jobs for the account, another gateway, the tools and the agent. All but the gateways also wait for their network limits. That takes two seconds or more wherever the network plugin drops what it forbids, because the wait has to see two attempts in a row run out of time. The jobs for the account run while the gateway and the tools start. The agent still starts only once the account was checked and cleared.
+- **The runner's own test of the network counts for an hour**, and whatever starts after that waits for a new one. So opening the start dialog, or the account page while nobody is signed in, has the runner begin it early if it is due. It still has to end well before anything starts.
 - **Pods end without being deleted**, by moving their deadline, because deleting one deletes its output. The same deadline ends a run that is over its time while there is no runner.
 - **Pods can vanish at any time**, for example when a node is emptied. How a stage ended, and what a push did, is therefore kept in ConfigMaps. A push whose token may have been handed over is never tried again: if its pod is lost, the result is *unknown*.
 - **Output is kept only to a size**, 10 MB for each container unless a node is set up otherwise. A cursor is therefore a time and not a count.

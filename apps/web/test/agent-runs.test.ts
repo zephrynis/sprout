@@ -15,8 +15,8 @@ const vite = await createServer({
   resolve: { alias: { '@': `${root}src` } },
 })
 after(() => vite.close())
-const { readRunLog } = await vite.ssrLoadModule('/src/lib/api/agents.ts')
-const { isStillAbout, reasonText, summaryOf, timelineOf } = await vite.ssrLoadModule('/src/components/agents/runs.ts')
+const { readRunLog, withRun } = await vite.ssrLoadModule('/src/lib/api/agents.ts')
+const { doingNow, isStillAbout, reasonText, summaryOf, timelineOf } = await vite.ssrLoadModule('/src/components/agents/runs.ts')
 
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 12, minute)).toISOString()
 const said = (sequence: number, text = `${sequence}`) => ({ sequence, at: at(sequence), kind: 'message', text })
@@ -75,4 +75,23 @@ test('a question about stopping a run is never answered for another run or by an
   assert.equal(isStillAbout(target, undefined, 'ada.team'), false)
   assert.equal(isStillAbout(target, { ...shown, canManage: false }, 'ada.team'), false)
   assert.equal(isStillAbout(target, run('done', { id: 'one', canManage: true }), 'ada.team'), false)
+})
+
+test('an issue shows a run as soon as it is started, unless another one still goes on', () => {
+  const issue = (shown: object | null) => ({ isOn: true, repositories: [], run: shown })
+  const started = run('queued', { id: 'two', createdAt: at(5) })
+  assert.equal(withRun(undefined, started), undefined)
+  assert.equal(withRun(issue(null), started).run, started)
+  assert.equal(withRun(issue(run('done', { id: 'one' })), started).run, started)
+  assert.equal(withRun(issue(run('queued', { id: 'two', createdAt: at(5) })), started).run, started)
+  assert.equal(withRun(issue(run('working', { id: 'one' })), started).run.id, 'one')
+  // Such as an old one whose page someone has open.
+  assert.equal(withRun(issue(run('done', { id: 'three', createdAt: at(9) })), started).run.id, 'three')
+})
+
+test('says what it waits for until the agent works', () => {
+  const said = [null, 'fetch', 'work'].map((stage) => doingNow({ state: 'preparing', stage }))
+  assert.equal(new Set(said).size, 3)
+  assert.equal(said[1], 'Fetching the repository…')
+  assert.equal(doingNow({ state: 'working', stage: null }), 'Working…')
 })

@@ -13,6 +13,13 @@ export const RUN_STATE: Record<RunState, { label: string; tone: 'neutral' | 'inf
 }
 export const stateOf = (run: AgentRun) => (run.isStopping ? { label: 'Stopping', tone: 'neutral' as const } : RUN_STATE[run.state])
 
+/** What goes on while nothing is in the log yet. Most of the time before the work is containers starting. */
+export function doingNow({ state, stage }: Pick<AgentRun, 'state' | 'stage'>) {
+  if (state !== 'preparing') return 'Working…'
+  if (stage === null) return 'Starting a container to fetch the repository…'
+  return stage === 'fetch' ? 'Fetching the repository…' : 'Starting the agent’s containers…'
+}
+
 /** The run that someone was asked about, and whom the page showed then. */
 export interface StopTarget {
   id: string

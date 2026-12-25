@@ -148,6 +148,8 @@ async function call<T>(name: string, values: unknown[], schema: z.ZodType<T>, ti
 const nothing = z.null()
 
 export const runner = {
+  /** Has the runner test its network limits now if that is due, so that nobody has to wait for it later. */
+  prepare: () => call('prepare', [], nothing),
   startSignIn: (account: string, method: SignInMethod) => call('startSignIn', [account, method], z.uuid()),
   signIn: (id: string) => call('signIn', [id], signInSchema),
   enterCode: (id: string, code: string) => call('enterCode', [id, code], nothing),

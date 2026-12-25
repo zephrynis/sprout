@@ -288,7 +288,8 @@ describe('isolation', { skip }, () => {
         '[::1]:8080',
         '169.254.169.254:80',
         '168.63.129.16:80',
-        'host.docker.internal:445',
+        // Only Docker Desktop has this name. Elsewhere the address after it is the host.
+        ...(process.platform === 'linux' ? [] : ['host.docker.internal:445']),
         '172.17.0.1:22',
         `${world.codeHostAddress}:443`,
         `${world.codeHostAddress}:8080`,

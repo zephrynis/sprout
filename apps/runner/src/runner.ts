@@ -20,6 +20,11 @@ export type Stage = keyof StageInput
 export interface Runner {
   /** Whether work can start here. The real backends include a network test. */
   check(): Promise<{ ready: boolean; problems: string[] }>
+  /**
+   * Someone is probably about to start something. Begins the check if the last one no longer counts, and does
+   * not wait for it. Whatever then starts still waits until it has ended well.
+   */
+  prepare(): Promise<void>
 
   /** Lets a person sign in to Claude Code's own program. One attempt at a time for each account. */
   startSignIn(account: AccountId, method: SignInMethod): Promise<SignInId>

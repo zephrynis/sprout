@@ -17,7 +17,7 @@ import { PullStateIcon } from '@/components/pull-requests/pull-meta'
 import { Icon } from '@/components/ui/lib/icons'
 import { type AgentRun, type RunLog as Log, type RunPush, isActive } from '@/lib/api/agents'
 import styles from './runs.module.css'
-import { type Entry, timeOfDay, timelineOf, useNow } from './runs'
+import { type Entry, doingNow, timeOfDay, timelineOf, useNow } from './runs'
 
 const KEPT_FOR = 30 * 24 * 60 * 60_000
 
@@ -176,7 +176,7 @@ export function RunLog({ run, log }: { run: AgentRun; log: Log }) {
             <span className={activityStyles.entryMark}>
               <span className={styles.pulse} />
             </span>
-            <p className={`${styles.line} ${styles.now}`}>{run.state === 'preparing' ? 'Fetching the repository…' : 'Working…'}</p>
+            <p className={`${styles.line} ${styles.now}`}>{doingNow(run)}</p>
           </li>
         )}
       </ol>

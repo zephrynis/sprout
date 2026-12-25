@@ -40,12 +40,15 @@ export const githubAgents: AgentHost = {
   async protection(client, repo, branch) {
     const address = `${client.apiUrl}${repoPath(repo)}`
     const name = encodeURIComponent(branch)
+    const asked = client.request(`${address}/branches/${name}`)
+    // Not needed if the rules say enough.
+    asked.catch(() => {})
     // Rulesets can be read by whoever can read the repository.
     const rules = await client.request(`${address}/rules/branches/${name}`, { query: { per_page: 100 } })
     if (rules.status === 200 && parsed(client, z.array(z.object({ type: z.string() })), rules.data).some(({ type }) => type === 'pull_request')) {
       return 'protected'
     }
-    const found = await client.request(`${address}/branches/${name}`)
+    const found = await asked
     if (found.status !== 200 || rules.status !== 200) return 'unknown'
     // What the older kind of protection asks for is only shown to administrators, so all that is known is that there is some.
     return parsed(client, z.object({ protected: z.boolean() }), found.data).protected ? 'unknown' : 'missing'

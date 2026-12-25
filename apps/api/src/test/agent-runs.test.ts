@@ -50,6 +50,8 @@ let benClient: Client
 let teamId: string
 /** What the pretend agent does, for each issue. */
 let steps: Record<string, AgentStep[]> = {}
+/** How often the runner was told that someone is about to start something. */
+let prepared = 0
 /** Every fetch the runner was asked for. */
 let fetches: FetchInput[] = []
 /** Runs after the runner has done what it was asked and before it says so. */
@@ -73,6 +75,10 @@ class Runner extends FakeRunner {
     }
     await super.startStage(id, stage, given)
     await beforeAnswer?.(stage)
+  }
+
+  override async prepare() {
+    prepared++
   }
 
   override async requests(id: RunId) {
@@ -228,6 +234,26 @@ describe('starting', () => {
     assert.equal(issue.status, 'in_progress')
     assert.equal(issue.activity.at(-1).target, 'In progress')
     await becomes(started.body.id, 'done')
+  })
+
+  test('reads what it can at the same time, and has the runner get ready meanwhile', async () => {
+    const key = await createIssue()
+    const asked: string[] = []
+    let both!: () => void
+    const bothAsked = new Promise<void>((resolve) => (both = resolve))
+    // Neither is answered before the other was asked for.
+    setup.host.state.beforeAnswer = async (path) => {
+      if (!/\/branches\/main/.test(path)) return
+      asked.push(path)
+      if (asked.length === 2) both()
+      await Promise.race([bothAsked, new Promise((resolve) => setTimeout(resolve, 3000))])
+      assert.equal(asked.length, 2, 'asked for one after the other')
+    }
+    const before = prepared
+    const { status, body } = await preview(adaClient, key)
+    setup.host.state.beforeAnswer = null
+    assert.deepEqual([status, body.protection, asked.length], [200, 'missing', 2])
+    assert.equal(prepared, before + 1)
   })
 
   test('asks again if the issue changed in the meantime', async () => {
