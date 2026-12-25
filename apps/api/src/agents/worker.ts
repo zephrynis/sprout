@@ -10,13 +10,17 @@
 import { randomUUID } from 'node:crypto'
 import { and, asc, eq, inArray, isNotNull, lt, lte, max, notExists, or, sql } from 'drizzle-orm'
 import { ProviderError } from '../connections/client.ts'
+import type { Transaction } from '../connections/lock.ts'
 import { db } from '../db/client.ts'
-import { agentAccounts, agentRunBranches, agentRunEvents, agentRunRepositories, agentRuns, agentRunsAtRunner, repositories } from '../db/schema.ts'
+import { agentAccounts, agentReviews, agentRunBranches, agentRunEvents, agentRunRepositories, agentRuns, agentRunsAtRunner, pullRequestActions, repositories } from '../db/schema.ts'
 import { ApiError } from '../http.ts'
 import { notifyOfRun } from '../notify.ts'
 import { type Claimed, ClaimLost, type Run, mine, mustHoldClaim, save, whileMine } from './claim.ts'
 import { textOf } from './log.ts'
 import { CannotFetch, readToFetch, tokenToFetch } from './opening.ts'
+import { RunProblem } from './problem.ts'
+import { beginReview, isPosting, postReview } from './review-run.ts'
+import { reviewDraftsOf } from './reviews.ts'
 import { finishStarted, giveUpStarted, handleRequest, hasUnclearPush, preparePublishing } from './run-publishing.ts'
 import { RunnerRefusal, type StageEnd, runner, runnerInstalled } from './runner.ts'
 import { isActive, problemWith } from './runs.ts'
@@ -46,16 +50,6 @@ function runsAtOnce() {
   return Number.isInteger(value) && value > 0 ? value : 2
 }
 
-/** Ends the run at once, for a reason that will not go away. The message is for the starter. */
-class RunProblem extends Error {
-  /** See `needs` of a run. */
-  readonly needs: 'sign_in' | null
-
-  constructor(message: string, needs: RunProblem['needs'] = null) {
-    super(message)
-    this.needs = needs
-  }
-}
 /** All the time a run may take went by before its next stage could start. */
 class OutOfTime extends Error {}
 
@@ -185,7 +179,10 @@ async function failed(run: Claimed, error: unknown) {
   if (!isActive(run) || run.failingSince.getTime() > Date.now() - GIVE_UP_AFTER) return
   const what = error instanceof ProviderError ? error.message : 'The runner could not be reached or did not answer as expected.'
   // It is removed as soon as the runner can be reached again, which also ends whatever still runs.
-  await finish(run, run.stopRequestedAt ? 'stopped' : 'failed', run.endReason ?? what, { removeAt: new Date() })
+  const removeAt = new Date()
+  // Not 'stopped', which says that nothing was posted.
+  if (run.kind === 'review' && (await isPosting(run))) return finish(run, 'failed', `${what} It is not known whether the review was posted, so look at the pull request.`, { removeAt })
+  await finish(run, run.stopRequestedAt ? 'stopped' : 'failed', run.endReason ?? what, { removeAt })
 }
 
 // ---------------------------------------------------------------------------
@@ -209,6 +206,9 @@ async function advance(run: Claimed, proven?: readonly string[]) {
     const now = new Date()
     if (problem) await save(run, { stopRequestedAt: now, pushUntil: now, endReason: problem })
   }
+  // Its review may be there already, although no answer came. That is settled first and from the host alone,
+  // because once the runner has stopped the run, it no longer says that the work was done.
+  if (run.stopRequestedAt && run.kind === 'review' && (await postReview(run))) return finish(run, 'done', null)
   // Again each time, because it is not known whether an earlier one arrived. It does nothing twice.
   if (run.stopRequestedAt) await runner.stop(run.id)
 
@@ -221,7 +221,7 @@ async function advance(run: Claimed, proven?: readonly string[]) {
     const isRead = await readEvents(run)
     if (status.work.state === 'ended' && isRead) return end(run, status.work.end)
     // The agent waits for this, and what it leaves unpublished at its end comes the same way.
-    if (status.work.state === 'running' && !run.stopRequestedAt) await handleRequest(run, status.fetch, proven)
+    if (status.work.state === 'running' && !run.stopRequestedAt && run.kind === 'work') await handleRequest(run, status.fetch, proven)
     return
   }
   if (run.stopRequestedAt) return finish(run, 'stopped', run.endReason)
@@ -306,18 +306,24 @@ async function fetch(run: Claimed) {
   const [repository] = opened?.repositoryId ? await db.select().from(repositories).where(eq(repositories.id, opened.repositoryId)) : []
   if (!opened || !repository) throw new RunProblem('This workspace no longer shows the repository.')
 
-  const seen = await readToFetch(run, repository, { branch: opened.baseBranch, commit: opened.baseSha, follow: run.followsPullNumber === null ? null : opened.id })
-  if (!seen.canWrite) throw new CannotFetch(`The account it was started with can no longer change ${seen.name}.`)
+  const isReview = run.kind === 'review'
+  // The name that a review has for its commit is no branch at the host. Until the commit is fixed, this only makes
+  // sure that the starter can read the repository.
+  const from = isReview && !opened.baseSha ? null : { branch: opened.baseBranch, commit: opened.baseSha, follow: run.followsPullNumber === null ? null : opened.id }
+  const seen = await readToFetch(run, repository, from)
+  if (!isReview && !seen.canWrite) throw new CannotFetch(`The account it was started with can no longer change ${seen.name}.`)
 
   // Before access is given, and never taken back. If this is tried again, it starts from the same commit.
   if (seen.visibility !== 'public' && !run.openedPrivateAt) await save(run, { openedPrivateAt: new Date() })
-  const base = { name: opened.baseBranch, commit: seen.commit }
+  // Its files are named as they are at this moment, and the text says where they will be.
+  const start = isReview && !opened.baseSha ? await beginReview(run, repository, opened.name) : seen.commit
+  const base = { name: opened.baseBranch, commit: start }
   // The first is the one that is checked out.
   let branches: { name: string; commit: string }[]
   if (seen.tips) {
     const [followed, ...others] = await pinTakenOver(run, opened.id, seen.visibility, seen.tips)
     branches = [followed, base, ...others]
-  } else branches = [{ ...base, commit: await pinCommit(run, opened.id, seen.visibility, seen.commit) }]
+  } else branches = [{ ...base, commit: await pinCommit(run, opened.id, seen.visibility, start) }]
   const token = await tokenToFetch(repository)
   await startStage(
     run,
@@ -358,11 +364,15 @@ const reserveAccount = (run: Claimed) =>
 async function work(run: Claimed, proven?: readonly string[]) {
   const [account] = run.accountId ? await db.select().from(agentAccounts).where(eq(agentAccounts.id, run.accountId)) : []
   mustBeAgreedTo(run, account)
-  const publish = (await preparePublishing(run, proven)) ?? undefined
+  // An agent that reviews gets no way to change or publish anything or to say something elsewhere, and cannot run what it reads.
+  const allowed =
+    run.kind === 'review'
+      ? { readOnly: true as const }
+      : { issue: run.issueId !== null, publish: (await preparePublishing(run, proven)) ?? undefined, ...(run.offered.length > 0 && { canOpen: true }) }
   const volumeId = await reserveAccount(run)
   if (!volumeId) return
   run.stage = 'work'
-  await startStage(run, () => runner.startWork(run.id, { account: volumeId, prompt: run.input, issue: run.issueId !== null, publish, ...(run.offered.length > 0 && { canOpen: true }) }), {
+  await startStage(run, () => runner.startWork(run.id, { account: volumeId, prompt: run.input, ...allowed }), {
     not_found: 'Claude Code is no longer connected.',
     expires_soon: 'The sign-in to Claude Code ends before the work could be done. Connect it again.',
   })
@@ -392,7 +402,11 @@ const LIMITS = {
 }
 
 async function end(run: Claimed, how: StageEnd) {
-  if (how.outcome === 'done') return finish(run, 'done', null)
+  if (how.outcome === 'done') {
+    // Its answer is worth nothing until it is posted, so only then is it done.
+    if (run.kind === 'review' && !(await postReview(run))) return finish(run, 'stopped', run.endReason)
+    return finish(run, 'done', null)
+  }
   if (how.outcome === 'stopped') return finish(run, 'stopped', run.endReason)
   if (how.outcome === 'timed_out') return finish(run, 'timed_out', LIMITS[how.limit])
   switch (how.reason) {
@@ -435,6 +449,8 @@ async function finish(
     stage: null,
     endReason,
     needs,
+    // It holds the code that was reviewed, which is not Sprout's to keep.
+    ...(run.kind === 'review' && { input: '' }),
     endedAt: now,
     pushUntil: now,
     failingSince: null,
@@ -443,11 +459,26 @@ async function finish(
   // Together, so that an end is told once, and only by the instance that saved it.
   await db.transaction(async (tx) => {
     await save(run, changes, tx)
+    if (run.kind === 'review') await closeReview(tx, run.id)
+    else if (state === 'done') await reviewDraftsOf(tx, run)
     // Whoever stopped it knows, unless there is something left to do. Without anyone having done so, there is a reason.
     if (state !== 'stopped' || endReason || isUnclear) await notifyOfRun(tx, run)
   })
   // Only after saving, which shows that this instance was not replaced. If it fails, `clearUp` does it.
   if (stopPending) await passOnStop(run).catch(() => {})
+}
+
+/**
+ * Nothing about a review stays open once its run has ended, however that came. If it was given up while nobody
+ * knew whether the host had taken the review, that is what the records say.
+ */
+async function closeReview(tx: Transaction, runId: string) {
+  await tx.update(agentReviews).set({ places: null }).where(eq(agentReviews.runId, runId))
+  await tx.update(agentReviews).set({ verdict: null, findings: null }).where(and(eq(agentReviews.runId, runId), eq(agentReviews.posting, 'started')))
+  await tx
+    .update(pullRequestActions)
+    .set({ result: 'unknown' })
+    .where(and(eq(pullRequestActions.requestId, runId), eq(pullRequestActions.action, 'agent_review'), eq(pullRequestActions.result, 'started')))
 }
 
 // ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 **Status: being built in the steps of section 12. So far there are the tables and settings of step 2, the runner interface of step 3, the Docker containers and gateway of step 4, signing in to Claude Code of step 5, fetching and working of step 6, publishing of step 7, the screens of step 8, the Kubernetes backend and Helm values of step 10, several repositories in a run of step 11, and follow-up runs of step 13. An agent can also [work with its issue](#working-with-the-issue). An agent can work on an issue in the repositories it needs and open draft pull requests, in public repositories on github.com. That has [not been tried with the real GitHub](agents-publishing.md#the-provider-trial). It can be [installed on Kubernetes](agents-kubernetes.md); with Compose that is step 9.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
 
-First release: someone presses **Start work** on an issue. An agent works on it in isolated containers, with the browser closed if they like. It pushes to its own branches as often as it wants, in one or more repositories, and opens linked draft pull requests. They are reviewed and merged in Sprout by people. Claude Code comes first; GitHub's native stacks, Codex, triage and summaries come later.
+First release: someone presses **Start work** on an issue. An agent works on it in isolated containers, with the browser closed if they like. It pushes to its own branches as often as it wants, in one or more repositories, and opens linked draft pull requests. They are reviewed and merged in Sprout by people, and [another agent can review them too](agents-reviews.md). Claude Code comes first; GitHub's native stacks, Codex, triage and summaries come later.
 
 ## 1. The design in short
 
@@ -282,7 +282,7 @@ Today `actAs` refuses to act without a live browser session, and its comment say
 - open a draft pull request from a run's branch, into the starting branch or another of the run's branches;
 - edit the title, description and base of the run's own pull requests while they are not frozen. Grouping them as a native stack comes later.
 
-Merge, auto-merge, approve, review and *ready* are not part of it, so there is no code path to call.
+Merge, auto-merge, approve, review and *ready* are not part of it, so there is no code path to call. A run that [reviews](agents-reviews.md) has a permission of its own, `actForReview`, for posting one review that only comments.
 
 ### Several repositories
 
@@ -357,13 +357,14 @@ All new tables, so migrations stay additive.
 | Table | Main contents |
 | --- | --- |
 | `agent_accounts` | Person, provider, random volume ID, status, kind of account, end date, the runner's ID of an attempt under way. **No credential** |
-| `agent_settings` | Workspace, tools image, allowed hosts, branch prefix, whether private-to-public publishing is allowed, whether workflow files may be changed |
+| `agent_settings` | Workspace, tools image, allowed hosts, branch prefix, whether private-to-public publishing is allowed, whether workflow files may be changed, whether drafts are reviewed automatically |
 | `agent_excluded_repositories` | Repository by its host's own ID, so that hiding and showing it again keeps it excluded; who excluded it |
-| `agent_runs` | Workspace, issue, the run and pull request it goes on with, starter, connection, account, state, stage, exact input, the repositories it may open, branch prefix, private mark, end of the permission to push, limits, committer address of its commits, warnings for the starter, reason for ending, request ID, times |
+| `agent_runs` | Workspace, kind (work or review), issue, the run and pull request it goes on with, starter, connection, account, state, stage, exact input, whether its drafts are reviewed, the repositories it may open, branch prefix, private mark, end of the permission to push, limits, committer address of its commits, warnings for the starter, reason for ending, request ID, times |
 | `agent_run_repositories` | Each repository the run opened: access and visibility at that moment, starting branch and commit, how far the download is |
 | `agent_run_branches` | Run and repository, name, the branch below it, exact last commit pushed, whether anyone else has changed it, whether an earlier run made it and where it was then, pull request |
 | `agent_run_pushes` | Run, branch, commit before and after, the branch below it, rewritten or not, result or reason for refusal, who settled an unclear one, time |
 | `agent_run_events` | Run, sequence number, kind, short text, time |
+| `agent_reviews` | For a run that reviews: the pull request's number, the commit, verdict, number of findings, how far posting has got, the host's ID of the review |
 
 Together these keep the audit trail: who started what, where it could push, and every push and refusal. Stacks need little storage: pull requests already record their source and target branches, and gain a nullable stack number from GitHub. Notifications gain a link to a run for *finished*, *failed* and *needs you*, which means relaxing one existing check on that table.
 

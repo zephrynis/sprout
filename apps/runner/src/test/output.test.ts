@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { claudeReader } from '../claude/output.ts'
+import { maxEventText } from '../runner.ts'
 
 const read = (...entries: unknown[]) => {
   const reader = claudeReader()
@@ -86,6 +87,34 @@ test('says how it ended, in words of its own', () => {
   }
   const [other] = end({ ...failed, api_error_status: 529 })
   assert.ok('end' in other && other.end.outcome === 'failed' && other.end.reason === 'error' && other.end.message.includes('529'))
+})
+
+test('nothing of a long message is lost', () => {
+  const text = `${'A line.\n'.repeat(700)}${'x'.repeat(5000)}${'😀'.repeat(3000)}`
+  const texts = read({ type: 'assistant', message: { content: [{ type: 'text', text }] } }).map((output) => ('event' in output && output.event.kind === 'message' ? output.event.text : ''))
+  assert.equal(texts.join(''), text)
+  assert.ok(texts.every((piece) => piece.length <= maxEventText))
+  // It would throw at half a character.
+  texts.forEach(encodeURIComponent)
+  assert.ok(texts[0].endsWith('A line.\n'))
+})
+
+test('hides secrets before a message is cut, so that none is left in two parts', () => {
+  const before = 'x'.repeat(maxEventText - 40) + ' '
+  const after = ' after ' + 'y'.repeat(100)
+  for (const secret of ['-----BEGIN RSA PRIVATE KEY-----\nprivate material here\n-----END RSA PRIVATE KEY-----', 'ghp_' + 'A'.repeat(64)]) {
+    const events = read({ type: 'assistant', message: { content: [{ type: 'text', text: before + secret + after }] } })
+    const texts = events.map((output) => ('event' in output && output.event.kind === 'message' ? output.event.text : ''))
+    assert.equal(texts.length, 2)
+    assert.equal(texts.join(''), `${before}[hidden]${after}`)
+  }
+})
+
+test('hides the whole of a key in what a command says, of which only the end is kept', () => {
+  const key = `-----BEGIN PRIVATE KEY-----\n${'k'.repeat(maxEventText)}\n-----END PRIVATE KEY-----`
+  assert.deepEqual(read(use('a', 'mcp__sprout_tools__run', { command: 'cat key' }), result('a', `Exit code: 0\n${key}\nDone.`)), [
+    { event: { kind: 'command', command: 'cat key', exitCode: 0, output: '[hidden]\nDone.' } },
+  ])
 })
 
 test('names the repository that was opened or published to', () => {

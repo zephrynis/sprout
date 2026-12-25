@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useState, type ComponentProps } from 'react'
 import { PullAgent } from '@/components/agents/pull-agent'
+import { AgentReviewer, AskAgent } from '@/components/agents/pull-review'
 import { StatusGlyph } from '@/components/issues/issue-meta'
 import issueStyles from '@/components/issues/issue-properties.module.css'
 import { messageOf } from '@/components/settings/form-footer'
@@ -11,9 +12,11 @@ import { Icon } from '@/components/ui/lib/icons'
 import { MultiMenu } from '@/components/ui/option-menu'
 import { PropertySection } from '@/components/ui/property'
 import { Tooltip } from '@/components/ui/tooltip/tooltip'
+import { pullReviewsQuery } from '@/lib/api/agents'
 import { type PullRequest, checksQuery, choicesQuery, useLinkIssue } from '@/lib/api/pull-requests'
 import { issuesQuery } from '@/lib/api/queries'
 import { copyText } from '@/lib/copy-text'
+import { useViewer } from '@/lib/session'
 import { PickDialog } from './pick-dialog'
 import { CHECKS_LABEL, CheckGlyph } from './pull-meta'
 import styles from './pull-properties.module.css'
@@ -34,6 +37,7 @@ function Reviewers({ pull, actions }: { pull: PullRequest; actions: PullActions 
   const [isChoosing, setIsChoosing] = useState(false)
   const choices = useQuery({ ...choicesQuery(pull.id), enabled: isChoosing })
   const [picked, setPicked] = useState<string[] | null>(null)
+  const agents = useQuery(pullReviewsQuery(pull.id, useViewer())).data
   const waiting = pull.reviewers.filter(({ state }) => state === 'pending')
   const people = (choices.data?.reviewers ?? []).filter(({ id }) => id !== pull.author?.id)
 
@@ -59,8 +63,10 @@ function Reviewers({ pull, actions }: { pull: PullRequest; actions: PullActions 
             </span>
           </li>
         ))}
-        {pull.reviewers.length === 0 && <li className={issueStyles.muted}>Nobody yet.</li>}
+        {agents?.run?.review && <AgentReviewer key={agents.run.id} run={agents.run} review={agents.run.review} pull={pull} />}
+        {pull.reviewers.length === 0 && !agents?.run && <li className={issueStyles.muted}>Nobody yet.</li>}
       </ul>
+      {agents?.canAsk && <AskAgent pull={pull} isAgain={agents.run !== null} />}
       {actions.can('request_reviewers') && (
         <MultiMenu
           label="Ask for a review"

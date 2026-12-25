@@ -6,7 +6,7 @@ import { randomInt } from 'node:crypto'
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { type Auth, requireSession } from '../auth.ts'
-import { actAs, actingAccounts } from '../connections/actor.ts'
+import { type ActingAccount, actAs, actingAccounts } from '../connections/actor.ts'
 import type { Transaction } from '../connections/lock.ts'
 import { asApiError } from '../connections/service.ts'
 import { findProvider } from '../connections/registry.ts'
@@ -15,6 +15,7 @@ import { findRepository } from '../pulls/repositories.ts'
 import {
   agentAccounts,
   agentExcludedRepositories,
+  agentReviews,
   agentRunBranches,
   agentRunRepositories,
   agentRuns,
@@ -118,14 +119,14 @@ export const accountsChanged = () =>
   refuse('accounts_changed', 'The accounts this would use have changed since you opened this. Look at them again, then start it.')
 
 /**
- * Everything a run needs, checked as the person who is about to start it. `shown` are the accounts they
- * agreed to. They never choose one: if Sprout would use others by now, nothing is started.
+ * The accounts that a run in one repository needs, of the person who is about to start it. `shown` are those
+ * they agreed to. They never choose one: if Sprout would use others by now, nothing is started.
  */
-export async function prepareIn(auth: Auth, repositoryId: string, shown?: RunAccounts) {
-  const { repository, integration } = await findRepository(auth, repositoryId)
-  const host = findProvider(integration.provider).code?.agents
+export async function prepareAccounts(auth: Auth, { repository, integration }: Awaited<ReturnType<typeof findRepository>>, shown?: RunAccounts) {
+  const provider = findProvider(integration.provider)
+  const host = provider.code?.agents
   if (!host) throw refuse('not_supported', `Agents cannot work with ${integration.name} yet.`)
-  const problem = await problemWith(db, { workspaceId: auth.workspace.id, userId: auth.user.id }, [repositoryId])
+  const problem = await problemWith(db, { workspaceId: auth.workspace.id, userId: auth.user.id }, [repository.id])
   if (problem) throw refuse('agents_off', problem)
 
   const [account] = await db
@@ -142,6 +143,29 @@ export async function prepareIn(auth: Auth, repositoryId: string, shown?: RunAcc
   if (account.expiresAt && account.expiresAt.getTime() < Date.now() + USUAL_RUN_MS) {
     throw refuse('expires_soon', 'Your sign-in to Claude Code ends before the work could be done. Connect it again first.')
   }
+  // There may be none, which `actAs` then says.
+  return { provider, host, account, acting }
+}
+
+/** Checks once more that both are as they were. Neither can change from here on until the run is saved with them. */
+export async function holdAccounts(tx: Transaction, auth: Auth, account: typeof agentAccounts.$inferSelect, acting: ActingAccount) {
+  const [stillSignedIn] = await tx
+    .select({ id: agentAccounts.id })
+    .from(agentAccounts)
+    .where(and(eq(agentAccounts.id, account.id), eq(agentAccounts.revision, account.revision), eq(agentAccounts.status, 'connected')))
+    .for('share')
+  const [stillConnected] = await tx
+    .select({ config: connections.config })
+    .from(connections)
+    .where(and(eq(connections.id, acting.connectionId), eq(connections.userId, auth.user.id)))
+    .for('share')
+  if (!stillSignedIn || !stillConnected || stillConnected.config.access === 'identify') throw accountsChanged()
+}
+
+/** Everything a run needs that changes one repository, checked as the person who is about to start it. */
+export async function prepareIn(auth: Auth, repositoryId: string, shown?: RunAccounts) {
+  const { repository, integration } = await findRepository(auth, repositoryId)
+  const { host, account, acting } = await prepareAccounts(auth, { repository, integration }, shown)
 
   // As themselves, so that nobody gets an agent to read what they cannot.
   const seen = await actAs(auth, integration, repository.id, (actor) => host.repository(actor, repository), acting?.connectionId).catch(asApiError)
@@ -191,7 +215,10 @@ export async function previewRun(auth: Auth, wanted: Wanted) {
   const { input, authors, choices, leftOut, account, acting } = await prepare(auth, wanted)
   // While the person reads. Without this, the test could hold up the start.
   void runner.prepare().catch(() => {})
-  const [settings] = await db.select({ allowPrivateToPublic: agentSettings.allowPrivateToPublic }).from(agentSettings).where(eq(agentSettings.workspaceId, auth.workspace.id))
+  const [settings] = await db
+    .select({ allowPrivateToPublic: agentSettings.allowPrivateToPublic, reviewDrafts: agentSettings.reviewDrafts })
+    .from(agentSettings)
+    .where(eq(agentSettings.workspaceId, auth.workspace.id))
   return {
     input,
     /** Goes between `input` and a note, when there is one that is not in it yet. */
@@ -204,6 +231,8 @@ export async function previewRun(auth: Auth, wanted: Wanted) {
     /** Whether opening a private one ends publishing to public ones. */
     keepsPrivateApart: !settings?.allowPrivateToPublic,
     ...accountsShown(auth, account, acting),
+    /** Another agent then reviews its drafts with the same accounts. To be sent back with the start, which agrees to that. */
+    reviewsDrafts: settings?.reviewDrafts ?? false,
     usualMinutes: USUAL_RUN_MS / 60_000,
   }
 }
@@ -243,11 +272,11 @@ export const findByRequest = async (auth: Auth, requestId: string) => {
 /**
  * Puts a run in the queue, and the issue in progress. `input` is the text the person saw and `accounts`
  * whose work it would be: if either would be another one by now, they have to look again. The same
- * `requestId` is the same press of a button.
+ * `requestId` is the same press of a button. `reviewsDrafts` is what they were told about reviews of its drafts.
  */
 export async function startRun(
   auth: Auth,
-  { input, requestId, accounts, ...wanted }: Wanted & { input: string; requestId: string; accounts: RunAccounts },
+  { input, requestId, accounts, reviewsDrafts, ...wanted }: Wanted & { input: string; requestId: string; accounts: RunAccounts; reviewsDrafts: boolean },
 ): Promise<Run> {
   requireSession(auth)
   const earlier = await findByRequest(auth, requestId)
@@ -264,18 +293,8 @@ export async function startRun(
   const prefix = settings.branchPrefix.replaceAll('{user}', acting.name)
 
   return db.transaction(async (tx) => {
-    // Asking the code host took a while. From here on neither can change until the run is saved with them.
-    const [stillSignedIn] = await tx
-      .select({ id: agentAccounts.id })
-      .from(agentAccounts)
-      .where(and(eq(agentAccounts.id, account.id), eq(agentAccounts.revision, account.revision), eq(agentAccounts.status, 'connected')))
-      .for('share')
-    const [stillConnected] = await tx
-      .select({ config: connections.config })
-      .from(connections)
-      .where(and(eq(connections.id, acting.connectionId), eq(connections.userId, auth.user.id)))
-      .for('share')
-    if (!stillSignedIn || !stillConnected || stillConnected.config.access === 'identify') throw accountsChanged()
+    // Asking the code host took a while.
+    await holdAccounts(tx, auth, account, acting)
     const [run] = await tx
       .insert(agentRuns)
       .values({
@@ -287,6 +306,7 @@ export async function startRun(
         accountId: account.id,
         accountRevision: account.revision,
         input,
+        reviewsDrafts,
         offeredPrivate: ready.choices.some(({ isPrivate }) => isPrivate),
         offered: usable.length > 1 ? ready.choices.map(({ id, name, canWrite, canPublish }) => ({ id, name, canWrite, canPublish })) : [],
         branchPrefix: `${prefix}/${issue.key.toLowerCase()}-${shortId()}`,
@@ -296,6 +316,11 @@ export async function startRun(
       .returning()
     // The other press was a moment faster, and this waited for it.
     if (!run) return (await tx.select().from(agentRuns).where(and(eq(agentRuns.starterId, auth.user.id), eq(agentRuns.requestId, requestId))))[0]
+    // The reviews use the starter's accounts too, so they agree to exactly what the workspace wants now.
+    const [now] = await tx.select({ reviewDrafts: agentSettings.reviewDrafts }).from(agentSettings).where(eq(agentSettings.workspaceId, auth.workspace.id)).for('share')
+    if (reviewsDrafts !== (now?.reviewDrafts ?? false)) {
+      throw refuse('reviews_changed', 'Whether another agent reviews the drafts has changed since you opened this. Look at it again, then start it.')
+    }
     // The only one is needed in any case, so it is fetched before the work. Of several, the agent opens what it needs.
     if (usable.length === 1) {
       const [{ repository, name, visibility, branch }] = usable
@@ -453,6 +478,33 @@ async function aboutRun(run: Run) {
   }
 }
 
+/** What a review is about and what came of it. The findings are in the pull request, which every member can read. */
+async function aboutReview(run: Run) {
+  const [found] = await db
+    .select({
+      review: agentReviews,
+      pull: { id: pullRequests.id, title: pullRequests.title, state: pullRequests.state, headSha: pullRequests.headSha },
+    })
+    .from(agentReviews)
+    .innerJoin(agentRunRepositories, eq(agentRunRepositories.runId, agentReviews.runId))
+    .leftJoin(pullRequests, and(eq(pullRequests.repositoryId, agentRunRepositories.repositoryId), eq(pullRequests.number, agentReviews.number)))
+    .where(eq(agentReviews.runId, run.id))
+  if (!found) return null
+  const { review, pull } = found
+  const isPosted = review.posting === 'done'
+  return {
+    number: review.number,
+    /** Null if this workspace no longer shows it. */
+    pullRequest: pull && { id: pull.id, title: pull.title, state: pull.state },
+    isAutomatic: review.isAutomatic,
+    commit: review.headSha,
+    verdict: isPosted ? (review.verdict as 'no_issues' | 'changes_needed') : null,
+    findings: isPosted ? review.findings : null,
+    /** Something was pushed since. */
+    isOutdated: pull !== null && review.headSha !== null && pull.headSha !== review.headSha,
+  }
+}
+
 /**
  * What any member may see. Nothing of the log, which can quote code: reading that takes access to
  * every repository the run opened, and comes with its page.
@@ -463,7 +515,10 @@ export async function showRun(auth: Auth, id: string) {
   const isUnclear = isManager && (await hasUnclearPush(id))
   return {
     id: run.id,
+    kind: run.kind as 'work' | 'review',
+    /** The issue's key, or `#12` for a review. */
     issueKey: run.issueKey,
+    review: run.kind === 'review' ? await aboutReview(run) : null,
     state: run.state,
     /** While it is prepared: null until the repository is being fetched, and `work` once that is done. */
     stage: run.state === 'preparing' ? run.stage : null,
@@ -510,7 +565,8 @@ export async function showForIssue(auth: Auth, issueKey: string) {
 /** Whether anything keeps the branches a run started from safe, for the people who can manage it. */
 export async function showProtection(auth: Auth, id: string) {
   const { run } = await findRun(auth, id)
-  if (!mayManage(auth, run)) return []
+  // One that reviews can push to none.
+  if (!mayManage(auth, run) || run.kind === 'review') return []
   const rows = await db
     .select({ repository: repositories, branch: agentRunRepositories.baseBranch })
     .from(agentRunRepositories)

@@ -23,6 +23,8 @@ const startBody = z.object({
   requestId: z.uuid(),
   /** The accounts it would use, as the preview named them. */
   accounts: z.object({ claude: z.string().min(1).max(100), connectionId: z.uuid() }),
+  /** Whether the preview said that another agent reviews its drafts with these accounts. */
+  reviewsDrafts: z.boolean().default(false),
 })
 
 const followUpBody = z.object({

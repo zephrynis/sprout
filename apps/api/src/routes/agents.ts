@@ -17,9 +17,10 @@ const switches = {
   enabled: agentSettings.enabled,
   allowPrivateToPublic: agentSettings.allowPrivateToPublic,
   allowWorkflowChanges: agentSettings.allowWorkflowChanges,
+  reviewDrafts: agentSettings.reviewDrafts,
 }
 const settingsBody = z
-  .object({ enabled: z.boolean(), allowPrivateToPublic: z.boolean(), allowWorkflowChanges: z.boolean() })
+  .object({ enabled: z.boolean(), allowPrivateToPublic: z.boolean(), allowWorkflowChanges: z.boolean(), reviewDrafts: z.boolean() })
   .partial()
   .refine((changes) => Object.values(changes).some((value) => value !== undefined), 'Nothing to change.')
 const excludeBody = z.object({ repositoryId: z.uuid() })
@@ -57,7 +58,7 @@ async function settingsOf(workspaceId: string) {
     /** Whose settings these are, so that a page never shows one workspace's switches as another's. */
     workspaceId,
     isInstalled: runnerInstalled(),
-    ...(settings ?? { enabled: false, allowPrivateToPublic: false, allowWorkflowChanges: false }),
+    ...(settings ?? { enabled: false, allowPrivateToPublic: false, allowWorkflowChanges: false, reviewDrafts: false }),
     excludedRepositories,
     /** Those the workspace shows, excluded ones too. */
     repositories: shown.map(({ repository, integration, problem }) => ({

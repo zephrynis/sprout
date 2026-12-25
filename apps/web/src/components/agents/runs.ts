@@ -1,6 +1,7 @@
 /** How a run is put in words, and its log in order. */
 import { useEffect, useState } from 'react'
 import { type AgentRun, type ReadableLog, type RunEvent, type RunPull, type RunPush, type RunState, isActive } from '@/lib/api/agents'
+import type { AgentVerdict } from '@/lib/api/pull-requests'
 
 export const RUN_STATE: Record<RunState, { label: string; tone: 'neutral' | 'info' | 'success' | 'danger' }> = {
   queued: { label: 'Waiting', tone: 'neutral' },
@@ -11,6 +12,9 @@ export const RUN_STATE: Record<RunState, { label: string; tone: 'neutral' | 'inf
   stopped: { label: 'Stopped', tone: 'neutral' },
   timed_out: { label: 'Out of time', tone: 'danger' },
 }
+/** What a review by an agent came to. */
+export const AGENT_VERDICT: Record<AgentVerdict, string> = { no_issues: 'No issues found', changes_needed: 'Changes needed' }
+
 export const stateOf = (run: AgentRun) => (run.isStopping ? { label: 'Stopping', tone: 'neutral' as const } : RUN_STATE[run.state])
 
 /** What goes on while nothing is in the log yet. Most of the time before the work is containers starting. */
@@ -26,6 +30,7 @@ export function doingNow({ state, stage, canOpen }: Pick<AgentRun, 'state' | 'st
 export interface StopTarget {
   id: string
   viewer: string
+  isReview?: boolean
 }
 
 /** Whether a question about stopping a run is still about what the page shows. If not, it must not be answered. */
@@ -78,9 +83,12 @@ export type Entry = { key: string; at: string } & (
   | Extract<RunEvent, { kind: 'files' }>
 )
 
-/** The agent's last words, once it has finished. They are shown above the log instead of in it. */
+/**
+ * The agent's last words, once it has finished. They are shown above the log instead of in it. Those of a review
+ * are for Sprout, which has made a review of them.
+ */
 export function summaryOf(run: AgentRun, log: ReadableLog) {
-  if (run.state !== 'done') return null
+  if (run.state !== 'done' || run.kind === 'review') return null
   return log.events.findLast((event) => event.kind === 'message') ?? null
 }
 

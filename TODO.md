@@ -168,6 +168,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
   - Sending an agent back to a pull request it opened, with the open comments and failing checks. It adds commits to the same branch. If someone else pushes there while it works, it cannot publish any more until *sync* exists.
   - Commenting on the issue it works on, reading new comments there and moving it between Todo and In progress ([how](docs/agents-design.md#working-with-the-issue)). A comment does not make a finished agent go on: that takes a person.
   - Can be [installed on Kubernetes](docs/agents-kubernetes.md) with the Helm chart. Tried on a local cluster with the real images, except for a dummy in place of Claude Code.
+  - [Reviewing a pull request](docs/agents-reviews.md), when someone asks or automatically after a run. It only comments. Not tried with the real GitHub.
   - Still missing: that trial, and a supported way to install it with Compose.
 - [ ] Issue relations: blocked by / blocking, related issues (the API returns these empty)
 - [x] Deleting issues

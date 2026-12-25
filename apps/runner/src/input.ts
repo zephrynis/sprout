@@ -88,6 +88,14 @@ export const workInputSchema = z.strictObject({
   issue: z.boolean().optional(),
   /** Whether the agent may ask for repositories while it works. Without it, asking is not offered to it. */
   canOpen: z.boolean().optional(),
+  /**
+   * The agent can only read files. It gets no tool that runs a command, so nothing of the repository's
+   * code ever runs, and nothing it reads can be sent anywhere but to Anthropic.
+   */
+  readOnly: z.literal(true).optional(),
+}).refine(({ publish, issue, canOpen, readOnly }) => !(readOnly && (publish || issue || canOpen)), {
+  message: 'Cannot publish, open repositories or use the issue if it can only read',
+  path: ['readOnly'],
 })
 export type WorkInput = z.infer<typeof workInputSchema>
 

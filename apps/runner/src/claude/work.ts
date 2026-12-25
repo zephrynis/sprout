@@ -19,23 +19,38 @@ export const workFlags = [
   '--verbose',
 ]
 
+/**
+ * For work that only reads, such as a review. Claude Code does not even hear of the command server, so
+ * code that someone wants to have run, or wants to have say something, never gets to.
+ */
+export const readFlags = [
+  '--restricted',
+  ...['--tools', 'Read,Glob,Grep'],
+  '--strict-mcp-config',
+  ...['--permission-mode', 'dontAsk'],
+  ...['--allowedTools', 'Read'],
+  '--no-session-persistence',
+  ...['--output-format', 'stream-json'],
+  '--verbose',
+]
+
 const toolsUrl = 'http://tools:8811/'
 
 async function work() {
   // The commands run as another user in the same group, who has to be able to change what is made here.
   process.umask(0o002)
   const line = await new Promise<string>((resolve) => createInterface({ input: process.stdin }).once('line', resolve))
-  const { prompt, turns } = JSON.parse(line) as { prompt: string; turns: number }
+  const { prompt, turns, readOnly = false } = JSON.parse(line) as { prompt: string; turns: number; readOnly?: boolean }
 
   const { TOOLS_TOKEN, COMMAND_SECONDS, ...env } = process.env
   const headers = { Authorization: `Bearer ${TOOLS_TOKEN}` }
   const mcp = `${env.HOME}/mcp.json`
-  writeFileSync(mcp, JSON.stringify({ mcpServers: { sprout_tools: { type: 'http', url: toolsUrl, headers } } }), { mode: 0o600 })
+  if (!readOnly) writeFileSync(mcp, JSON.stringify({ mcpServers: { sprout_tools: { type: 'http', url: toolsUrl, headers } } }), { mode: 0o600 })
 
   // It first makes the working copy. If that never ends, the limit on silence ends all this.
   while (!(await fetch(toolsUrl, { headers, redirect: 'error' }).then(({ status }) => status === 405, () => false))) await sleep(300)
 
-  const child = spawn('claude', ['-p', ...workFlags, '--max-turns', String(turns), '--mcp-config', mcp], {
+  const child = spawn('claude', ['-p', ...(readOnly ? readFlags : [...workFlags, '--mcp-config', mcp]), '--max-turns', String(turns)], {
     env: {
       ...env,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
@@ -58,7 +73,7 @@ async function work() {
   }
   child.on('error', () => process.exit(1))
   child.on('exit', async (code) => {
-    if (!isStopping) await finish(headers, (Number(COMMAND_SECONDS) + 30) * 1000)
+    if (!isStopping && !readOnly) await finish(headers, (Number(COMMAND_SECONDS) + 30) * 1000)
     process.exit(code ?? 1)
   })
 }

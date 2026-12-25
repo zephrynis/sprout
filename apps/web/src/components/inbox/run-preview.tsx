@@ -9,7 +9,7 @@ import { Icon } from '@/components/ui/lib/icons'
 import type { AgentNotification } from '@/lib/api/client'
 import { BarButton, PreviewBar } from './preview-parts'
 import styles from './issue-preview.module.css'
-import { AGENT_VERB, describeRunEnd } from './notifications'
+import { describeRun, describeRunEnd, runTitle } from './notifications'
 
 /** News about an agent's run. Nothing of its log, which takes access to the repository to read. */
 export function RunPreview({
@@ -23,8 +23,8 @@ export function RunPreview({
   onMarkUnread: () => void
   onDelete: () => void
 }) {
-  const { event, issue, run, time } = notification
-  const title = issue?.title ?? `Work on ${run.issueKey}`
+  const { issue, run, time } = notification
+  const title = issue?.title ?? runTitle(notification)
   const { label, tone } = RUN_STATE[run.state]
   const reason = describeRunEnd(notification)
   const openRun = (
@@ -56,16 +56,16 @@ export function RunPreview({
                 <Icon icon={BotIcon} size={16} />
               </span>
               <p className={styles.eventText}>
-                <span className={styles.eventActor}>Your agent</span> {AGENT_VERB[event]}
+                <span className={styles.eventActor}>Your agent</span> {describeRun(notification)}
                 <span className={styles.eventTime}> · {time === 'now' ? 'just now' : `${time} ago`}</span>
               </p>
             </div>
             {reason && <p className={styles.quote}>{reason}</p>}
             {run.pullRequest && (
               <Link to="/pull-requests/$pullRequestId" params={{ pullRequestId: run.pullRequest.id }} className={styles.change}>
-                <PullStateIcon state="draft" />
+                {run.kind === 'work' && <PullStateIcon state="draft" />}
                 <span>
-                  {run.follows === null ? 'Draft pull request' : 'Went on with pull request'} #{run.pullRequest.number}
+                  {run.kind === 'review' ? 'Pull request' : run.follows === null ? 'Draft pull request' : 'Went on with pull request'} #{run.pullRequest.number}
                 </span>
               </Link>
             )}

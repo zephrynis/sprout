@@ -1,6 +1,7 @@
 import { Cancel01Icon, CheckmarkCircle02Icon, Comment01Icon } from '@hugeicons/core-free-icons'
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
+import { AGENT_VERDICT } from '@/components/agents/runs'
 import activityStyles from '@/components/issues/issue-activity.module.css'
 import { Markdown } from '@/components/markdown/markdown'
 import { Avatar } from '@/components/ui/avatar/avatar'
@@ -67,7 +68,26 @@ export function Timeline({ conversation, pull, actions }: { conversation: Conver
         content: (
           <div className={activityStyles.eventMain}>
             <p className={activityStyles.eventLine}>
-              <Byline name={review.author?.name ?? 'Deleted account'} at={review.at} suffix={<> {VERDICT[review.verdict].text}</>} />
+              <Byline
+                name={review.author?.name ?? 'Deleted account'}
+                at={review.at}
+                isByAgent={Boolean(review.agent)}
+                suffix={
+                  review.agent ? (
+                    <>
+                      {' '}
+                      reviewed {review.agent.commit.slice(0, 7)}: {AGENT_VERDICT[review.agent.verdict].toLowerCase()}
+                      {review.agent.commit !== pull.headSha && (
+                        <span className={styles.outdated} title="Something was pushed after this review">
+                          Out of date
+                        </span>
+                      )}{' '}
+                    </>
+                  ) : (
+                    <> {VERDICT[review.verdict].text}</>
+                  )
+                }
+              />
             </p>
             {review.body.trim() !== '' && (
               <div className={styles.card}>

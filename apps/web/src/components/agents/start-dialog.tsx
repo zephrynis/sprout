@@ -179,7 +179,8 @@ export function IssueNote() {
 }
 
 /** `account_changed` is the same as `accounts_changed`, noticed a moment later. */
-const OUTDATED = ['input_changed', 'accounts_changed', 'account_changed']
+const ACCOUNTS_CHANGED = ['accounts_changed', 'account_changed']
+const OUTDATED = ['input_changed', 'reviews_changed', ...ACCOUNTS_CHANGED]
 const isOutdated = (error: unknown): error is ApiError => error instanceof ApiError && OUTDATED.includes(error.code)
 
 const ISSUE_CHANGED = 'The issue has changed'
@@ -188,12 +189,27 @@ const ISSUE_CHANGED = 'The issue has changed'
 function whatChanged({ preview: before, code }: { preview: RunPreview; code: string }, now: RunPreview) {
   const isIssue = code === 'input_changed' || before.input !== now.input
   const isAccounts =
-    code !== 'input_changed' || before.accounts.claude !== now.accounts.claude || before.accounts.connectionId !== now.accounts.connectionId
+    ACCOUNTS_CHANGED.includes(code) || before.accounts.claude !== now.accounts.claude || before.accounts.connectionId !== now.accounts.connectionId
+  if (code === 'reviews_changed' || before.reviewsDrafts !== now.reviewsDrafts) {
+    return isIssue || isAccounts ? 'Several things have changed' : 'Whether another agent reviews its drafts has changed'
+  }
   if (isIssue && isAccounts) return 'The issue and the accounts this uses have changed'
   return isAccounts ? 'The accounts this uses have changed' : ISSUE_CHANGED
 }
 
 const names = new Intl.ListFormat('en', { type: 'conjunction' })
+
+/** That its drafts are reviewed, which uses the same accounts once more. Starting agrees to it. */
+function ReviewNote({ preview: { account, reviewsDrafts, usualMinutes } }: { preview: RunPreview }) {
+  if (!reviewsDrafts) return null
+  return (
+    <>
+      {' '}
+      When it has finished, <strong>another agent reviews each draft</strong>. That also uses your Claude account, for up to {usualMinutes} minutes each, and comments as{' '}
+      <strong>{account}</strong>.
+    </>
+  )
+}
 
 /** It opens the ones it needs by itself, so this is about all of them. */
 function MayUseSeveral({ preview, claude }: { preview: RunPreview; claude: ReactNode }) {
@@ -217,6 +233,7 @@ function MayUseSeveral({ preview, claude }: { preview: RunPreview; claude: React
       {publishable.length > 0 ? (
         <>
           Sprout never merges for it.
+          <ReviewNote preview={preview} />
           {repositories.some(({ isPrivate }) => isPrivate) && keepsPrivateApart && ' Once it has opened a private one, it can’t push to public ones any more.'}
         </>
       ) : (
@@ -306,7 +323,7 @@ function Form({
     event.preventDefault()
     if (start.isPending || isReading || readError) return
     start.mutate(
-      { viewer, issueKey, note: trimmed, input: text, requestId, accounts: preview.accounts },
+      { viewer, issueKey, note: trimmed, input: text, requestId, accounts: preview.accounts, reviewsDrafts: preview.reviewsDrafts },
       {
         onSuccess: onStarted,
         onError: (error) => {
@@ -371,6 +388,7 @@ function Form({
           <p className={styles.may}>
             Can work in <strong>{only.name}</strong>, push to its own branches and open draft pull requests as{' '}
             <strong>{preview.account}</strong>, without asking again. It uses {claude}, for up to {preview.usualMinutes} minutes. Sprout never merges for it.
+            <ReviewNote preview={preview} />
           </p>
         ) : (
           <p className={styles.may}>

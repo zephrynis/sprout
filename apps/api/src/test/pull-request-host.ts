@@ -19,6 +19,8 @@ export interface StandInComment {
   created: string
   updated: string
   bot?: boolean
+  /** The review it came with. */
+  review?: number
 }
 export interface StandInThread {
   id: string
@@ -540,7 +542,7 @@ export function answerPulls(state: PullState, call: Call): boolean {
     const made = review(me, given, input.commit_id, input.body)
     one.reviews.push(made)
     one.requested = one.requested.filter((row) => row.id !== me.id)
-    for (const item of input.comments ?? []) addThread(item.path, item.line ?? (item.new_position || item.old_position), (item.side ?? (item.new_position ? 'RIGHT' : 'LEFT')) === 'LEFT' ? 'old' : 'new', item.body, item.start_line)
+    for (const item of input.comments ?? []) addThread(item.path, item.line ?? (item.new_position || item.old_position), (item.side ?? (item.new_position ? 'RIGHT' : 'LEFT')) === 'LEFT' ? 'old' : 'new', item.body, item.start_line, made.id)
     touch(one)
     return done({ id: made.id }, 200)
   }
@@ -635,8 +637,8 @@ export function answerPulls(state: PullState, call: Call): boolean {
   return true
 
   // -------------------------------------------------------------------------------------------------------------
-  function addThread(path: string, line: number, side: 'old' | 'new', body: string, startLine?: number) {
-    one!.threads.push({ id: `t${id()}`, path, line, startLine, side, resolved: false, outdated: false, comments: [comment(call.person!, body)] })
+  function addThread(path: string, line: number, side: 'old' | 'new', body: string, startLine?: number, review?: number) {
+    one!.threads.push({ id: `t${id()}`, path, line, startLine, side, resolved: false, outdated: false, comments: [comment(call.person!, body, { review })] })
   }
 
   function changeComment(pull: StandInPull, item: StandInComment) {
@@ -706,7 +708,7 @@ export function answerPulls(state: PullState, call: Call): boolean {
               nodes: found.threads.map((thread) => ({
                 id: thread.id, path: thread.path, line: thread.outdated ? null : thread.line, startLine: thread.startLine ?? null, diffSide: thread.side === 'old' ? 'LEFT' : 'RIGHT',
                 isResolved: thread.resolved, isOutdated: thread.outdated,
-                comments: { nodes: thread.comments.map((item) => ({ fullDatabaseId: String(item.id), author: { __typename: item.bot ? 'Bot' : 'User', login: item.user.login, databaseId: item.user.id }, body: item.body, createdAt: item.created, lastEditedAt: null, authorAssociation: associationOf(item.user), url: `${web(found)}#discussion_r${item.id}` })) },
+                comments: { nodes: thread.comments.map((item) => ({ fullDatabaseId: String(item.id), pullRequestReview: item.review ? { fullDatabaseId: String(item.review) } : null, author: { __typename: item.bot ? 'Bot' : 'User', login: item.user.login, databaseId: item.user.id }, body: item.body, createdAt: item.created, lastEditedAt: null, authorAssociation: associationOf(item.user), url: `${web(found)}#discussion_r${item.id}` })) },
               })),
             },
           },

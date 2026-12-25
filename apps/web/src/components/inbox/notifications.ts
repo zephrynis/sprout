@@ -1,6 +1,6 @@
 import type { AgentNotification, InboxNotification, IssueNotification, PullRequestEvent, PullRequestNotification } from '@/lib/api/client'
 import type { Issue, IssueStatus, PullRequestState } from '@/lib/types'
-import { reasonText } from '@/components/agents/runs'
+import { AGENT_VERDICT, reasonText } from '@/components/agents/runs'
 
 export const NOTIFICATION_TYPES: { value: InboxNotification['type']; label: string }[] = [
   { value: 'assignment', label: 'Assignments' },
@@ -51,7 +51,7 @@ export function describePullEvent({ event, actor }: Pick<PullRequestNotification
 }
 
 /** What happened, after "Your agent". */
-export const AGENT_VERB: Record<AgentNotification['event'], string> = {
+const AGENT_VERB: Record<AgentNotification['event'], string> = {
   finished: 'finished its work',
   failed: 'could not finish',
   needs_you: 'needs you',
@@ -60,8 +60,15 @@ export const AGENT_VERB: Record<AgentNotification['event'], string> = {
 /** Why, or what came of it. */
 export function describeRunEnd({ run }: Pick<AgentNotification, 'run'>) {
   if (run.hasUnclearPush) return 'It is not known whether a push arrived. Look at its branches.'
+  if (run.verdict) return `${AGENT_VERDICT[run.verdict]}.`
   return run.endReason ? reasonText(run.endReason) : undefined
 }
+
+export const describeRun = ({ run, event }: Pick<AgentNotification, 'run' | 'event'>) =>
+  run.kind === 'review' && event === 'finished' ? 'finished its review' : AGENT_VERB[event]
+
+/** What it was about, when that is no issue that is still there. */
+export const runTitle = ({ run }: Pick<AgentNotification, 'run'>) => (run.kind === 'review' ? `Review of pull request ${run.issueKey}` : `Work on ${run.issueKey}`)
 
 export function verbFor(notification: IssueNotification) {
   if (notification.type === 'assignment') return 'assigned you'

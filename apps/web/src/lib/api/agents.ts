@@ -1,8 +1,9 @@
 /** Agents: working on issues, their runs and logs, and a workspace's settings for them. */
 import { type QueryClient, queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
-import type { PullRequestRef } from '@/lib/types'
+import type { PullRequestRef, PullRequestState } from '@/lib/types'
 import { useViewer, viewerIn } from '@/lib/session'
 import { ApiError, request } from './client'
+import type { AgentVerdict } from './pull-requests'
 
 const segment = encodeURIComponent
 
@@ -17,9 +18,29 @@ export interface RunPull extends Omit<PullRequestRef, 'repository'> {
   openedAt: string
 }
 
+/** What a review is about, and what came of it. */
+export interface RunReview {
+  number: number
+  /** Null if the workspace no longer shows it. */
+  pullRequest: { id: string; title: string; state: PullRequestState } | null
+  /** Begun by the workspace's setting, after the run that opened the pull request. */
+  isAutomatic: boolean
+  /** Null until it begins. */
+  commit: string | null
+  /** Null until it is posted. */
+  verdict: AgentVerdict | null
+  findings: number | null
+  /** Something was pushed since. */
+  isOutdated: boolean
+}
+
 export interface AgentRun {
   id: string
+  /** `work` on an issue, or `review` of a pull request. */
+  kind: 'work' | 'review'
+  /** The issue's key, or `#12` for a review. */
   issueKey: string
+  review: RunReview | null
   /** Null once it was deleted. */
   issue: { key: string; title: string } | null
   state: RunState
@@ -59,6 +80,22 @@ export interface IssueAgents {
   run: AgentRun | null
 }
 
+/** What a pull request's page shows about its reviews by agents. */
+export interface PullReviews {
+  canAsk: boolean
+  /** The latest review. */
+  run: AgentRun | null
+}
+
+export interface ReviewPreview {
+  repository: string
+  /** The person's account at the code host, which the review carries the name of. */
+  account: string
+  claudeKind: string | null
+  accounts: { claude: string; connectionId: string }
+  usualMinutes: number
+}
+
 export interface PreviewRepository {
   id: string
   name: string
@@ -92,6 +129,8 @@ export interface RunPreview {
   claudeKind: string | null
   /** Exactly which accounts these are. Sent back with the start, which is refused if they have changed. */
   accounts: { claude: string; connectionId: string }
+  /** Another agent reviews its drafts, with the same accounts. Sent back with the start, which agrees to it. */
+  reviewsDrafts: boolean
   usualMinutes: number
 }
 
@@ -174,6 +213,8 @@ export interface AgentSettings {
   enabled: boolean
   allowPrivateToPublic: boolean
   allowWorkflowChanges: boolean
+  /** Another agent reviews the drafts of a run once that has finished. */
+  reviewDrafts: boolean
   excludedRepositories: {
     id: string
     /** Null while the workspace does not show it. */
@@ -193,7 +234,7 @@ export interface AgentSettings {
   }[]
 }
 
-type Switches = Pick<AgentSettings, 'enabled' | 'allowPrivateToPublic' | 'allowWorkflowChanges'>
+type Switches = Pick<AgentSettings, 'enabled' | 'allowPrivateToPublic' | 'allowWorkflowChanges' | 'reviewDrafts'>
 
 // ---------------------------------------------------------------------------
 // Endpoints
@@ -209,8 +250,14 @@ export const agentsApi = {
   start: ({
     viewer,
     ...input
-  }: { viewer: string; issueKey: string; note: string; input: string; requestId: string } & Pick<RunPreview, 'accounts'>) =>
+  }: { viewer: string; issueKey: string; note: string; input: string; requestId: string } & Pick<RunPreview, 'accounts' | 'reviewsDrafts'>) =>
     request<AgentRun>('POST', '/agents/runs', input, as(viewer)),
+  reviewsOf: (pullRequestId: string, viewer: string) =>
+    request<PullReviews>('GET', `/agents/reviews?pullRequestId=${segment(pullRequestId)}`, undefined, as(viewer)),
+  previewReview: (pullRequestId: string, viewer: string) =>
+    request<ReviewPreview>('POST', '/agents/reviews/preview', { pullRequestId }, as(viewer)),
+  startReview: ({ viewer, ...input }: { viewer: string; pullRequestId: string; requestId: string } & Pick<ReviewPreview, 'accounts'>) =>
+    request<AgentRun>('POST', '/agents/reviews', input, as(viewer)),
   forPull: (pullRequestId: string, viewer: string) =>
     request<PullAgents>('GET', `/agents/runs/follow-up?pullRequestId=${segment(pullRequestId)}`, undefined, as(viewer)),
   previewFollowUp: (pullRequestId: string, viewer: string) =>
@@ -276,6 +323,14 @@ export const pullAgentsQuery = (pullRequestId: string, viewer: string) =>
     queryFn: () => agentsApi.forPull(pullRequestId, viewer),
     enabled: viewer !== '',
     refetchInterval: ({ state }) => (state.data?.run && isActive(state.data.run) ? 5_000 : false),
+  })
+
+export const pullReviewsQuery = (pullRequestId: string, viewer: string) =>
+  queryOptions({
+    queryKey: keyFor(viewer, 'reviews', pullRequestId),
+    queryFn: () => agentsApi.reviewsOf(pullRequestId, viewer),
+    enabled: viewer !== '',
+    refetchInterval: ({ state }) => (state.data?.run && isActive(state.data.run) ? (state.status === 'error' ? TRY_AGAIN : 5_000) : false),
   })
 
 export const agentRunQuery = (id: string, viewer: string) =>
@@ -352,6 +407,10 @@ export function withRun(shown: IssueAgents | undefined, run: AgentRun): IssueAge
 export const showRunChange = (queryClient: QueryClient, run: AgentRun, viewer: string) => {
   if (viewerIn(queryClient) !== viewer) return
   queryClient.setQueryData(agentRunQuery(run.id, viewer).queryKey, run)
+  if (run.review) {
+    if (run.review.pullRequest) void queryClient.invalidateQueries({ queryKey: pullReviewsQuery(run.review.pullRequest.id, viewer).queryKey })
+    return
+  }
   const { queryKey } = issueAgentsQuery(run.issueKey, viewer)
   queryClient.setQueryData(queryKey, (shown) => withRun(shown, run))
   void queryClient.invalidateQueries({ queryKey })
@@ -363,6 +422,11 @@ export const showRunChange = (queryClient: QueryClient, run: AgentRun, viewer: s
 export function useStartRun() {
   const queryClient = useQueryClient()
   return useMutation({ mutationFn: agentsApi.start, onSuccess: (run, { viewer }) => showRunChange(queryClient, run, viewer) })
+}
+
+export function useStartReview() {
+  const queryClient = useQueryClient()
+  return useMutation({ mutationFn: agentsApi.startReview, onSuccess: (run, { viewer }) => showRunChange(queryClient, run, viewer) })
 }
 
 export function useSendBack() {

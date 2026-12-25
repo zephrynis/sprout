@@ -13,6 +13,7 @@ import type {
   PullRequestRef,
   PullRequestState,
 } from '@/lib/types'
+import type { AgentVerdict } from './pull-requests'
 
 export type { Named }
 
@@ -465,7 +466,11 @@ export interface AgentNotification {
   time: string
   run: {
     id: string
+    kind: 'work' | 'review'
+    /** The issue's key, or `#12` for a review. */
     issueKey: string
+    /** Of a review that was posted. */
+    verdict: AgentVerdict | null
     state: 'done' | 'failed' | 'stopped' | 'timed_out'
     endReason: string | null
     /** Someone has to say whether its branches are the run's. */

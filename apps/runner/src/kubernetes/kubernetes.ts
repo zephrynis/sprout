@@ -699,7 +699,7 @@ export class KubernetesRunner implements Runner {
   }
 
   /** The agent starts only once `accountReady` has resolved. If it rejects, everything is taken away again. */
-  async #work(run: RunId, { account, prompt, publish, issue, canOpen }: WorkInput, accountReady: Promise<void>) {
+  async #work(run: RunId, { account, prompt, publish, issue, canOpen, readOnly }: WorkInput, accountReady: Promise<void>) {
     const { hosts, programs, resources, limits } = this.#config
     const commandLimit = { COMMAND_SECONDS: String(Math.max(1, Math.floor((limits.silenceMs * 0.9) / 1000))) }
     const deadline = await this.#deadline(run)
@@ -751,7 +751,7 @@ export class KubernetesRunner implements Runner {
           maxMs,
         },
         {
-          value: { prompt, turns: limits.turns },
+          value: { prompt, turns: limits.turns, ...(readOnly && { readOnly }) },
           // If the pod is gone later, this still says that the run has worked.
           before: (name) => this.#begin(run, 'work', name),
           undo: (name) => this.#cluster.delete('configmaps', this.#noteName(`began-${name}`)),

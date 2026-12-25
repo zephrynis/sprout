@@ -5,13 +5,13 @@
  * neither the workspace's connection nor the app's own identity.
  *
  * `actAs` is for the person who is signed in in this browser. Work done in the background has none, and
- * so cannot use it. The one exception is `actForRun`: whoever started a run of an agent has agreed to
- * a few things being done with their account while it goes on, and it can do nothing else.
+ * so cannot use it. The exceptions are `actForRun` and `actForReview`: whoever started a run of an agent has
+ * agreed to a few things being done with their account while it goes on, and these can do nothing else.
  */
 import { and, desc, eq } from 'drizzle-orm'
 import { type Auth, requireSession } from '../auth.ts'
 import { db } from '../db/client.ts'
-import { type integrations, agentRunRepositories, agentRuns, connections, pullRequestAccounts, repositories } from '../db/schema.ts'
+import { type integrations, agentReviews, agentRunRepositories, agentRuns, connections, pullRequestAccounts, repositories } from '../db/schema.ts'
 import { ApiError } from '../http.ts'
 import { ProviderClient, type ProviderResponse, type RequestOptions, isRead } from './client.ts'
 import type { RepoRef } from './code-host.ts'
@@ -30,7 +30,7 @@ export class ActorClient extends ProviderClient {
   readonly #made: typeof madeHere
 
   constructor(made: typeof madeHere, { connection, integration, provider }: LoadedConnection, token: string, renew: (() => Promise<string>) | null) {
-    if (made !== madeHere) throw new Error('Only actAs and actForRun make an actor.')
+    if (made !== madeHere) throw new Error('Only actAs, actForRun and actForReview make an actor.')
     super(provider, integration, token, renew)
     this.#made = made
     this.account = { id: connection.accountId!, name: connection.accountName ?? connection.name }
@@ -75,10 +75,46 @@ class RunActor extends ActorClient {
   }
 }
 
+/**
+ * Posts the review of a run that reviews. Sends only what `ReviewingHost.kindOf` knows: a look at the one pull
+ * request it is about, and a review of it that neither approves nor blocks.
+ */
+class ReviewActor extends ActorClient {
+  readonly #runId: string
+  readonly #repo: RepoRef
+  readonly #number: number
+
+  constructor(made: typeof madeHere, loaded: LoadedConnection, token: string, renew: (() => Promise<string>) | null, runId: string, repo: RepoRef, number: number) {
+    super(made, loaded, token, renew)
+    this.#runId = runId
+    this.#repo = repo
+    this.#number = number
+  }
+
+  override async request(address: string, options: RequestOptions = {}): Promise<ProviderResponse> {
+    const kind = this.provider.code?.reviewing?.kindOf(this, this.#repo, this.#number, address, options) ?? null
+    if (kind === null) throw new Error('A review by an agent may not do this.')
+    if (kind === 'write') await openReview(this.#runId)
+    return super.request(address, { ...options, isRead: kind === 'read' })
+  }
+}
+
+/** The same for a run that reviews. It never has the permission to push, so `openRun` turns it down. */
+async function openReview(id: string) {
+  const [found] = await db
+    .select({ run: agentRuns, number: agentReviews.number })
+    .from(agentRuns)
+    .innerJoin(agentReviews, eq(agentReviews.runId, agentRuns.id))
+    .where(eq(agentRuns.id, id))
+  const isOpen = found && found.run.kind === 'review' && found.run.state === 'working' && !found.run.stopRequestedAt
+  if (!isOpen) throw new ApiError(403, 'run_ended', 'This review has ended, so nothing more can be posted.')
+  return found
+}
+
 /** A run whose permission to act has not ended. It ends before anything else when someone stops the run. */
 async function openRun(id: string) {
   const [run] = await db.select().from(agentRuns).where(eq(agentRuns.id, id))
-  const isOpen = run && ['preparing', 'working'].includes(run.state) && !run.stopRequestedAt && (!run.pushUntil || run.pushUntil > new Date())
+  const isOpen = run && run.kind === 'work' && ['preparing', 'working'].includes(run.state) && !run.stopRequestedAt && (!run.pushUntil || run.pushUntil > new Date())
   if (!isOpen) throw new ApiError(403, 'run_ended', 'This run has ended, so nothing more can be published.')
   return run
 }
@@ -99,11 +135,31 @@ export async function actForRun<T>(
   use: (actor: ActorClient, loaded: LoadedConnection, repo: RepoRef) => Promise<T>,
 ): Promise<T> {
   const run = await openRun(runId)
+  return asStarter(run, opened, use, (loaded, token, renew, repository) => new RunActor(madeHere, loaded, token, renew, runId, repository))
+}
+
+/**
+ * Runs something as the person whose agent reviews a pull request. Asking for the review gave the permission, or
+ * starting the work whose drafts the workspace has reviewed. It is for posting that one review, and `actor` can do
+ * nothing else. What the comment at `actForRun` says about `loaded` holds here too.
+ */
+export async function actForReview<T>(runId: string, use: (actor: ActorClient, loaded: LoadedConnection, repo: RepoRef) => Promise<T>): Promise<T> {
+  const { run, number } = await openReview(runId)
+  return asStarter(run, null, use, (loaded, token, renew, repository) => new ReviewActor(madeHere, loaded, token, renew, runId, repository, number))
+}
+
+async function asStarter<T>(
+  run: typeof agentRuns.$inferSelect,
+  /** The name the run opened the repository under. Null for a review, which has only one. */
+  opened: string | null,
+  use: (actor: ActorClient, loaded: LoadedConnection, repo: RepoRef) => Promise<T>,
+  makeActor: (loaded: LoadedConnection, token: string, renew: (() => Promise<string>) | null, repository: RepoRef) => ActorClient,
+): Promise<T> {
   const [repository] = await db
     .select({ hostId: repositories.hostId, name: repositories.name, integrationId: repositories.integrationId })
     .from(agentRunRepositories)
     .innerJoin(repositories, eq(repositories.id, agentRunRepositories.repositoryId))
-    .where(and(eq(agentRunRepositories.runId, runId), eq(agentRunRepositories.name, opened)))
+    .where(and(eq(agentRunRepositories.runId, run.id), opened === null ? undefined : eq(agentRunRepositories.name, opened)))
   if (!repository) throw new ApiError(403, 'no_repository', 'This workspace no longer shows the repository.')
   const noAccount = () => new ApiError(403, 'no_account', 'The code host account this run was started with is no longer there, or no longer theirs.')
   if (!run.connectionId) throw noAccount()
@@ -113,7 +169,7 @@ export async function actForRun<T>(
       const { connection } = loaded
       const isTheirs = connection.ownerType === 'personal' && run.starterId !== null && connection.userId === run.starterId
       if (!isTheirs || connection.integrationId !== repository.integrationId || !connection.accountId || connection.config.access === 'identify') throw noAccount()
-      return new RunActor(madeHere, loaded, token, renew, runId, repository)
+      return makeActor(loaded, token, renew, repository)
     },
   })
 }

@@ -72,6 +72,8 @@ export interface PullComment {
   id: string
   author: HostUser | null
   isBot: boolean
+  /** It came with a review by an agent, in the name of the author. Only on lines of the changes. */
+  isByAgent?: boolean
   body: string
   createdAt: string
   editedAt: string | null
@@ -84,7 +86,11 @@ export interface PullReview {
   verdict: 'approved' | 'changes_requested' | 'commented'
   body: string
   at: string
+  /** Set when an agent wrote it, in the name of the author. `commit` is the one it is about. */
+  agent?: { runId: string; verdict: AgentVerdict; commit: string } | null
 }
+
+export type AgentVerdict = 'no_issues' | 'changes_needed'
 
 export type Side = 'old' | 'new'
 

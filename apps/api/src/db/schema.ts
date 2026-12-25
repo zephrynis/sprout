@@ -810,6 +810,8 @@ export const agentSettings = pgTable('agent_settings', {
   /** Whether a run that has opened a private repository may still publish to a public one. */
   allowPrivateToPublic: boolean().notNull().default(false),
   allowWorkflowChanges: boolean().notNull().default(false),
+  /** Whether another agent reviews the drafts of a run once that has finished. */
+  reviewDrafts: boolean().notNull().default(false),
 })
 
 /**
@@ -886,7 +888,7 @@ export interface AgentRunLimits {
   cpus?: number
 }
 
-/** One piece of work by an agent on an issue. Outlives the issue and the starter's account, as a record of what was done. */
+/** One piece of work by an agent, on an issue or as a review of a pull request. Outlives the issue and the starter's account, as a record of what was done. */
 export const agentRuns = pgTable(
   'agent_runs',
   {
@@ -895,6 +897,9 @@ export const agentRuns = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
     issueId: uuid().references(() => issues.id, { onDelete: 'set null' }),
+    /** `work` on an issue, or `review` of a pull request: see `agentReviews`. */
+    kind: text().notNull().default('work'),
+    /** What it is about in short: the issue's key, or `#12` for a review. */
     issueKey: text().notNull(),
     starterId: uuid().references(() => users.id, { onDelete: 'set null' }),
     /** The starter's own account at the code host, which pushes are made with. */
@@ -909,14 +914,22 @@ export const agentRuns = pgTable(
     followsId: uuid().references((): AnyPgColumn => agentRuns.id, { onDelete: 'set null' }),
     /** The number of the pull request it goes on with, which is all it may publish to. Null for one that began anew. */
     followsPullNumber: integer(),
-    /** Exactly what is sent to the agent, as the starter saw it. */
+    /** The starter was told that another agent reviews its drafts with their accounts. Without that, none does. */
+    reviewsDrafts: boolean().notNull().default(false),
+    /**
+     * Exactly what is sent to the agent, as the starter saw it. For a review it holds the changes themselves, so it
+     * is written when the review begins and emptied when it ends.
+     */
     input: text().notNull(),
     /**
      * What it may ask to open, as the starter saw it, by the name the agent was told. Whether it still may is
      * asked anew each time. Empty for a run whose one repository is fetched before the work.
      */
     offered: jsonb().$type<{ id: string; name: string; canWrite: boolean; canPublish: boolean }[]>().notNull().default([]),
-    /** Everything before the last part of its branches' names, such as `sprout/spr-57-k3f9`. */
+    /**
+     * Everything before the last part of its branches' names, such as `sprout/spr-57-k3f9`. A review has no
+     * branches. Its own is made from the pull request, so that only one at a time reviews that.
+     */
     branchPrefix: text().notNull(),
     /** When it was first allowed to open a private repository. Never cleared. */
     openedPrivateAt: timestamp({ withTimezone: true }),
@@ -964,6 +977,35 @@ export const agentRuns = pgTable(
     index().on(table.state, table.createdAt),
   ],
 )
+
+/** What a review by an agent is about, and what came of it. The findings are at the code host, not here. */
+export const agentReviews = pgTable('agent_reviews', {
+  runId: uuid()
+    .primaryKey()
+    .references(() => agentRuns.id, { onDelete: 'cascade' }),
+  /** The pull request's, in the repository of the run. Sprout may not have read that one yet. */
+  number: integer().notNull(),
+  /** Asked for by the workspace's setting, after the run that opened the pull request. */
+  isAutomatic: boolean().notNull().default(false),
+  /** The one commit it is about. Null until the review begins. */
+  headSha: text(),
+  /** Which lines can have a comment, while the review goes on. */
+  places: jsonb().$type<ReviewPlaces[]>(),
+  /** `no_issues` or `changes_needed`. Null until the agent has said so. */
+  verdict: text(),
+  findings: integer(),
+  /** `started` right before it is sent to the host, then `done`. Null: nothing was sent. */
+  posting: text(),
+  /** The host's id for the review. It is what marks it as an agent's, because its text can be copied by anyone. */
+  hostReviewId: text(),
+})
+
+/** Lines of a file that are part of the changes, from and to, for each version of it. */
+export interface ReviewPlaces {
+  path: string
+  old: [number, number][]
+  new: [number, number][]
+}
 
 /**
  * Runs the runner may know of, from before it first hears of one until it has confirmed its removal. This

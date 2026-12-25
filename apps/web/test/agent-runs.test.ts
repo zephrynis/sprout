@@ -18,6 +18,7 @@ after(() => vite.close())
 const { readRunLog, withRun } = await vite.ssrLoadModule('/src/lib/api/agents.ts')
 const { isChosen, whatIsSent } = await vite.ssrLoadModule('/src/components/agents/follow-up.ts')
 const { doingNow, followUpOutcome, isStillAbout, pullName, reasonText, summaryOf, timelineOf } = await vite.ssrLoadModule('/src/components/agents/runs.ts')
+const { describeRun, describeRunEnd, runTitle } = await vite.ssrLoadModule('/src/components/inbox/notifications.ts')
 
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 12, minute)).toISOString()
 const said = (sequence: number, text = `${sequence}`) => ({ sequence, at: at(sequence), kind: 'message', text })
@@ -131,4 +132,19 @@ test('an agent is sent back with what was chosen, and with what outsiders wrote 
   assert.deepEqual(whatIsSent(preview, { a: false, b: true }, 'Hi'), { input: 'Text null\n\nText b Note: Hi', leftOut: ['a'], hasSomethingToDo: true })
   assert.equal(whatIsSent(preview, { a: false }, '').hasSomethingToDo, false)
   assert.ok(isChosen(part(null, true), {}))
+})
+
+test('a review keeps what its agent said last in the log, because the review itself says it', () => {
+  const log = page([said(1), said(2, '<review>{}</review>')])
+  assert.equal(summaryOf(run('done', { kind: 'review' }), log), null)
+  assert.equal(timelineOf(run('done', { kind: 'review' }), log).length, 3)
+})
+
+test('the inbox tells a review from work on an issue', () => {
+  const entry = (more: object) => ({ event: 'finished', run: { kind: 'review', issueKey: '#12', verdict: null, endReason: null, hasUnclearPush: false, ...more } })
+  assert.equal(runTitle(entry({})), 'Review of pull request #12')
+  assert.equal(describeRun(entry({})), 'finished its review')
+  assert.equal(describeRunEnd(entry({ verdict: 'changes_needed' })), 'Changes needed.')
+  assert.equal(describeRun(entry({ kind: 'work' })), 'finished its work')
+  assert.equal(describeRun({ ...entry({}), event: 'failed' }), 'could not finish')
 })

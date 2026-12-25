@@ -161,8 +161,14 @@ export const runner = {
   account: (account: string) => call('account', [account], accountSchema.nullable()),
   removeAccount: (account: string) => call('removeAccount', [account], z.object({ output })),
   startFetch: (run: string, input: FetchInput) => call('startStage', [run, 'fetch', input], nothing),
-  /** Without `publish` the agent is not offered to publish, and without `canOpen` not to open repositories. Issue tools require issue. */
-  startWork: (run: string, input: { account: string; prompt: string; publish?: { prefix: string; committerEmail: string }; canOpen?: boolean; issue?: boolean }) => call('startStage', [run, 'work', input], nothing),
+  /**
+   * Without `publish` the agent is not offered to publish, and without `canOpen` not to open repositories. Issue
+   * tools require `issue`. With `readOnly` it can only read files, and has none of these.
+   */
+  startWork: (
+    run: string,
+    input: { account: string; prompt: string; publish?: { prefix: string; committerEmail: string }; canOpen?: boolean; issue?: boolean; readOnly?: true },
+  ) => call('startStage', [run, 'work', input], nothing),
   status: (run: string) => call('status', [run], z.object({ fetch: stageStatus, work: stageStatus })),
   /** What there is after the cursor, but not always all of it. */
   events: (run: string, after: number) => call('events', [run, after], z.array(eventSchema)),
