@@ -8,10 +8,12 @@ import type {
   Attachment,
   Issue,
   IssuePriority,
+  IssueRef,
   IssueStatus,
   Named,
   PullRequestRef,
   PullRequestState,
+  SubIssue,
 } from '@/lib/types'
 import type { AgentVerdict } from './pull-requests'
 
@@ -381,6 +383,8 @@ export interface IssueDraft {
   assignee?: Named | null
   project?: Named | null
   labels?: Named[]
+  /** Makes it a sub-issue of this one. */
+  parent?: IssueRef | null
 }
 
 export type ProjectStatus = 'planned' | 'in_progress' | 'completed' | 'cancelled'
@@ -420,7 +424,7 @@ const toProjectBody = ({ lead, ...rest }: Partial<ProjectInput>) => ({
 export type IssuePatch = Partial<
   Pick<
     Issue,
-    'title' | 'description' | 'status' | 'priority' | 'assignee' | 'deadline' | 'project' | 'labels'
+    'title' | 'description' | 'status' | 'priority' | 'assignee' | 'deadline' | 'project' | 'labels' | 'parent'
   >
 >
 
@@ -561,9 +565,10 @@ interface WireEvent extends WireReply {
   replies: WireReply[]
 }
 
-type WireIssue = Omit<Issue, 'activity' | 'linkedPullRequests' | 'blockedBy' | 'blocking' | 'related'> & {
-  /** Present on a single issue; omitted from lists. */
+type WireIssue = Omit<Issue, 'activity' | 'subIssues' | 'linkedPullRequests' | 'blockedBy' | 'blocking' | 'related'> & {
+  /** These are present on a single issue; omitted from lists. */
   activity?: WireEvent[]
+  subIssues?: SubIssue[]
   pullRequests?: PullRequestRef[]
 }
 
@@ -639,6 +644,10 @@ function toIssue(issue: WireIssue): Issue {
     labels: issue.labels,
     createdAt: issue.createdAt,
     updatedAt: issue.updatedAt,
+    parent: issue.parent,
+    subIssueCount: issue.subIssueCount,
+    subIssueDoneCount: issue.subIssueDoneCount,
+    subIssues: issue.subIssues ?? [],
     linkedPullRequests: issue.pullRequests ?? [],
     // The backend does not store these relations yet.
     blockedBy: [],
@@ -648,13 +657,14 @@ function toIssue(issue: WireIssue): Issue {
   }
 }
 
-/** The API takes ids where the UI holds `{ id, name }` objects. */
-function toIssueBody({ assignee, project, labels, ...rest }: IssuePatch & Partial<IssueDraft>) {
+/** The API takes ids where the UI holds `{ id, name }` objects, and the key of the parent. */
+function toIssueBody({ assignee, project, labels, parent, ...rest }: IssuePatch & Partial<IssueDraft>) {
   return {
     ...rest,
     ...(assignee === undefined ? {} : { assigneeId: assignee?.id ?? null }),
     ...(project === undefined ? {} : { projectId: project?.id ?? null }),
     ...(labels === undefined ? {} : { labelIds: labels.map((label) => label.id) }),
+    ...(parent === undefined ? {} : { parentKey: parent?.key ?? null }),
   }
 }
 

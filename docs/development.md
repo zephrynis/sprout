@@ -104,7 +104,7 @@ apps/api                 HTTP API
   src/secrets.ts         Encrypts secrets before they are stored
   src/outbound.ts        Guarded client for calling servers whose address someone entered
   src/connections/       Connections to outside services: registry.ts lists the providers, one file each
-  src/issue-changes.ts   Comments and changes of status, by people and by agents
+  src/issue-changes.ts   Comments and changes of status, by people and by agents, and the rules for sub-issues
   src/agents/            Starts runs, sees them through, publishes, handles what agents do on their issue, and calls the runner
   src/pulls/             Pull requests: sync, links, notifications, and acting.ts, which every action passes through
   src/test/code-host.ts  Stand-in GitHub, GitLab and Forgejo for the tests; pull-request-host.ts is its larger half

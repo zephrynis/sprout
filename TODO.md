@@ -52,6 +52,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
   - Search, filters and sorting are kept in the address, so they survive a reload and can be shared.
 - [x] Issue page as a standalone route (`/issues/<key>`) — **REQUIRED**
   - Editable, with a delete action behind a confirmation. Labels and projects can be created from their pickers.
+  - Lists its sub-issues with their progress, and adds or attaches them. A sub-issue shows its parent, which can be changed or removed.
   - Still missing: moving an issue to another team, editing blockers and related issues.
 - [x] Create issue dialog — **REQUIRED**
   - Opened from the inbox button and the issues list. Sets team, title, description, status, priority, assignee and labels, then opens the new issue.
@@ -170,6 +171,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
   - Can be [installed on Kubernetes](docs/agents-kubernetes.md) with the Helm chart. Tried on a local cluster with the real images, except for a dummy in place of Claude Code.
   - [Reviewing a pull request](docs/agents-reviews.md), when someone asks or automatically after a run. It only comments. Not tried with the real GitHub.
   - Still missing: that trial, and a supported way to install it with Compose.
+- [x] Sub-issues, one level deep ([docs/api.md](docs/api.md#sub-issues))
 - [ ] Issue relations: blocked by / blocking, related issues (the API returns these empty)
 - [x] Deleting issues
 - [ ] Renaming and deleting labels and projects; removing teams

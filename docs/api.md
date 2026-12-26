@@ -112,10 +112,20 @@ A token acts as its owner in the workspace it was created in. Requests made with
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /issues?teamId=&projectId=` | List issues, optionally for one team or one project |
-| `POST /issues` | Create an issue |
-| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue. Reading includes its linked pull requests. An entry of its `activity` that has an `agentRunId`, also a reply, was made by an agent for the `actor`, in that run |
+| `GET /issues?teamId=&projectId=&parentKey=` | List issues, optionally for one team, one project or the sub-issues of one issue. Each has its `parent` (`key`, `title` and `status`, or null) and how many sub-issues it has (`subIssueCount`, `subIssueDoneCount`) |
+| `POST /issues` | Create an issue. With `parentKey` it becomes a [sub-issue](#sub-issues) |
+| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue. Reading includes its linked pull requests and its `subIssues` (`key`, `title`, `status`, `priority` and `assignee`). Changing `parentKey` moves it under another issue, or under none with null. An entry of its `activity` that has an `agentRunId`, also a reply, was made by an agent for the `actor`, in that run |
 | `POST /issues/:key/comments` | Add a comment, or a reply with `parentId` |
+
+#### Sub-issues
+
+A sub-issue is an ordinary issue with a parent, which can be in another team of the same workspace. There is only one level. A `parentKey` is refused with 400 if:
+
+- no issue in the workspace has that key
+- it is the issue itself, or a sub-issue
+- the issue to be moved has sub-issues itself
+
+Deleting a parent keeps its sub-issues, without a parent. Finishing all of them does not change the parent's status. The `activity` of a sub-issue has an entry `parent_set` when it gets a parent, and `parent_removed` when it loses it, with the key of the parent as the `target`.
 
 ### Pull requests
 
