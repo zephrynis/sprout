@@ -23,6 +23,12 @@ export interface IssueRef {
   status: IssueStatus
 }
 
+/** A sub-issue, as its parent lists it. */
+export interface SubIssue extends IssueRef {
+  priority: IssuePriority
+  assignee: Named | null
+}
+
 /** A pointer to a pull request, with just enough to show it in a list. */
 export interface PullRequestRef {
   id: string
@@ -50,6 +56,13 @@ export interface Issue {
   /** ISO times. A comment counts as an update. */
   createdAt: string
   updatedAt: string
+  /** Set on a sub-issue: the issue it is part of. */
+  parent: IssueRef | null
+  /** How many sub-issues it has, and how many of those are done. */
+  subIssueCount: number
+  subIssueDoneCount: number
+  /** Oldest first. Empty in lists, which only have the counts. */
+  subIssues: SubIssue[]
   linkedPullRequests: PullRequestRef[]
   /** Issues that must be finished before this one can be. */
   blockedBy: IssueRef[]
@@ -62,7 +75,14 @@ export interface Issue {
 
 export type PullRequestState = 'draft' | 'open' | 'merged' | 'closed'
 
-export type ActivityType = 'created' | 'assigned' | 'status_changed' | 'labeled' | 'commented'
+export type ActivityType =
+  | 'created'
+  | 'assigned'
+  | 'status_changed'
+  | 'labeled'
+  | 'commented'
+  | 'parent_set'
+  | 'parent_removed'
 
 /** A reply in the thread under a comment. */
 export interface Reply {
@@ -83,7 +103,7 @@ export interface ActivityEvent {
   /** Set if an agent did it for someone, whom `actor` names too: its run. */
   agentRunId?: string
   time: string
-  /** What the event points at: the person assigned, or the new status or label. */
+  /** What the event points at: the person assigned, the new status or label, or the key of the parent issue. */
   target?: string
   /** Text written by the actor, for comments. */
   body?: string

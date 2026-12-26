@@ -16,6 +16,7 @@ import { IssuePullRequests } from '@/components/pull-requests/issue-pull-request
 import { ISSUE_STATUS_LABEL, PRIORITY_LABEL, PriorityGlyph, StatusGlyph, isOverdue } from './issue-meta'
 import { UnassignedMark, peopleOptions, priorityOptions, statusOptions } from './issue-pickers'
 import styles from './issue-properties.module.css'
+import { ParentProperty } from './parent-property'
 
 function IssueRefs({ title, issues }: { title: string; issues: IssueRef[] }) {
   if (issues.length === 0) return null
@@ -223,6 +224,8 @@ export function IssueProperties({
               }
             />
           </Property>
+          {/* An issue that has sub-issues cannot become one. */}
+          {issue.subIssueCount === 0 && <ParentProperty issue={issue} />}
           {/* Moving an issue to another team would change its key, so the team is shown, not edited. */}
           <Property label="Team">
             <span className={propertyStyles.static} title="The team is fixed once an issue is filed">
