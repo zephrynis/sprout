@@ -30,7 +30,7 @@
 
 **Working today**
 
-- **Issues** — create, edit, filter and delete issues with status, priority, assignee, deadline, labels and project.
+- **Issues** — create, edit, filter and delete issues with status, priority, assignee, deadline, labels and project, and split them into sub-issues.
 - **Teams** — organise work by team, each with its own issue list and issue keys such as `ENG-142`.
 - **Projects** — group issues into projects with a status, lead and target date, and follow their progress across teams.
 - **Activity and discussion** — every issue has a timeline of changes, with comments and threaded replies.

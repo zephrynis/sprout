@@ -1,9 +1,9 @@
 /* The sub-issues of an issue, under its description. */
 .section { display: grid; gap: 8px; min-width: 0; margin-top: 20px; }
 .head { display: flex; min-height: 24px; align-items: center; gap: 10px; }
-.heading { margin: 0; font-size: var(--text-base); font-weight: 550; }
+.heading { flex: none; margin: 0; font-size: var(--text-base); font-weight: 550; }
 .count { flex: none; color: var(--text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
-.bar { width: 96px; min-width: 0; }
+.head .bar { width: 96px; }
 .bar > div:last-child { height: 4px; background: color-mix(in oklab, var(--foreground) 16%, var(--surface)); }
 .bar > div:last-child > span { background: color-mix(in oklab, var(--link-accent) 78%, var(--surface)); }
 .bar[data-complete] > div:last-child > span { background: var(--success); }
