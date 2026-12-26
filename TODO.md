@@ -145,6 +145,7 @@ Accounts, workspaces, teams, issues and notifications are saved in Postgres thro
 - [x] Helm chart (`charts/sprout`) — linted, schema-checked and installed whole on a local kind cluster, with and without agents, but never on a real cluster
 - [x] GitHub Actions workflow that builds and publishes the images to ghcr.io
 - [x] CI workflow: typecheck, lint and API tests on every push and pull request
+- [x] Dependabot: weekly pull requests for npm packages, GitHub Actions and base images; major versions of Node.js and PostgreSQL, and Claude Code, are updated by hand
 - [x] Upgrades without manual steps: migrations are additive, locked against running twice, and CI upgrades a database built by the previous version
   - Still missing: version tags and release notes; the check compares against the previous commit, not the last release.
 - [ ] Multi-architecture images (only linux/amd64 is built)
