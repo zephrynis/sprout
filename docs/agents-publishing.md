@@ -54,7 +54,7 @@ A [follow-up run](agents-design.md#what-step-13-settled) has the prefix, the sta
 | A repository that is not public, or where GitHub does not clearly say so | Decision, before a token is made and again right before the push, and again before a pull request is opened or edited |
 | A repository that the run has not opened | Decision: the address of the push comes from Sprout's own record and GitHub's answer about that repository, never from the agent. The push goes to that address only |
 | Everything, in all its repositories, while it is not known how an earlier push ended | Decision |
-| A repository that is a fork or has forks | Decision, also when no commit is new, and again before a pull request is opened or edited |
+| A fork, missing fork metadata, or an existing branch on an original with forks | Decision, also when no commit is new, and again before a pull request is opened or edited |
 | A run that ended, a starter who lost access, a repository that is excluded, not opened or read only | Decision |
 | A public repository, once the run has opened a private one and no owner has allowed that | Decision, before the push and again before a pull request is opened or edited |
 | A branch outside the prefix | Decision, input check of the runner, check and push |
@@ -91,7 +91,7 @@ The app that Sprout creates has all of this. An app from an older version may no
 - **Repository permissions of the app:** *Contents* and *Pull requests: read and write*, *Metadata: read-only*. The owner of each account it is installed on has to have approved them.
 - **The app is installed** on the account that has the repository, with the repository among the chosen ones, and the workspace shows it through that installation.
 - **The starter has signed in to GitHub through the app**, to act and not only to say who they are. An access token will not do. They need write access to the repository.
-- **The repository** is public, not archived, no fork, and has no forks.
+- **The repository** is public, not archived and not a fork. If it has forks, all requested branches must be new.
 - *Workflows: read and write* only where a workspace [lets agents change workflow files](agents-design.md). With that switch on and without the permission, GitHub makes no token and every push is refused.
 
 ## When something is refused
@@ -119,7 +119,9 @@ The price is that a lost answer stops a run although the push most likely arrive
 
 ## Pull requests in other repositories
 
-A frozen pull request has to be found wherever it is. One from the run's branch can also go into another repository, but only within the same family of forks. GitHub documents no reliable way to find those from the branch, and private forks can be invisible to the starter. **So agents cannot publish to a repository that is a fork or has any fork**, or where GitHub does not say. That is read again each time. This is a look and not a lock: a fork made after the last look, such as during the check and the push, is only noticed at the next one. It shuts out many public repositories. To lift it, someone has to show that GitHub lists such pull requests completely.
+GitHub does not reliably list pull requests from a branch into other repositories in the same fork network. **Agents cannot publish to a fork, or when GitHub omits the fork flag or count.** On a public original with forks, use a fresh name under the run's prefix for every branch in each publish. A new stack is fine. Even a branch this run just pushed cannot be included again, not even unchanged. This also rules out follow-ups and edits to existing drafts.
+
+Sprout checks that each branch is unrecorded and absent, still checks local pull requests, and requires an empty Git lease for each creation. That way the push cannot move the head of an existing cross-repository pull request. Sprout can open local drafts for the newly created branches. With zero forks, the usual update rules apply. The fork count is checked again before handing off the push, not locked: a first fork created afterwards may only be noticed after the push, when Sprout warns about updates it cannot check.
 
 ## Limits
 

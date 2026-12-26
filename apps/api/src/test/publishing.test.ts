@@ -263,16 +263,15 @@ describe('frozen pull requests', () => {
     assert.equal(await frozen(), null)
   })
 
-  test('could be in another repository, so one with forks is refused, or where that is not known', async () => {
+  test('cannot be ruled out on forks or with incomplete fork metadata', async () => {
     const facts = factsWith({ branches: there(branch(one, sha('b'))) })
-    const changes: Partial<typeof github.state.repo>[] = [{ fork: true }, { forks_count: 1 }, { fork: undefined }, { forks_count: undefined }]
+    const changes: Partial<typeof github.state.repo>[] = [{ fork: true }, { fork: undefined }, { forks_count: undefined }]
     for (const change of changes) {
       github.reset()
       there(branch(one, sha('b')))
       Object.assign(github.state.repo, change)
-      await assert.rejects(frozen(), /is a fork or has forks/, JSON.stringify(change))
-      // For a new branch too, or the agent could publish once and then never again.
-      for (const name of [one, two]) await assert.rejects(decide(facts, ask({ name, commit: sha('c') })), /is a fork or has forks/)
+      await assert.rejects(frozen(), /is a fork or GitHub/, JSON.stringify(change))
+      for (const name of [one, two]) await assert.rejects(decide(facts, ask({ name, commit: sha('c') })), /is a fork or GitHub/)
     }
   })
 
@@ -426,7 +425,9 @@ test('says before the start why a run could not publish', async () => {
   }
   github.reset()
   assert.equal(await ask(), null)
-  const changes: [Partial<typeof github.state.repo>, RegExp][] = [[{ private: true, visibility: 'private' }, /only to public/], [{ forks_count: 1 }, /has forks/]]
+  github.state.repo.forks_count = 1
+  assert.equal(await ask(), null)
+  const changes: [Partial<typeof github.state.repo>, RegExp][] = [[{ private: true, visibility: 'private' }, /only to public/], [{ fork: true }, /is a fork/]]
   for (const [change, reason] of changes) {
     github.reset()
     Object.assign(github.state.repo, change)
@@ -654,27 +655,66 @@ describe('publishing', () => {
     }
   })
 
-  test('opens no missing draft for commits that are pushed already once there may be forks', async () => {
-    const changes: Partial<typeof github.state.repo>[] = [{ fork: true }, { forks_count: 1 }, { fork: undefined }, { forks_count: undefined }]
+  test('allows only fresh stacks on originals with forks, even for the same run', async () => {
+    github.state.repo.forks_count = 3
+    const { publish: go, pushes } = run()
+    const first = await go(ask({ name: one, commit: sha('b') }, { name: two, commit: sha('c') }))
+    assert.equal(first.answer.ok, true, first.answer.message)
+    assert.deepEqual(first.warnings, [])
+    assert.deepEqual(pushes[0].branches.map(({ expected }) => expected), [null, null])
+    assert.deepEqual(github.state.pulls.map(({ head, base, draft }) => [head, base, draft]), [[one, 'main', true], [two, one, true]])
+    await assert.rejects(asAda((actor) => findFrozen(host, actor, repo, one, 1)), /has forks/)
+    for (const request of [
+      ask({ name: one, commit: sha('d') }),
+      ask({ name: one, commit: sha('b'), title: 'Changed' }),
+      ask({ name: two, commit: sha('c') }, { name: three, commit: sha('d') }),
+    ]) {
+      const { answer } = await go(request)
+      assert.equal(answer.ok, false)
+      assert.match(answer.message, /fresh branch/)
+    }
+    assert.equal(pushes.length, 1)
+    assert.equal(github.writes().length, 2)
+    await assert.rejects(decide(factsWith(), ask({ name: one, commit: sha('b') })), /already exists/)
+    github.state.pulls = [hostPull({ number: 3, head: three, draft: false })]
+    await assert.rejects(decide(factsWith(), ask({ name: three, commit: sha('d') })), /no longer a draft/)
+  })
+
+  test('opens no missing draft on a fork or with incomplete fork metadata', async () => {
+    const changes: Partial<typeof github.state.repo>[] = [{ fork: true }, { fork: undefined }, { forks_count: undefined }]
     for (const change of changes) {
       github.reset()
       const { publish: go, pushes, log } = run({ branches: there(branch(one, sha('b'))) })
       Object.assign(github.state.repo, change)
       const { answer } = await go(ask({ name: one, commit: sha('b') }))
       assert.equal(answer.ok, false, JSON.stringify(change))
-      assert.match(answer.message, /is a fork or has forks/)
+      assert.match(answer.message, /is a fork or GitHub/)
       assert.match(log.join(), /^refused/)
       assert.deepEqual(pushes, [])
       assert.deepEqual(github.writes(), [])
     }
   })
 
-  test('opens and edits nothing when a fork appears after the push was decided', async () => {
-    // A new branch, one whose draft is missing, and one whose draft would get another title.
-    for (const start of ['new', 'missing', 'open']) {
+  test('when the first fork appears during a push, only new branches get drafts and existing moves get a warning', async () => {
+    for (const fresh of [true, false]) {
+      github.reset()
+      const branches = fresh ? [] : there(branch(one, sha('b')))
+      const { publish: go, move } = run({ branches }, async (allowed) => {
+        github.state.repo.forks_count = 1
+        return move(allowed)
+      })
+      const { pulls, warnings } = await go(ask({ name: one, commit: sha('c') }))
+      assert.equal(pulls[0].result, fresh ? 'opened' : 'skipped')
+      if (fresh) assert.deepEqual(warnings, [])
+      else assert.match(warnings.join(), /could not check/)
+    }
+  })
+
+  test('opens and edits nothing for existing branches when a fork appears after the push was decided', async () => {
+    for (const start of ['missing', 'open']) {
       for (const moment of ['during the push', 'while looking for the pull request']) {
         github.reset()
-        const branches = start === 'new' ? [] : there(branch(one, sha('b'), { pullNumber: start === 'open' ? 1 : null }))
+        const branches = there(branch(one, sha('b'), { pullNumber: start === 'open' ? 1 : null }))
         if (start === 'open') github.state.pulls = [hostPull({ number: 1, head: one })]
         const { publish: go, move } = run({ branches }, async (allowed) => {
           if (moment === 'during the push') github.state.repo.forks_count = 1
@@ -686,7 +726,7 @@ describe('publishing', () => {
         assert.equal(answer.ok, true, what)
         // The branch on top gets none either.
         assert.deepEqual(pulls.map(({ branch: name, result }) => [name, result]), [[one, 'skipped']], what)
-        assert.match(pulls[0].note!, /is a fork or has forks/, what)
+        assert.match(pulls[0].note!, /has forks/, what)
         assert.deepEqual(github.writes(), [], what)
       }
     }

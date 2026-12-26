@@ -165,30 +165,31 @@ type Repository = Awaited<ReturnType<PublishingHost['repository']>>
  * or null.
  *
  * - Only to public ones, as long as nobody has tried all of this with the real GitHub (see `provider-trial.ts`).
- * - None with forks. See `findFrozen`.
+ * - Only confirmed originals. See `refuseThere` for the extra restriction with forks.
  */
-export function whyNotThere({ name, isSurelyPublic, mayHaveForks }: Repository): string | null {
+export function whyNotThere({ name, isSurelyPublic, original, forkCount }: Repository): string | null {
   if (!isSurelyPublic) return `${name} is not public, or GitHub does not say that it is. Agents publish only to public repositories.`
-  if (mayHaveForks) {
-    return `${name} is a fork or has forks, so its branches could have pull requests in other repositories, which Sprout cannot find. Agents cannot publish there yet.`
-  }
+  if (!original || forkCount === undefined) return `${name} is a fork or GitHub did not confirm its fork status and count.`
   return null
 }
 
-function refuseThere(repository: Repository) {
+function refuseThere(repository: Repository, fresh: boolean) {
   const why = whyNotThere(repository)
   if (why) throw new PublishRefusal(why)
+  if (!fresh && repository.forkCount !== 0) {
+    throw new PublishRefusal(`${repository.name} has forks. Sprout cannot check for pull requests into other repositories. Publish only to fresh branch names under this run's prefix.`)
+  }
 }
 
 /** Whether Sprout may write anything to this repository now. Asked again before each write. */
-async function checkRepository(host: PublishingHost, client: ProviderClient, repo: RepoRef, facts: RunFacts) {
+async function checkRepository(host: PublishingHost, client: ProviderClient, repo: RepoRef, facts: RunFacts, fresh: boolean) {
   const repository = await host.repository(client, repo)
   const { name, canWrite, isPublic } = repository
   if (!canWrite) throw new PublishRefusal(`The person who started this run cannot change ${name}.`)
   if (isPublic && facts.openedPrivate && !facts.allowPrivateToPublic) {
     throw new PublishRefusal(`${name} is public, and this run has opened a private repository. This workspace does not allow publishing from one to the other.`)
   }
-  refuseThere(repository)
+  refuseThere(repository, fresh)
   return repository
 }
 
@@ -220,7 +221,13 @@ export async function findFrozen(
   /** The number of one that is not looked for. */
   except: number | null = null,
 ): Promise<AgentPull | null> {
-  refuseThere(await host.repository(client, repo))
+  return scanFrozen(host, client, repo, false, branch, except)
+}
+
+// A new ref with a create-only lease cannot already feed a pull request into another repo.
+// Keep the exported check strict for follow-ups and edits.
+async function scanFrozen(host: PublishingHost, client: ProviderClient, repo: RepoRef, fresh: boolean, branch: string, except: number | null = null): Promise<AgentPull | null> {
+  refuseThere(await host.repository(client, repo), fresh)
   const seen = new Set<string>()
   const waiting = [branch]
   const isFrozen = (pull: AgentPull) => pull.number !== except && pull.state === 'open' && (!pull.isDraft || pull.autoMerge || pull.isQueued)
@@ -242,6 +249,9 @@ export async function findFrozen(
 const whyFrozen = ({ number, isDraft, isQueued }: AgentPull) =>
   `Pull request #${number} ${!isDraft ? 'is no longer a draft' : isQueued ? 'is in a merge queue' : 'is set to merge by itself'}. A person has to make it a draft again, and turn off automatic merging, before you can go on.`
 
+const allNew = (facts: RunFacts, request: PublishRequest) =>
+  !facts.continues && request.branches.every(({ name }) => !recorded(facts, name))
+
 /** Compares the request with how things are on the code host now, and writes down exactly what may move. */
 export async function decidePush(
   host: PublishingHost,
@@ -251,7 +261,7 @@ export async function decidePush(
   request: PublishRequest,
 ): Promise<Omit<AllowedPush, 'token'>> {
   checkRequest(facts, request)
-  await checkRepository(host, client, repo, facts)
+  await checkRepository(host, client, repo, facts, allNew(facts, request))
 
   const changed: string[] = []
   for (const branch of request.branches) {
@@ -270,11 +280,11 @@ export async function decidePush(
   // Last, so that as little time as possible passes before the push.
   for (const branch of request.branches) {
     if (recorded(facts, branch.name)?.commit === branch.commit) continue
-    const frozen = await findFrozen(host, client, repo, branch.name)
+    const frozen = await scanFrozen(host, client, repo, !recorded(facts, branch.name), branch.name)
     if (frozen) throw new PublishRefusal(whyFrozen(frozen))
   }
   // Read again, because all of that took time. The runner looks once more right before it pushes.
-  const repository = await checkRepository(host, client, repo, facts)
+  const repository = await checkRepository(host, client, repo, facts, allNew(facts, request))
   refuseDefault(repository, request)
 
   const layers = layersOf(facts, request)
@@ -357,6 +367,7 @@ export async function updatePulls(
   /** Read before each write, because the run can be stopped or marked as private in between. */
   readFacts: () => Promise<RunFacts>,
   request: PublishRequest,
+  created: ReadonlySet<string>,
   starting: (branch: string, attempt: string) => Promise<void>,
   opened: (branch: string, number: number) => Promise<void>,
 ): Promise<PullOutcome[]> {
@@ -364,10 +375,10 @@ export async function updatePulls(
   const layers = layersOf(await readFacts(), request)
   for (const branch of request.branches) {
     const say = (result: PullOutcome['result'], number: number | null, note?: string) => outcomes.push({ branch: branch.name, number, result, note })
-    const checkNow = async () => {
+    const checkNow = async (fresh = created.has(branch.name)) => {
       const facts = await readFacts()
       checkRequest(facts, request)
-      await checkRepository(host, actor, repo, facts)
+      await checkRepository(host, actor, repo, facts, fresh)
       return facts
     }
     try {
@@ -414,7 +425,7 @@ export async function updatePulls(
         ...(pull.target !== wanted.target && { target: wanted.target }),
       }
       if (Object.keys(changes).length > 0) {
-        await checkNow()
+        await checkNow(false)
         await host.edit(actor, repo, pull.number, changes)
       }
       say(Object.keys(changes).length > 0 ? 'updated' : 'unchanged', pull.number)
@@ -544,7 +555,7 @@ export async function publish(
     // Without this a request that makes no sense would cost a token.
     checkRequest(before, request)
     // Nor for a repository where nothing may be published. All of it is looked at again right before the push.
-    await checkRepository(host, actor, repo, before)
+    await checkRepository(host, actor, repo, before, allNew(before, request))
     const wanted = layersOf(before, request)
     layers = wanted
     result = await steps.withToken(before.allowWorkflowChanges, async (token) => {
@@ -581,13 +592,14 @@ async function afterPush(
   branches: Extract<PushResult, { result: 'pushed' }>['branches'],
 ): Promise<PublishOutcome> {
   const { host, actor, repo } = steps
-  const pulls = await updatePulls(host, actor, repo, steps.facts, request, steps.pullStarting, steps.pullOpened)
+  const created = new Set(branches.filter(({ before }) => before === null).map(({ name }) => name))
+  const pulls = await updatePulls(host, actor, repo, steps.facts, request, created, steps.pullStarting, steps.pullOpened)
   const warnings: string[] = []
   for (const { name, before, after } of branches) {
     if (before === after) continue
     let frozen: AgentPull | null
     try {
-      frozen = await findFrozen(host, actor, repo, name)
+      frozen = await scanFrozen(host, actor, repo, before === null, name)
     } catch {
       // The push is done, so this can only be told. Saying nothing would look like all is well.
       warnings.push(`Sprout could not check whether a pull request with ${name} was taken out of draft, or set to merge, during the push. Look at it before you merge: the last push may have got in.`)

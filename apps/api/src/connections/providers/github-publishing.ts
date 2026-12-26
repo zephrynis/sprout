@@ -32,8 +32,9 @@ export interface PublishingHost {
     /** Everything says that it is public, and nothing is missing. For what may only be done where that is so. */
     isSurelyPublic: boolean
     canWrite: boolean
-    /** It is a fork or has forks, or nobody can say. Its branches can then have pull requests into other repositories. */
-    mayHaveForks: boolean
+    /** True only when GitHub explicitly rules out a fork. */
+    original: boolean
+    forkCount: number | undefined
     /** As it is now: people can make any branch the default one. Null if GitHub does not say. */
     defaultBranch: string | null
   }>
@@ -142,7 +143,7 @@ export const githubPublishing: PublishingHost = {
         visibility: z.string().optional(),
         archived: z.boolean().optional(),
         fork: z.boolean().optional(),
-        forks_count: z.number().optional(),
+        forks_count: z.number().int().nonnegative().optional(),
         default_branch: z.string().nullish(),
         permissions: z.object({ push: z.boolean() }).optional(),
       }),
@@ -155,7 +156,8 @@ export const githubPublishing: PublishingHost = {
       isPublic: !row.private || row.visibility === 'public',
       isSurelyPublic: !row.private && row.visibility === 'public',
       canWrite: row.permissions?.push === true && !row.archived,
-      mayHaveForks: row.fork !== false || row.forks_count !== 0,
+      original: row.fork === false,
+      forkCount: row.forks_count,
       defaultBranch: row.default_branch || null,
     }
   },
