@@ -16,7 +16,7 @@
   "dependencies": {
     "@hono/node-server": "^2.1.13",
     "@hono/zod-validator": "^0.9.1",
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "drizzle-orm": "^0.45.4",
     "hono": "^5.0.3",
     "jose": "^6.3.1",
@@ -27,6 +27,6 @@
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11",
-    "typescript": "~7.0.2"
+    "typescript": "~7.1.2"
   }
 }
