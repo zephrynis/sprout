@@ -121,6 +121,8 @@ The price is that a lost answer stops a run although the push most likely arrive
 
 GitHub does not reliably list pull requests from a branch into other repositories in the same fork network. **Agents cannot publish to a fork, or when GitHub omits the fork flag or count.** On a public original with forks, use a fresh name under the run's prefix for every branch in each publish. A new stack is fine. Even a branch this run just pushed cannot be included again, not even unchanged. This also rules out follow-ups and edits to existing drafts.
 
+After a successful publish reports this restriction, the runner sends later unpublished tips separately at the end of the run, using fresh names instead of updating published branches. These drafts target the starting branch, so their diffs may include earlier work. Resuming an interrupted publish can recognise unchanged drafts and open missing ones without pushing again.
+
 Sprout checks that each branch is unrecorded and absent, still checks local pull requests, and requires an empty Git lease for each creation. That way the push cannot move the head of an existing cross-repository pull request. Sprout can open local drafts for the newly created branches. With zero forks, the usual update rules apply. The fork count is checked again before handing off the push, not locked: a first fork created afterwards may only be noticed after the push, when Sprout warns about updates it cannot check.
 
 ## Limits

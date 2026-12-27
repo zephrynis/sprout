@@ -228,6 +228,10 @@ export async function findFrozen(
 // Keep the exported check strict for follow-ups and edits.
 async function scanFrozen(host: PublishingHost, client: ProviderClient, repo: RepoRef, fresh: boolean, branch: string, except: number | null = null): Promise<AgentPull | null> {
   refuseThere(await host.repository(client, repo), fresh)
+  return scanLocalPulls(host, client, repo, branch, except)
+}
+
+async function scanLocalPulls(host: PublishingHost, client: ProviderClient, repo: RepoRef, branch: string, except: number | null = null): Promise<AgentPull | null> {
   const seen = new Set<string>()
   const waiting = [branch]
   const isFrozen = (pull: AgentPull) => pull.number !== except && pull.state === 'open' && (!pull.isDraft || pull.autoMerge || pull.isQueued)
@@ -414,7 +418,8 @@ export async function updatePulls(
       const { pull } = found
       const wanted = { ...textOf(branch, saved), target }
       if (known?.pullNumber !== pull.number) await opened(branch.name, pull.number)
-      const frozen = await findFrozen(host, actor, repo, branch.name)
+      // A replay may find a draft this push already opened. Actual edits still require checkNow(false).
+      const frozen = await scanFrozen(host, actor, repo, created.has(branch.name), branch.name)
       if (frozen) {
         say('skipped', pull.number, whyFrozen(frozen))
         continue
@@ -521,7 +526,7 @@ export interface PublishSteps {
 
 export interface PublishOutcome {
   /** For the runner's `answer`. */
-  answer: { ok: boolean; message: string }
+  answer: { ok: boolean; message: string; freshBranchesOnly?: true }
   pulls: PullOutcome[]
   /** For the person who started the run. */
   warnings: string[]
@@ -595,11 +600,15 @@ async function afterPush(
   const created = new Set(branches.filter(({ before }) => before === null).map(({ name }) => name))
   const pulls = await updatePulls(host, actor, repo, steps.facts, request, created, steps.pullStarting, steps.pullOpened)
   const warnings: string[] = []
+  let freshBranchesOnly = false
   for (const { name, before, after } of branches) {
     if (before === after) continue
     let frozen: AgentPull | null
     try {
-      frozen = await scanFrozen(host, actor, repo, before === null, name)
+      const repository = await host.repository(actor, repo)
+      if (repository.forkCount !== 0) freshBranchesOnly = true
+      refuseThere(repository, before === null)
+      frozen = await scanLocalPulls(host, actor, repo, name)
     } catch {
       // The push is done, so this can only be told. Saying nothing would look like all is well.
       warnings.push(`Sprout could not check whether a pull request with ${name} was taken out of draft, or set to merge, during the push. Look at it before you merge: the last push may have got in.`)
@@ -614,5 +623,7 @@ async function afterPush(
   })
   // The agent is told in the lines. The starter would otherwise see a push and no word about what is missing.
   const missing = pulls.flatMap(({ branch, number, note }) => (number === null && note ? [`${branch} was pushed, but got no pull request then. ${note}`] : []))
-  return { answer: { ok: true, message: ['Pushed.', ...lines, ...warnings].join('\n').slice(0, 10_000) }, pulls, warnings: [...missing, ...warnings] }
+  const guidance = freshBranchesOnly ? ['For later commits, publish only fresh branches. Leave previously published branches out of the request.'] : []
+  const message = ['Pushed.', ...guidance, ...lines, ...warnings].join('\n').slice(0, 10_000)
+  return { answer: { ok: true, message, ...(freshBranchesOnly && { freshBranchesOnly: true }) }, pulls, warnings: [...missing, ...warnings] }
 }

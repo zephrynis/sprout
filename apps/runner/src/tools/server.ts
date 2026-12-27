@@ -7,7 +7,7 @@
  * of its token, and what it says is taken for what the repository's code says.
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { createHash, timingSafeEqual } from 'node:crypto'
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, openAsBlob, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { type IncomingMessage, createServer } from 'node:http'
 import { dirname, resolve } from 'node:path'
@@ -111,6 +111,7 @@ function run(command: string, folder: string, seconds: number) {
 interface Outcome {
   exitCode: number
   output: string
+  freshBranchesOnly?: true
 }
 
 const no = (output: string): Outcome => ({ exitCode: 1, output })
@@ -133,8 +134,8 @@ async function askSprout(request: object, deadline: number, late: string): Promi
       await sleep(200)
       continue
     }
-    const { ok, message } = (await answer.json()) as { ok: boolean; message: string }
-    return ok ? { exitCode: 0, output: message } : no(message)
+    const { ok, message, freshBranchesOnly } = (await answer.json()) as { ok: boolean; message: string; freshBranchesOnly?: true }
+    return ok ? { exitCode: 0, output: message, freshBranchesOnly } : no(message)
   }
   return { exitCode: 124, output: late }
 }
@@ -150,6 +151,7 @@ interface Branch {
 }
 
 /** What was published last under each name, by working copy. Only for `publishRest`: Sprout goes by its own records. */
+const freshOnly = new Set<Copy>()
 const publishedFrom = new Map<Copy, Map<string, Branch & { commit: string }>>()
 const publishedOf = (copy: Copy) => publishedFrom.get(copy) ?? publishedFrom.set(copy, new Map()).get(copy)!
 
@@ -208,6 +210,7 @@ async function publish(copy: Copy, branches: Branch[]): Promise<Outcome> {
       branches: found.map(({ name, commit, title, description }) => ({ name, commit, title: title.slice(0, 300), description: description.slice(0, 60_000) })),
     }
     const outcome = await askSprout(request, deadline, 'It is taking long, and nobody knows yet how it ended. Publish again to find out.')
+    if (outcome.freshBranchesOnly) freshOnly.add(copy)
     if (outcome.exitCode === 0) for (const { name, commit, title, description } of found) publishedOf(copy).set(name, { name, commit: commit!, title, description })
     return outcome
   } finally {
@@ -239,6 +242,12 @@ async function publishRest() {
     for (const { commit, ref, name } of highest) {
       const full = `${BRANCH_PREFIX}/${name}`
       const [subject = 'Changes by an agent', ...body] = git(copy.folder, 'log', '-1', '--format=%B', commit).lines
+      // Originals with forks cannot update a published branch, even as the base of a stack.
+      if (freshOnly.has(copy)) {
+        const fresh = published.has(full) ? `work-${randomUUID()}` : name
+        outputs.push((await publish(copy, [{ name: fresh, ref, title: subject, description: body.join('\n') }])).output)
+        continue
+      }
       const own: Branch = { ...(published.get(full) ?? { name, title: subject, description: body.join('\n') }), ref }
       const below = done.filter((branch) => branch.name !== full && contains(commit, branch.commit)).sort((a, b) => count(a.commit, ...known) - count(b.commit, ...known))
       outputs.push((await publish(copy, [...below, own])).output)
@@ -268,7 +277,8 @@ const publishTool = {
   description:
     'Publishes commits and opens a draft pull request for each branch, or updates the one that is there. This is the only way ' +
     'to push. First commit your work to a local branch with a short name, or to the one you were told to go on with. Call it once the work is ready, and again after ' +
-    `later commits. On the code host the branch is called ${BRANCH_PREFIX}/<name>. If something is refused, the answer says why.`,
+    'later commits. On repositories with forks, use a fresh local branch for later commits and leave already published branches out of the request. ' +
+    `On the code host the branch is called ${BRANCH_PREFIX}/<name>. If something is refused, the answer says why.`,
   inputSchema: {
     type: 'object',
     properties: {

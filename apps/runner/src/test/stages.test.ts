@@ -528,6 +528,36 @@ git add -A && git commit -qm evil`,
       assert.ok(!`${await docker('inspect', push)}${await docker('logs', push)}`.includes(repository.input.token))
     })
 
+    test('on an original with forks, later commits on the same branch and above it get separate fresh branches', async () => {
+      const repository = await createRepository()
+      const { id } = await start(repository, [
+        run('git checkout -qb schema && echo changed > b.txt && git commit -qam "Change b"'),
+        ask('schema'),
+        run('git branch api && echo more > b.txt && git commit -qam "More schema"'),
+        run('git checkout -q api && echo api > b.txt && git commit -qam "Add API"'),
+      ], undefined, publish)
+      const first = await nextRequest(id)
+      assert.equal((await runner.publish(id, first.id, allow(repository, first))).result, 'pushed')
+      await runner.answer(id, first.id, { ok: true, message: 'Pushed.', freshBranchesOnly: true })
+
+      const names = new Set([first.branches[0].name])
+      let previous = first
+      for (const title of ['Add API', 'More schema']) {
+        const rest = await nextRequest(id, previous.id)
+        assert.equal(rest.branches.length, 1)
+        const [tip] = rest.branches
+        assert.equal(tip.title, title)
+        assert.ok(!names.has(tip.name))
+        names.add(tip.name)
+        assert.equal((await runner.publish(id, rest.id, allow(repository, rest))).result, 'pushed')
+        assert.equal(await repository.shell(`git log -1 --format='%s %P' ${tip.name}`), `${title} ${first.branches[0].commit}`)
+        await runner.answer(id, rest.id, { ok: true, message: 'Pushed.', freshBranchesOnly: true })
+        previous = rest
+      }
+      assert.deepEqual(await ended(runner, id), { outcome: 'done' })
+      assert.equal(await repository.shell(`git rev-parse ${first.branches[0].name}`), first.branches[0].commit)
+    })
+
     test('hostile commits are refused, run nothing, and the agent hears why', async () => {
       const repository = await createRepository()
       const before = await refs(repository)

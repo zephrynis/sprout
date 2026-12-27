@@ -128,7 +128,7 @@ function run(given: Partial<RunFacts> = {}, push?: (allowed: AllowedPush) => Pro
       facts.branches.find((row) => row.name === name)!.pullNumber = number
     },
   }
-  return { facts, log, pushes, move, publish: (request: PublishRequest) => asAda((actor) => publish({ ...steps, actor }, request)) }
+  return { facts, log, pushes, move, publish: (request: PublishRequest, earlier?: PushResult) => asAda((actor) => publish({ ...steps, actor }, request, earlier)) }
 }
 
 describe('what may be pushed', () => {
@@ -655,11 +655,34 @@ describe('publishing', () => {
     }
   })
 
+  test('resumes a fresh stack with forks after opening one or both drafts without pushing again', async () => {
+    github.state.repo.forks_count = 1
+    const { publish: go, pushes, facts } = run()
+    const request = ask({ name: one, commit: sha('b') }, { name: two, commit: sha('c') })
+    await go(ask(request.branches[0]))
+    facts.branches.push(...there(branch(two, sha('c'), { below: one })))
+    const earlier: PushResult = {
+      result: 'pushed',
+      branches: request.branches.map(({ name, commit }) => ({ name, before: null, after: commit, rewritten: false })),
+    }
+    for (const expected of ['opened', 'unchanged']) {
+      const { pulls, warnings, answer } = await go(request, earlier)
+      assert.equal(answer.freshBranchesOnly, true)
+      assert.deepEqual(warnings, [])
+      assert.deepEqual(pulls.map(({ result, number }) => [result, number]), [['unchanged', 1], [expected, 2]])
+    }
+    assert.equal(github.state.pulls[1].base, one)
+    assert.equal(pushes.length, 1)
+    assert.equal(github.writes().length, 2)
+  })
+
   test('allows only fresh stacks on originals with forks, even for the same run', async () => {
     github.state.repo.forks_count = 3
     const { publish: go, pushes } = run()
     const first = await go(ask({ name: one, commit: sha('b') }, { name: two, commit: sha('c') }))
     assert.equal(first.answer.ok, true, first.answer.message)
+    assert.equal(first.answer.freshBranchesOnly, true)
+    assert.match(first.answer.message, /only fresh branches/)
     assert.deepEqual(first.warnings, [])
     assert.deepEqual(pushes[0].branches.map(({ expected }) => expected), [null, null])
     assert.deepEqual(github.state.pulls.map(({ head, base, draft }) => [head, base, draft]), [[one, 'main', true], [two, one, true]])
