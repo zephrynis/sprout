@@ -401,6 +401,8 @@ export const teams = pgTable(
     color: text().notNull().default('#22d3ee'),
     /** The number the team's next issue will get. */
     nextIssueNumber: integer().notNull().default(1),
+    /** Whether merging a pull request that says it closes an issue moves that to Done. */
+    closeOnMerge: boolean().notNull().default(false),
     createdAt: createdAt(),
   },
   (table) => [unique().on(table.workspaceId, table.key)],
@@ -428,6 +430,24 @@ export const labels = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
     name: text().notNull(),
+  },
+  (table) => [unique().on(table.workspaceId, table.name)],
+)
+
+/**
+ * The statuses a workspace's issues can have, in order of `position` within their category. Every category has at
+ * least one, and its first is the default. A trigger gives new workspaces theirs (see migration 0032).
+ */
+export const issueStatuses = pgTable(
+  'issue_statuses',
+  {
+    id: id(),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    category: issueStatus().notNull(),
+    name: text().notNull(),
+    position: integer().notNull(),
   },
   (table) => [unique().on(table.workspaceId, table.name)],
 )
@@ -485,7 +505,10 @@ export const issues = pgTable(
     key: text().notNull(),
     title: text().notNull(),
     description: text().notNull().default(''),
+    /** The category of its status. */
     status: issueStatus().notNull().default('todo'),
+    /** Never null: a trigger picks the default of the category if this is left out or belongs to another one. */
+    statusId: uuid().references(() => issueStatuses.id),
     priority: issuePriority().notNull().default('none'),
     assigneeId: uuid().references(() => users.id, { onDelete: 'set null' }),
     projectId: uuid().references(() => projects.id, { onDelete: 'set null' }),
@@ -543,6 +566,8 @@ export const issueEvents = pgTable(
     agentRunId: uuid().references((): AnyPgColumn => agentRuns.id, { onDelete: 'set null' }),
     /** The runner's id for what the agent asked for, so that it is done once. */
     agentRequestId: uuid(),
+    /** Set if merging this pull request did it. The actor is who merged it, if Sprout knows them. */
+    pullRequestId: uuid().references((): AnyPgColumn => pullRequests.id, { onDelete: 'set null' }),
     /** Display text for what the event points at: the new status, assignee or label, the key of the parent issue, or who is mentioned. */
     target: text(),
     body: text(),
@@ -550,7 +575,7 @@ export const issueEvents = pgTable(
     attachments: jsonb().$type<Attachment[]>().notNull().default(sql`'[]'::jsonb`),
     createdAt: createdAt(),
   },
-  (table) => [index().on(table.issueId), unique().on(table.agentRunId, table.agentRequestId)],
+  (table) => [index().on(table.issueId), index().on(table.pullRequestId), unique().on(table.agentRunId, table.agentRequestId)],
 )
 
 /** Files on their way to a comment that has not been sent yet. If it never is, they are removed after a day. */
@@ -714,6 +739,8 @@ export const pullRequestIssues = pgTable(
     source: text().notNull(),
     /** Someone removed it, so mentioning it again does not bring it back. */
     removed: boolean().notNull().default(false),
+    /** Its description says that it closes the issue, and it goes into the default branch. */
+    closes: boolean().notNull().default(false),
   },
   (table) => [primaryKey({ columns: [table.pullRequestId, table.issueId] }), index().on(table.issueId)],
 )

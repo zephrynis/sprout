@@ -8,8 +8,8 @@
  */
 import { and, asc, count, eq, gte, isNull, ne, or, sql } from 'drizzle-orm'
 import type { Transaction } from '../connections/lock.ts'
-import { agentRunRepositories, agentRuns, issueEvents, issues, users, workspaceMembers } from '../db/schema.ts'
-import { STATUS_NAME, type Author, addComment, changeStatus } from '../issue-changes.ts'
+import { agentRunRepositories, agentRuns, issueEvents, issueStatuses, issues, users, workspaceMembers } from '../db/schema.ts'
+import { type Author, addComment, changeStatus, requireStatus } from '../issue-changes.ts'
 import { type Claimed, type Run, whileMine } from './claim.ts'
 import { name, on, quote, visible } from './feedback.ts'
 import { commentHead } from './prompt.ts'
@@ -62,6 +62,7 @@ const issueOf = (run: Run) =>
   and(run.issueId ? eq(issues.id, run.issueId) : sql`false`, eq(issues.workspaceId, run.workspaceId))
 
 async function change(tx: Transaction, run: Run, request: Exclude<IssueRequest, { kind: 'read_comments' }>, userId: string) {
+  const target = request.kind === 'set_status' ? await requireStatus(tx, run.workspaceId, { category: request.status }) : null
   const [issue] = await tx.select().from(issues).where(issueOf(run)).for('update')
   if (!issue) return no(GONE)
   if (request.kind === 'comment') {
@@ -73,11 +74,17 @@ async function change(tx: Transaction, run: Run, request: Exclude<IssueRequest, 
   const [{ made }] = await tx.select({ made: count() }).from(issueEvents).where(eq(issueEvents.agentRunId, run.id))
   if (made >= MAX_CHANGES) return no(`This run has commented and changed the status ${MAX_CHANGES} times, which is as often as it may.`)
   const by: Author = { userId, agent: { runId: run.id, requestId: request.id } }
-  return request.kind === 'comment' ? comment(tx, issue, request, by) : setStatus(tx, issue, request, by)
+  return request.kind === 'comment' ? comment(tx, issue, request, by) : setStatus(tx, issue, target!, by)
 }
 
-const done = (request: Exclude<IssueRequest, { kind: 'read_comments' }>, eventId: string) =>
-  yes(request.kind === 'comment' ? `Posted. Its ID is ${eventId}.` : `The status of the issue is ${STATUS_NAME[request.status]} now.`)
+async function statusOf(tx: Transaction, issue: Issue) {
+  const [status] = await tx
+    .select({ name: issueStatuses.name })
+    .from(issues)
+    .innerJoin(issueStatuses, eq(issueStatuses.id, issues.statusId))
+    .where(eq(issues.id, issue.id))
+  return `The status of the issue is ${name(status.name)}`
+}
 
 async function comment(tx: Transaction, issue: Issue, request: Extract<IssueRequest, { kind: 'comment' }>, by: Author) {
   const body = visible(request.body).trim()
@@ -92,17 +99,17 @@ async function comment(tx: Transaction, issue: Issue, request: Extract<IssueRequ
     // Threads are one level deep, so an answer to a reply goes below it in the same thread.
     parent = { id: found.parentId ?? found.id, actorId: found.actorId }
   }
-  return done(request, await addComment(tx, issue, { body, parent }, by))
+  return yes(`Posted. Its ID is ${await addComment(tx, issue, { body, parent }, by)}.`)
 }
 
-async function setStatus(tx: Transaction, issue: Issue, request: Extract<IssueRequest, { kind: 'set_status' }>, by: Author) {
-  if (issue.status === request.status) return yes(`The status of the issue is ${STATUS_NAME[issue.status]} already.`)
+async function setStatus(tx: Transaction, issue: Issue, target: Awaited<ReturnType<typeof requireStatus>>, by: Author) {
+  if (issue.status === target.category) return yes(`${await statusOf(tx, issue)} already.`)
   // Someone put it there while the agent worked, or before it was sent back to a pull request.
   if (issue.status !== 'todo' && issue.status !== 'in_progress') {
-    return no(`The status of the issue is ${STATUS_NAME[issue.status]}. Only a person can change that.`)
+    return no(`${await statusOf(tx, issue)}. Only a person can change that.`)
   }
-  await changeStatus(tx, issue, request.status, by)
-  return done(request, '')
+  await changeStatus(tx, issue, target, by)
+  return yes(`${await statusOf(tx, issue)} now.`)
 }
 
 async function readComments(tx: Transaction, run: Run, after: string | undefined) {
@@ -136,7 +143,7 @@ async function readComments(tx: Transaction, run: Run, after: string | undefined
     .orderBy(asc(issueEvents.createdAt), asc(issueEvents.id))
     .limit(50)
 
-  const status = `The status of the issue is ${STATUS_NAME[issue.status]}.`
+  const status = `${await statusOf(tx, issue)}.`
   if (rows.length === 0) return yes(`${status} There are no new comments.`)
   const shown: string[] = []
   let left = MAX_ANSWER

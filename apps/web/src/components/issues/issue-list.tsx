@@ -8,9 +8,9 @@ import { Tooltip } from '@/components/ui/tooltip/tooltip'
 import type { IssuePatch } from '@/lib/api/client'
 import { useUpdateListedIssue } from '@/lib/api/queries'
 import { formatDeadline } from '@/lib/dates'
-import type { IssueStatus, ListedIssue } from '@/lib/types'
+import type { ListedIssue } from '@/lib/types'
 import styles from './issue-list.module.css'
-import { ISSUE_GROUP_ORDER, ISSUE_STATUS_LABEL, StatusGlyph, type IssueSort, isOverdue, sortIssues } from './issue-meta'
+import { ISSUE_GROUP_ORDER, StatusGlyph, type IssueSort, isOverdue, sortIssues } from './issue-meta'
 import { AssigneePicker, PriorityPicker, StatusPicker } from './issue-pickers'
 
 /**
@@ -117,7 +117,7 @@ function IssueRow({ issue }: { issue: ListedIssue }) {
     <IssueRowLayout
       issue={issue}
       priority={<PriorityPicker value={issue.priority} onChange={(priority) => change({ priority })} />}
-      status={<StatusPicker value={issue.status} onChange={(status) => change({ status })} />}
+      status={<StatusPicker issue={issue} onChange={change} />}
       assignee={<AssigneePicker value={issue.assignee} onChange={(assignee) => change({ assignee })} />}
       link={
         <Link to="/issues/$issueKey" params={{ issueKey: issue.key }} className={styles.issueTitle}>
@@ -129,24 +129,23 @@ function IssueRow({ issue }: { issue: ListedIssue }) {
 }
 
 function Group({
-  status,
   issues,
   heading: Heading,
   Row,
   onCreate,
 }: {
-  status: IssueStatus
+  /** At least one. They all have the same status. */
   issues: ListedIssue[]
   heading: 'h2' | 'h3'
   Row: ComponentType<{ issue: ListedIssue }>
   onCreate?: () => void
 }) {
-  const label = ISSUE_STATUS_LABEL[status]
+  const { status, statusId, statusName: label } = issues[0]
   return (
-    <section className={styles.group} aria-labelledby={`group-${status}`}>
+    <section className={styles.group} aria-labelledby={`group-${statusId}`}>
       <div className={styles.groupHead}>
         <StatusGlyph status={status} />
-        <Heading id={`group-${status}`} className={styles.groupTitle}>
+        <Heading id={`group-${statusId}`} className={styles.groupTitle}>
           {label}
         </Heading>
         <span className={styles.groupCount}>{issues.length}</span>
@@ -185,22 +184,20 @@ export function IssueList({
   /** Draws one issue. By default its priority, status and assignee can be changed from the row. */
   Row?: ComponentType<{ issue: ListedIssue }>
   /** Called by a group's "+" button, which is only there with this. */
-  onCreate?: (status: IssueStatus) => void
+  onCreate?: (statusId: string) => void
 }) {
-  const groups = ISSUE_GROUP_ORDER.map((status) => ({
-    status,
-    issues: sortIssues(issues.filter((issue) => issue.status === status), sort),
-  })).filter((group) => group.issues.length > 0)
+  const groups = [...new Set(issues.map((issue) => issue.statusId))]
+    .map((statusId) => sortIssues(issues.filter((issue) => issue.statusId === statusId), sort))
+    .sort(([a], [b]) => ISSUE_GROUP_ORDER.indexOf(a.status) - ISSUE_GROUP_ORDER.indexOf(b.status) || a.statusPosition - b.statusPosition)
   return (
     <div className={styles.groups}>
       {groups.map((group) => (
         <Group
-          key={group.status}
-          status={group.status}
-          issues={group.issues}
+          key={group[0].statusId}
+          issues={group}
           heading={heading}
           Row={Row}
-          onCreate={onCreate && (() => onCreate(group.status))}
+          onCreate={onCreate && (() => onCreate(group[0].statusId))}
         />
       ))}
     </div>

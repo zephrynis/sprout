@@ -1,27 +1,25 @@
-/** Changes to an issue that both people and agents can make, with their timeline entry and news in inboxes. */
-import { and, eq, sql } from 'drizzle-orm'
+/** Changes to an issue that people, agents and merged pull requests can make, with their timeline entry and news in inboxes. */
+import { and, asc, eq, sql } from 'drizzle-orm'
 import type { Transaction } from './connections/lock.ts'
-import { type Attachment, issueEvents, issues } from './db/schema.ts'
+import { type Attachment, issueEvents, issueStatuses, issues } from './db/schema.ts'
 import { ApiError } from './http.ts'
 import { newlyMentioned } from './mentions.ts'
 import { notify } from './notify.ts'
 
-export const STATUS_NAME: Record<typeof issues.$inferSelect.status, string> = {
-  backlog: 'Backlog',
-  todo: 'Todo',
-  in_progress: 'In progress',
-  done: 'Done',
-}
+type StatusCategory = typeof issues.$inferSelect.status
 
 export interface Author {
-  userId: string
+  /** Null for someone who merged a pull request at the host, and whom Sprout does not know. */
+  userId: string | null
   /** Set if an agent does it on behalf of that person: its run, and which of its requests this is. */
   agent?: { runId: string; requestId: string }
+  /** Set if merging this pull request does it. */
+  pullRequestId?: string
 }
 
 type Issue = Pick<typeof issues.$inferSelect, 'id' | 'workspaceId' | 'assigneeId' | 'createdById'>
 
-const signed = ({ userId, agent }: Author) => ({ actorId: userId, agentRunId: agent?.runId, agentRequestId: agent?.requestId })
+const signed = ({ userId, agent, pullRequestId }: Author) => ({ actorId: userId, agentRunId: agent?.runId, agentRequestId: agent?.requestId, pullRequestId })
 
 /** `parent`: the comment it is a reply to, which is not a reply itself. Returns its ID. */
 export async function addComment(
@@ -77,12 +75,33 @@ export async function announceMentions(
   })
 }
 
+/**
+ * A status of the workspace, or the default one of a category. It stays as it is until the transaction ends.
+ * Take it before locking any issue.
+ */
+export async function requireStatus(tx: Transaction, workspaceId: string, wanted: { id: string } | { category: StatusCategory }) {
+  const [status] = await tx
+    .select({ id: issueStatuses.id, name: issueStatuses.name, category: issueStatuses.category })
+    .from(issueStatuses)
+    .where(
+      and(
+        eq(issueStatuses.workspaceId, workspaceId),
+        'id' in wanted ? eq(issueStatuses.id, wanted.id) : eq(issueStatuses.category, wanted.category),
+      ),
+    )
+    .orderBy(asc(issueStatuses.position), asc(issueStatuses.id))
+    .limit(1)
+    .for('key share')
+  if (!status) throw new ApiError(400, 'invalid_request', 'This status no longer exists.')
+  return status
+}
+
 /** The issue has to be locked, and to have another status now. */
-export async function changeStatus(tx: Transaction, issue: Issue, status: keyof typeof STATUS_NAME, by: Author) {
-  await tx.update(issues).set({ status, updatedAt: new Date() }).where(eq(issues.id, issue.id))
+export async function changeStatus(tx: Transaction, issue: Issue, status: Awaited<ReturnType<typeof requireStatus>>, by: Author) {
+  await tx.update(issues).set({ status: status.category, statusId: status.id, updatedAt: new Date() }).where(eq(issues.id, issue.id))
   const [event] = await tx
     .insert(issueEvents)
-    .values({ issueId: issue.id, type: 'status_changed', ...signed(by), target: STATUS_NAME[status] })
+    .values({ issueId: issue.id, type: 'status_changed', ...signed(by), target: status.name })
     .returning({ id: issueEvents.id })
   await notify(tx, {
     workspaceId: issue.workspaceId,
@@ -96,7 +115,7 @@ export async function changeStatus(tx: Transaction, issue: Issue, status: keyof 
 
 /**
  * Keeps issues one level deep. Whether an issue can get a parent depends on other issues than the ones that change,
- * so everything that sets or removes a parent, or deletes an issue, waits here for its turn in the workspace.
+ * so everything that sets or removes a parent, or deletes an issue, or changes the statuses, waits here for its turn in the workspace.
  * Take it before locking any issue.
  */
 export async function lockHierarchy(tx: Transaction, workspaceId: string) {

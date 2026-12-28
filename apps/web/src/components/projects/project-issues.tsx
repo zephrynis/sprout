@@ -9,11 +9,10 @@ import { EmptyState } from '@/components/ui/empty-state/empty-state'
 import { ErrorState } from '@/components/ui/error-state'
 import { Icon } from '@/components/ui/lib/icons'
 import { issuesQuery } from '@/lib/api/queries'
-import type { IssueStatus } from '@/lib/types'
 import styles from './project-issues.module.css'
 
 /** The project's issues, with the same rows, groups, search and filters as the Issues page. */
-export function ProjectIssues({ projectId, onCreate }: { projectId: string; onCreate: (status?: IssueStatus) => void }) {
+export function ProjectIssues({ projectId, onCreate }: { projectId: string; onCreate: (statusId?: string) => void }) {
   const issues = useQuery(issuesQuery(undefined, projectId))
   const all = useMemo(() => issues.data ?? [], [issues.data])
   const filters = useIssueFilters(all)

@@ -9,7 +9,7 @@ import { Progress } from '@/components/ui/progress/progress'
 import { issuesQuery, useUpdateListedIssue } from '@/lib/api/queries'
 import type { Issue } from '@/lib/types'
 import { CreateIssueDialog } from './create-issue-dialog'
-import { ISSUE_STATUS_LABEL, StatusGlyph } from './issue-meta'
+import { StatusGlyph } from './issue-meta'
 import { UnassignedMark } from './issue-pickers'
 import styles from './sub-issues.module.css'
 
@@ -81,9 +81,9 @@ export function SubIssues({ issue }: { issue: Issue }) {
           {subIssues.map((child) => (
             <li key={child.key}>
               <Link to="/issues/$issueKey" params={{ issueKey: child.key }} className={styles.row}>
-                <span className={styles.status} title={ISSUE_STATUS_LABEL[child.status]}>
+                <span className={styles.status} title={child.statusName}>
                   <StatusGlyph status={child.status} />
-                  <span className={styles.srOnly}>{ISSUE_STATUS_LABEL[child.status]}</span>
+                  <span className={styles.srOnly}>{child.statusName}</span>
                 </span>
                 <span className={styles.key}>{child.key}</span>
                 <span className={styles.title}>{child.title}</span>

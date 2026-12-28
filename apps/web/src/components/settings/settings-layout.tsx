@@ -83,7 +83,7 @@ export function Section({
   children,
 }: {
   title: string
-  description: string
+  description?: string
   /** A button shown beside the title, e.g. "Add provider". */
   action?: ReactNode
   children: ReactNode
@@ -93,7 +93,7 @@ export function Section({
       <div className="settings-heading">
         <div className="flex flex-1 flex-col gap-1">
           <h2 className="text-base font-medium">{title}</h2>
-          <p className="text-sm text-muted-foreground">{description}</p>
+          {description && <p className="text-sm text-muted-foreground">{description}</p>}
         </div>
         {action}
       </div>

@@ -26,7 +26,7 @@ import { EmptyState } from '@/components/ui/empty-state/empty-state'
 import { ErrorState } from '@/components/ui/error-state'
 import { Icon } from '@/components/ui/lib/icons'
 import { ApiError, NotFoundError, type IssuePatch } from '@/lib/api/client'
-import { issueQuery, membersQuery, teamsQuery, useAddComment, useDeleteIssue, usePublicProjectIds, useUpdateIssue } from '@/lib/api/queries'
+import { issueQuery, membersQuery, statusesQuery, teamsQuery, useAddComment, useDeleteIssue, usePublicProjectIds, useUpdateIssue } from '@/lib/api/queries'
 import type { Issue, Named } from '@/lib/types'
 import { CommentComposer } from './comment-composer'
 import { IssueActivity } from './issue-activity'
@@ -39,6 +39,7 @@ function LoadedIssue({ issue }: { issue: Issue }) {
   const updateIssue = useUpdateIssue(issue.key)
   const addComment = useAddComment(issue.key)
   const members = useQuery(membersQuery).data
+  const statuses = useQuery(statusesQuery).data
   const publicProjects = usePublicProjectIds()
   const isPublic = issue.project !== null && publicProjects.has(issue.project.id)
   const [movingTo, setMovingTo] = useState<Named | null>(null)
@@ -72,6 +73,7 @@ function LoadedIssue({ issue }: { issue: Issue }) {
     >
       <DetailSection id="issue-activity" title="Activity" note={comments > 0 && `${comments} ${comments === 1 ? 'comment' : 'comments'}`}>
         <IssueActivity
+          statuses={statuses}
           events={issue.activity}
           isPublic={isPublic}
           members={members}

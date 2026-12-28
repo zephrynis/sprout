@@ -10,7 +10,6 @@ import { Icon } from '@/components/ui/lib/icons'
 import { useSearchShortcut } from '@/hooks/use-search-shortcut'
 import type { Team } from '@/lib/api/client'
 import { issuesQuery } from '@/lib/api/queries'
-import type { IssueStatus } from '@/lib/types'
 import { CreateIssueDialog } from './create-issue-dialog'
 import { IssueToolbar, useIssueFiltersInAddress } from './issue-filters'
 import { IssueList, IssueListLoading } from './issue-list'
@@ -28,7 +27,7 @@ export function IssuesPage({
   team?: Team
 }) {
   const issues = useQuery(issuesQuery(team?.id))
-  const [creating, setCreating] = useState<{ status?: IssueStatus } | null>(null)
+  const [creating, setCreating] = useState<{ statusId?: string } | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   useSearchShortcut(searchRef)
 
@@ -70,7 +69,7 @@ export function IssuesPage({
       />
     )
   } else {
-    body = <IssueList issues={filters.visible} sort={filters.sorting?.sort} onCreate={(status) => setCreating({ status })} />
+    body = <IssueList issues={filters.visible} sort={filters.sorting?.sort} onCreate={(statusId) => setCreating({ statusId })} />
   }
 
   return (
@@ -87,7 +86,7 @@ export function IssuesPage({
       <CreateIssueDialog
         initialTeamId={team?.id}
         open={creating !== null}
-        status={creating?.status}
+        statusId={creating?.statusId}
         onOpenChange={(open) => !open && setCreating(null)}
       />
     </ListPage>

@@ -29,7 +29,7 @@ import {
   workspaceMembers,
 } from '../db/schema.ts'
 import { ApiError, notFound } from '../http.ts'
-import { changeStatus } from '../issue-changes.ts'
+import { changeStatus, requireStatus } from '../issue-changes.ts'
 import type { Run } from './claim.ts'
 import { claudeRevision } from './identity.ts'
 import { BEFORE_NOTE, promptFor } from './prompt.ts'
@@ -330,9 +330,10 @@ export async function startRun(
       })
     }
 
+    const inProgress = await requireStatus(tx, auth.workspace.id, { category: 'in_progress' })
     const [current] = await tx.select().from(issues).where(eq(issues.id, issue.id)).for('update')
     if (current && current.status !== 'in_progress') {
-      await changeStatus(tx, current, 'in_progress', { userId: auth.user.id })
+      await changeStatus(tx, current, inProgress, { userId: auth.user.id })
     }
     return run
   })

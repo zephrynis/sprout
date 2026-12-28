@@ -17,9 +17,9 @@ describe('team settings', () => {
     assert.equal(renamed.status, 200)
     assert.deepEqual(renamed.body, { ...team, name: 'Platform', joined: false })
 
-    await member.patch(`/teams/${team.id}`, { icon: 'flame', color: '#F472B6' })
+    await member.patch(`/teams/${team.id}`, { icon: 'flame', color: '#F472B6', closeOnMerge: true })
     const [saved] = (await owner.get('/teams')).body
-    assert.deepEqual(saved, { ...team, name: 'Platform', icon: 'flame', color: '#f472b6', joined: true })
+    assert.deepEqual(saved, { ...team, name: 'Platform', icon: 'flame', color: '#f472b6', closeOnMerge: true, joined: true })
   })
 
   test('the icon can be an emoji or an image', async () => {

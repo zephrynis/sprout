@@ -1,5 +1,5 @@
 import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { Issue, Named } from '@/lib/types'
+import type { Issue, Named, WorkspaceStatus } from '@/lib/types'
 import {
   type AgentAccounts,
   type CommentBody,
@@ -69,6 +69,7 @@ export const installationRepositoriesQuery = (setupId: string, installationId: s
     // Coming back to the window must not undo what has been ticked.
     refetchOnWindowFocus: false,
   })
+export const statusesQuery = queryOptions({ queryKey: ['statuses'], queryFn: api.listStatuses })
 export const labelsQuery = queryOptions({ queryKey: ['labels'], queryFn: api.listLabels })
 export const projectsQuery = queryOptions({ queryKey: ['projects', 'list', 'all'], queryFn: () => api.listProjects() })
 
@@ -248,6 +249,30 @@ export function useCreateLabel() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: labelsQuery.queryKey }),
   })
 }
+
+/** Statuses show wherever issues do, and their categories say how far projects are. */
+function useStatusMutation<TInput>(mutationFn: (input: TInput) => Promise<unknown>, failure?: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    meta: { failure },
+    // One after the other, so that quick moves arrive in order.
+    scope: { id: 'statuses' },
+    mutationFn,
+    onSettled: () => {
+      for (const shown of ['issues', 'projects', 'notifications', 'pull-requests']) void queryClient.invalidateQueries({ queryKey: [shown] })
+      return queryClient.invalidateQueries({ queryKey: statusesQuery.queryKey })
+    },
+  })
+}
+export const useCreateStatus = () => useStatusMutation(api.createStatus, 'The status could not be added. Try again.')
+export const useRenameStatus = () =>
+  useStatusMutation(({ id, name }: Pick<WorkspaceStatus, 'id' | 'name'>) => api.updateStatus(id, { name }), 'The status could not be renamed. Try again.')
+export const useMoveStatus = () =>
+  useStatusMutation(
+    ({ id, ...place }: Pick<WorkspaceStatus, 'id' | 'category' | 'position'>) => api.updateStatus(id, place),
+    'The status could not be moved. Try again.',
+  )
+export const useDeleteStatus = () => useStatusMutation(api.deleteStatus)
 
 export function useCreateProject() {
   const queryClient = useQueryClient()
@@ -517,6 +542,8 @@ export function useCreateIssue() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (draft: IssueDraft) => api.createIssue(draft),
+    // The status that was picked may have been deleted.
+    onError: () => queryClient.invalidateQueries({ queryKey: statusesQuery.queryKey }),
     onSuccess: (issue) => {
       queryClient.setQueryData(issueQuery(issue.key).queryKey, issue)
       void refreshOtherIssues(queryClient, issue.key)
@@ -542,6 +569,8 @@ export function useUpdateIssue(key: string, { isSilent = false } = {}) {
     },
     onError: (_error, _patch, context) => {
       if (context?.previous) queryClient.setQueryData(detailKey, context.previous)
+      // The status that was picked may have been deleted.
+      void queryClient.invalidateQueries({ queryKey: statusesQuery.queryKey })
     },
     // The response includes the timeline entries the server recorded for the change.
     onSuccess: (issue) => {
@@ -577,6 +606,7 @@ export function useUpdateListedIssue({ isSilent = false } = {}) {
     },
     onError: (_error, _input, context) => {
       for (const [queryKey, issues] of context?.previous ?? []) queryClient.setQueryData(queryKey, issues)
+      void queryClient.invalidateQueries({ queryKey: statusesQuery.queryKey })
     },
     onSuccess: (issue) => {
       queryClient.setQueryData(issueQuery(issue.key).queryKey, issue)

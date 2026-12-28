@@ -5,7 +5,7 @@ import { FilterButton } from '@/components/ui/filter-button'
 import { Icon } from '@/components/ui/lib/icons'
 import { MultiMenu, NONE, PickMenu } from '@/components/ui/option-menu'
 import { SearchField } from '@/components/ui/search-field/search-field'
-import { labelsQuery, membersQuery } from '@/lib/api/queries'
+import { labelsQuery, membersQuery, statusesQuery } from '@/lib/api/queries'
 import type { ListedIssue } from '@/lib/types'
 import styles from './issue-filters.module.css'
 import { ISSUE_SORTS, ISSUE_SORT_LABEL, countBy, type IssueSort } from './issue-meta'
@@ -33,7 +33,7 @@ function narrow(issues: ListedIssue[], query: string, filters: Filters) {
   const visible = issues.filter(
     (issue) =>
       (!needle || issue.title.toLowerCase().includes(needle) || issue.key.toLowerCase().includes(needle)) &&
-      (filters.statuses.length === 0 || filters.statuses.includes(issue.status)) &&
+      (filters.statuses.length === 0 || filters.statuses.includes(issue.statusId) || filters.statuses.includes(issue.status)) &&
       (filters.assignees.length === 0 || filters.assignees.includes(issue.assignee?.id ?? NONE)) &&
       (filters.labels.length === 0 || issue.labels.some((label) => filters.labels.includes(label.id))),
   )
@@ -128,7 +128,8 @@ export function IssueToolbar({
 }) {
   const members = useQuery(membersQuery).data ?? []
   const labels = useQuery(labelsQuery).data ?? []
-  const statusCounts = useMemo(() => countBy(issues, (issue) => [issue.status]), [issues])
+  const statuses = useQuery(statusesQuery).data ?? []
+  const statusCounts = useMemo(() => countBy(issues, (issue) => [issue.statusId]), [issues])
   const assigneeCounts = useMemo(() => countBy(issues, (issue) => [issue.assignee?.id ?? NONE]), [issues])
   const labelCounts = useMemo(() => countBy(issues, (issue) => issue.labels.map((label) => label.id)), [issues])
   const { filters, setFilters: set, sorting } = state
@@ -147,8 +148,8 @@ export function IssueToolbar({
       <div className={styles.filters} role="group" aria-label="Filters">
         <MultiMenu
           label="Status"
-          options={statusOptions(statusCounts)}
-          value={filters.statuses}
+          options={statusOptions(statuses, statusCounts)}
+          value={statuses.filter(({ id, category }) => filters.statuses.includes(id) || filters.statuses.includes(category)).map(({ id }) => id)}
           onChange={(statuses) => set({ statuses })}
           trigger={<FilterButton label="Status" active={filters.statuses.length} />}
         />

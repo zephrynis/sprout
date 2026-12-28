@@ -65,7 +65,8 @@ export interface PullRequest extends PullRequestSummary {
   closedAt: string | null
   syncedAt: string | null
   isMerging: boolean
-  issues: IssueRef[]
+  /** `closes`: whether merging it moves the issue to Done. */
+  issues: (IssueRef & { closes: boolean })[]
 }
 
 export interface PullComment {
@@ -491,7 +492,8 @@ export function useAct(id: string) {
     },
     onSuccess: ({ pullRequest }) => queryClient.setQueryData(pullRequestQuery(id).queryKey, pullRequest),
     onSettled: (_outcome, _error, { action }) => {
-      void queryClient.invalidateQueries({ queryKey: ['issues', 'detail'] })
+      void queryClient.invalidateQueries({ queryKey: ['issues'] })
+      void queryClient.invalidateQueries({ queryKey: ['projects'] })
       // What is on screen in the diff stays put unless the code itself may have changed.
       void refreshPullRequest(queryClient, id, { files: action.kind === 'update_branch' })
     },

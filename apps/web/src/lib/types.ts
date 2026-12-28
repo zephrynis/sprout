@@ -15,7 +15,15 @@ export interface Attachment {
   url?: string | null
 }
 
+/** The category of a status. A workspace has at least one status of its own in each. */
 export type IssueStatus = 'backlog' | 'todo' | 'in_progress' | 'done'
+
+/** One of the workspace's own statuses. */
+export interface WorkspaceStatus extends Named {
+  category: IssueStatus
+  /** Its place within the category. */
+  position: number
+}
 export type IssuePriority = 'none' | 'urgent' | 'high' | 'medium' | 'low'
 
 /** A pointer to another issue, with just enough to show it in a list. */
@@ -27,6 +35,7 @@ export interface IssueRef {
 
 /** A sub-issue, as its parent lists it. */
 export interface SubIssue extends IssueRef {
+  statusName: string
   priority: IssuePriority
   assignee: Named | null
 }
@@ -46,6 +55,9 @@ export interface Issue {
   title: string
   description: string
   status: IssueStatus
+  statusId: string
+  statusName: string
+  statusPosition: number
   priority: IssuePriority
   assignee: Named | null
   /** Id of the team that owns the issue. */
@@ -81,7 +93,17 @@ export type Person = Pick<Named, 'name'> & Partial<Named>
 /** What a list draws of an issue. */
 export type ListedIssue = Pick<
   Issue,
-  'key' | 'title' | 'status' | 'priority' | 'deadline' | 'labels' | 'createdAt' | 'updatedAt'
+  | 'key'
+  | 'title'
+  | 'status'
+  | 'statusId'
+  | 'statusName'
+  | 'statusPosition'
+  | 'priority'
+  | 'deadline'
+  | 'labels'
+  | 'createdAt'
+  | 'updatedAt'
 > & { assignee: Person | null }
 
 export type PullRequestState = 'draft' | 'open' | 'merged' | 'closed'
@@ -119,6 +141,8 @@ export interface ActivityEvent {
   /** The agent's run. Left out on public pages. */
   agentRunId?: string
   time: string
+  /** Set if merging this pull request did it. Left out on public pages. */
+  mergedPullRequest?: { id: string; number: number }
   /** What the event points at: the person assigned, the new status or label, the key of the parent issue, or who is mentioned. */
   target?: string
   /** Text written by the actor, for comments. */

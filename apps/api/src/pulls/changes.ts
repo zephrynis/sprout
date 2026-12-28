@@ -1,6 +1,6 @@
 /**
  * Works out what happened to a pull request by comparing what Sprout knew with what the host says
- * now, and tells the people it concerns. Always runs with the pull request's row locked, and each
+ * now, tells the people it concerns and closes issues. Always runs with the pull request's row locked, and each
  * event has a key that can only be used once, so an event and a poll cannot both report it.
  *
  * People are recognised by the accounts they have connected. Nobody is told about what they did
@@ -18,6 +18,8 @@ import {
   pullRequestIssues,
   workspaceMembers,
 } from '../db/schema.ts'
+import { changeStatus, requireStatus } from '../issue-changes.ts'
+import { issuesOf } from './links.ts'
 import type { RepositoryRow } from './repositories.ts'
 import type { PullRow } from './sync.ts'
 
@@ -107,6 +109,25 @@ async function tell(tx: Transaction, repository: RepositoryRow, event: { id: str
   if (rows.length > 0) await tx.insert(notifications).values(rows)
 }
 
+/** Moves the issues that a pull request closes to Done, now that it is merged. */
+async function closeIssues(tx: Transaction, repository: RepositoryRow, pullRequestId: string, mergedBy: HostUser | null) {
+  const done = await requireStatus(tx, repository.workspaceId, { category: 'done' })
+  const locked = await tx
+    .select({ id: issues.id, workspaceId: issues.workspaceId, assigneeId: issues.assigneeId, createdById: issues.createdById })
+    .from(issues)
+    .innerJoin(pullRequestIssues, eq(pullRequestIssues.issueId, issues.id))
+    .where(and(eq(pullRequestIssues.pullRequestId, pullRequestId), eq(pullRequestIssues.closes, true)))
+    .orderBy(issues.id)
+    .for('no key update', { of: issues })
+  if (locked.length === 0) return
+  // Asked once they are locked, so that of two merged at the same time the later one sees the other as merged.
+  const closing = (await issuesOf(tx, [pullRequestId])).filter(({ closes }) => closes)
+  const [userId = null] = mergedBy ? await usersOf(tx, repository, [mergedBy.id]) : []
+  for (const issue of locked) {
+    if (closing.some(({ id }) => id === issue.id)) await changeStatus(tx, issue, done, { userId, pullRequestId })
+  }
+}
+
 /** Anything older is not news: it happened before the repository was shown, or during a long outage. */
 const newsSince = (repository: RepositoryRow) => new Date(Math.max(repository.createdAt.getTime(), Date.now() - DAY))
 
@@ -148,6 +169,7 @@ export async function noteChanges(
     const [event] = await record(tx, after.id, [{ type, key: `${type}:${endedAt.toISOString()}`, actor: detail.endedBy }])
     // When the host does not say who did it, it may well have been the author.
     if (event && endedAt > since) await tell(tx, repository, event, [...linked.userIds, ...(detail.endedBy ? author : [])])
+    if (event && type === 'merged' && endedAt > repository.createdAt) await closeIssues(tx, repository, after.id, detail.endedBy)
   }
   if (before.autoMerge && !after.autoMerge && isOpen) {
     const [event] = await record(tx, after.id, [{ type: 'auto_merge_stopped', key: `auto-merge:${after.hostUpdatedAt.toISOString()}`, actor: null }])

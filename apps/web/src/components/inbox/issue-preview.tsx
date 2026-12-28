@@ -2,16 +2,16 @@ import { ArrowUpRight01Icon, Delete02Icon, Mail01Icon, Search01Icon } from '@hug
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
-import { ISSUE_STATUS_LABEL, PRIORITY_LABEL, PriorityGlyph, StatusGlyph } from '@/components/issues/issue-meta'
+import { PRIORITY_LABEL, PriorityGlyph, StatusGlyph, categoryOf } from '@/components/issues/issue-meta'
 import { Markdown } from '@/components/markdown/markdown'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { InlineError } from '@/components/ui/error-state'
 import { Icon } from '@/components/ui/lib/icons'
 import { NotFoundError, type IssueNotification } from '@/lib/api/client'
-import { issueQuery, membersQuery, teamsQuery } from '@/lib/api/queries'
+import { issueQuery, membersQuery, statusesQuery, teamsQuery } from '@/lib/api/queries'
 import { plainText } from '@/lib/plain-text'
 import { currentUserName } from '@/lib/session'
-import type { Issue, IssueStatus } from '@/lib/types'
+import type { Issue } from '@/lib/types'
 import styles from './issue-preview.module.css'
 import { findComment, verbFor } from './notifications'
 import { BarButton, EventHeader, PreviewBar } from './preview-parts'
@@ -97,6 +97,7 @@ export function IssuePreview({
   const team = useQuery(teamsQuery).data?.find((candidate) => candidate.id === issue.data?.teamId)
   const members = useQuery(membersQuery).data
   const comment = findComment(issue.data, notification)
+  const statuses = useQuery(statusesQuery).data ?? []
   const missing = issue.error instanceof NotFoundError
   const status = issue.data?.status ?? notification.issue.status
 
@@ -132,8 +133,7 @@ export function IssuePreview({
     )
   } else if (notification.type === 'status') {
     const target = notification.target
-    const targetStatus = Object.entries(ISSUE_STATUS_LABEL).find(([, label]) => label === target)?.[0] as
-      IssueStatus | undefined
+    const targetStatus = categoryOf(target, statuses)
     event = (
       <>
         <EventHeader actor={notification.actor} verb="changed the status" time={notification.time} />
@@ -192,7 +192,7 @@ export function IssuePreview({
                       <dt>Status</dt>
                       <dd>
                         <StatusGlyph status={issue.data.status} />
-                        {ISSUE_STATUS_LABEL[issue.data.status]}
+                        {issue.data.statusName}
                       </dd>
                     </div>
                     <div className={styles.metaItem}>

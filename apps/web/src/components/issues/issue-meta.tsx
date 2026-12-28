@@ -1,9 +1,9 @@
 import { todayISO } from '@/lib/dates'
-import type { IssuePriority, IssueStatus, ListedIssue } from '@/lib/types'
+import type { IssuePriority, IssueStatus, ListedIssue, WorkspaceStatus } from '@/lib/types'
 import styles from './issue-meta.module.css'
 
 /**
- * How issue statuses and priorities read: a label and a small 16px glyph. Colour comes from the glyph's `data-*`
+ * How issue priorities and the categories of statuses read: a label and a small 16px glyph. Colour comes from the glyph's `data-*`
  * attribute in issue-meta.module.css, so every place that shows one stays in step.
  */
 export const ISSUE_STATUS_LABEL: Record<IssueStatus, string> = {
@@ -27,6 +27,18 @@ export const ISSUE_STATUS_ORDER: IssueStatus[] = ['backlog', 'todo', 'in_progres
 export const ISSUE_GROUP_ORDER: IssueStatus[] = ['in_progress', 'todo', 'backlog', 'done']
 /** Menu order: no priority first, then most to least urgent. */
 export const PRIORITY_ORDER: IssuePriority[] = ['none', 'urgent', 'high', 'medium', 'low']
+
+/** What an issue shows of its status. */
+export const statusFields = ({ id, name, category, position }: WorkspaceStatus) => ({
+  status: category,
+  statusId: id,
+  statusName: name,
+  statusPosition: position,
+})
+
+/** The category of the status an issue was once moved to. Unknown if that has since been renamed or deleted. */
+export const categoryOf = (name: string | null | undefined, statuses: WorkspaceStatus[]) =>
+  statuses.find((status) => status.name === name)?.category ?? ISSUE_STATUS_ORDER.find((category) => ISSUE_STATUS_LABEL[category] === name)
 
 const glyphClass = (className?: string) => [styles.glyph, className].filter(Boolean).join(' ')
 

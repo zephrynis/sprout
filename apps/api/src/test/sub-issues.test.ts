@@ -49,6 +49,7 @@ describe('sub-issues', () => {
         key: 'DES-1',
         title: 'Child',
         status: 'in_progress',
+        statusName: 'In progress',
         priority: 'high',
         assignee: { id: session.user.id, name: session.user.name },
       },

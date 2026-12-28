@@ -1,7 +1,7 @@
 import { Folder01Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { IssueActivity } from '@/components/issues/issue-activity'
-import { ISSUE_STATUS_LABEL, PRIORITY_LABEL, PriorityGlyph, StatusGlyph, isOverdue } from '@/components/issues/issue-meta'
+import { PRIORITY_LABEL, PriorityGlyph, StatusGlyph, isOverdue } from '@/components/issues/issue-meta'
 import styles from '@/components/issues/issue-page.module.css'
 import issueStyles from '@/components/issues/issue-properties.module.css'
 import { Markdown } from '@/components/markdown/markdown'
@@ -50,7 +50,7 @@ function LoadedIssue({ issue, project }: { issue: PublicIssue; project: Named })
           <PropertySection id="issue-properties" title="Properties">
             <PropertyList className={styles.properties}>
               <PublicProperty label="Status" icon={<StatusGlyph status={issue.status} />}>
-                {ISSUE_STATUS_LABEL[issue.status]}
+                {issue.statusName}
               </PublicProperty>
               <PublicProperty label="Priority" icon={<PriorityGlyph priority={issue.priority} />} isEmpty={issue.priority === 'none'}>
                 {PRIORITY_LABEL[issue.priority]}

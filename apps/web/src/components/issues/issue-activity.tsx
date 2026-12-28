@@ -1,8 +1,8 @@
 import {
+  ArrowRight02Icon,
   ArrowTurnBackwardIcon,
   AtIcon,
   BotIcon,
-  CheckmarkCircle02Icon,
   Comment01Icon,
   HierarchyIcon,
   PlusSignCircleIcon,
@@ -15,15 +15,11 @@ import { Markdown } from '@/components/markdown/markdown'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Icon } from '@/components/ui/lib/icons'
 import type { Member } from '@/lib/api/client'
-import type { ActivityEvent, ActivityType, IssueStatus } from '@/lib/types'
+import type { ActivityEvent, ActivityType, WorkspaceStatus } from '@/lib/types'
 import { AttachmentList } from './attachments'
 import { CommentComposer } from './comment-composer'
 import styles from './issue-activity.module.css'
-import { ISSUE_STATUS_LABEL, StatusGlyph } from './issue-meta'
-
-const STATUS_BY_LABEL = Object.fromEntries(
-  Object.entries(ISSUE_STATUS_LABEL).map(([status, label]) => [label.toLowerCase(), status as IssueStatus]),
-)
+import { StatusGlyph, categoryOf } from './issue-meta'
 
 const EVENT: Record<ActivityType, { icon: typeof UserIcon; describe: (event: ActivityEvent) => string }> = {
   created: { icon: PlusSignCircleIcon, describe: () => 'created the issue' },
@@ -32,7 +28,7 @@ const EVENT: Record<ActivityType, { icon: typeof UserIcon; describe: (event: Act
     describe: (event) =>
       event.target === event.actor ? 'self-assigned the issue' : `assigned the issue to ${event.target ?? 'someone'}`,
   },
-  status_changed: { icon: CheckmarkCircle02Icon, describe: (event) => `moved it to ${event.target ?? 'a new status'}` },
+  status_changed: { icon: ArrowRight02Icon, describe: (event) => `moved it to ${event.target ?? 'a new status'}` },
   labeled: { icon: Tag01Icon, describe: (event) => `added the label ${event.target ?? ''}`.trimEnd() },
   parent_set: { icon: HierarchyIcon, describe: (event) => `made it a sub-issue of ${event.target ?? 'another issue'}` },
   parent_removed: { icon: HierarchyIcon, describe: (event) => `removed it from ${event.target ?? 'its parent issue'}` },
@@ -133,11 +129,14 @@ function Comment({
 /** The issue's history, oldest first: changes as quiet one-line events, comments as cards. */
 export function IssueActivity({
   events,
+  statuses = [],
   isPublic,
   members,
   onReply,
 }: {
   events: ActivityEvent[]
+  /** The workspace's own, where they are known. */
+  statuses?: WorkspaceStatus[]
   /** Says at the reply field who can read it. */
   isPublic?: boolean
   /** Who can be mentioned. */
@@ -166,7 +165,7 @@ export function IssueActivity({
             </li>
           )
         }
-        const status = event.type === 'status_changed' ? STATUS_BY_LABEL[event.target?.toLowerCase() ?? ''] : undefined
+        const status = event.type === 'status_changed' ? categoryOf(event.target, statuses) : undefined
         return (
           <li key={event.id} className={styles.entry}>
             <span className={styles.entryMark}>
@@ -181,6 +180,14 @@ export function IssueActivity({
             <div className={styles.eventMain}>
               <p className={styles.eventLine}>
                 <Actor by={event} /> <span className={styles.eventText}>{meta.describe(event)}</span>
+                {event.mergedPullRequest && (
+                  <span className={styles.eventText}>
+                    {' by merging '}
+                    <Link to="/pull-requests/$pullRequestId" params={{ pullRequestId: event.mergedPullRequest.id }} className={`${styles.actor} ${styles.agentLink}`}>
+                      #{event.mergedPullRequest.number}
+                    </Link>
+                  </span>
+                )}
                 <span className={styles.time}>{event.time}</span>
               </p>
               <AttachmentList attachments={event.attachments} />

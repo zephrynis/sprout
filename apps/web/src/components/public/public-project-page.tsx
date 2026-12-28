@@ -5,7 +5,7 @@ import toolbarStyles from '@/components/issues/issue-filters.module.css'
 import { useIssueFilters } from '@/components/issues/issue-filters'
 import { IssueList, IssueRowLayout } from '@/components/issues/issue-list'
 import listStyles from '@/components/issues/issue-list.module.css'
-import { ISSUE_STATUS_LABEL, PRIORITY_LABEL, PriorityGlyph, StatusGlyph } from '@/components/issues/issue-meta'
+import { PRIORITY_LABEL, PriorityGlyph, StatusGlyph } from '@/components/issues/issue-meta'
 import { UnassignedMark } from '@/components/issues/issue-pickers'
 import pickerStyles from '@/components/issues/issue-pickers.module.css'
 import { Markdown } from '@/components/markdown/markdown'
@@ -52,7 +52,7 @@ function PublicIssueRow({ issue }: { issue: ListedIssue }) {
         </span>
       }
       status={
-        <span role="img" aria-label={`Status: ${ISSUE_STATUS_LABEL[issue.status]}`}>
+        <span role="img" aria-label={`Status: ${issue.statusName}`}>
           <StatusGlyph status={issue.status} />
         </span>
       }

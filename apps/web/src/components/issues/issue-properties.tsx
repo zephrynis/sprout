@@ -10,11 +10,11 @@ import { Property, PropertyList, PropertySection } from '@/components/ui/propert
 import propertyStyles from '@/components/ui/property.module.css'
 import type { IssuePatch } from '@/lib/api/client'
 import { labelsQuery, membersQuery, projectsQuery, teamsQuery, useCreateLabel, useCreateProject } from '@/lib/api/queries'
-import type { Issue, IssueRef, IssueStatus, Named } from '@/lib/types'
+import type { Issue, IssueRef, Named } from '@/lib/types'
 import { AgentSection } from '@/components/agents/agent-section'
 import { IssuePullRequests } from '@/components/pull-requests/issue-pull-requests'
-import { ISSUE_STATUS_LABEL, PRIORITY_LABEL, PriorityGlyph, StatusGlyph, isOverdue } from './issue-meta'
-import { UnassignedMark, peopleOptions, priorityOptions, statusOptions } from './issue-pickers'
+import { PRIORITY_LABEL, PriorityGlyph, StatusGlyph, isOverdue } from './issue-meta'
+import { StatusMenu, UnassignedMark, peopleOptions, priorityOptions } from './issue-pickers'
 import styles from './issue-properties.module.css'
 import { ParentProperty } from './parent-property'
 
@@ -72,15 +72,13 @@ export function IssueProperties({
       <PropertySection id="issue-properties" title="Properties">
         <PropertyList className={listClassName}>
           <Property label="Status">
-            <PickMenu
-              label="Status"
-              options={statusOptions()}
-              value={issue.status}
-              onChange={(status) => status !== issue.status && onChange({ status: status as IssueStatus })}
+            <StatusMenu
+              issue={issue}
+              onChange={onChange}
               trigger={
-                <button type="button" className={propertyStyles.button} aria-label={`Status: ${ISSUE_STATUS_LABEL[issue.status]}`}>
+                <button type="button" className={propertyStyles.button} aria-label={`Status: ${issue.statusName}`}>
                   <StatusGlyph status={issue.status} />
-                  <span className={propertyStyles.text}>{ISSUE_STATUS_LABEL[issue.status]}</span>
+                  <span className={propertyStyles.text}>{issue.statusName}</span>
                 </button>
               }
             />

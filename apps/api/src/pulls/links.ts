@@ -1,7 +1,8 @@
 /** Which issues a pull request is about, from the keys it mentions and from what people link by hand. */
-import { and, asc, eq, exists, inArray, isNotNull, notInArray, or, sql } from 'drizzle-orm'
+import { and, asc, eq, exists, inArray, isNotNull, ne, not, notInArray, or, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import { type Database, db } from '../db/client.ts'
-import { connections, issues, pullRequestIssues, pullRequests, repositories, workspaceMembers } from '../db/schema.ts'
+import { connections, issues, pullRequestIssues, pullRequests, repositories, teams, workspaceMembers } from '../db/schema.ts'
 
 /** More than this is a list of issues rather than a pull request about them. */
 const MAX_KEYS = 50
@@ -11,24 +12,35 @@ const MAX_KEYS = 50
  * description only capitals count, and not inside code, where things like `utf-8` abound.
  */
 export function mentionedKeys({ title, sourceBranch, description }: { title: string; sourceBranch: string; description: string }) {
-  const prose = description
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/^( {0,3})(```+|~~~+)[\s\S]*?(^\1?\2|$(?![\s\S]))/gm, ' ')
-    .replace(/(`+)[\s\S]*?\1/g, ' ')
   const keys = [
     ...`${title}\n${sourceBranch}`.matchAll(/(?<![A-Za-z0-9])[A-Za-z0-9]{2,10}-[1-9]\d{0,8}(?![A-Za-z0-9])/g),
-    ...prose.matchAll(/(?<![A-Za-z0-9])[A-Z0-9]{2,10}-[1-9]\d{0,8}(?![A-Za-z0-9])/g),
+    ...proseOf(description).matchAll(PROSE_KEY),
   ].map(([key]) => key.toUpperCase())
   return [...new Set(keys)].slice(0, MAX_KEYS)
 }
 
-type Links = Pick<Database, 'select' | 'insert' | 'delete'>
+const PROSE_KEY = /(?<![A-Za-z0-9])[A-Z0-9]{2,10}-[1-9]\d{0,8}(?![A-Za-z0-9])/g
+
+/** As long as GitHub allows. Other hosts allow so much more that a hostile one could take seconds. */
+const MAX_DESCRIPTION = 65_536
+
+const proseOf = (description: string) =>
+  description.slice(0, MAX_DESCRIPTION).replace(/^( {0,3})(```+|~~~+)[\s\S]*?(?:^\1?\2|$(?![\s\S]))|(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\3(?!`)|<!--[\s\S]*?(?:-->|$(?![\s\S]))/gm, ' ')
+
+/** A key, also as the text of a Markdown link. */
+const ITEM = String.raw`\[?[A-Z0-9]{2,10}-[1-9]\d{0,8}(?![A-Z0-9])\]?(?:\([^)\s]*\))?`
+const CLOSING = new RegExp(String.raw`(?<![\w-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+${ITEM}(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+)${ITEM})*`, 'gi')
+
+/** The keys a description says it closes, as in "Closes ENG-142" or "Fixes ENG-1, ENG-2 and ENG-3". */
+export const closingKeys = (description: string) => (proseOf(description).match(CLOSING) ?? []).flatMap((list) => list.match(PROSE_KEY) ?? [])
+
+type Links = Pick<Database, 'select' | 'insert' | 'update' | 'delete'>
 
 /** Brings the links in line with what is mentioned now. Links made or removed by hand stay as they are. */
-export async function updateLinks(tx: Links, workspaceId: string, pullRequestId: string, keys: string[]) {
+export async function updateLinks(tx: Links, workspaceId: string, pullRequestId: string, keys: string[], closing: string[] = []) {
   const found = keys.length
     ? await tx
-        .select({ id: issues.id })
+        .select({ id: issues.id, key: issues.key })
         .from(issues)
         .where(and(eq(issues.workspaceId, workspaceId), inArray(issues.key, keys)))
     : []
@@ -49,6 +61,32 @@ export async function updateLinks(tx: Links, workspaceId: string, pullRequestId:
       .values(ids.map((issueId) => ({ pullRequestId, issueId, source: 'mentioned' })))
       .onConflictDoNothing()
   }
+  const closed = found.filter(({ key }) => closing.includes(key)).map(({ id }) => id)
+  await tx
+    .update(pullRequestIssues)
+    .set({ closes: closed.length > 0 ? inArray(pullRequestIssues.issueId, closed) : false })
+    .where(eq(pullRequestIssues.pullRequestId, pullRequestId))
+}
+
+/** Whether another open pull request closes the issue too. */
+function isClosedByOthers(database: Pick<Database, 'select'>) {
+  const link = alias(pullRequestIssues, 'other_link')
+  const pull = alias(pullRequests, 'other_pull')
+  return exists(
+    database
+      .select({ one: sql`1` })
+      .from(link)
+      .innerJoin(pull, eq(pull.id, link.pullRequestId))
+      .where(
+        and(
+          eq(link.issueId, pullRequestIssues.issueId),
+          ne(link.pullRequestId, pullRequestIssues.pullRequestId),
+          eq(link.closes, true),
+          eq(link.removed, false),
+          inArray(pull.state, ['open', 'draft']),
+        ),
+      ),
+  )
 }
 
 /** The issues each of these pull requests is about. */
@@ -57,12 +95,16 @@ export async function issuesOf(database: Pick<Database, 'select'>, pullRequestId
   return database
     .select({
       pullRequestId: pullRequestIssues.pullRequestId,
+      id: issues.id,
       key: issues.key,
       title: issues.title,
       status: issues.status,
+      /** Whether merging it moves the issue to Done. One that others close too waits for the last of them. */
+      closes: sql<boolean>`${and(pullRequestIssues.closes, teams.closeOnMerge, ne(issues.status, 'done'), not(isClosedByOthers(database)))}`,
     })
     .from(pullRequestIssues)
     .innerJoin(issues, eq(issues.id, pullRequestIssues.issueId))
+    .innerJoin(teams, eq(teams.id, issues.teamId))
     .where(and(inArray(pullRequestIssues.pullRequestId, pullRequestIds), eq(pullRequestIssues.removed, false)))
     .orderBy(asc(issues.key))
 }

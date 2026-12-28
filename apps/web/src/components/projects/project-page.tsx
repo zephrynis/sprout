@@ -22,7 +22,6 @@ import { ErrorState } from '@/components/ui/error-state'
 import { Icon } from '@/components/ui/lib/icons'
 import { NotFoundError, type Project } from '@/lib/api/client'
 import { issuesQuery, projectQuery, useUpdateProject } from '@/lib/api/queries'
-import type { IssueStatus } from '@/lib/types'
 import { ProjectIssues } from './project-issues'
 import { LoadingProject } from './project-loading'
 import styles from './project-page.module.css'
@@ -31,7 +30,7 @@ import { ProjectSummary } from './project-summary'
 import { PublicBadge } from './public-badge'
 import { ShareProject } from './share-project'
 
-function LoadedProject({ project, onCreate }: { project: Project; onCreate: (status?: IssueStatus) => void }) {
+function LoadedProject({ project, onCreate }: { project: Project; onCreate: (statusId?: string) => void }) {
   const update = useUpdateProject(project.id)
   // Shares its cache entry with the issue list below, so this does not fetch twice.
   const issues = useQuery(issuesQuery(undefined, project.id)).data
@@ -72,8 +71,8 @@ function LoadedProject({ project, onCreate }: { project: Project; onCreate: (sta
 export function ProjectPage({ projectId }: { projectId: string }) {
   const project = useQuery(projectQuery(projectId))
   const navigate = useNavigate()
-  const [creating, setCreating] = useState<{ status?: IssueStatus } | null>(null)
-  const create = (status?: IssueStatus) => setCreating({ status })
+  const [creating, setCreating] = useState<{ statusId?: string } | null>(null)
+  const create = (statusId?: string) => setCreating({ statusId })
   const missing = project.error instanceof NotFoundError
   const name = missing ? 'Not found' : (project.data?.name ?? 'Project')
 
@@ -131,7 +130,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
         <CreateIssueDialog
           project={project.data}
           open={creating !== null}
-          status={creating?.status}
+          statusId={creating?.statusId}
           onOpenChange={(open) => !open && setCreating(null)}
         />
       )}

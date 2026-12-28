@@ -14,22 +14,16 @@ import { Select } from '@/components/ui/select/select'
 import selectStyles from '@/components/ui/select/select.module.css'
 import { Textarea } from '@/components/ui/textarea/textarea'
 import type { Project } from '@/lib/api/client'
-import { labelsQuery, membersQuery, projectsQuery, teamsQuery, useCreateIssue, useCreateLabel } from '@/lib/api/queries'
-import type { Issue, IssuePriority, IssueStatus, Named } from '@/lib/types'
-import {
-  ISSUE_STATUS_LABEL,
-  ISSUE_STATUS_ORDER,
-  PRIORITY_LABEL,
-  PRIORITY_ORDER,
-  PriorityGlyph,
-  StatusGlyph,
-} from './issue-meta'
+import { labelsQuery, membersQuery, projectsQuery, statusesQuery, teamsQuery, useCreateIssue, useCreateLabel } from '@/lib/api/queries'
+import type { Issue, IssuePriority, Named } from '@/lib/types'
+import { PRIORITY_LABEL, PRIORITY_ORDER, PriorityGlyph } from './issue-meta'
+import { statusOptions } from './issue-pickers'
 
 /** The "New issue" dialog. Opens the new issue once it is created, unless it is a sub-issue. */
 export function CreateIssueDialog({
   open,
   onOpenChange,
-  status,
+  statusId,
   initialTeamId,
   project,
   parent,
@@ -38,7 +32,7 @@ export function CreateIssueDialog({
   onOpenChange: (open: boolean) => void
   initialTeamId?: string
   /** Presets the status, for a group's "+" button. */
-  status?: IssueStatus
+  statusId?: string
   /** Files the issue under this project, which is then shown rather than asked. */
   project?: Project
   /** Makes it a sub-issue of this one, starting in the same team and project. */
@@ -60,7 +54,7 @@ export function CreateIssueDialog({
         {open && (
           <CreateIssueForm
             initialTeamId={initialTeamId}
-            initialStatus={status ?? 'todo'}
+            initialStatusId={statusId}
             project={project}
             parent={parent}
             onDone={() => onOpenChange(false)}
@@ -84,14 +78,14 @@ function NewLabelField({ onCreated }: { onCreated: (label: Named) => void }) {
 }
 
 function CreateIssueForm({
-  initialStatus,
+  initialStatusId,
   initialTeamId,
   project,
   parent,
   onDone,
 }: {
   initialTeamId?: string
-  initialStatus: IssueStatus
+  initialStatusId?: string
   project?: Project
   parent?: Issue
   onDone: () => void
@@ -110,17 +104,19 @@ function CreateIssueForm({
   const projects: (Named & { publicSince?: string | null })[] =
     parent?.project && !knownProjects.some(({ id }) => id === parent.project?.id) ? [parent.project, ...knownProjects] : knownProjects
   const knownLabels = useQuery(labelsQuery).data ?? []
+  const statuses = useQuery(statusesQuery).data ?? []
 
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const descriptionField = useRef<HTMLTextAreaElement>(null)
   const [pickedTeam, setPickedTeam] = useState<string>()
-  const [status, setStatus] = useState<IssueStatus>(initialStatus)
+  const [pickedStatusId, setPickedStatusId] = useState(initialStatusId)
   const [priority, setPriority] = useState<IssuePriority>('none')
   const [assigneeId, setAssigneeId] = useState(NONE)
   const [projectId, setProjectId] = useState(parent?.project?.id ?? NONE)
   const [labels, setLabels] = useState<Named[]>([])
 
+  const statusId = pickedStatusId ?? statuses.find((status) => status.category === 'todo')?.id
   // Unless one was picked: the page's team, else one of the project's own, else the first the user is in.
   const projectTeam = project && teams.find((team) => project.teams.some((own) => own.id === team.id))
   // Someone who is not in the parent's team files it with their own.
@@ -143,7 +139,7 @@ function CreateIssueForm({
         teamId,
         title: trimmed,
         description,
-        status,
+        statusId,
         priority,
         assignee: assignee ? { id: assignee.id, name: assignee.name } : null,
         project: chosenProject ? { id: chosenProject.id, name: chosenProject.name } : null,
@@ -223,13 +219,9 @@ function CreateIssueForm({
         />
         <Select
           label="Status"
-          value={status}
-          onValueChange={(value) => setStatus(value as IssueStatus)}
-          options={ISSUE_STATUS_ORDER.map((value) => ({
-            value,
-            label: ISSUE_STATUS_LABEL[value],
-            icon: <StatusGlyph status={value} />,
-          }))}
+          value={statusId ?? ''}
+          onValueChange={setPickedStatusId}
+          options={statusOptions(statuses)}
         />
       </div>
       <div className={styles.pair}>

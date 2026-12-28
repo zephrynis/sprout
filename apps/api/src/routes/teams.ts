@@ -44,6 +44,7 @@ const updateTeamBody = z
     name: teamName,
     icon: teamIcon,
     color: z.string().toLowerCase().regex(/^#[0-9a-f]{6}$/, 'Use a hex colour, such as #22d3ee.'),
+    closeOnMerge: z.boolean(),
   })
   .partial()
 
@@ -53,6 +54,7 @@ const teamColumns = {
   key: teams.key,
   icon: teams.icon,
   color: teams.color,
+  closeOnMerge: teams.closeOnMerge,
 }
 
 /** The workspace's teams, or only the one with `id`, with whether the signed-in user has joined them. */

@@ -98,7 +98,7 @@ apps/web                 React single-page app
   src/index.css          Theme: Tailwind setup and Sprout's changes to ui/foundation.css
   src/lib/api            client.ts calls the API; queries.ts wraps it in query hooks
 apps/api                 HTTP API
-  src/routes             Endpoints: auth, teams, issues, reference lists, API tokens
+  src/routes             Endpoints: auth, teams, issues, statuses, labels, API tokens
   src/mcp.ts             MCP server at /api/mcp, built on those endpoints
   src/routes/oauth.ts    OAuth sign-in for apps that connect to the MCP server
   src/routes/oidc.ts     Single sign-on through OpenID Connect providers
@@ -107,7 +107,7 @@ apps/api                 HTTP API
   src/outbound.ts        Guarded client for calling servers whose address someone entered
   src/connections/       Connections to outside services: registry.ts lists the providers, one file each
   src/attachments.ts     Files attached to comments, on disk or in an S3-compatible bucket
-  src/issue-changes.ts   Comments and changes of status, by people and by agents, and the rules for sub-issues
+  src/issue-changes.ts   Comments and changes of status, by people, agents and merged pull requests, and the rules for sub-issues
   src/mentions.ts        Finds who is mentioned in a text
   src/agents/            Starts runs, sees them through, publishes, handles what agents do on their issue, and calls the runner
   src/pulls/             Pull requests: sync, links, notifications, and acting.ts, which every action passes through

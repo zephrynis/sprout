@@ -1,8 +1,9 @@
 import { NONE } from '@/components/ui/option-menu'
-import { ISSUE_SORTS, ISSUE_STATUS_ORDER, type IssueSort } from './issue-meta'
+import { ISSUE_SORTS, type IssueSort } from './issue-meta'
 
 /** Each list holds the values to keep; an empty list means "any". */
 export interface Filters {
+  /** Status ids. A category stands for every status in it, which is what addresses held before workspaces had their own. */
   statuses: string[]
   /** User ids, or NONE for unassigned. */
   assignees: string[]
@@ -12,7 +13,7 @@ export interface Filters {
 export const NO_FILTERS: Filters = { statuses: [], assignees: [], labels: [] }
 
 /**
- * What the address of an issue list holds, e.g. `?q=login&status=todo,in_progress&sort=deadline`.
+ * What the address of an issue list holds, e.g. `?q=login&status=todo,<id>&sort=deadline`.
  * Lists are joined with commas. Anything at its default is left out.
  */
 export interface IssueSearch {
@@ -36,7 +37,7 @@ const list = (value: unknown) => [...new Set(text(value).split(',').map((one) =>
 /** Keeps what makes sense in an address someone may have typed or shortened, and drops the rest. */
 export function readIssueSearch(search: Record<string, unknown>): IssueSearch {
   const q = text(search.q)
-  const status = list(search.status).filter((one) => ISSUE_STATUS_ORDER.some((known) => known === one)).join(',')
+  const status = list(search.status).join(',')
   const assignee = list(search.assignee).join(',')
   const label = list(search.label).join(',')
   const sort = ISSUE_SORTS.find((one) => one === search.sort)

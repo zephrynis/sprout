@@ -1,27 +1,27 @@
 import { UserIcon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
+import type { ComponentProps, ReactNode } from 'react'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Icon } from '@/components/ui/lib/icons'
 import { NONE, PickMenu, type MenuOption } from '@/components/ui/option-menu'
 import menuStyles from '@/components/ui/option-menu.module.css'
-import { membersQuery } from '@/lib/api/queries'
-import type { IssuePriority, IssueStatus, Named, Person } from '@/lib/types'
+import { membersQuery, statusesQuery } from '@/lib/api/queries'
+import type { IssuePriority, ListedIssue, Named, Person, WorkspaceStatus } from '@/lib/types'
 import {
-  ISSUE_STATUS_LABEL,
-  ISSUE_STATUS_ORDER,
   PRIORITY_LABEL,
   PRIORITY_ORDER,
   PriorityGlyph,
   StatusGlyph,
+  statusFields,
 } from './issue-meta'
 import styles from './issue-pickers.module.css'
 
-export const statusOptions = (counts?: Record<string, number>): MenuOption[] =>
-  ISSUE_STATUS_ORDER.map((status) => ({
-    value: status,
-    label: ISSUE_STATUS_LABEL[status],
-    icon: <StatusGlyph status={status} />,
-    count: counts?.[status],
+export const statusOptions = (statuses: WorkspaceStatus[], counts?: Record<string, number>): MenuOption[] =>
+  statuses.map(({ id, name, category }) => ({
+    value: id,
+    label: name,
+    icon: <StatusGlyph status={category} />,
+    count: counts?.[id],
   }))
 
 export const priorityOptions = (): MenuOption[] =>
@@ -52,19 +52,46 @@ export function peopleOptions(people: Named[], counts?: Record<string, number>):
   ]
 }
 
-/* Row pickers: just the value's glyph in a square button. The name is read out and shown in a tooltip-like title. */
-
-export function StatusPicker({ value, onChange }: { value: IssueStatus; onChange: (value: IssueStatus) => void }) {
-  const label = ISSUE_STATUS_LABEL[value]
+/** Picks one of the workspace's statuses for an issue. */
+export function StatusMenu({
+  issue,
+  onChange,
+  trigger,
+}: {
+  issue: Pick<ListedIssue, 'statusId'>
+  onChange: (patch: ReturnType<typeof statusFields>) => void
+  trigger: ReactNode
+}) {
+  const statuses = useQuery(statusesQuery).data ?? []
   return (
     <PickMenu
       label="Status"
-      options={statusOptions()}
-      value={value}
-      onChange={(next) => next !== value && onChange(next as IssueStatus)}
+      options={statusOptions(statuses)}
+      value={issue.statusId}
+      onChange={(id) => {
+        const chosen = statuses.find((status) => status.id === id)
+        if (chosen && id !== issue.statusId) onChange(statusFields(chosen))
+      }}
+      trigger={trigger}
+    />
+  )
+}
+
+/* Row pickers: just the value's glyph in a square button. The name is read out and shown in a tooltip-like title. */
+
+export function StatusPicker({ issue, onChange }: Pick<ComponentProps<typeof StatusMenu>, 'onChange'> & { issue: ListedIssue }) {
+  return (
+    <StatusMenu
+      issue={issue}
+      onChange={onChange}
       trigger={
-        <button type="button" className={styles.cellButton} aria-label={`Status: ${label}. Change status`} title={label}>
-          <StatusGlyph status={value} />
+        <button
+          type="button"
+          className={styles.cellButton}
+          aria-label={`Status: ${issue.statusName}. Change status`}
+          title={issue.statusName}
+        >
+          <StatusGlyph status={issue.status} />
         </button>
       }
     />

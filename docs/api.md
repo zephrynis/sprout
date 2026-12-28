@@ -98,15 +98,18 @@ Apps such as MCP clients sign in through OAuth 2.1 with PKCE; see the [MCP serve
 
 A token acts as its owner in the workspace it was created in. Requests made with a token cannot manage tokens or switch workspace; those need a browser session.
 
-### Teams, labels and projects
+### Teams, statuses, labels and projects
 
 | Method and path | Purpose |
 | --- | --- |
 | `GET /teams`, `POST /teams`, `POST /teams/:id/join` | List, create and join teams. Creating takes a `name` and a `key`: the team's ID, 2 to 10 letters and digits, unique in the workspace |
 | `POST /teams/:id/leave` | Leave a team. Its issues, projects and assignments stay as they are. A team whose last member leaves stays too, and can be joined again. Leaving a team you are not in changes nothing |
-| `PATCH /teams/:id` | Change a team's `name`, `icon` or `color` (a hex colour, such as `#22d3ee`). The icon is `terminal`, `palette`, `flame`, `lifebuoy`, `coin`, `settings` or `flag`, one emoji, or a `data:` URL (PNG, JPEG or WebP, up to 40 KB). Its `key` cannot be changed |
+| `PATCH /teams/:id` | Change a team's `name`, `icon`, `color` (a hex colour, such as `#22d3ee`) or `closeOnMerge` (whether merging a pull request moves [the issues it closes](pull-requests.md#closing-issues) to Done). The icon is `terminal`, `palette`, `flame`, `lifebuoy`, `coin`, `settings` or `flag`, one emoji, or a `data:` URL (PNG, JPEG or WebP, up to 40 KB). Its `key` cannot be changed |
 | `GET /teams/:id/members` | Who is in a team |
 | `PUT /teams/:id/members/:userId`, `DELETE /teams/:id/members/:userId` | Add someone from the workspace to a team, or take them out. With your own ID, `DELETE` leaves the team. Issues stay assigned to whoever leaves |
+| `GET /statuses`, `POST /statuses` | List the [statuses](#statuses) of the workspace, in order, and add one (`name` and `category`) at the end of its category. Changing them is for owners only |
+| `PATCH /statuses/:id` | Rename a status (`name`), or move it to another `category` or `position` (its place in the list of the category, counted from 0; at the end if it is left out). The `position` that the API returns only gives the order, and can have gaps |
+| `DELETE /statuses/:id` | Delete a status. Its issues move to the first other one of the category. The last one of a category is refused with 409 |
 | `GET /labels`, `POST /labels` | List and create labels |
 | `GET /projects?teamId=` | List projects with their lead, teams and progress (`issueCount`, `doneCount`). With `teamId`: only projects that belong to that team or have issues in it, counting only its issues |
 | `POST /projects` | Create a project: `name`, and optionally `description`, `status`, `leadId`, `targetDate`, `teamIds` |
@@ -119,7 +122,7 @@ A token acts as its owner in the workspace it was created in. Requests made with
 | --- | --- |
 | `GET /issues?teamId=&projectId=&parentKey=` | List issues, optionally for one team, one project or the sub-issues of one issue. Each has its `parent` (`key`, `title` and `status`, or null) and how many sub-issues it has (`subIssueCount`, `subIssueDoneCount`) |
 | `POST /issues` | Create an issue. With `parentKey` it becomes a [sub-issue](#sub-issues) |
-| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue. Reading includes its linked pull requests and its `subIssues` (`key`, `title`, `status`, `priority` and `assignee`). Changing `parentKey` moves it under another issue, or under none with null. Moving an issue into a public project needs a browser session and `confirmPublic: true`. An entry of its `activity` that has an `agentRunId`, also a reply, was made by an agent for the `actor`, in that run |
+| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue. Reading includes its linked pull requests and its `subIssues` (`key`, `title`, `status`, `statusName`, `priority` and `assignee`). Changing `parentKey` moves it under another issue, or under none with null. Moving an issue into a public project needs a browser session and `confirmPublic: true`. An entry of its `activity` that has an `agentRunId`, also a reply, was made by an agent for the `actor`, in that run. One with a `mergedPullRequest` came from merging that, and has no `actor` if Sprout does not know who did |
 | `POST /issues/:key/comments` | Add a comment, or a reply with `parentId`. `attachmentIds` names up to 20 files that were uploaded for it; `body` can then be empty |
 | `POST /issues/:key/attachments` | Start uploading a file for a comment on this issue: `name` and `size` in bytes, at most 25 MB. Answers with its `id` and an `uploadUrl` |
 | `PUT <uploadUrl>` | Send the file itself, with the content type `application/octet-stream`. If the address starts with `/api`, it needs the session or token like any other. Otherwise it is one in a bucket that works for five minutes, and must not get them. A file that no comment names within a day is removed |
@@ -128,6 +131,12 @@ A token acts as its owner in the workspace it was created in. Requests made with
 #### Mentions
 
 `@username` in a comment, or in the description of an issue, mentions the member with that username and notifies them. Those between backticks or in a fenced block of code do not count, and neither do people outside the workspace. When a description changes, only those it did not mention before are notified. The `activity` then has an entry `mentioned`, with their usernames as the `target`.
+
+#### Statuses
+
+Every status belongs to a category: `backlog`, `todo`, `in_progress` or `done`. An issue has the category as its `status`, and which of the workspace's statuses it is as `statusId`, `statusName` and `statusPosition`. Issues count as done by category. Moving a status to another category changes the `status` of its issues along with it, but adds nothing to their `activity`.
+
+To create or move an issue, send a `statusId`. With only a category as the `status`, it gets the first status of that category, unless it is in the category already. A new issue without either gets the first one of `todo`.
 
 #### Sub-issues
 
@@ -162,7 +171,7 @@ See [Pull requests](pull-requests.md). Members can read those of the repositorie
 | `GET /repositories/:id/branches` | Its branches, as your own account sees them |
 | `GET /pull-requests?view=&state=&repositoryId=` | List them. `view` is `review`, `created` or `all`; `state` a list of `draft`, `open`, `merged` and `closed`, the first two unless given |
 | `GET /pull-requests/find?url=` | The one at an address of the host |
-| `GET /pull-requests/:id`, `POST /pull-requests/:id/sync` | What Sprout knows of one; read it again now |
+| `GET /pull-requests/:id`, `POST /pull-requests/:id/sync` | What Sprout knows of one; read it again now. `closes` says of each of its `issues` whether merging it moves that to Done |
 | `GET /pull-requests/:id/conversation`, `.../checks`, `.../files`, `.../files/contents?path=&sha=` | Live from the host, or as it was at most a minute ago. If the host says no, the answer is 404 `gone` or 502 `refused`; if it cannot be reached, 502 `provider_failed`. What people wrote is passed on as it is: treat it as untrusted. In a conversation, `agent` is set for a review that [an agent](agents-reviews.md) wrote, and `isByAgent` for its comments on lines |
 | `GET /pull-requests/account` | Whether you have connected an account at a code host: `{ hasAccount }` |
 | `PUT /pull-requests/:id/issues/:key`, `DELETE /pull-requests/:id/issues/:key` | Link and unlink an issue |

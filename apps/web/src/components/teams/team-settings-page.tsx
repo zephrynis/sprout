@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react'
 import { FormFooter } from '@/components/settings/form-footer'
 import { SettingsButton } from '@/components/settings/settings-button'
 import { Section } from '@/components/settings/settings-layout'
+import { Toggle } from '@/components/settings/toggle'
 import { MemberRow } from '@/components/settings/workspace-sections'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { ErrorState } from '@/components/ui/error-state'
@@ -12,6 +13,7 @@ import { Icon } from '@/components/ui/lib/icons'
 import { MultiMenu } from '@/components/ui/option-menu'
 import menuStyles from '@/components/ui/option-menu.module.css'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
+import { useDefaultStatus } from '@/hooks/use-default-status'
 import { usePageTitle } from '@/hooks/use-page-title'
 import { type Team, type TeamChanges, messageOf } from '@/lib/api/client'
 import { membersQuery, teamMembersQuery, useSetTeamMember, useUpdateTeam } from '@/lib/api/queries'
@@ -29,6 +31,7 @@ export function TeamSettingsPage({ team }: { team: Team }) {
         <div className="settings-body">
           <TeamDetails team={team} />
           <TeamMembers team={team} />
+          <TeamPullRequests team={team} />
         </div>
       </div>
     </div>
@@ -76,6 +79,29 @@ function TeamDetails({ team }: { team: Team }) {
         success={update.isSuccess ? 'Saved.' : undefined}
       />
     </form>
+  )
+}
+
+function TeamPullRequests({ team }: { team: Team }) {
+  const update = useUpdateTeam(team.id)
+  const done = useDefaultStatus('done')
+  return (
+    <Section title="Pull requests" description="What happens to the team's issues when a pull request is merged.">
+      <div className="rounded-lg border p-4">
+        <Toggle
+          label={`Move issues to ${done}`}
+          description={`When the description says that it closes them, such as "Closes ${team.key}-123", and it is merged into the default branch.`}
+          checked={(update.isPending ? update.variables : team).closeOnMerge === true}
+          disabled={update.isPending}
+          onChange={(closeOnMerge) => update.mutate({ closeOnMerge })}
+        />
+      </div>
+      {update.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          {messageOf(update.error, 'That could not be saved. Try again.')}
+        </p>
+      )}
+    </Section>
   )
 }
 

@@ -10,21 +10,23 @@ import { type Database, db } from '../db/client.ts'
 import {
   issueEvents,
   issueLabels,
+  issueStatuses,
   issues,
   labels,
   projects,
+  pullRequests,
   teams,
   uploads,
   users,
   workspaceMembers,
 } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
-import { STATUS_NAME, addComment, announceMentions, deleteIssue, lockHierarchy, requireParent } from '../issue-changes.ts'
+import { addComment, announceMentions, deleteIssue, lockHierarchy, requireParent, requireStatus } from '../issue-changes.ts'
 import { notify } from '../notify.ts'
 import { pullRequestsOf } from '../pulls/links.ts'
 import { linkProjectToTeam } from './projects.ts'
+import { STATUS_CATEGORIES } from './statuses.ts'
 
-const STATUSES = ['backlog', 'todo', 'in_progress', 'done'] as const
 const PRIORITIES = ['none', 'urgent', 'high', 'medium', 'low'] as const
 
 const uuid = z.uuid()
@@ -37,7 +39,10 @@ const createIssueBody = z.object({
   teamId: uuid,
   title,
   description: description.optional(),
-  status: z.enum(STATUSES).optional(),
+  /** One of the workspace's own statuses. */
+  statusId: uuid.optional(),
+  /** Or only the category, for its default status. */
+  status: z.enum(STATUS_CATEGORIES).optional(),
   priority: z.enum(PRIORITIES).optional(),
   assigneeId: uuid.nullable().optional(),
   projectId: uuid.nullable().optional(),
@@ -51,7 +56,8 @@ const updateIssueBody = z
   .object({
     title,
     description,
-    status: z.enum(STATUSES),
+    statusId: uuid,
+    status: z.enum(STATUS_CATEGORIES),
     priority: z.enum(PRIORITIES),
     assigneeId: uuid.nullable(),
     projectId: uuid.nullable(),
@@ -94,6 +100,9 @@ const issueColumns = {
   title: issues.title,
   description: issues.description,
   status: issues.status,
+  statusId: issueStatuses.id,
+  statusName: issueStatuses.name,
+  statusPosition: issueStatuses.position,
   priority: issues.priority,
   deadline: issues.deadline,
   createdAt: issues.createdAt,
@@ -111,6 +120,7 @@ async function loadIssues(database: Database, where: SQL | undefined) {
   const rows = await database
     .select(issueColumns)
     .from(issues)
+    .innerJoin(issueStatuses, eq(issueStatuses.id, issues.statusId))
     .leftJoin(users, eq(users.id, issues.assigneeId))
     .leftJoin(projects, eq(projects.id, issues.projectId))
     // The workspace is compared as well, so that nothing could ever show an issue from another one.
@@ -167,6 +177,8 @@ export async function loadActivity(database: Database, issueId: string, key: str
       actorName: users.name,
       /** Set if an agent did it for the actor. Clients have to show that. */
       agentRunId: issueEvents.agentRunId,
+      /** Set if merging it did this. */
+      mergedPullRequest: { id: pullRequests.id, number: pullRequests.number },
       target: issueEvents.target,
       body: issueEvents.body,
       attachments: issueEvents.attachments,
@@ -174,6 +186,7 @@ export async function loadActivity(database: Database, issueId: string, key: str
     })
     .from(issueEvents)
     .leftJoin(users, eq(users.id, issueEvents.actorId))
+    .leftJoin(pullRequests, eq(pullRequests.id, issueEvents.pullRequestId))
     .where(eq(issueEvents.issueId, issueId))
     // What is recorded along with the creation has the same time.
     .orderBy(asc(issueEvents.createdAt), sql`${issueEvents.type} <> 'created'`, asc(issueEvents.id))
@@ -182,7 +195,7 @@ export async function loadActivity(database: Database, issueId: string, key: str
     ...event,
     parentId,
     attachments: attachments.map(({ id, name, size }) => ({ name, size, url: id ? `/api/issues/${key}/attachments/${id}` : null })),
-    // The actor is null if their account has since been deleted.
+    // The actor is null if their account has since been deleted, or if Sprout does not know who merged the pull request.
     actor: actorId && actorName ? { id: actorId, name: actorName } : null,
   }))
 
@@ -192,7 +205,7 @@ export async function loadActivity(database: Database, issueId: string, key: str
       ...event,
       replies: events
         .filter((reply) => reply.parentId === event.id)
-        .map(({ parentId: _replyParent, type: _type, target: _target, ...reply }) => reply),
+        .map(({ parentId: _replyParent, type: _type, target: _target, mergedPullRequest: _merged, ...reply }) => reply),
     }))
 }
 
@@ -203,11 +216,13 @@ async function loadSubIssues(database: Database, workspaceId: string, parentId: 
       key: issues.key,
       title: issues.title,
       status: issues.status,
+      statusName: issueStatuses.name,
       priority: issues.priority,
       assigneeId: issues.assigneeId,
       assigneeName: users.name,
     })
     .from(issues)
+    .innerJoin(issueStatuses, eq(issueStatuses.id, issues.statusId))
     .leftJoin(users, eq(users.id, issues.assigneeId))
     .where(and(eq(issues.workspaceId, workspaceId), eq(issues.parentId, parentId)))
     .orderBy(asc(issues.createdAt), asc(issues.id))
@@ -348,6 +363,7 @@ export const issueRoutes = new Hono<AppEnv>()
         ? await requireMember(tx, auth.workspace.id, input.assigneeId)
         : null
       const chosenLabels = await requireLabels(tx, auth.workspace.id, input.labelIds ?? [])
+      const status = await requireStatus(tx, auth.workspace.id, input.statusId ? { id: input.statusId } : { category: input.status ?? 'todo' })
       if (input.projectId) {
         await requireProject(tx, auth.workspace.id, input.projectId)
         // The project now has work in this team, so it shows under the team too.
@@ -362,7 +378,8 @@ export const issueRoutes = new Hono<AppEnv>()
           key: `${team.key}-${team.next - 1}`,
           title: input.title,
           description: input.description ?? '',
-          status: input.status ?? 'todo',
+          status: status.category,
+          statusId: status.id,
           priority: input.priority ?? 'none',
           assigneeId: input.assigneeId ?? null,
           projectId: input.projectId ?? null,
@@ -411,6 +428,10 @@ export const issueRoutes = new Hono<AppEnv>()
 
     await db.transaction(async (tx) => {
       if (input.parentKey !== undefined) await lockHierarchy(tx, auth.workspace.id)
+      // Before the issue, in the same order as when a status is deleted.
+      const status = input.statusId
+        ? await requireStatus(tx, auth.workspace.id, { id: input.statusId })
+        : input.status && (await requireStatus(tx, auth.workspace.id, { category: input.status }))
       // Lock the row so concurrent edits record their timeline entries against the right "before".
       const [current] = await tx
         .select({
@@ -420,6 +441,7 @@ export const issueRoutes = new Hono<AppEnv>()
           projectId: issues.projectId,
           description: issues.description,
           status: issues.status,
+          statusId: issues.statusId,
           assigneeId: issues.assigneeId,
           createdById: issues.createdById,
           parentId: issues.parentId,
@@ -433,9 +455,9 @@ export const issueRoutes = new Hono<AppEnv>()
       const record = (type: 'status_changed' | 'assigned' | 'labeled' | 'parent_set' | 'parent_removed', target: string) =>
         events.push({ issueId: current.id, type, actorId: auth.user.id, target })
 
-      if (input.status && input.status !== current.status) {
-        record('status_changed', STATUS_NAME[input.status])
-      }
+      // An issue that is in the category already keeps its status, unless another one was asked for by id.
+      const isMoved = status && (input.statusId ? status.id !== current.statusId : status.category !== current.status)
+      if (isMoved) record('status_changed', status.name)
       if (input.assigneeId && input.assigneeId !== current.assigneeId) {
         const member = await requireMember(tx, auth.workspace.id, input.assigneeId)
         record('assigned', member.name)
@@ -477,10 +499,10 @@ export const issueRoutes = new Hono<AppEnv>()
         }
       }
 
-      const { labelIds: _labelIds, parentKey: _parentKey, confirmPublic: _confirmPublic, ...columns } = input
+      const { status: _status, statusId: _statusId, labelIds: _labelIds, parentKey: _parentKey, confirmPublic: _confirmPublic, ...columns } = input
       await tx
         .update(issues)
-        .set({ ...columns, parentId, updatedAt: new Date() })
+        .set({ ...columns, ...(isMoved && { status: status.category, statusId: status.id }), parentId, updatedAt: new Date() })
         .where(eq(issues.id, current.id))
       if (input.description) {
         await announceMentions(tx, current, { description: input.description, before: current.description }, auth.user.id)

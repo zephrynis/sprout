@@ -25,6 +25,7 @@ import { publicRoutes } from './routes/public.ts'
 import { referenceRoutes } from './routes/reference.ts'
 import { pullRequestRoutes } from './routes/pull-requests.ts'
 import { chooseRepositoryRoutes, repositoryRoutes } from './routes/repositories.ts'
+import { statusRoutes } from './routes/statuses.ts'
 import { teamRoutes } from './routes/teams.ts'
 import { tokenRoutes } from './routes/tokens.ts'
 import { webhookRoutes } from './routes/webhooks.ts'
@@ -36,6 +37,7 @@ const signedIn = new Hono<AppEnv>()
   .route('/issues', issueRoutes)
   .route('/notifications', notificationRoutes)
   .route('/projects', projectRoutes)
+  .route('/statuses', statusRoutes)
   .route('/tokens', tokenRoutes)
   .route('/account/identities', identityRoutes)
   .route('/account/agents', agentAccountRoutes)

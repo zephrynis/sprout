@@ -12,7 +12,7 @@ import { pullRequestActions, pullRequests, repositories } from '../db/schema.ts'
 import { agentReviewsOf } from './agent-reviews.ts'
 import { countLines } from './categories.ts'
 import { noteChanges, noteChecks } from './changes.ts'
-import { mentionedKeys, updateLinks } from './links.ts'
+import { closingKeys, mentionedKeys, updateLinks } from './links.ts'
 import { forgetPages } from './pages-cache.ts'
 import { enqueue } from './queue.ts'
 import type { RepositoryRow } from './repositories.ts'
@@ -252,7 +252,8 @@ async function save(tx: Transaction, repository: RepositoryRow, number: number, 
     })
     .where(eq(pullRequests.id, before.id))
     .returning()
-  await updateLinks(tx, repository.workspaceId, after.id, mentionedKeys(detail))
+  const isForDefault = (detail.stackBase ?? detail.targetBranch) === repository.defaultBranch
+  await updateLinks(tx, repository.workspaceId, after.id, mentionedKeys(detail), isForDefault ? closingKeys(detail.description) : [])
   // Whoever asked for it from Sprout may have closed the page before the host was done. That it is merged
   // does not show that theirs did it, and only they can ask the host: until then it is not certain.
   if (after.state === 'merged' && before.state !== 'merged') {

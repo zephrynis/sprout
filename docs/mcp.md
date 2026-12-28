@@ -45,7 +45,7 @@ The token is shown once. It can do what you can do in that workspace, so treat i
 
 | Tool | What it does |
 | --- | --- |
-| `get_workspace` | The workspace, who the token acts as, and its teams, members, labels and projects, and which of those are public |
+| `get_workspace` | The workspace, who the token acts as, and its teams, members, statuses, labels and projects, and which of those are public |
 | `list_issues` | Lists issues, filtered by team, status, priority, assignee, label, project, parent or search text |
 | `get_issue` | One issue in full, with its parent or sub-issues, activity, comments and replies |
 | `create_issue` | Creates an issue in a team, or a sub-issue with `parent` |
@@ -63,7 +63,7 @@ The token is shown once. It can do what you can do in that workspace, so treat i
 
 `create_issue`, `update_issue` and `add_comment` answer with a short summary rather than the whole issue, so filing or moving many issues in a row stays cheap. Use `get_issue` to read one in full.
 
-Tools take the names people use: a team's ID (`ENG`), a person's name or email (or `me`), and label and project names. Names made with `create_project`, `create_label` and `create_team` work in the issue tools straight away. `@username` in a comment or an issue's description mentions a member; `get_workspace` lists the usernames. Changes made through MCP show up in the issue's activity and send the same notifications as changes made in the app.
+Tools take the names people use: a team's ID (`ENG`), a person's name or email (or `me`), and status, label and project names. For a status they also take a category (`backlog`, `todo`, `in_progress` or `done`), which stands for the first status in it. An issue that is in the category already stays where it is. Names made with `create_project`, `create_label` and `create_team` work in the issue tools straight away. `@username` in a comment or an issue's description mentions a member; `get_workspace` lists the usernames. Changes made through MCP show up in the issue's activity and send the same notifications as changes made in the app.
 
 `delete_issue` cannot be undone, so MCP clients that ask before running destructive tools will ask before this one. There are no tools yet for renaming or deleting labels, or for deleting projects or teams, because the API has no endpoints for them. Teams can be renamed in their settings in Sprout.
 
