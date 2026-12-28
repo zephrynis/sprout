@@ -1,4 +1,5 @@
 import { type SQL, and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import type { AppEnv, Auth } from '../auth.ts'
@@ -14,7 +15,7 @@ import {
   workspaceMembers,
 } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
-import { STATUS_NAME, addComment } from '../issue-changes.ts'
+import { STATUS_NAME, addComment, deleteIssue, lockHierarchy, requireParent } from '../issue-changes.ts'
 import { notify } from '../notify.ts'
 import { pullRequestsOf } from '../pulls/links.ts'
 import { linkProjectToTeam } from './projects.ts'
@@ -26,6 +27,7 @@ const uuid = z.uuid()
 const title = z.string().trim().min(1).max(300)
 const description = z.string().max(50_000)
 const deadline = z.iso.date()
+const issueKey = z.string().trim().min(1).max(50)
 const attachments = z
   .array(z.object({ name: z.string().min(1).max(255), size: z.number().int().nonnegative() }))
   .max(20)
@@ -40,6 +42,8 @@ const createIssueBody = z.object({
   projectId: uuid.nullable().optional(),
   deadline: deadline.nullable().optional(),
   labelIds: z.array(uuid).max(50).optional(),
+  /** Makes it a sub-issue of this one. */
+  parentKey: issueKey.nullable().optional(),
 })
 
 const updateIssueBody = z
@@ -52,6 +56,7 @@ const updateIssueBody = z
     projectId: uuid.nullable(),
     deadline: deadline.nullable(),
     labelIds: z.array(uuid).max(50),
+    parentKey: issueKey.nullable(),
     /** Has to be true to move the issue into a public project. */
     confirmPublic: z.boolean(),
   })
@@ -71,6 +76,9 @@ const commentBody = z
 // ---------------------------------------------------------------------------
 // Reading
 
+const parents = alias(issues, 'parents')
+const subIssues = alias(issues, 'sub_issues')
+
 const issueColumns = {
   id: issues.id,
   key: issues.key,
@@ -86,6 +94,9 @@ const issueColumns = {
   assigneeName: users.name,
   projectId: issues.projectId,
   projectName: projects.name,
+  parentKey: parents.key,
+  parentTitle: parents.title,
+  parentStatus: parents.status,
 }
 
 async function loadIssues(database: Database, where: SQL | undefined) {
@@ -94,9 +105,23 @@ async function loadIssues(database: Database, where: SQL | undefined) {
     .from(issues)
     .leftJoin(users, eq(users.id, issues.assigneeId))
     .leftJoin(projects, eq(projects.id, issues.projectId))
+    // The workspace is compared as well, so that nothing could ever show an issue from another one.
+    .leftJoin(parents, and(eq(parents.id, issues.parentId), eq(parents.workspaceId, issues.workspaceId)))
     .where(where)
     .orderBy(asc(issues.createdAt))
   if (rows.length === 0) return []
+
+  const progress = await database
+    .select({
+      parentId: subIssues.parentId,
+      total: sql<number>`count(*)::int`,
+      done: sql<number>`(count(*) filter (where ${subIssues.status} = 'done'))::int`,
+    })
+    .from(subIssues)
+    .innerJoin(issues, and(eq(issues.id, subIssues.parentId), eq(issues.workspaceId, subIssues.workspaceId)))
+    .where(where)
+    .groupBy(subIssues.parentId)
+  const progressOf = new Map(progress.map((row) => [row.parentId, row]))
 
   const labelRows = await database
     .select({ issueId: issueLabels.issueId, id: labels.id, name: labels.name })
@@ -110,13 +135,16 @@ async function loadIssues(database: Database, where: SQL | undefined) {
     )
     .orderBy(labels.name)
 
-  return rows.map(({ assigneeId, assigneeName, projectId, projectName, ...issue }) => ({
+  return rows.map(({ assigneeId, assigneeName, projectId, projectName, parentKey, parentTitle, parentStatus, ...issue }) => ({
     ...issue,
     assignee: assigneeId && assigneeName ? { id: assigneeId, name: assigneeName } : null,
     project: projectId && projectName ? { id: projectId, name: projectName } : null,
     labels: labelRows
       .filter((label) => label.issueId === issue.id)
       .map(({ id, name }) => ({ id, name })),
+    parent: parentKey && parentTitle && parentStatus ? { key: parentKey, title: parentTitle, status: parentStatus } : null,
+    subIssueCount: progressOf.get(issue.id)?.total ?? 0,
+    subIssueDoneCount: progressOf.get(issue.id)?.done ?? 0,
   }))
 }
 
@@ -139,7 +167,8 @@ export async function loadActivity(database: Database, issueId: string) {
     .from(issueEvents)
     .leftJoin(users, eq(users.id, issueEvents.actorId))
     .where(eq(issueEvents.issueId, issueId))
-    .orderBy(asc(issueEvents.createdAt), asc(issueEvents.id))
+    // What is recorded along with the creation has the same time.
+    .orderBy(asc(issueEvents.createdAt), sql`${issueEvents.type} <> 'created'`, asc(issueEvents.id))
 
   const events = rows.map(({ parentId, actorId, actorName, ...event }) => ({
     ...event,
@@ -158,13 +187,39 @@ export async function loadActivity(database: Database, issueId: string) {
     }))
 }
 
+/** The sub-issues of an issue, oldest first. */
+async function loadSubIssues(database: Database, workspaceId: string, parentId: string) {
+  const rows = await database
+    .select({
+      key: issues.key,
+      title: issues.title,
+      status: issues.status,
+      priority: issues.priority,
+      assigneeId: issues.assigneeId,
+      assigneeName: users.name,
+    })
+    .from(issues)
+    .leftJoin(users, eq(users.id, issues.assigneeId))
+    .where(and(eq(issues.workspaceId, workspaceId), eq(issues.parentId, parentId)))
+    .orderBy(asc(issues.createdAt), asc(issues.id))
+  return rows.map(({ assigneeId, assigneeName, ...issue }) => ({
+    ...issue,
+    assignee: assigneeId && assigneeName ? { id: assigneeId, name: assigneeName } : null,
+  }))
+}
+
 async function loadIssueDetail(database: Database, auth: Auth, key: string) {
   const [issue] = await loadIssues(
     database,
     and(eq(issues.workspaceId, auth.workspace.id), eq(issues.key, key)),
   )
   if (!issue) throw notFound('Issue')
-  return { ...issue, activity: await loadActivity(database, issue.id), pullRequests: await pullRequestsOf(database, issue.id) }
+  return {
+    ...issue,
+    subIssues: await loadSubIssues(database, auth.workspace.id, issue.id),
+    activity: await loadActivity(database, issue.id),
+    pullRequests: await pullRequestsOf(database, issue.id),
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -220,7 +275,7 @@ function requireConsentToPublish(auth: Auth, isConfirmed: boolean | undefined) {
 // Routes
 
 export const issueRoutes = new Hono<AppEnv>()
-  /** Issues in the workspace, optionally for one team or one project. List items carry no activity. */
+  /** Issues in the workspace, optionally for one team, one project or one parent. List items carry no activity. */
   .get('/', async (c) => {
     const teamId = c.req.query('teamId')
     const projectId = c.req.query('projectId')
@@ -230,12 +285,23 @@ export const issueRoutes = new Hono<AppEnv>()
     if (projectId !== undefined && !uuid.safeParse(projectId).success) {
       throw new ApiError(400, 'invalid_request', 'projectId: must be a project id.')
     }
+    const parentKey = c.req.query('parentKey')
+    let parentId: string | undefined
+    if (parentKey !== undefined) {
+      const [parent] = await db
+        .select({ id: issues.id })
+        .from(issues)
+        .where(and(eq(issues.workspaceId, c.var.auth.workspace.id), eq(issues.key, parentKey)))
+      if (!parent) throw new ApiError(400, 'invalid_request', 'parentKey: issue does not exist.')
+      parentId = parent.id
+    }
     const rows = await loadIssues(
       db,
       and(
         eq(issues.workspaceId, c.var.auth.workspace.id),
         teamId ? eq(issues.teamId, teamId) : undefined,
         projectId ? eq(issues.projectId, projectId) : undefined,
+        parentId ? eq(issues.parentId, parentId) : undefined,
       ),
     )
     return c.json(rows)
@@ -248,6 +314,9 @@ export const issueRoutes = new Hono<AppEnv>()
     const input = c.req.valid('json')
 
     const key = await db.transaction(async (tx) => {
+      if (input.parentKey) await lockHierarchy(tx, auth.workspace.id)
+      const parent = input.parentKey ? await requireParent(tx, auth.workspace.id, input.parentKey, null) : null
+
       // Claim the next number and read the key prefix in one statement, so two
       // issues created at once can never get the same number.
       const [team] = await tx
@@ -280,6 +349,7 @@ export const issueRoutes = new Hono<AppEnv>()
           assigneeId: input.assigneeId ?? null,
           projectId: input.projectId ?? null,
           deadline: input.deadline ?? null,
+          parentId: parent?.id ?? null,
           createdById: auth.user.id,
         })
         .returning({ id: issues.id, key: issues.key })
@@ -290,6 +360,11 @@ export const issueRoutes = new Hono<AppEnv>()
           .values(chosenLabels.map((label) => ({ issueId: issue.id, labelId: label.id })))
       }
       await tx.insert(issueEvents).values({ issueId: issue.id, type: 'created', actorId: auth.user.id })
+      if (parent) {
+        await tx
+          .insert(issueEvents)
+          .values({ issueId: issue.id, type: 'parent_set', actorId: auth.user.id, target: parent.key })
+      }
       if (assignee) {
         const [assigned] = await tx
           .insert(issueEvents)
@@ -316,6 +391,7 @@ export const issueRoutes = new Hono<AppEnv>()
     const input = c.req.valid('json')
 
     await db.transaction(async (tx) => {
+      if (input.parentKey !== undefined) await lockHierarchy(tx, auth.workspace.id)
       // Lock the row so concurrent edits record their timeline entries against the right "before".
       const [current] = await tx
         .select({
@@ -325,6 +401,7 @@ export const issueRoutes = new Hono<AppEnv>()
           status: issues.status,
           assigneeId: issues.assigneeId,
           createdById: issues.createdById,
+          parentId: issues.parentId,
         })
         .from(issues)
         .where(and(eq(issues.workspaceId, auth.workspace.id), eq(issues.key, key)))
@@ -332,7 +409,7 @@ export const issueRoutes = new Hono<AppEnv>()
       if (!current) throw notFound('Issue')
 
       const events: (typeof issueEvents.$inferInsert)[] = []
-      const record = (type: 'status_changed' | 'assigned' | 'labeled', target: string) =>
+      const record = (type: 'status_changed' | 'assigned' | 'labeled' | 'parent_set' | 'parent_removed', target: string) =>
         events.push({ issueId: current.id, type, actorId: auth.user.id, target })
 
       if (input.status && input.status !== current.status) {
@@ -365,10 +442,24 @@ export const issueRoutes = new Hono<AppEnv>()
         }
       }
 
-      const { labelIds: _labelIds, confirmPublic: _confirmPublic, ...columns } = input
+      // `undefined` means the request did not touch the parent.
+      let parentId: string | null | undefined
+      if (input.parentKey) {
+        const parent = await requireParent(tx, auth.workspace.id, input.parentKey, current)
+        parentId = parent.id
+        if (parent.id !== current.parentId) record('parent_set', parent.key)
+      } else if (input.parentKey === null) {
+        parentId = null
+        if (current.parentId) {
+          const [before] = await tx.select({ key: issues.key }).from(issues).where(eq(issues.id, current.parentId))
+          record('parent_removed', before.key)
+        }
+      }
+
+      const { labelIds: _labelIds, parentKey: _parentKey, confirmPublic: _confirmPublic, ...columns } = input
       await tx
         .update(issues)
-        .set({ ...columns, updatedAt: new Date() })
+        .set({ ...columns, parentId, updatedAt: new Date() })
         .where(eq(issues.id, current.id))
       if (events.length === 0) return
 
@@ -396,11 +487,9 @@ export const issueRoutes = new Hono<AppEnv>()
   })
 
   .delete('/:key', async (c) => {
-    const removed = await db
-      .delete(issues)
-      .where(and(eq(issues.workspaceId, c.var.auth.workspace.id), eq(issues.key, c.req.param('key'))))
-      .returning({ id: issues.id })
-    if (removed.length === 0) throw notFound('Issue')
+    const { workspace, user } = c.var.auth
+    const removed = await db.transaction((tx) => deleteIssue(tx, workspace.id, c.req.param('key'), { userId: user.id }))
+    if (!removed) throw notFound('Issue')
     return c.body(null, 204)
   })
 

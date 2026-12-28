@@ -225,6 +225,63 @@ test('moving an issue into a public project takes a person who confirms it', asy
   assert.equal((await token('PATCH', `/issues/${key}`, { projectId: shared, title: 'Two' })).status, 200, 'it is public already')
 })
 
+describe('sub-issues', () => {
+  test('neither the parent nor the sub-issues of a public issue are shown, wherever they are', async () => {
+    const { client: owner } = await signUpOwner()
+    const team = await createTeam(owner)
+    const secret = await createTeam(owner, 'Secret', 'SEC')
+    const shared = await createProject(owner, 'Shared', { isPublic: true })
+    const parent = await createIssue(owner, { teamId: secret.id, title: 'Hidden parent' })
+    const former = await createIssue(owner, { teamId: secret.id, title: 'Former parent' })
+    const child = await createIssue(owner, { teamId: team.id, title: 'Public child', projectId: shared, parentKey: former.key })
+    assert.equal((await owner.patch(`/issues/${child.key}`, { parentKey: null })).status, 200)
+    assert.equal((await owner.patch(`/issues/${child.key}`, { parentKey: parent.key })).status, 200)
+    const top = await createIssue(owner, { teamId: team.id, title: 'Public parent', projectId: shared })
+    const below = await createIssue(owner, { teamId: secret.id, title: 'Hidden child', parentKey: top.key })
+    // Deleting a parent also leaves its key in the history of its sub-issues.
+    const orphan = await createIssue(owner, { teamId: team.id, title: 'Public orphan', projectId: shared, parentKey: former.key })
+    assert.equal((await owner.delete(`/issues/${former.key}`)).status, 204)
+
+    const paths = [shared, ...[child, top, orphan].map(({ key }) => `${shared}/issues/${key}`)]
+    for (const path of paths) {
+      const { status, body } = await readPublic(path)
+      assert.equal(status, 200)
+      const text = JSON.stringify(body)
+      for (const hidden of ['SEC-', 'Hidden', 'Former', 'parent_', 'parentId', 'parentKey', 'subIssue']) {
+        assert.ok(!text.includes(hidden), `${hidden} in ${text}`)
+      }
+    }
+    for (const { key } of [parent, below]) assert.equal((await readPublic(`${shared}/issues/${key}`)).status, 404)
+    // The workspace still sees all of it.
+    assert.equal((await owner.get(`/issues/${child.key}`)).body.parent.key, parent.key)
+  })
+
+  test('a parent in a public project publishes nothing, and moving there along with a new parent has to be confirmed', async () => {
+    const { client: owner } = await signUpOwner()
+    const token = await withToken(owner)
+    const team = await createTeam(owner)
+    const shared = await createProject(owner, 'Shared', { isPublic: true })
+    const parent = await createIssue(owner, { teamId: team.id, title: 'Parent', projectId: shared })
+    const created = await createIssue(owner, { teamId: team.id, title: 'New', parentKey: parent.key })
+    const attached = await createIssue(owner, { teamId: team.id, title: 'Attached' })
+    const isPublic = async (key: string) => (await readPublic(`${shared}/issues/${key}`)).status === 200
+
+    assert.equal((await token('PATCH', `/issues/${attached.key}`, { parentKey: parent.key })).status, 200)
+    for (const { key } of [created, attached]) assert.equal(await isPublic(key), false)
+
+    assert.equal((await owner.patch(`/issues/${attached.key}`, { parentKey: null })).status, 200)
+    const both = { parentKey: parent.key, projectId: shared }
+    const refused = await owner.patch(`/issues/${attached.key}`, both)
+    assert.deepEqual([refused.status, refused.body.error.code], [409, 'confirm_public'])
+    assert.equal((await token('PATCH', `/issues/${attached.key}`, { ...both, confirmPublic: true })).status, 403)
+    const { parent: unchanged, project } = (await owner.get(`/issues/${attached.key}`)).body
+    assert.deepEqual([unchanged, project], [null, null])
+
+    assert.equal((await owner.patch(`/issues/${attached.key}`, { ...both, confirmPublic: true })).status, 200)
+    assert.deepEqual([await isPublic(attached.key), await isPublic(created.key)], [true, false])
+  })
+})
+
 describe('pull requests', () => {
   let setup: Setup
 

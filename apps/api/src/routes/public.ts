@@ -74,13 +74,18 @@ const publicEntry = ({ id, actor, agentRunId, body, attachments, createdAt }: Om
   createdAt,
 })
 
+/** These name another issue, which can be outside the project. */
+const isAboutParent = ({ type }: Entry) => type === 'parent_set' || type === 'parent_removed'
+
 const publicActivity = (events: Entry[]) =>
-  events.map((event) => ({
-    ...publicEntry(event),
-    type: event.type,
-    target: event.target,
-    replies: event.replies.map(publicEntry),
-  }))
+  events
+    .filter((event) => !isAboutParent(event))
+    .map((event) => ({
+      ...publicEntry(event),
+      type: event.type,
+      target: event.target,
+      replies: event.replies.map(publicEntry),
+    }))
 
 async function publicPullRequests(issueId: string) {
   const rows = await pullRequestsOf(db, issueId, { isPublic: true })

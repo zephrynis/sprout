@@ -30,6 +30,7 @@ import { LoadingIssue } from './issue-loading'
 import styles from './issue-page.module.css'
 import { IssueProperties } from './issue-properties'
 import { MoveToPublicDialog } from './move-to-public-dialog'
+import { SubIssues } from './sub-issues'
 
 function LoadedIssue({ issue }: { issue: Issue }) {
   const updateIssue = useUpdateIssue(issue.key)
@@ -65,6 +66,8 @@ function LoadedIssue({ issue }: { issue: Issue }) {
             className={styles.title}
           />
           <EditableMarkdown value={issue.description} onSave={(description) => updateIssue.mutateAsync({ description })} maxLength={20_000} />
+          {/* There is only one level. */}
+          {!issue.parent && <SubIssues issue={issue} />}
         </section>
 
         <aside className={styles.side} aria-label="Issue properties">
@@ -256,7 +259,9 @@ export function IssuePage({ issueKey, onOpenNavigation }: { issueKey: string; on
       >
         <DialogContent
           title={`Delete ${issueKey}?`}
-          description="This permanently deletes the issue with its comments and activity. It cannot be undone."
+          description={`This permanently deletes the issue with its comments and activity. It cannot be undone.${
+            issue.data?.subIssueCount ? ' Its sub-issues are kept, without a parent.' : ''
+          }`}
           className={styles.confirm}
         >
           {deleteIssue.isError && (

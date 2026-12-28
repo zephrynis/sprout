@@ -3,6 +3,7 @@ import {
   BotIcon,
   CheckmarkCircle02Icon,
   Comment01Icon,
+  HierarchyIcon,
   PlusSignCircleIcon,
   Tag01Icon,
   UserIcon,
@@ -31,6 +32,8 @@ const EVENT: Record<ActivityType, { icon: typeof UserIcon; describe: (event: Act
   },
   status_changed: { icon: CheckmarkCircle02Icon, describe: (event) => `moved it to ${event.target ?? 'a new status'}` },
   labeled: { icon: Tag01Icon, describe: (event) => `added the label ${event.target ?? ''}`.trimEnd() },
+  parent_set: { icon: HierarchyIcon, describe: (event) => `made it a sub-issue of ${event.target ?? 'another issue'}` },
+  parent_removed: { icon: HierarchyIcon, describe: (event) => `removed it from ${event.target ?? 'its parent issue'}` },
   commented: { icon: Comment01Icon, describe: () => 'commented' },
 }
 

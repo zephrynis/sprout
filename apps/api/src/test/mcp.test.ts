@@ -259,6 +259,39 @@ describe('MCP endpoint', () => {
     assert.ok(workspace.data.labels.includes('Release'))
   })
 
+  test('makes, moves, finds and frees sub-issues', async () => {
+    const { client } = await signUpOwner()
+    await createTeam(client, 'Engineering', 'ENG')
+    const mcp = mcpClient(await createToken(client))
+    await mcp.call('create_issue', { team: 'ENG', title: 'Parent' })
+
+    const child = await mcp.call('create_issue', { team: 'ENG', title: 'Child', parent: 'eng-1' })
+    assert.equal(child.data.parent, 'ENG-1')
+    await mcp.call('create_issue', { team: 'ENG', title: 'Other' })
+    assert.equal((await mcp.call('update_issue', { key: 'ENG-3', parent: 'ENG-1', status: 'done' })).data.parent, 'ENG-1')
+
+    const keys = async (args: object) =>
+      (await mcp.call('list_issues', { ...args })).data.issues.map((issue: { key: string }) => issue.key)
+    assert.deepEqual(await keys({ parent: 'eng-1' }), ['ENG-2', 'ENG-3'])
+    assert.deepEqual(await keys({ parent: 'ENG-1', status: 'done' }), ['ENG-3'])
+    assert.deepEqual(await keys({ parent: 'none' }), ['ENG-1'])
+    const [parent] = (await mcp.call('list_issues', { parent: 'none' })).data.issues
+    assert.deepEqual([parent.parent, parent.subIssues, parent.subIssuesDone], [null, 2, 1])
+
+    const full = (await mcp.call('get_issue', { key: 'ENG-1' })).data
+    assert.deepEqual(full.subIssues.map((issue: { key: string }) => issue.key), ['ENG-2', 'ENG-3'])
+    assert.equal((await mcp.call('get_issue', { key: 'ENG-2' })).data.parent.title, 'Parent')
+
+    // Leaving the parent out does not touch it; null clears it.
+    assert.equal((await mcp.call('update_issue', { key: 'ENG-2', title: 'Renamed' })).data.parent, 'ENG-1')
+    assert.equal((await mcp.call('update_issue', { key: 'ENG-2', parent: null })).data.parent, null)
+
+    assert.match((await mcp.call('update_issue', { key: 'ENG-2', parent: 'ENG-3' })).error!, /ENG-3 is a sub-issue/)
+    assert.match((await mcp.call('create_issue', { team: 'ENG', title: 'x', parent: 'ENG-99' })).error!, /does not exist/)
+    assert.match((await mcp.call('list_issues', { parent: 'ENG-99' })).error!, /does not exist/)
+    assert.equal((await mcp.call('list_issues')).data.total, 3)
+  })
+
   test('reports mistakes as tool errors that say what is available', async () => {
     const { client } = await signUpOwner()
     await createTeam(client, 'Engineering', 'ENG')

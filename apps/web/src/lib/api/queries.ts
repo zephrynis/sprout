@@ -454,12 +454,17 @@ export function useRevokeToken() {
 // ---------------------------------------------------------------------------
 // Issues
 
+/** A parent shows its sub-issues and they show their parent, so a change to one issue can show on others that were opened. */
+const refreshOtherIssues = (queryClient: QueryClient, key: string) =>
+  queryClient.invalidateQueries({ queryKey: ['issues', 'detail'], predicate: (query) => query.queryKey[2] !== key })
+
 export function useCreateIssue() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (draft: IssueDraft) => api.createIssue(draft),
     onSuccess: (issue) => {
       queryClient.setQueryData(issueQuery(issue.key).queryKey, issue)
+      void refreshOtherIssues(queryClient, issue.key)
       void queryClient.invalidateQueries({ queryKey: ['projects'] })
       return queryClient.invalidateQueries({ queryKey: ['issues', 'list'] })
     },
@@ -482,7 +487,10 @@ export function useUpdateIssue(key: string) {
       if (context?.previous) queryClient.setQueryData(detailKey, context.previous)
     },
     // The response includes the timeline entries the server recorded for the change.
-    onSuccess: (issue) => queryClient.setQueryData(detailKey, issue),
+    onSuccess: (issue) => {
+      queryClient.setQueryData(detailKey, issue)
+      void refreshOtherIssues(queryClient, key)
+    },
     onSettled: () => {
       // Moving an issue between statuses or projects changes a project's progress.
       void queryClient.invalidateQueries({ queryKey: ['projects'] })
@@ -521,7 +529,10 @@ export function useUpdateListedIssue() {
         )
       }
     },
-    onSuccess: (issue) => queryClient.setQueryData(issueQuery(issue.key).queryKey, issue),
+    onSuccess: (issue) => {
+      queryClient.setQueryData(issueQuery(issue.key).queryKey, issue)
+      void refreshOtherIssues(queryClient, issue.key)
+    },
     // Not waited for: a failure should be known at once, not after a refetch that may well fail too.
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ['projects'] })
@@ -536,6 +547,7 @@ export function useDeleteIssue(key: string) {
     mutationFn: () => api.deleteIssue(key),
     onSuccess: () => {
       queryClient.removeQueries({ queryKey: issueQuery(key).queryKey })
+      void refreshOtherIssues(queryClient, key)
       void queryClient.invalidateQueries({ queryKey: notificationsQuery.queryKey })
       return queryClient.invalidateQueries({ queryKey: ['issues', 'list'] })
     },

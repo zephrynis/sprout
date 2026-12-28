@@ -27,6 +27,10 @@ function describeEvent(event: Issue['activity'][number]) {
       return `moved it to ${event.target ?? 'a new status'}`
     case 'labeled':
       return event.target ? `added ${event.target}` : 'changed the labels'
+    case 'parent_set':
+      return `made it a sub-issue of ${event.target ?? 'another issue'}`
+    case 'parent_removed':
+      return `removed it from ${event.target ?? 'its parent issue'}`
     case 'commented':
       return 'commented'
     default:

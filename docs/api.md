@@ -113,10 +113,20 @@ A token acts as its owner in the workspace it was created in. Requests made with
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /issues?teamId=&projectId=` | List issues, optionally for one team or one project |
-| `POST /issues` | Create an issue |
-| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue. Reading includes its linked pull requests. An entry of its `activity` that has an `agentRunId`, also a reply, was made by an agent for the `actor`, in that run. Moving an issue into a public project needs a browser session and `confirmPublic: true` |
+| `GET /issues?teamId=&projectId=&parentKey=` | List issues, optionally for one team, one project or the sub-issues of one issue. Each has its `parent` (`key`, `title` and `status`, or null) and how many sub-issues it has (`subIssueCount`, `subIssueDoneCount`) |
+| `POST /issues` | Create an issue. With `parentKey` it becomes a [sub-issue](#sub-issues) |
+| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue. Reading includes its linked pull requests and its `subIssues` (`key`, `title`, `status`, `priority` and `assignee`). Changing `parentKey` moves it under another issue, or under none with null. Moving an issue into a public project needs a browser session and `confirmPublic: true`. An entry of its `activity` that has an `agentRunId`, also a reply, was made by an agent for the `actor`, in that run |
 | `POST /issues/:key/comments` | Add a comment, or a reply with `parentId` |
+
+#### Sub-issues
+
+A sub-issue is an ordinary issue with a parent, which can be in another team of the same workspace. There is only one level. A `parentKey` is refused with 400 if:
+
+- no issue in the workspace has that key
+- it is the issue itself, or a sub-issue
+- the issue to be moved has sub-issues itself
+
+Deleting a parent keeps its sub-issues, without a parent. Finishing all of them does not change the parent's status. The `activity` of a sub-issue has an entry `parent_set` when it gets a parent, and `parent_removed` when it loses it, with the key of the parent as the `target`. A sub-issue does not follow its parent into a project, or into a public one.
 
 ### Public projects
 
@@ -127,7 +137,7 @@ Anyone can read these, without a session. They are the only thing that a visitor
 | `GET /public/projects/:id` | The project with its lead, teams and progress, and up to 500 of its issues, open ones first. `truncated` says if there are more |
 | `GET /public/projects/:id/issues/:key` | One issue with its description, activity, comments and linked pull requests. Those in private repositories are left out, and so are those that only mention the issue, unless they were merged or opened with an account that is connected to the workspace. `isAgent` marks what an agent did for the `actor` |
 
-People are shown by name only.
+People are shown by name only. Parents and sub-issues are left out, also from the `activity`, as they can be outside the project.
 
 ### Pull requests
 

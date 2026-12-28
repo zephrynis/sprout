@@ -1,7 +1,8 @@
 /** Changes to an issue that both people and agents can make, with their timeline entry and news in inboxes. */
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import type { Transaction } from './connections/lock.ts'
 import { type Attachment, issueEvents, issues } from './db/schema.ts'
+import { ApiError } from './http.ts'
 import { notify } from './notify.ts'
 
 export const STATUS_NAME: Record<typeof issues.$inferSelect.status, string> = {
@@ -65,4 +66,55 @@ export async function changeStatus(tx: Transaction, issue: Issue, status: keyof 
     actorId: by.agent ? null : by.userId,
     recipients: [issue.assigneeId, issue.createdById],
   })
+}
+
+/**
+ * Keeps issues one level deep. Whether an issue can get a parent depends on other issues than the ones that change,
+ * so everything that sets or removes a parent, or deletes an issue, waits here for its turn in the workspace.
+ * Take it before locking any issue.
+ */
+export async function lockHierarchy(tx: Transaction, workspaceId: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext('sprout.issues.hierarchy'), hashtext(${workspaceId}))`)
+}
+
+/**
+ * Finds the issue that is to be the parent of `child`, or of a new issue if that is null. Refuses it if either has
+ * no place for the other. Needs `lockHierarchy`.
+ */
+export async function requireParent(tx: Transaction, workspaceId: string, parentKey: string, child: { id: string } | null) {
+  const refuse = (reason: string) => new ApiError(400, 'invalid_request', `parentKey: ${reason}`)
+  const [parent] = await tx
+    .select({ id: issues.id, key: issues.key, parentId: issues.parentId })
+    .from(issues)
+    .where(and(eq(issues.workspaceId, workspaceId), eq(issues.key, parentKey)))
+  if (!parent) throw refuse('issue does not exist.')
+  if (parent.id === child?.id) throw refuse('an issue cannot be its own parent.')
+  if (parent.parentId) throw refuse(`${parent.key} is a sub-issue, and cannot have sub-issues itself.`)
+  if (child) {
+    const [own] = await tx.select({ id: issues.id }).from(issues).where(eq(issues.parentId, child.id)).limit(1)
+    if (own) throw refuse('an issue that has sub-issues cannot become one.')
+  }
+  return parent
+}
+
+/** Deletes an issue. Its sub-issues stay, and their history says that they have lost their parent. */
+export async function deleteIssue(tx: Transaction, workspaceId: string, key: string, by: Author) {
+  await lockHierarchy(tx, workspaceId)
+  const [issue] = await tx
+    .select({ id: issues.id, key: issues.key })
+    .from(issues)
+    .where(and(eq(issues.workspaceId, workspaceId), eq(issues.key, key)))
+  if (!issue) return false
+  const orphans = await tx
+    .update(issues)
+    .set({ parentId: null, updatedAt: new Date() })
+    .where(eq(issues.parentId, issue.id))
+    .returning({ id: issues.id })
+  if (orphans.length > 0) {
+    await tx
+      .insert(issueEvents)
+      .values(orphans.map(({ id }) => ({ issueId: id, type: 'parent_removed' as const, ...signed(by), target: issue.key })))
+  }
+  await tx.delete(issues).where(eq(issues.id, issue.id))
+  return true
 }
