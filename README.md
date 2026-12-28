@@ -15,7 +15,7 @@
     <a href="#features">Features</a> ·
     <a href="#deployment">Deployment</a> ·
     <a href="#documentation">Documentation</a> ·
-    <a href="TODO.md">Roadmap</a>
+    <a href="https://plan.zephrynis.me/public/58c08d56-24b4-4ac3-a0b1-2013168c5c01">Roadmap</a>
   </p>
 </div>
 
@@ -24,7 +24,7 @@
 </p>
 
 > [!NOTE]
-> Sprout is in early development. Accounts, workspaces, teams, issues, projects and notifications work end to end and are saved in Postgres. Some pages, such as docs and triage, are still placeholders, and the app is dark-only for now. See the [roadmap](TODO.md) for exactly what is and isn't built.
+> Sprout is in early development. Accounts, workspaces, teams, issues, projects and notifications work end to end and are saved in Postgres. Some pages, such as docs and triage, are still placeholders, and the app is dark-only for now. See the [roadmap](https://plan.zephrynis.me/public/58c08d56-24b4-4ac3-a0b1-2013168c5c01) for what's done and what's planned.
 
 ## Features
 
@@ -46,7 +46,7 @@
 
 **Planned**
 
-Docs, triage, search, a light theme and more. The [roadmap](TODO.md) tracks all of it.
+Docs, triage, search, a light theme and more. The [roadmap](https://plan.zephrynis.me/public/58c08d56-24b4-4ac3-a0b1-2013168c5c01) tracks all of it.
 
 ## Quick start
 
@@ -93,7 +93,7 @@ Serve Sprout over HTTPS: sign-in does not work over plain HTTP anywhere except l
 | [Integrations](docs/integrations.md) | Connecting GitHub, GitLab and Forgejo |
 | [Pull requests](docs/pull-requests.md) | Reading, reviewing and merging them from Sprout |
 | [MCP server](docs/mcp.md) | Connecting AI assistants, and the tools they get |
-| [Roadmap](TODO.md) | What is built, what is not, and known gaps |
+| [Roadmap](https://plan.zephrynis.me/public/58c08d56-24b4-4ac3-a0b1-2013168c5c01) | What is built, what is not, and known gaps |
 
 ## Contributing
 
