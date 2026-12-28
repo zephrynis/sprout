@@ -180,6 +180,15 @@ export function useJoinTeam() {
   })
 }
 
+export function useLeaveTeam() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    meta: { failure: 'You could not be removed from that team. Try again.' },
+    mutationFn: api.leaveTeam,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: teamsQuery.queryKey }),
+  })
+}
+
 export function useCreateTeam() {
   const queryClient = useQueryClient()
   return useMutation({

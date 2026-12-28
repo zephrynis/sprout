@@ -7,6 +7,7 @@ import { EmptyState } from '@/components/ui/empty-state/empty-state'
 import styles from '@/components/teams/team-pages.module.css'
 import { Icon } from '@/components/ui/lib/icons'
 import { TeamIcon } from '@/components/teams/team-icon'
+import { TeamMenu } from '@/components/teams/team-menu'
 import { ButtonLink } from '@/components/ui/button-link'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
 import { usePageTitle } from '@/hooks/use-page-title'
@@ -64,7 +65,7 @@ function TeamLayout() {
   }
   return (
     <>
-      <div className={styles.identity}><NavigationButton /><TeamIcon team={team} /><span className="truncate">{team.name}</span></div>
+      <div className={styles.identity}><NavigationButton /><TeamIcon team={team} /><span className="truncate">{team.name}</span><TeamMenu key={team.id} team={team} /></div>
       <nav aria-label="Team" className={styles.tabs}>
         {([
           ['Home', '/teams/$teamKey'],

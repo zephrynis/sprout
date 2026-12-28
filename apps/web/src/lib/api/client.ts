@@ -894,6 +894,7 @@ export const api = {
 
   listTeams: () => request<Team[]>('GET', '/teams'),
   joinTeam: (id: string) => request<Team>('POST', `/teams/${segment(id)}/join`),
+  leaveTeam: (id: string) => request<Team>('POST', `/teams/${segment(id)}/leave`),
   createTeam: (team: { name: string; key: string }) => request<Team>('POST', '/teams', team),
 
   listLabels: () => request<Named[]>('GET', '/labels'),

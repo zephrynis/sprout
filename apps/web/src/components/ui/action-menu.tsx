@@ -5,7 +5,18 @@ import { Tooltip } from '@/components/ui/tooltip/tooltip'
 import styles from './action-menu.module.css'
 
 /** A menu of actions behind an icon button, which `label` names in a tooltip. */
-export function ActionMenu({ label, children, trigger }: { label: string; children: ReactNode; trigger: ReactNode }) {
+export function ActionMenu({
+  label,
+  children,
+  trigger,
+  align = 'end',
+}: {
+  label: string
+  children: ReactNode
+  trigger: ReactNode
+  /** The side of the button that the menu lines up with. `start` suits a button near the left of the page. */
+  align?: 'start' | 'end'
+}) {
   return (
     <Menu.Root>
       <Tooltip content={label}>
@@ -14,7 +25,7 @@ export function ActionMenu({ label, children, trigger }: { label: string; childr
       <Menu.Portal>
         <Menu.Content
           className={`${menuStyles.menu} ${styles.menu}`}
-          align="end"
+          align={align}
           sideOffset={6}
           collisionPadding={12}
           loop

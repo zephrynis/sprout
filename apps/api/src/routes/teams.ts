@@ -30,6 +30,15 @@ const teamColumns = {
   color: teams.color,
 }
 
+async function findTeam(id: string, workspaceId: string) {
+  const [team] = await db
+    .select(teamColumns)
+    .from(teams)
+    .where(and(eq(teams.id, id), eq(teams.workspaceId, workspaceId)))
+  if (!team) throw notFound('Team')
+  return team
+}
+
 export const teamRoutes = new Hono<AppEnv>()
   /** Every team in the workspace, with whether the signed-in user has joined it. */
   .get('/', async (c) => {
@@ -76,13 +85,17 @@ export const teamRoutes = new Hono<AppEnv>()
 
   .post('/:id/join', async (c) => {
     const { user, workspace } = c.var.auth
-    const [team] = await db
-      .select(teamColumns)
-      .from(teams)
-      .where(and(eq(teams.id, c.req.param('id')), eq(teams.workspaceId, workspace.id)))
-    if (!team) throw notFound('Team')
-
+    const team = await findTeam(c.req.param('id'), workspace.id)
     // Joining twice is harmless.
     await db.insert(teamMembers).values({ teamId: team.id, userId: user.id }).onConflictDoNothing()
     return c.json({ ...team, joined: true })
+  })
+
+  /** Only ends the membership. The team stays, even without members, and so does everything in it. */
+  .post('/:id/leave', async (c) => {
+    const { user, workspace } = c.var.auth
+    const team = await findTeam(c.req.param('id'), workspace.id)
+    // Leaving a team you are not in is harmless.
+    await db.delete(teamMembers).where(and(eq(teamMembers.teamId, team.id), eq(teamMembers.userId, user.id)))
+    return c.json({ ...team, joined: false })
   })
