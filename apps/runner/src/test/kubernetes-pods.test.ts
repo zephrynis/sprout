@@ -194,6 +194,11 @@ describe('the pods of the Kubernetes runner', () => {
     assert.deepEqual(cluster.inputs.get(nameOf(only(cluster.pods('agent')))), { prompt: 'Do it', turns: 7 })
   })
 
+  test('that only read are told so', async () => {
+    await runner.startStage(run, 'work', { account, prompt: 'Look at it', readOnly: true })
+    assert.deepEqual(cluster.inputs.get(nameOf(only(cluster.pods('agent')))), { prompt: 'Look at it', turns: 7, readOnly: true })
+  })
+
   describe('starting work', () => {
     test('sets up the rest while the account is prepared, but the agent waits for that', async () => {
       cluster.startsAfter = (kind) => (kind === 'account' || kind === 'clear' ? 150 : 10)

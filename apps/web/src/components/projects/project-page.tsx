@@ -10,7 +10,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { CreateIssueDialog } from '@/components/issues/create-issue-dialog'
-import { IssueListLoading } from '@/components/issues/issue-list'
+import { EditableMarkdown } from '@/components/markdown/editable-markdown'
 import { Button } from '@/components/ui/button/button'
 import { EditableText } from '@/components/ui/editable-text'
 import { EmptyState } from '@/components/ui/empty-state/empty-state'
@@ -20,9 +20,12 @@ import { ApiError, NotFoundError, type Project } from '@/lib/api/client'
 import { issuesQuery, projectQuery, useUpdateProject } from '@/lib/api/queries'
 import type { IssueStatus } from '@/lib/types'
 import { ProjectIssues } from './project-issues'
+import { LoadingProject } from './project-loading'
 import styles from './project-page.module.css'
 import { ProjectProperties } from './project-properties'
 import { ProjectSummary } from './project-summary'
+import { PublicBadge } from './public-badge'
+import { ShareProject } from './share-project'
 
 function LoadedProject({ project, onCreate }: { project: Project; onCreate: (status?: IssueStatus) => void }) {
   const update = useUpdateProject(project.id)
@@ -55,14 +58,7 @@ function LoadedProject({ project, onCreate }: { project: Project; onCreate: (sta
             className={styles.title}
           />
           <ProjectSummary project={project} />
-          <EditableText
-            value={project.description}
-            onCommit={(description) => change({ description })}
-            label="Description"
-            placeholder="Add a description…"
-            multiline
-            className={styles.description}
-          />
+          <EditableMarkdown value={project.description} onSave={(description) => update.mutateAsync({ description })} maxLength={20_000} />
         </section>
 
         <aside className={styles.side} aria-label="Project properties">
@@ -73,34 +69,6 @@ function LoadedProject({ project, onCreate }: { project: Project; onCreate: (sta
 
         <div className={styles.issuesArea}>
           <ProjectIssues projectId={project.id} onCreate={onCreate} />
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function LoadingProject() {
-  return (
-    <div className={styles.scroll} aria-busy="true" aria-label="Loading project">
-      <div className={styles.layout} aria-hidden="true">
-        <div className={styles.head}>
-          <span className={styles.placeholder} style={{ width: 64 }} />
-          <span className={styles.placeholder} style={{ width: '48%', height: 22 }} />
-          <span className={styles.placeholder} style={{ width: '70%' }} />
-          <span className={styles.placeholder} style={{ width: '86%' }} />
-        </div>
-        <div className={styles.side}>
-          <div className={styles.sideInner}>
-            {[54, 46, 60, 40].map((width, index) => (
-              <span key={index} className={styles.placeholderRow}>
-                <span className={styles.placeholder} style={{ width: 52 }} />
-                <span className={styles.placeholder} style={{ width: `${width}%` }} />
-              </span>
-            ))}
-          </div>
-        </div>
-        <div className={styles.issuesArea}>
-          <IssueListLoading groups={[4]} />
         </div>
       </div>
     </div>
@@ -176,6 +144,8 @@ export function ProjectPage({ projectId, onOpenNavigation }: { projectId: string
         </nav>
         {project.isSuccess && (
           <>
+            {project.data.publicSince && <PublicBadge />}
+            <ShareProject project={project.data} />
             <Button size="sm" data-primary="" className={styles.newWide} onClick={() => create()}>
               <Icon icon={PlusSignIcon} size={16} />
               New issue

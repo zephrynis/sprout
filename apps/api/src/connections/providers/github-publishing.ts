@@ -48,6 +48,8 @@ export interface PublishingHost {
   edit(actor: ActorClient, repo: RepoRef, number: number, changes: { title?: string; description?: string; target?: string }): Promise<void>
   /** Where git pushes to. */
   gitUrl(client: ProviderClient, name: string): string
+  /** Where people open a pull request. */
+  pullUrl(client: ProviderClient, name: string, number: number): string
   /**
    * Which of the requests above this is: one that only reads, one of the two that change something, or
    * null for any other. `actForRun` sends no other, so nothing else that takes an actor, such as merging,
@@ -186,6 +188,7 @@ export const githubPublishing: PublishingHost = {
   },
 
   gitUrl: (client, name) => `${client.baseUrl}/${name}.git`,
+  pullUrl: (client, name, number) => `${client.baseUrl}/${name}/pull/${number}`,
 
   kindOf(client, repo, address, { method = 'GET', json, form, query, authorization, headers }) {
     const root = `${client.apiUrl}${repoPath(repo)}`

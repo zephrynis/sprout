@@ -18,7 +18,7 @@ export function useStopQuestion(run: AgentRun | undefined) {
   const isCurrent = target !== null && isStillAbout(target, run, viewer)
   if (target && !isCurrent) setTarget(null)
   return {
-    ask: () => run && setTarget({ id: run.id, viewer }),
+    ask: () => run && setTarget({ id: run.id, viewer, isReview: run.kind === 'review' }),
     dialog: {
       target: isCurrent ? target : null,
       // An answer that comes late must not close a question that was asked since.
@@ -40,11 +40,19 @@ export function StopDialog({ target, onClose }: { target: StopTarget | null; onC
   return (
     <Dialog open={target !== null} onOpenChange={(next) => !next && close()}>
       <DialogContent
-        title="Stop this run?"
-        description="The agent can’t start another push. Stopping can’t interrupt a push that is already under way, so that one may still arrive."
+        title={target?.isReview ? 'Stop this review?' : 'Stop this run?'}
+        description={
+          target?.isReview
+            ? 'Nothing is posted, unless that is already under way.'
+            : 'The agent can’t start another push. Stopping can’t interrupt a push that is already under way, so that one may still arrive.'
+        }
         className={pageStyles.confirm}
       >
-        <p className={styles.may}>What it has pushed stays, for you to use or close. Work it has not pushed is deleted, and a run can’t be resumed.</p>
+        <p className={styles.may}>
+          {target?.isReview
+            ? 'It can’t be resumed, but you can ask for another one.'
+            : 'What it has pushed stays, for you to use or close. Work it has not pushed is deleted, and a run can’t be resumed.'}
+        </p>
         {isAboutThis && stop.isError && (
           <p role="alert" className={styles.reason}>
             {messageOf(stop.error, 'It could not be stopped. Try again.')}

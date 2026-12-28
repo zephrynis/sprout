@@ -2,22 +2,27 @@ import { ArrowTurnBackwardIcon, CheckmarkCircle02Icon, Delete02Icon, MoreHorizon
 import { useState, type ReactNode } from 'react'
 import { ActionItem, ActionMenu } from '@/components/inbox/action-menu'
 import activityStyles from '@/components/issues/issue-activity.module.css'
+import { Markdown } from '@/components/markdown/markdown'
+import { TextComposer } from '@/components/markdown/text-composer'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Icon } from '@/components/ui/lib/icons'
 import type { PullComment, PullRequest, PullThread } from '@/lib/api/pull-requests'
 import { relativeTime } from '@/lib/api/client'
 import { ago } from '@/lib/dates'
-import { Markdown } from './markdown'
-import { TextComposer } from './text-composer'
 import styles from './thread-card.module.css'
 import type { PullActions } from './use-pull'
 
 /** Who wrote something and when, linked to its place at the host. */
-export function Byline({ name, at, url, suffix, isBot }: { name: string; at: string; url?: string | null; suffix?: ReactNode; isBot?: boolean }) {
+export function Byline({ name, at, url, suffix, isBot, isByAgent }: { name: string; at: string; url?: string | null; suffix?: ReactNode; isBot?: boolean; isByAgent?: boolean }) {
   return (
     <span className={styles.byline}>
       <span className={activityStyles.actor}>{name}</span>
       {isBot && <span className={styles.bot}>Bot</span>}
+      {isByAgent && (
+        <span className={styles.bot} title={`Written by an agent, in the name of ${name}`}>
+          Agent
+        </span>
+      )}
       {suffix}
       {url ? (
         <a className={activityStyles.time} href={url} target="_blank" rel="noreferrer" title={`${ago(at)}. Open at the host.`}>
@@ -45,6 +50,7 @@ export function CommentBody({ comment, pull, actions }: { comment: PullComment; 
           at={comment.createdAt}
           url={comment.url}
           isBot={comment.isBot}
+          isByAgent={comment.isByAgent}
         />
         {comment.editedAt && <span className={styles.edited}>edited</span>}
         {mayEdit && mode === null && (

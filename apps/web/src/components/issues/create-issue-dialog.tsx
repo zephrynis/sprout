@@ -1,4 +1,4 @@
-import { ArrowDown01Icon } from '@hugeicons/core-free-icons'
+import { ArrowDown01Icon, Folder01Icon, Globe02Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useId, useState, type FormEvent, type KeyboardEvent } from 'react'
@@ -104,6 +104,7 @@ function CreateIssueForm({
   // Unless one was picked: the page's team, else one of the project's own, else the first the user is in.
   const projectTeam = project && teams.find((team) => project.teams.some((own) => own.id === team.id))
   const teamId = pickedTeam ?? initialTeamId ?? projectTeam?.id ?? teams[0]?.id
+  const chosenProject = project ?? projects.find((candidate) => candidate.id === projectId)
   const trimmed = title.trim()
   const canSubmit = trimmed !== '' && teamId !== undefined && !createIssue.isPending
   // Labels just created are shown before the label list refetches.
@@ -113,7 +114,6 @@ function CreateIssueForm({
     event?.preventDefault()
     if (!canSubmit) return
     const assignee = members.find((member) => member.id === assigneeId)
-    const chosen = project ?? projects.find((candidate) => candidate.id === projectId)
     createIssue.mutate(
       {
         teamId,
@@ -122,7 +122,7 @@ function CreateIssueForm({
         status,
         priority,
         assignee: assignee ? { id: assignee.id, name: assignee.name } : null,
-        project: chosen ? { id: chosen.id, name: chosen.name } : null,
+        project: chosenProject ? { id: chosenProject.id, name: chosenProject.name } : null,
         labels,
       },
       {
@@ -237,10 +237,20 @@ function CreateIssueForm({
             label="Project"
             value={projectId}
             onValueChange={setProjectId}
-            options={[{ value: NONE, label: 'No project' }, ...projects.map(({ id, name }) => ({ value: id, label: name }))]}
+            options={[
+              { value: NONE, label: 'No project' },
+              ...projects.map(({ id, name, publicSince }) => ({
+                value: id,
+                label: name,
+                icon: <Icon icon={publicSince ? Globe02Icon : Folder01Icon} size={16} />,
+              })),
+            ]}
           />
           {labelsField}
         </div>
+      )}
+      {chosenProject?.publicSince && (
+        <p className={styles.note}>{chosenProject.name} is public, so anyone on the internet will be able to read this issue.</p>
       )}
       <div className={styles.footer}>
         {createIssue.isError && (

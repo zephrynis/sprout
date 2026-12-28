@@ -34,6 +34,10 @@
 		header Referrer-Policy strict-origin-when-cross-origin
 		header X-Content-Type-Options nosniff
 
+		# Public projects are for whoever has the link, not for search results.
+		@public path /public/*
+		header @public X-Robots-Tag noindex
+
 		# Hashed build assets never change, so let browsers keep them.
 		@assets path /assets/*
 		header @assets Cache-Control "public, max-age=31536000, immutable"

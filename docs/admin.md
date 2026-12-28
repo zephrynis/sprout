@@ -21,6 +21,19 @@ Being an administrator does not give access to workspaces you are not a member o
 
 Administrators can always sign in with their password, even when password sign-in is off, so a misconfigured provider cannot lock everyone out. On the sign-in page, choose **Administrator? Sign in with a password**.
 
+## Public projects
+
+**Allow public projects** is off by default. While it is on, an owner of a workspace can use **Share** on a project's page to let anyone on the internet read it at `/public/<project id>`, without an account. Once it is public, every member finds the link there.
+
+- Readers see the workspace's name, the project, and all of its issues with assignees, comments, history, names of attached files and linked pull requests. Later changes and new issues are public too, whoever makes them.
+- Email addresses and pull requests from private repositories are not shown.
+- Anyone can open a pull request that mentions an issue, so one is only shown if someone in the workspace opened it, it was merged, or it was linked by hand. Sprout knows its members' accounts at a code host once they have [connected](pull-requests.md) them.
+- Readers cannot change anything. Each address can make 300 requests a minute.
+- Pages ask search engines not to list them. That is a request, not a lock: whoever has the link can pass it on.
+- Moving an existing issue into a public project asks for confirmation, and cannot be done with an API token or a connected app. Creating one there can.
+
+Turning the setting off makes every public project private at once. Turning it on again does not bring them back: owners have to share them anew.
+
 ## Single sign-on (OpenID Connect)
 
 Sprout can sign people in through any identity provider that supports OpenID Connect with discovery, such as Keycloak, Authentik, Authelia, Okta, Microsoft Entra ID or Google.

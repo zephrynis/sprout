@@ -12,7 +12,8 @@ export async function notifyOfRun(
 
 /**
  * Puts a timeline event in people's inboxes. The person who caused the event
- * is never notified about it, and nobody is notified twice.
+ * is never notified about it, and nobody is notified twice. An agent is nobody here
+ * (`actorId` null), so whoever started it can be told what it did.
  */
 export async function notify(
   database: Database,
@@ -21,13 +22,13 @@ export async function notify(
     issueId: string
     eventId: string
     type: (typeof notifications.$inferInsert)['type']
-    actorId: string
+    actorId: string | null
     /** Candidate recipients; nulls (e.g. no assignee) are ignored. */
     recipients: (string | null | undefined)[]
   },
 ) {
   const userIds = new Set(event.recipients.filter((id): id is string => typeof id === 'string'))
-  userIds.delete(event.actorId)
+  if (event.actorId) userIds.delete(event.actorId)
   if (userIds.size === 0) return
   await database.insert(notifications).values(
     [...userIds].map((userId) => ({

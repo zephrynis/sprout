@@ -63,11 +63,11 @@ const ask = (...branches: (Partial<PublishRequest['branches'][number]> & { name:
 const factsWith = (given: Partial<RunFacts> = {}): RunFacts => ({
   ...{ isActive: true, isPermitted: true, hasUnclearPush: false, isRepositoryAllowed: true, repository: 'acme/website', prefix, startingBranch: 'main' },
   ...{ startingCommit: sha('a'), openedPrivate: false, allowPrivateToPublic: false, allowWorkflowChanges: false },
-  ...{ committerEmail: '11+ada@users.noreply.github.com', branches: [] },
+  ...{ committerEmail: '11+ada@users.noreply.github.com', branches: [], continues: null },
   ...given,
 })
 const branch = (name: string, commit: string, given: Partial<RunBranch> = {}): RunBranch => ({
-  name, commit, below: null, changedByOthers: false, pullNumber: null, pullAttempt: null, ...given,
+  name, commit, below: null, changedByOthers: false, takenOver: false, pullNumber: null, pullAttempt: null, ...given,
 })
 /** As the starter. Until `actForRun` exists, only someone at their browser can be one. */
 const asAda = <T>(use: Parameters<typeof actAs<T>>[3]) => actAs(auth, { id: integrationId, name: 'GitHub' }, randomUUID(), use)

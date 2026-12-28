@@ -11,7 +11,7 @@ function handleSessionLost(error: unknown) {
 
 export function goToSignIn() {
   const { pathname, search } = window.location
-  if (pathname === '/sign-in' || pathname === '/sign-up') return
+  if (pathname === '/sign-in' || pathname === '/sign-up' || pathname.startsWith('/public/')) return
   window.location.assign(`/sign-in?redirect=${encodeURIComponent(pathname + search)}`)
 }
 

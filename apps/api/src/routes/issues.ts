@@ -14,19 +14,13 @@ import {
   workspaceMembers,
 } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
+import { STATUS_NAME, addComment } from '../issue-changes.ts'
 import { notify } from '../notify.ts'
 import { pullRequestsOf } from '../pulls/links.ts'
 import { linkProjectToTeam } from './projects.ts'
 
 const STATUSES = ['backlog', 'todo', 'in_progress', 'done'] as const
 const PRIORITIES = ['none', 'urgent', 'high', 'medium', 'low'] as const
-
-const STATUS_NAME: Record<(typeof STATUSES)[number], string> = {
-  backlog: 'Backlog',
-  todo: 'Todo',
-  in_progress: 'In progress',
-  done: 'Done',
-}
 
 const uuid = z.uuid()
 const title = z.string().trim().min(1).max(300)
@@ -58,6 +52,8 @@ const updateIssueBody = z
     projectId: uuid.nullable(),
     deadline: deadline.nullable(),
     labelIds: z.array(uuid).max(50),
+    /** Has to be true to move the issue into a public project. */
+    confirmPublic: z.boolean(),
   })
   .partial()
 
@@ -125,7 +121,7 @@ async function loadIssues(database: Database, where: SQL | undefined) {
 }
 
 /** An issue's timeline, oldest first, with replies nested under the comment they answer. */
-async function loadActivity(database: Database, issueId: string) {
+export async function loadActivity(database: Database, issueId: string) {
   const rows = await database
     .select({
       id: issueEvents.id,
@@ -133,6 +129,8 @@ async function loadActivity(database: Database, issueId: string) {
       type: issueEvents.type,
       actorId: issueEvents.actorId,
       actorName: users.name,
+      /** Set if an agent did it for the actor. Clients have to show that. */
+      agentRunId: issueEvents.agentRunId,
       target: issueEvents.target,
       body: issueEvents.body,
       attachments: issueEvents.attachments,
@@ -197,10 +195,25 @@ async function requireLabels(database: Database, workspaceId: string, labelIds: 
 
 async function requireProject(database: Database, workspaceId: string, projectId: string) {
   const [project] = await database
-    .select({ id: projects.id })
+    .select({ publicSince: projects.publicSince })
     .from(projects)
     .where(and(eq(projects.workspaceId, workspaceId), eq(projects.id, projectId)))
   if (!project) throw new ApiError(400, 'invalid_request', 'projectId: project does not exist.')
+  return project
+}
+
+/** Moving an issue into a public project shows everyone what was written for the workspace, comments included, so a person has to want it. */
+function requireConsentToPublish(auth: Auth, isConfirmed: boolean | undefined) {
+  if (auth.sessionId === null) {
+    throw new ApiError(
+      403,
+      'forbidden',
+      'This project is public, so moving an issue into it would show the issue and its comments to anyone on the internet. Only a person signed in to Sprout in a browser can do that.',
+    )
+  }
+  if (!isConfirmed) {
+    throw new ApiError(409, 'confirm_public', 'This project is public. Confirm that anyone on the internet may read this issue and its comments.')
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -308,6 +321,7 @@ export const issueRoutes = new Hono<AppEnv>()
         .select({
           id: issues.id,
           teamId: issues.teamId,
+          projectId: issues.projectId,
           status: issues.status,
           assigneeId: issues.assigneeId,
           createdById: issues.createdById,
@@ -329,7 +343,8 @@ export const issueRoutes = new Hono<AppEnv>()
         record('assigned', member.name)
       }
       if (input.projectId) {
-        await requireProject(tx, auth.workspace.id, input.projectId)
+        const project = await requireProject(tx, auth.workspace.id, input.projectId)
+        if (project.publicSince && input.projectId !== current.projectId) requireConsentToPublish(auth, input.confirmPublic)
         await linkProjectToTeam(tx, input.projectId, current.teamId)
       }
 
@@ -350,7 +365,7 @@ export const issueRoutes = new Hono<AppEnv>()
         }
       }
 
-      const { labelIds: _labelIds, ...columns } = input
+      const { labelIds: _labelIds, confirmPublic: _confirmPublic, ...columns } = input
       await tx
         .update(issues)
         .set({ ...columns, updatedAt: new Date() })
@@ -396,12 +411,12 @@ export const issueRoutes = new Hono<AppEnv>()
     const input = c.req.valid('json')
 
     const [issue] = await db
-      .select({ id: issues.id, assigneeId: issues.assigneeId, createdById: issues.createdById })
+      .select({ id: issues.id, workspaceId: issues.workspaceId, assigneeId: issues.assigneeId, createdById: issues.createdById })
       .from(issues)
       .where(and(eq(issues.workspaceId, auth.workspace.id), eq(issues.key, key)))
     if (!issue) throw notFound('Issue')
 
-    let parentAuthorId: string | null = null
+    let parentComment: { id: string; actorId: string | null } | null = null
     if (input.parentId) {
       const [parent] = await db
         .select({ parentId: issueEvents.parentId, actorId: issueEvents.actorId })
@@ -410,43 +425,10 @@ export const issueRoutes = new Hono<AppEnv>()
       if (!parent) throw new ApiError(400, 'invalid_request', 'parentId: comment does not exist.')
       // Threads are one level deep.
       if (parent.parentId) throw new ApiError(400, 'invalid_request', 'parentId: cannot reply to a reply.')
-      parentAuthorId = parent.actorId
+      parentComment = { id: input.parentId, actorId: parent.actorId }
     }
 
-    await db.transaction(async (tx) => {
-      // Everyone who has already commented is following the conversation.
-      const earlier = await tx
-        .selectDistinct({ actorId: issueEvents.actorId })
-        .from(issueEvents)
-        .where(and(eq(issueEvents.issueId, issue.id), eq(issueEvents.type, 'commented')))
-
-      const [comment] = await tx
-        .insert(issueEvents)
-        .values({
-          issueId: issue.id,
-          parentId: input.parentId ?? null,
-          type: 'commented',
-          actorId: auth.user.id,
-          body: input.body,
-          attachments: input.attachments,
-        })
-        .returning({ id: issueEvents.id })
-      await tx.update(issues).set({ updatedAt: new Date() }).where(eq(issues.id, issue.id))
-
-      await notify(tx, {
-        workspaceId: auth.workspace.id,
-        issueId: issue.id,
-        eventId: comment.id,
-        type: 'comment',
-        actorId: auth.user.id,
-        recipients: [
-          issue.assigneeId,
-          issue.createdById,
-          parentAuthorId,
-          ...earlier.map((row) => row.actorId),
-        ],
-      })
-    })
+    await db.transaction((tx) => addComment(tx, issue, { body: input.body, attachments: input.attachments, parent: parentComment }, { userId: auth.user.id }))
 
     return c.json(await loadIssueDetail(db, auth, key), 201)
   })

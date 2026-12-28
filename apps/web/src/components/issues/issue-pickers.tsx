@@ -5,7 +5,7 @@ import { Icon } from '@/components/ui/lib/icons'
 import { NONE, PickMenu, type MenuOption } from '@/components/ui/option-menu'
 import menuStyles from '@/components/ui/option-menu.module.css'
 import { membersQuery } from '@/lib/api/queries'
-import type { IssuePriority, IssueStatus, Named } from '@/lib/types'
+import type { IssuePriority, IssueStatus, Named, Person } from '@/lib/types'
 import {
   ISSUE_STATUS_LABEL,
   ISSUE_STATUS_ORDER,
@@ -93,10 +93,10 @@ export function PriorityPicker({ value, onChange }: { value: IssuePriority; onCh
   )
 }
 
-export function AssigneePicker({ value, onChange }: { value: Named | null; onChange: (value: Named | null) => void }) {
+export function AssigneePicker({ value, onChange }: { value: Person | null; onChange: (value: Named | null) => void }) {
   const members = useQuery(membersQuery).data ?? []
   // Keep the current assignee listed (and ticked) even if the member list has not loaded yet.
-  const people = value && !members.some((member) => member.id === value.id) ? [value, ...members] : members
+  const people = value?.id && !members.some((member) => member.id === value.id) ? [{ id: value.id, name: value.name }, ...members] : members
   const name = value?.name ?? 'Unassigned'
   return (
     <PickMenu

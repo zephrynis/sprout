@@ -19,6 +19,8 @@ export interface StandInComment {
   created: string
   updated: string
   bot?: boolean
+  /** The review it came with. */
+  review?: number
 }
 export interface StandInThread {
   id: string
@@ -66,8 +68,10 @@ export interface StandInPull {
   comments: StandInComment[]
   threads: StandInThread[]
   files: StandInFile[]
-  checks: { name: string; state: 'pending' | 'success' | 'failure'; kind?: 'run' | 'status' }[]
+  /** `output`: what a check says about itself. `log`: that of its job, for one of GitHub Actions. */
+  checks: { name: string; state: 'pending' | 'success' | 'failure'; kind?: 'run' | 'status'; output?: string; log?: string }[]
   autoMerge: boolean
+  queued?: boolean
   endedBy: Person | null
   created: string
   updated: string
@@ -149,6 +153,10 @@ export interface PullState {
   labels: string[]
   /** Checks cannot be read with this host's tokens. */
   hideCheckRuns: boolean
+  /** Logins of those GitHub does not count as belonging to the repository. */
+  outsiders: string[]
+  /** Where the logs of jobs are kept, which is another address than GitHub's own. Null: they cannot be read. */
+  logStore: string | null
   /** Runs after a pull request has been read and before a change is carried out. */
   beforeWrite: (() => void) | null
   /** The commit each branch is at, for what asks about one branch. */
@@ -166,7 +174,7 @@ export const newPullState = (): PullState => ({
   pulls: [], writes: [], loseAnswers: false, refuseWrites: null, pendingMerge: null, holdMerges: false,
   mergeMethods: ['merge', 'squash'], autoMergeAllowed: true, blocked: false, branches: ['main', 'feature'],
   labels: ['bug', 'docs'], hideCheckRuns: false, beforeWrite: null, heads: {}, reruns: [], version: '17.0.0', stacks: [],
-  branchRules: [], protectedBranches: [],
+  branchRules: [], protectedBranches: [], outsiders: [], logStore: null,
 })
 
 interface Repo {
@@ -241,7 +249,11 @@ export function answerPulls(state: PullState, call: Call): boolean {
   if (isMutation) {
     state.beforeWrite?.()
     if (state.refuseWrites && (state.refuseWrites.path?.test(route) ?? true)) {
-      if (isGraphQL) json({ data: null, errors: [{ type: state.refuseWrites.status === 403 ? 'FORBIDDEN' : 'UNPROCESSABLE', message: 'no' }] })
+      if (state.refuseWrites.status === 401) {
+        // Reject the first attempt only, so the client can refresh and retry.
+        state.refuseWrites = null
+        refuse(401)
+      } else if (isGraphQL) json({ data: null, errors: [{ type: state.refuseWrites.status === 403 ? 'FORBIDDEN' : 'UNPROCESSABLE', message: 'no' }] })
       else refuse(state.refuseWrites.status)
       return true
     }
@@ -291,8 +303,9 @@ export function answerPulls(state: PullState, call: Call): boolean {
       ...(state.stacks?.some((stack) => stack.pulls.includes(one.number)) ? { stack: { base: { ref: 'main', sha: 'base' }, position: state.stacks.find((stack) => stack.pulls.includes(one.number))!.pulls.indexOf(one.number) + 1 } } : {}),
     }
   }
+  const associationOf = ({ login }: Person) => (state.outsiders.includes(login) ? 'NONE' : 'MEMBER')
   const showComment = (one: StandInPull, item: StandInComment) => ({
-    id: item.id, user: { ...item.user, type: item.bot ? 'Bot' : 'User' }, body: item.body, created_at: item.created, updated_at: item.updated,
+    id: item.id, user: { ...item.user, type: item.bot ? 'Bot' : 'User' }, body: item.body, created_at: item.created, updated_at: item.updated, author_association: associationOf(item.user),
     html_url: `${web(one)}#issuecomment-${item.id}`,
     issue_url: `${call.baseUrl}/api/v3/repos/${repo?.name}/issues/${one.number}`, pull_request_url: kind === 'github' ? `${call.baseUrl}/api/v3/repos/${repo?.name}/pulls/${one.number}` : web(one),
   })
@@ -306,7 +319,7 @@ export function answerPulls(state: PullState, call: Call): boolean {
       kind === 'gitlab'
         ? { id: repo!.id, path_with_namespace: repo!.name, web_url: `${call.baseUrl}/${repo!.name}`, visibility: 'private', default_branch: 'main', permissions: { project_access: { access_level: mayWrite ? 40 : 20 } }, merge_method: 'merge', squash_option: 'default_off' }
         : {
-            id: repo!.id, full_name: repo!.name, html_url: `${call.baseUrl}/${repo!.name}`, private: true, visibility: repo!.private ? 'private' : 'public', default_branch: 'main',
+            id: repo!.id, full_name: repo!.name, html_url: `${call.baseUrl}/${repo!.name}`, private: repo!.private, visibility: repo!.private ? 'private' : 'public', default_branch: 'main', fork: false, forks_count: 0,
             permissions: { admin: false, push: mayWrite, pull: true, triage: mayWrite }, allow_merge_commits: state.mergeMethods.includes('merge'), allow_squash_merge: state.mergeMethods.includes('squash'),
             allow_rebase: state.mergeMethods.includes('rebase'), allow_rebase_explicit: false, allow_fast_forward_only_merge: false, default_merge_style: 'merge',
           },
@@ -355,7 +368,7 @@ export function answerPulls(state: PullState, call: Call): boolean {
       const runs = statusesOf(runsSha).filter((check) => check.kind !== 'status')
       json({
         total_count: runs.length,
-        check_runs: runs.map((check) => ({ name: check.name, status: check.state === 'pending' ? 'in_progress' : 'completed', conclusion: check.state === 'pending' ? null : check.state, html_url: `${call.baseUrl}/runs/1` })),
+        check_runs: runs.map((check, index) => ({ id: index + 1, app: { slug: check.log === undefined ? 'other-ci' : 'github-actions' }, output: { title: null, summary: check.output ?? null, text: null, annotations_count: 0 }, name: check.name, status: check.state === 'pending' ? 'in_progress' : 'completed', conclusion: check.state === 'pending' ? null : check.state, html_url: `${call.baseUrl}/runs/1` })),
       })
     }
     return true
@@ -365,6 +378,12 @@ export function answerPulls(state: PullState, call: Call): boolean {
     const rows = statusesOf(statusSha).filter((check) => kind !== 'github' || check.kind === 'status')
     if (kind === 'gitlab') json(rows.map((check) => ({ name: check.name, status: check.state === 'failure' ? 'failed' : check.state, target_url: `${call.baseUrl}/jobs/1`, allow_failure: false })))
     else json({ statuses: rows.map((check) => ({ context: check.name, state: check.state, status: check.state, target_url: 'https://ci.example.com/1' })) })
+    return true
+  }
+  const [, jobId] = /^\/actions\/jobs\/(\d+)\/logs$/.exec(rest) ?? []
+  if (jobId) {
+    if (state.logStore) json(undefined, 302, { Location: `${state.logStore}/${jobId}?signature=abc` })
+    else refuse(403)
     return true
   }
   const [, contentPath] = /^\/(?:contents|raw|repository\/files)\/(.+?)(?:\/raw)?$/.exec(rest) ?? []
@@ -456,7 +475,7 @@ export function answerPulls(state: PullState, call: Call): boolean {
       json(isIssue ? { number: one.number, closed_by: one.endedBy } : body)
     } else if (part === '/reviews') {
       json(page(one.reviews).map((row) => ({
-        id: row.id, user: row.user, body: row.body, submitted_at: row.at, commit_id: row.commit, dismissed: row.state === 'dismissed',
+        id: row.id, user: row.user, body: row.body, submitted_at: row.at, commit_id: row.commit, dismissed: row.state === 'dismissed', author_association: associationOf(row.user),
         state: { approved: 'APPROVED', changes_requested: kind === 'github' ? 'CHANGES_REQUESTED' : 'REQUEST_CHANGES', commented: kind === 'github' ? 'COMMENTED' : 'COMMENT', dismissed: 'DISMISSED' }[row.state],
         // Forgejo lists line comments under the review they came with; here the first has them all.
         comments_count: row === one.reviews[0] ? one.threads.flatMap((thread) => thread.comments).length : 0,
@@ -523,7 +542,7 @@ export function answerPulls(state: PullState, call: Call): boolean {
     const made = review(me, given, input.commit_id, input.body)
     one.reviews.push(made)
     one.requested = one.requested.filter((row) => row.id !== me.id)
-    for (const item of input.comments ?? []) addThread(item.path, item.line ?? (item.new_position || item.old_position), (item.side ?? (item.new_position ? 'RIGHT' : 'LEFT')) === 'LEFT' ? 'old' : 'new', item.body, item.start_line)
+    for (const item of input.comments ?? []) addThread(item.path, item.line ?? (item.new_position || item.old_position), (item.side ?? (item.new_position ? 'RIGHT' : 'LEFT')) === 'LEFT' ? 'old' : 'new', item.body, item.start_line, made.id)
     touch(one)
     return done({ id: made.id }, 200)
   }
@@ -618,8 +637,8 @@ export function answerPulls(state: PullState, call: Call): boolean {
   return true
 
   // -------------------------------------------------------------------------------------------------------------
-  function addThread(path: string, line: number, side: 'old' | 'new', body: string, startLine?: number) {
-    one!.threads.push({ id: `t${id()}`, path, line, startLine, side, resolved: false, outdated: false, comments: [comment(call.person!, body)] })
+  function addThread(path: string, line: number, side: 'old' | 'new', body: string, startLine?: number, review?: number) {
+    one!.threads.push({ id: `t${id()}`, path, line, startLine, side, resolved: false, outdated: false, comments: [comment(call.person!, body, { review })] })
   }
 
   function changeComment(pull: StandInPull, item: StandInComment) {
@@ -669,6 +688,14 @@ export function answerPulls(state: PullState, call: Call): boolean {
     if (several.length > 0) {
       return ok({ repository: Object.fromEntries(several.map((row) => [`p${row.number}`, { isDraft: row.draft, mergeStateStatus: statusOf(row), isMergeQueueEnabled: false }])) })
     }
+    if (query.includes('RefName: $branch')) {
+      const wanted = pulls.filter((row) => (query.includes('headRefName: $branch') ? row.source === variables.branch : row.target === variables.branch && row.state === 'open'))
+      const nodes = wanted.map((row) => ({
+        number: row.number, state: row.merged ? 'MERGED' : row.state === 'open' ? 'OPEN' : 'CLOSED', isDraft: row.draft, isInMergeQueue: row.queued ?? false, title: row.title, body: row.body,
+        autoMergeRequest: row.autoMerge ? { enabledAt: row.updated } : null, headRefName: row.source, baseRefName: row.target, headRepository: { databaseId: row.repoId }, author: { databaseId: row.author.id },
+      }))
+      return ok({ repository: { databaseId: repo!.id, pullRequests: { pageInfo: { hasNextPage: false }, nodes } } })
+    }
     const found = pulls.find((row) => row.number === variables.number)
     if (!found) return no('NOT_FOUND')
     if (query.includes('reviewThreads')) {
@@ -681,7 +708,7 @@ export function answerPulls(state: PullState, call: Call): boolean {
               nodes: found.threads.map((thread) => ({
                 id: thread.id, path: thread.path, line: thread.outdated ? null : thread.line, startLine: thread.startLine ?? null, diffSide: thread.side === 'old' ? 'LEFT' : 'RIGHT',
                 isResolved: thread.resolved, isOutdated: thread.outdated,
-                comments: { nodes: thread.comments.map((item) => ({ fullDatabaseId: String(item.id), author: { __typename: item.bot ? 'Bot' : 'User', login: item.user.login, databaseId: item.user.id }, body: item.body, createdAt: item.created, lastEditedAt: null, url: `${web(found)}#discussion_r${item.id}` })) },
+                comments: { nodes: thread.comments.map((item) => ({ fullDatabaseId: String(item.id), pullRequestReview: item.review ? { fullDatabaseId: String(item.review) } : null, author: { __typename: item.bot ? 'Bot' : 'User', login: item.user.login, databaseId: item.user.id }, body: item.body, createdAt: item.created, lastEditedAt: null, authorAssociation: associationOf(item.user), url: `${web(found)}#discussion_r${item.id}` })) },
               })),
             },
           },

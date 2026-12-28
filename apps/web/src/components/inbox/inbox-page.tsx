@@ -32,15 +32,16 @@ import {
   useMarkAllNotificationsRead,
   useSetNotificationRead,
 } from '@/lib/api/queries'
+import { plainText } from '@/lib/plain-text'
 import type { Issue } from '@/lib/types'
 import { ActionItem, ActionMenu, ActionSeparator } from './action-menu'
 import styles from './inbox-page.module.css'
-import { IssuePreview } from './issue-preview'
 import { NotificationList, NotificationListLoading } from './notification-list'
-import { AGENT_VERB, NOTIFICATION_TYPES, describePullEvent, describeRunEnd, findComment, verbFor, type InboxItem } from './notifications'
+import { NOTIFICATION_TYPES, describePullEvent, describeRun, describeRunEnd, findComment, runTitle, verbFor, type InboxItem } from './notifications'
 import { RunPreview } from './run-preview'
 
-// It brings what is needed to show Markdown, which is a third of this page and often not needed at all.
+// These bring what is needed to show Markdown, which is a third of this page and not needed for the list.
+const IssuePreview = lazy(() => import('./issue-preview').then((module) => ({ default: module.IssuePreview })))
 const PullPreview = lazy(() => import('./pull-preview').then((module) => ({ default: module.PullPreview })))
 
 type Show = 'all' | 'unread'
@@ -103,16 +104,16 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
   const items: InboxItem[] = all.map((notification) => {
     const common = { id: notification.id, type: notification.type, time: notification.time, unread: !notification.read }
     if (notification.type === 'agent') {
-      const { run, issue, event } = notification
+      const { run, issue } = notification
       return {
         ...common,
         actor: 'Your agent',
-        verb: AGENT_VERB[event],
+        verb: describeRun(notification),
         ref: run.issueKey,
-        title: issue?.title ?? 'Deleted issue',
+        title: issue?.title ?? (run.kind === 'review' ? runTitle(notification) : 'Deleted issue'),
         status: issue?.status,
         runId: run.id,
-        excerpt: describeRunEnd(notification) ?? (run.pullRequest ? `Opened draft pull request #${run.pullRequest.number}.` : undefined),
+        excerpt: describeRunEnd(notification) ?? (run.pullRequest && run.kind === 'work' ? `Opened draft pull request #${run.pullRequest.number}.` : undefined),
       }
     }
     if (notification.type === 'pull_request') {
@@ -128,7 +129,7 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
       status: notification.issue.status,
       excerpt:
         notification.type === 'comment'
-          ? findComment(issuesByKey.get(notification.issue.key), notification)?.body
+          ? plainText(findComment(issuesByKey.get(notification.issue.key), notification)?.body ?? '')
           : undefined,
     }
   })
@@ -275,7 +276,12 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
         onDelete={() => remove(selected.id)}
       />
     )
-  } else if (selected?.type === 'pull_request') {
+  } else if (selected) {
+    const actions = {
+      onBack: () => setSelectedId(null),
+      onMarkUnread: () => setUnread(selected.id, true),
+      onDelete: () => remove(selected.id),
+    }
     preview = (
       <Suspense
         fallback={
@@ -284,24 +290,12 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
           </div>
         }
       >
-        <PullPreview
-          key={selected.id}
-          notification={selected}
-          onBack={() => setSelectedId(null)}
-          onMarkUnread={() => setUnread(selected.id, true)}
-          onDelete={() => remove(selected.id)}
-        />
+        {selected.type === 'pull_request' ? (
+          <PullPreview key={selected.id} notification={selected} {...actions} />
+        ) : (
+          <IssuePreview key={selected.id} notification={selected} {...actions} />
+        )}
       </Suspense>
-    )
-  } else if (selected) {
-    preview = (
-      <IssuePreview
-        key={selected.id}
-        notification={selected}
-        onBack={() => setSelectedId(null)}
-        onMarkUnread={() => setUnread(selected.id, true)}
-        onDelete={() => remove(selected.id)}
-      />
     )
   } else {
     preview = (

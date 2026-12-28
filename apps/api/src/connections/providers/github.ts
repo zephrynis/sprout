@@ -15,6 +15,7 @@ import type { AppCredentials, Provider, Repository, RepositoryList } from '../re
 import { NEEDED_TO_ACT, describePermission, githubActions, lacking } from './github-actions.ts'
 import { githubAgents } from './github-agents.ts'
 import { githubPublishing } from './github-publishing.ts'
+import { githubReviewing } from './github-reviewing.ts'
 import { githubPulls, repoPath } from './github-pulls.ts'
 
 const user = z.object({ id: z.number(), login: z.string() })
@@ -175,6 +176,7 @@ export const github: Provider = {
     ...githubActions,
     agents: githubAgents,
     publishing: githubPublishing,
+    reviewing: githubReviewing,
     async listRepositories(client, method) {
       if (method === 'app') return wrappedRepositories(client, '/installation/repositories')
       if (method === 'token') {

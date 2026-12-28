@@ -3,7 +3,7 @@ import { UnassignedMark } from '@/components/issues/issue-pickers'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Badge } from '@/components/ui/badge/badge'
 import { Icon } from '@/components/ui/lib/icons'
-import type { Project, ProjectStatus } from '@/lib/api/client'
+import type { ProjectOverview, ProjectStatus } from '@/lib/api/client'
 import { formatDeadline } from '@/lib/dates'
 import { STATUS, isProjectOverdue } from './project-meta'
 import { ProgressBar } from './project-progress'
@@ -19,7 +19,7 @@ function StatusBadge({ status }: { status: ProjectStatus }) {
 }
 
 /** A one-line summary for wide panels; the properties card under it carries the same on narrow ones. */
-export function ProjectSummary({ project }: { project: Project }) {
+export function ProjectSummary({ project }: { project: ProjectOverview }) {
   const overdue = isProjectOverdue(project)
   return (
     <div className={styles.summary}>

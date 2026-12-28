@@ -8,6 +8,7 @@
 import type { ActorClient } from './actor.ts'
 import type { ProviderClient } from './client.ts'
 import type { PublishingHost } from './providers/github-publishing.ts'
+import type { ReviewingHost } from './providers/github-reviewing.ts'
 import type { Method, RepositoryList } from './registry.ts'
 
 /** A repository as the host knows it. The id stays the same when it is renamed. */
@@ -55,6 +56,8 @@ export interface Review {
   verdict: 'approved' | 'changes_requested' | 'commented'
   body: string
   at: Date
+  /** See `Comment`. */
+  isOutsider?: boolean
 }
 
 export interface PullDetail extends PullSummary {
@@ -91,10 +94,14 @@ export interface Comment {
   id: string
   author: HostUser | null
   isBot: boolean
+  /** The review it came with, by the id that has in `Conversation.reviews`. Only where the host says. */
+  reviewId?: string | null
   body: string
   createdAt: Date
   editedAt: Date | null
   url: string | null
+  /** The host says that this person does not belong to the repository. Missing where it does not say. */
+  isOutsider?: boolean
 }
 
 export type Side = 'old' | 'new'
@@ -214,6 +221,14 @@ export interface ActingHost {
  */
 export type Protection = 'protected' | 'missing' | 'unknown'
 
+/** A check that failed, with what it had to say. All of it is untrusted: the code that was checked can have printed it. */
+export interface FailedCheck {
+  id: string
+  name: string
+  /** Null if there is nothing to read, or this account may not. */
+  output: string | null
+}
+
 /** What agents need to know about a repository. Only reads. */
 export interface AgentHost {
   /** As whoever the client belongs to sees it. */
@@ -226,6 +241,8 @@ export interface AgentHost {
   /** The commit a branch is at, or null if there is no such branch. */
   branchCommit(client: ProviderClient, repo: RepoRef, branch: string): Promise<string | null>
   protection(client: ProviderClient, repo: RepoRef, branch: string): Promise<Protection>
+  /** `isComplete`: false if there may be more that failed, or if some checks could not be read. */
+  failedChecks(client: ProviderClient, repo: RepoRef, commit: string): Promise<{ checks: FailedCheck[]; isComplete: boolean }>
   /** Where git fetches it from. */
   cloneUrl(baseUrl: string, name: string): string
 }
@@ -236,6 +253,8 @@ export interface CodeHost extends ReadingHost, ActingHost {
   agents?: AgentHost
   /** Missing where they cannot publish. */
   publishing?: PublishingHost
+  /** Missing where they cannot review. */
+  reviewing?: ReviewingHost
 }
 
 export type ActionKind =

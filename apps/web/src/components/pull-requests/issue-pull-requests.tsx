@@ -10,8 +10,9 @@ import { hostAccountQuery, pullApi, pullRequestsQuery, shownRepositoriesQuery } 
 import type { Issue } from '@/lib/types'
 import { OpenPullDialog } from './open-pull-dialog'
 import { PickDialog } from './pick-dialog'
-import { CHECKS_LABEL, CheckGlyph, PULL_STATES, PULL_STATE_LABEL, PullStateIcon } from './pull-meta'
+import { PULL_STATES, PullStateIcon } from './pull-meta'
 import styles from './pull-properties.module.css'
+import { PullRefLine, pullRefTitle } from './pull-ref'
 
 /** The pull requests an issue is linked to, and ways to add one. Not shown until the workspace shows repositories. */
 export function IssuePullRequests({ issue }: { issue: Issue }) {
@@ -39,16 +40,9 @@ export function IssuePullRequests({ issue }: { issue: Issue }) {
               to="/pull-requests/$pullRequestId"
               params={{ pullRequestId: pull.id }}
               className={issueStyles.ref}
-              title={`${pull.repository}#${pull.number}: ${pull.title} (${PULL_STATE_LABEL[pull.state]})`}
+              title={pullRefTitle(pull)}
             >
-              <PullStateIcon state={pull.state} />
-              <span className={issueStyles.refKey}>#{pull.number}</span>
-              <span className={issueStyles.refText}>{pull.title}</span>
-              {(pull.state === 'open' || pull.state === 'draft') && pull.checksState !== 'none' && (
-                <span className={styles.end} title={CHECKS_LABEL[pull.checksState]}>
-                  <CheckGlyph state={pull.checksState} />
-                </span>
-              )}
+              <PullRefLine pull={pull} />
             </Link>
           </li>
         ))}

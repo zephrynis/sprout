@@ -223,6 +223,29 @@ test('lets a branch that others have changed only grow', () => {
   assert.match(reasonOf(check(other, {}, { expected: 'ef'.repeat(20), mayRewrite: false })), /can only be added to/)
 })
 
+test('lets a run go on with the branch of an earlier one, and merge what is new on main', async () => {
+  const other = await GitWorld.open()
+  try {
+    const earlier = other.commit({ work: '1' })
+    other.git(other.work, ['push', '--quiet', other.host, `${earlier}:refs/heads/${one}`])
+    const theirs = other.someoneElse(one, earlier)
+    const main = other.someoneElse('main', other.start, { 'news.txt': 'new\n' })
+    // As a run that goes on fetches it: the branch with everything on it, and main as it is by now.
+    other.fetch(one, 'main')
+    const check = (commit: string) => other.check(other.allowed([{ name: one, commit, expected: theirs, mayRewrite: false }]))
+    other.checkout(theirs)
+    const next = other.commit({ work: '2' })
+    assert.equal(check(next).result, 'checked')
+    const tree = other.git(other.work, ['merge-tree', '--write-tree', next, main])
+    assert.equal(check(other.git(other.work, ['commit-tree', tree, '-p', next, '-p', main, '-m', 'Merge main'])).result, 'checked')
+    // The same work, put on top of main instead.
+    other.checkout(main)
+    assert.match(reasonOf(check(other.commit({ work: '2' }))), /can only be added to/)
+  } finally {
+    other.close()
+  }
+})
+
 test('refuses more than the set size, as sent and as it would be pushed', () => {
   const noise = Buffer.from(Array.from({ length: 60_000 }, (_, i) => (i * 7919 + ((i * i) >> 3)) & 255)).toString('base64')
   const large = world.commit({ noise })

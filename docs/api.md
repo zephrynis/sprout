@@ -1,6 +1,6 @@
 # API
 
-All endpoints are under `/api` and speak JSON. Errors look like `{ "error": { "code", "message" } }`. Everything except `/api/auth/*` and `/api/health` needs either the session cookie that sign-in sets, or an API token sent as `Authorization: Bearer <token>`.
+All endpoints are under `/api` and speak JSON. Errors look like `{ "error": { "code", "message" } }`. Everything except `/api/auth/*`, `/api/public/*` and `/api/health` needs either the session cookie that sign-in sets, or an API token sent as `Authorization: Bearer <token>`.
 
 AI assistants can use the same data through the [MCP server](mcp.md) at `/api/mcp`.
 
@@ -32,7 +32,7 @@ For administrators of the installation, from a browser session; see [Admin setti
 | --- | --- |
 | `GET /auth/config` | What sign-in pages need: whether sign-up and passwords are allowed, and the single sign-on providers. Needs no session |
 | `GET /auth/oidc/:slug/start`, `GET /auth/oidc/:slug/callback` | Browser redirects that sign someone in through a provider |
-| `GET /admin/settings`, `PATCH /admin/settings` | Read and change `allowSignUp` and `allowPasswordSignIn` |
+| `GET /admin/settings`, `PATCH /admin/settings` | Read and change `allowSignUp`, `allowPasswordSignIn` and `allowPublicProjects`. Turning the last one off makes every project private again |
 | `GET /admin/providers`, `POST /admin/providers`, `PATCH /admin/providers/:id`, `DELETE /admin/providers/:id` | Manage OpenID Connect providers. The client secret is write-only |
 | `POST /admin/providers/:id/test` | Check the provider's settings can be read from its issuer |
 | `GET /admin/users`, `PATCH /admin/users/:id` | List accounts; grant or remove administrator access |
@@ -106,7 +106,8 @@ A token acts as its owner in the workspace it was created in. Requests made with
 | `GET /labels`, `POST /labels` | List and create labels |
 | `GET /projects?teamId=` | List projects with their lead, teams and progress (`issueCount`, `doneCount`). With `teamId`: only projects that belong to that team or have issues in it, counting only its issues |
 | `POST /projects` | Create a project: `name`, and optionally `description`, `status`, `leadId`, `targetDate`, `teamIds` |
-| `GET /projects/:id`, `PATCH /projects/:id` | Read and change one project. `status` is `planned`, `in_progress`, `completed` or `cancelled` |
+| `GET /projects/:id`, `PATCH /projects/:id` | Read and change one project. `status` is `planned`, `in_progress`, `completed` or `cancelled`. `publicSince` is null unless the project is public |
+| `PUT /projects/:id/public` | Make a project public or private (`isPublic`). Owners only, from a browser session, and only while an administrator allows public projects |
 
 ### Issues
 
@@ -114,8 +115,19 @@ A token acts as its owner in the workspace it was created in. Requests made with
 | --- | --- |
 | `GET /issues?teamId=&projectId=` | List issues, optionally for one team or one project |
 | `POST /issues` | Create an issue |
-| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue. Reading includes its linked pull requests |
+| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue. Reading includes its linked pull requests. An entry of its `activity` that has an `agentRunId`, also a reply, was made by an agent for the `actor`, in that run. Moving an issue into a public project needs a browser session and `confirmPublic: true` |
 | `POST /issues/:key/comments` | Add a comment, or a reply with `parentId` |
+
+### Public projects
+
+Anyone can read these, without a session. They are the only thing that a visitor sees of a workspace, and an issue is there exactly as long as it is in the project. Whatever is not public answers `404`.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /public/projects/:id` | The project with its lead, teams and progress, and up to 500 of its issues, open ones first. `truncated` says if there are more |
+| `GET /public/projects/:id/issues/:key` | One issue with its description, activity, comments and linked pull requests. Those in private repositories are left out, and so are those that only mention the issue, unless they were merged or opened with an account that is connected to the workspace. `isAgent` marks what an agent did for the `actor` |
+
+People are shown by name only.
 
 ### Pull requests
 
@@ -130,7 +142,7 @@ See [Pull requests](pull-requests.md). Members can read those of the repositorie
 | `GET /pull-requests?view=&state=&repositoryId=` | List them. `view` is `review`, `created` or `all`; `state` a list of `draft`, `open`, `merged` and `closed`, the first two unless given |
 | `GET /pull-requests/find?url=` | The one at an address of the host |
 | `GET /pull-requests/:id`, `POST /pull-requests/:id/sync` | What Sprout knows of one; read it again now |
-| `GET /pull-requests/:id/conversation`, `.../checks`, `.../files`, `.../files/contents?path=&sha=` | Live from the host, or as it was at most a minute ago. If the host says no, the answer is 404 `gone` or 502 `refused`; if it cannot be reached, 502 `provider_failed`. What people wrote is passed on as it is: treat it as untrusted |
+| `GET /pull-requests/:id/conversation`, `.../checks`, `.../files`, `.../files/contents?path=&sha=` | Live from the host, or as it was at most a minute ago. If the host says no, the answer is 404 `gone` or 502 `refused`; if it cannot be reached, 502 `provider_failed`. What people wrote is passed on as it is: treat it as untrusted. In a conversation, `agent` is set for a review that [an agent](agents-reviews.md) wrote, and `isByAgent` for its comments on lines |
 | `GET /pull-requests/account` | Whether you have connected an account at a code host: `{ hasAccount }` |
 | `PUT /pull-requests/:id/issues/:key`, `DELETE /pull-requests/:id/issues/:key` | Link and unlink an issue |
 | `PUT /pull-requests/:id/reviewed` | Mark a file as reviewed (session) |
@@ -157,21 +169,27 @@ Everything that changes the account needs the `revision` from the `GET` that the
 
 ### Agents
 
-[Agents](agents-design.md) are off by default. They can work on an issue, and publish what they do as draft pull requests in [public repositories on github.com](agents-publishing.md). Only for browser sessions. The settings are for workspace owners.
+[Agents](agents-design.md) are off by default. They can work on an issue or review a pull request, and publish what they do as draft pull requests in [public repositories on github.com](agents-publishing.md). Only for browser sessions. The settings are for workspace owners.
 
 Every request here needs the header `X-Sprout-Viewer: <user id>.<workspace id>`: whom the page showed as signed in when it read something or asked the person. That includes a `GET`, so that a page never adds what one person may read to what another one was shown. If that is not who is signed in by now, the answer is 409 `viewer_changed` and nothing is done. It never gives anyone a permission.
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /agents/settings` | Whose settings they are (`workspaceId`), whether agents are installed (`isInstalled`) and `enabled` in the workspace, the two risky switches (`allowPrivateToPublic`, `allowWorkflowChanges`), its `excludedRepositories`, and all `repositories` it shows, with the `problem` if agents cannot use one |
-| `PATCH /agents/settings` | Change any of `enabled`, `allowPrivateToPublic` and `allowWorkflowChanges` |
+| `GET /agents/settings` | Whose settings they are (`workspaceId`), whether agents are installed (`isInstalled`) and `enabled` in the workspace, the two risky switches (`allowPrivateToPublic`, `allowWorkflowChanges`), whether another agent reviews a run's drafts (`reviewDrafts`), its `excludedRepositories`, and all `repositories` it shows, with the `problem` if agents cannot use one |
+| `PATCH /agents/settings` | Change any of `enabled`, `allowPrivateToPublic`, `allowWorkflowChanges` and `reviewDrafts` |
 | `GET /agents/protection` | For each repository that agents may use, by its id, whether its main branch only changes through pull requests: `protected`, `missing` or `unknown` |
 | `POST /agents/excluded-repositories` | Keep agents out of a repository the workspace shows (`repositoryId`). It stays excluded if it is hidden and shown again |
 | `DELETE /agents/excluded-repositories/:id` | Let them use it again. `:id` is that of the exclusion, not the repository |
 | `GET /agents/runs?issueKey=<key>` | What an issue's page shows: whether agents are on (`isOn`), the `repositories` they may use, and the `run` that matters most now |
-| `POST /agents/runs/preview` | The exact text (`input`) that an agent would be sent about an issue (`issueKey`, `repositoryId`, optional `note`), its `authors`, what comes between it and a note (`beforeNote`), whose `account` it would publish with, whether it can (`canPublish`) or why not (`publishProblem`), and the branch's `protection`. `accounts` names exactly which sign-in to Claude Code (`claude`) and which connection (`connectionId`) it would use. Starts nothing |
-| `POST /agents/runs` | Start work: the same fields, the `input` and the `accounts` that were shown, and a new `requestId` for each press of the button. 409 `input_changed` if the issue has changed since, and `accounts_changed` if it would use other accounts by now |
-| `GET /agents/runs/:id` | Its `state` (`queued`, `preparing`, `working`, `done`, `failed`, `stopped` or `timed_out`), whether it `isStopping`, who started it and when. Also its `issue`, and its `repositories` with the pull requests that the workspace shows. `endReason` and `hasUnclearPush` are only for the starter and owners, and `warnings` and `needs` (`sign_in`) only for the starter |
+| `POST /agents/runs/preview` | The exact text (`input`) that an agent would be sent about an issue (`issueKey`, optional `note`), its `authors`, what comes between it and a note (`beforeNote`), and whose `account` it would publish with. `repositories` are all it could use, each with whether it can publish there (`canPublish`) or why not (`publishProblem`), and the main branch's `protection`. That is null where nobody asked, because nothing would be pushed. `leftOut` names those that agents may use and this run could not, and `why` (`other_account`, `no_access` or `empty`). `keepsPrivateApart`: whether opening a private one ends publishing to public ones. `accounts` names exactly which sign-in to Claude Code (`claude`) and which connection (`connectionId`) it would use. `reviewsDrafts`: whether another agent then reviews its drafts with the same accounts. Starts nothing |
+| `POST /agents/runs` | Start work: the same fields, the `input`, the `accounts` and `reviewsDrafts` (false if left out) that were shown, and a new `requestId` for each press of the button. Publication is limited to what was shown for each repository, even if it becomes public or writable later. 409 `input_changed` if the issue or the repository permissions in the prompt have changed since, and `accounts_changed` if it would use other accounts by now, and `reviews_changed` if whether its drafts are reviewed is no longer as shown |
+| `GET /agents/runs/follow-up?pullRequestId=<id>` | What a pull request's page shows: the last `run` on it, or null if no agent opened it |
+| `POST /agents/runs/follow-up/preview` | What an agent would be told if it were sent back to a pull request (`pullRequestId`). `parts` are pieces of text, to be joined by an empty line. Those with an `id` can be left out, and `isOutsider` says that someone outside the repository wrote it. `returnsToDraft` if the pull request is ready for review, and `hasIssue` if the agent can comment on its issue. The rest is as for `/agents/runs/preview`. Starts nothing. 409 with the reason if it is not possible, such as `already_running`, `frozen`, `not_open` or `unclear_push` |
+| `POST /agents/runs/follow-up` | Send it back: `pullRequestId`, an optional `note`, the ids that are `leftOut`, and `returnsToDraft` and `accounts` as shown. `input` is the text as shown, and `requestId` a new one for each press of the button. Makes the pull request a draft if it is not. 409 `input_changed` or `pull_changed` if things are no longer as shown, and `nothing_to_do` without any part or note |
+| `GET /agents/reviews?pullRequestId=<id>` | What a pull request's page shows: whether an agent can be asked now (`canAsk`), and the `run` of its latest [review by an agent](agents-reviews.md) |
+| `POST /agents/reviews/preview` | Whose `account` a review of this pull request (`pullRequestId`) would be posted with, and the exact `accounts`. Starts nothing |
+| `POST /agents/reviews` | Ask for the review: the `pullRequestId`, the `accounts` that were shown, and a new `requestId` for each press of the button. 409 `already_reviewing` if one is not over yet, and `not_open` if the pull request is closed or merged |
+| `GET /agents/runs/:id` | Its `kind` (`work` or `review`), and for a `review` the pull request, the `commit`, the `verdict` (`no_issues` or `changes_needed`) and number of `findings` once posted, and whether it `isOutdated`. Its `state` (`queued`, `preparing`, `working`, `done`, `failed`, `stopped` or `timed_out`), whether it `isStopping`, who started it and when. `follows` has the `number` of the pull request it goes on with and the run before (`runId`), or is null. Also its `issue`, how many repositories it may open by itself (`canOpen`, 0 if it has had its only one from the start), and the `repositories` it has opened, with the pull requests that the workspace shows. `endReason` and `hasUnclearPush` are only for the starter and owners, and `warnings` and `needs` (`sign_in`) only for the starter |
 | `GET /agents/runs/:id/log?after=<sequence>` | What the agent said and did since an entry (`events`), and its `pushes` and `branches`. `isOver` once there will be no more. For the starter and owners whose own account at the code host can read every repository the run opened. Everyone else gets only `hidden`, with the `reason` |
 | `GET /agents/runs/:id/protection` | The `protection` of the branches it started from. Empty for people who cannot manage it |
 | `POST /agents/runs/:id/stop` | Stop it. For the starter and owners |
@@ -182,7 +200,7 @@ Every request here needs the header `X-Sprout-Viewer: <user id>.<workspace id>`:
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /notifications` | The signed-in user's inbox, newest first. With `?include=pull_requests` also those about pull requests, which have `pullRequest` and `event` instead of `issue`, and with `?include=pull_requests,agents` those about agents' runs you started, which have `run` and `event` (`finished`, `failed` or `needs_you`) |
+| `GET /notifications` | The signed-in user's inbox, newest first. `agentRunId` is set if an agent did it for the `actor`. With `?include=pull_requests` also those about pull requests, which have `pullRequest` and `event` instead of `issue`, and with `?include=pull_requests,agents` those about agents' runs you started, which have `run` and `event` (`finished`, `failed` or `needs_you`) |
 | `PATCH /notifications/:id` | Mark one read or unread |
 | `POST /notifications/read-all` | Mark all read |
 | `DELETE /notifications/:id` | Delete one |

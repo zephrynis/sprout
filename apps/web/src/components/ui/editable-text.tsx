@@ -2,13 +2,11 @@ import { useRef, useState } from 'react'
 import styles from './editable-text.module.css'
 import { useAutoHeight } from './use-auto-height'
 
-/** A text field without chrome that grows with its content and saves when focus leaves it. Escape reverts. */
+/** A title that can be edited where it stands: it grows with its text, and saves on Enter or when focus leaves it. Escape reverts. */
 export function EditableText({
   value,
   onCommit,
   label,
-  placeholder,
-  multiline = false,
   required = false,
   maxLength,
   className,
@@ -16,9 +14,6 @@ export function EditableText({
   value: string
   onCommit: (value: string) => void
   label: string
-  placeholder?: string
-  /** Whether Enter adds a line (true) or saves (false). Ctrl/Cmd+Enter always saves. */
-  multiline?: boolean
   /** An emptied required field goes back to its saved value instead of saving. */
   required?: boolean
   maxLength?: number
@@ -37,7 +32,7 @@ export function EditableText({
   useAutoHeight(element, draft)
 
   function commit() {
-    const next = multiline ? draft.replace(/\s+$/, '') : draft.trim()
+    const next = draft.trim()
     if (required && !next) return setDraft(value)
     if (next !== value) onCommit(next)
   }
@@ -48,20 +43,19 @@ export function EditableText({
       rows={1}
       value={draft}
       maxLength={maxLength}
-      onChange={(event) => setDraft(multiline ? event.target.value : event.target.value.replace(/\n/g, ' '))}
+      onChange={(event) => setDraft(event.target.value.replace(/\n/g, ' '))}
       onBlur={commit}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           setDraft(value)
           const target = event.currentTarget
           requestAnimationFrame(() => target.blur())
-        } else if (event.key === 'Enter' && (!multiline || event.metaKey || event.ctrlKey)) {
+        } else if (event.key === 'Enter') {
           event.preventDefault()
           event.currentTarget.blur()
         }
       }}
       aria-label={label}
-      placeholder={placeholder}
       spellCheck
       className={[styles.editable, className].filter(Boolean).join(' ')}
     />

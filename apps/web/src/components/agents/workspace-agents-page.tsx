@@ -78,7 +78,7 @@ function Settings({ settings }: { settings: AgentSettings }) {
     )
   return (
     <>
-      <Section title="Agents" description="Members can have an agent work on an issue, each with their own Claude account.">
+      <Section title="Agents" description="Members can have an agent work on an issue or review a pull request, each with their own Claude account.">
         <Toggle
           label="Let members start agents"
           description="Turning this off also stops the runs that are going on."
@@ -87,6 +87,14 @@ function Settings({ settings }: { settings: AgentSettings }) {
           onChange={(enabled) => update.mutate({ enabled })}
         />
         {problem(['enabled'])}
+        <Toggle
+          label="Review agents’ drafts automatically"
+          description="Once a run has finished, another agent reviews each draft it opened. It uses the Claude account and the code host account of whoever started the run, and only comments."
+          checked={shown.reviewDrafts}
+          disabled={update.isPending || !shown.enabled}
+          onChange={(reviewDrafts) => update.mutate({ reviewDrafts })}
+        />
+        {problem(['reviewDrafts'])}
       </Section>
       <Repositories settings={settings} />
       <Section
@@ -137,7 +145,6 @@ function Repositories({ settings }: { settings: AgentSettings }) {
   const isBusy = exclude.isPending || letIn.isPending
   const error = exclude.error ?? letIn.error
   const exclusionOf = (id: string) => settings.excludedRepositories.find(({ repositoryId }) => repositoryId === id)
-  const usable = settings.repositories.filter(({ id, problem }) => problem === null && !exclusionOf(id))
   const gone = settings.excludedRepositories.filter(({ repositoryId }) => repositoryId === null)
 
   const change = (act: () => void) => () => {
@@ -153,7 +160,7 @@ function Repositories({ settings }: { settings: AgentSettings }) {
   )
 
   return (
-    <Section title="Repositories" description="What agents may use, for people who can change it on GitHub themselves.">
+    <Section title="Repositories" description="An agent can open any of these that the person who starts it can read on GitHub, and downloads only what it needs. It can push only where they can. To ask for a review, being able to read is enough.">
       {settings.repositories.length + gone.length === 0 ? (
         <p className="text-sm text-muted-foreground">This workspace shows no repositories yet. Choose some under Integrations.</p>
       ) : (
@@ -197,9 +204,6 @@ function Repositories({ settings }: { settings: AgentSettings }) {
             </li>
           ))}
         </ul>
-      )}
-      {usable.length > 1 && (
-        <p className={`text-sm ${styles.problem}`}>Agents can only use one repository for now. Until you keep them out of all but one, nobody can start any.</p>
       )}
       {error && (
         <p role="alert" className="text-sm text-destructive">

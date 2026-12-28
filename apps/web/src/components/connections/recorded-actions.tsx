@@ -14,6 +14,7 @@ const ACTION: Record<string, string> = {
   edit_comment: 'Edited a comment on',
   delete_comment: 'Deleted a comment on',
   review: 'Reviewed',
+  agent_review: 'Had an agent review',
   approve: 'Approved',
   request_changes: 'Asked for changes on',
   reply: 'Replied on',

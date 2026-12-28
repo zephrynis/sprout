@@ -7,13 +7,13 @@ import { rowMotion } from '@/components/ui/row-motion'
 import { Tooltip } from '@/components/ui/tooltip/tooltip'
 import type { IssuePatch } from '@/lib/api/client'
 import { formatDeadline } from '@/lib/dates'
-import type { Issue, IssueStatus } from '@/lib/types'
+import type { IssueStatus, ListedIssue } from '@/lib/types'
 import styles from './issue-board.module.css'
 import { ISSUE_STATUS_LABEL, ISSUE_STATUS_ORDER, StatusGlyph, type IssueSort, isOverdue, sortIssues } from './issue-meta'
 import { AssigneePicker, PriorityPicker, StatusPicker } from './issue-pickers'
 
 /** The first two labels, and a count of the rest. */
-function Labels({ labels }: { labels: Issue['labels'] }) {
+function Labels({ labels }: { labels: ListedIssue['labels'] }) {
   if (labels.length === 0) return null
   const shown = labels.slice(0, 2)
   const names = labels.map((label) => label.name).join(', ')
@@ -41,7 +41,7 @@ function Card({
   onDragStart,
   onDragEnd,
 }: {
-  issue: Issue
+  issue: ListedIssue
   dragging: boolean
   onChange: (patch: IssuePatch) => void
   onDragStart: () => void
@@ -97,7 +97,7 @@ export function IssueBoard({
   onChange,
   onCreate,
 }: {
-  issues: Issue[]
+  issues: ListedIssue[]
   /** The order within each column. */
   sort?: IssueSort
   /** The statuses to show a column for; none means all of them. */

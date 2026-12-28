@@ -128,15 +128,6 @@
   letter-spacing: -.02em;
   line-height: 1.25;
 }
-.description {
-  max-width: calc(760px + 22px);
-  margin-top: 4px;
-  color: color-mix(in oklab, var(--foreground) 88%, var(--surface));
-  font-size: var(--text-base);
-  line-height: 1.6;
-}
-/* At rest it is as tall as its text, so the issues follow closely; editing opens a writing-sized field. */
-.description:focus { min-height: 88px; }
 .back:focus-visible { outline: 2px solid var(--link-accent); outline-offset: -1px; }
 
 /* Loading */

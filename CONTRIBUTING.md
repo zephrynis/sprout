@@ -6,8 +6,8 @@ Contributions are welcome. For anything larger than a small fix, please open an 
 
 1. Fork the repository and create a branch for your change.
 2. Set up a local environment by following the [development guide](docs/development.md).
-3. Make your change. The [roadmap](TODO.md) shows what is built, what is not, and the known gaps.
-4. Make sure `pnpm typecheck`, `pnpm lint` and `pnpm test` pass, and add API tests for backend changes. The web app only has tests for issue list order and addresses and for what happens when a code host refuses something, so check interface changes by hand in the running app.
+3. Make your change. The [roadmap](https://plan.zephrynis.me/public/58c08d56-24b4-4ac3-a0b1-2013168c5c01) shows what is built, what is not, and the known gaps.
+4. Make sure `pnpm typecheck`, `pnpm lint` and `pnpm test` pass, and add API tests for backend changes. The web app only has tests for issue list order and addresses, for how Markdown is rendered and for what happens when a code host refuses something, so check interface changes by hand in the running app.
 5. Open a pull request that explains what changed and why.
 
 ## Changing the database

@@ -1,12 +1,15 @@
 import {
   ArrowTurnBackwardIcon,
+  BotIcon,
   CheckmarkCircle02Icon,
   Comment01Icon,
   PlusSignCircleIcon,
   Tag01Icon,
   UserIcon,
 } from '@hugeicons/core-free-icons'
+import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
+import { Markdown } from '@/components/markdown/markdown'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Icon } from '@/components/ui/lib/icons'
 import type { ActivityEvent, ActivityType, Attachment, IssueStatus } from '@/lib/types'
@@ -31,12 +34,36 @@ const EVENT: Record<ActivityType, { icon: typeof UserIcon; describe: (event: Act
   commented: { icon: Comment01Icon, describe: () => 'commented' },
 }
 
+type Written = Pick<ActivityEvent, 'actor' | 'isAgent' | 'agentRunId'>
+
+/** An agent has a sign of its own, so that nobody takes it for the person it works for. */
+function Face({ by, className }: { by: Written; className: string }) {
+  if (!by.isAgent) return <Avatar name={by.actor} size="sm" className={className} />
+  return (
+    <span className={`${styles.agentFace} ${className}`} aria-hidden="true">
+      <Icon icon={BotIcon} size={14} />
+    </span>
+  )
+}
+
+/** For an agent, this leads to its run if that is known. */
+function Actor({ by }: { by: Written }) {
+  if (!by.agentRunId) return <span className={styles.actor}>{by.actor}</span>
+  return (
+    <Link to="/runs/$runId" params={{ runId: by.agentRunId }} className={`${styles.actor} ${styles.agentLink}`} title="Open its run">
+      {by.actor}
+    </Link>
+  )
+}
+
 function Comment({
   event,
+  isPublic,
   onReply,
 }: {
   event: ActivityEvent
-  onReply: (body: string, attachments: Attachment[]) => void
+  isPublic?: boolean
+  onReply?: (body: string, attachments: Attachment[]) => void
 }) {
   const [replying, setReplying] = useState(false)
   const replies = event.replies ?? []
@@ -44,23 +71,23 @@ function Comment({
   return (
     <article className={styles.comment} aria-label={`Comment by ${event.actor}`}>
       <header className={styles.commentHead}>
-        <span className={styles.actor}>{event.actor}</span>
+        <Actor by={event} />
         <span className={styles.time}>{event.time}</span>
       </header>
-      {event.body && <p className={styles.commentBody}>{event.body}</p>}
+      {event.body && <Markdown breaks className={styles.commentBody}>{event.body}</Markdown>}
       <AttachmentList attachments={event.attachments} className={styles.files} />
 
       {replies.length > 0 && (
         <ul className={styles.replies} aria-label="Replies">
           {replies.map((reply) => (
             <li key={reply.id} className={styles.reply}>
-              <Avatar name={reply.actor} size="sm" className={styles.replyAvatar} />
+              <Face by={reply} className={styles.replyAvatar} />
               <div className={styles.replyMain}>
                 <div className={styles.commentHead}>
-                  <span className={styles.actor}>{reply.actor}</span>
+                  <Actor by={reply} />
                   <span className={styles.time}>{reply.time}</span>
                 </div>
-                {reply.body && <p className={styles.commentBody}>{reply.body}</p>}
+                {reply.body && <Markdown breaks className={styles.commentBody}>{reply.body}</Markdown>}
                 <AttachmentList attachments={reply.attachments} className={styles.files} />
               </div>
             </li>
@@ -68,25 +95,28 @@ function Comment({
         </ul>
       )}
 
-      <div className={styles.replyArea}>
-        {replying ? (
-          <CommentComposer
-            autoFocus
-            placeholder={`Reply to ${event.actor}`}
-            submitLabel="Reply"
-            onCancel={() => setReplying(false)}
-            onSubmit={(body, attachments) => {
-              onReply(body, attachments)
-              setReplying(false)
-            }}
-          />
-        ) : (
-          <button type="button" className={styles.replyButton} onClick={() => setReplying(true)}>
-            <Icon icon={ArrowTurnBackwardIcon} size={14} />
-            Reply
-          </button>
-        )}
-      </div>
+      {onReply && (
+        <div className={styles.replyArea}>
+          {replying ? (
+            <CommentComposer
+              autoFocus
+              isPublic={isPublic}
+              placeholder={`Reply to ${event.actor}`}
+              submitLabel="Reply"
+              onCancel={() => setReplying(false)}
+              onSubmit={(body, attachments) => {
+                onReply(body, attachments)
+                setReplying(false)
+              }}
+            />
+          ) : (
+            <button type="button" className={styles.replyButton} onClick={() => setReplying(true)}>
+              <Icon icon={ArrowTurnBackwardIcon} size={14} />
+              Reply
+            </button>
+          )}
+        </div>
+      )}
     </article>
   )
 }
@@ -94,10 +124,14 @@ function Comment({
 /** The issue's history, oldest first: changes as quiet one-line events, comments as cards. */
 export function IssueActivity({
   events,
+  isPublic,
   onReply,
 }: {
   events: ActivityEvent[]
-  onReply: (eventId: string, body: string, attachments: Attachment[]) => void
+  /** Says at the reply field who can read it. */
+  isPublic?: boolean
+  /** Comments can only be replied to with this. */
+  onReply?: (eventId: string, body: string, attachments: Attachment[]) => void
 }) {
   if (events.length === 0) return <p className={styles.muted}>No activity yet.</p>
   return (
@@ -109,11 +143,12 @@ export function IssueActivity({
           return (
             <li key={event.id} className={styles.entry} data-kind="comment">
               <span className={styles.entryMark}>
-                <Avatar name={event.actor} size="sm" className={styles.entryAvatar} />
+                <Face by={event} className={styles.entryAvatar} />
               </span>
               <Comment
                 event={event}
-                onReply={(body, attachments) => onReply(event.id, body, attachments)}
+                isPublic={isPublic}
+                onReply={onReply && ((body, attachments) => onReply(event.id, body, attachments))}
               />
             </li>
           )
@@ -132,7 +167,7 @@ export function IssueActivity({
             </span>
             <div className={styles.eventMain}>
               <p className={styles.eventLine}>
-                <span className={styles.actor}>{event.actor}</span> <span className={styles.eventText}>{meta.describe(event)}</span>
+                <Actor by={event} /> <span className={styles.eventText}>{meta.describe(event)}</span>
                 <span className={styles.time}>{event.time}</span>
               </p>
               <AttachmentList attachments={event.attachments} />

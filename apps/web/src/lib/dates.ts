@@ -21,6 +21,9 @@ const fullFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'nu
 /** A moment as its local date, e.g. "Dec 20, 2026". */
 export const fullDate = (iso: string) => fullFormat.format(new Date(iso))
 
+/** Formats a `YYYY-MM-DD` deadline with its year, e.g. "Dec 20, 2026". */
+export const formatFullDeadline = (deadline: string) => fullFormat.format(fromISODate(deadline))
+
 const MINUTE = 60_000
 
 /** "just now", "5 minutes ago", "3 hours ago", then a date. */

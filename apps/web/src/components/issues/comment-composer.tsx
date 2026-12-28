@@ -18,12 +18,15 @@ export function CommentComposer({
   placeholder = 'Leave a comment',
   submitLabel = 'Comment',
   autoFocus = false,
+  isPublic = false,
   onCancel,
 }: {
   onSubmit: (body: string, attachments: Attachment[]) => void
   placeholder?: string
   submitLabel?: string
   autoFocus?: boolean
+  /** Says that anyone on the internet can read what is written here. */
+  isPublic?: boolean
   /** Shows a Cancel button (for replies); Escape also cancels. */
   onCancel?: () => void
 }) {
@@ -95,6 +98,7 @@ export function CommentComposer({
         aria-label={placeholder}
         className={styles.input}
       />
+      {isPublic && <p className={styles.note}>Anyone on the internet can read this.</p>}
       <div className={styles.bar}>
         <input ref={fileInput} type="file" multiple hidden tabIndex={-1} onChange={addFiles} />
         <Tooltip content="Attach files">

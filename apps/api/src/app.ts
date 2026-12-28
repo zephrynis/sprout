@@ -9,6 +9,7 @@ import { adminRoutes } from './routes/admin.ts'
 import { accountRoutes, userRoutes } from './routes/account.ts'
 import { agentAccountRoutes } from './routes/agent-accounts.ts'
 import { agentRunRoutes } from './routes/agent-runs.ts'
+import { agentReviewRoutes } from './routes/agent-reviews.ts'
 import { agentRoutes } from './routes/agents.ts'
 import { authRoutes } from './routes/auth.ts'
 import { authorizeRoutes, connectRoutes } from './routes/connect.ts'
@@ -20,6 +21,7 @@ import { issueRoutes } from './routes/issues.ts'
 import { notificationRoutes } from './routes/notifications.ts'
 import { oauthPublicRoutes, oauthSessionRoutes, wellKnownRoutes } from './routes/oauth.ts'
 import { projectRoutes } from './routes/projects.ts'
+import { publicRoutes } from './routes/public.ts'
 import { referenceRoutes } from './routes/reference.ts'
 import { pullRequestRoutes } from './routes/pull-requests.ts'
 import { chooseRepositoryRoutes, repositoryRoutes } from './routes/repositories.ts'
@@ -47,6 +49,7 @@ const signedIn = new Hono<AppEnv>()
   .route('/pull-requests', pullRequestRoutes)
   // Before the settings, which only owners may use.
   .route('/agents/runs', agentRunRoutes)
+  .route('/agents/reviews', agentReviewRoutes)
   .route('/agents', agentRoutes)
   .route('/admin/integrations', createAppRoutes)
   .route('/admin/integrations', integrationRoutes)
@@ -83,6 +86,7 @@ export const app = new Hono()
   .get('/api/health', (c) => c.json({ ok: true }))
   .route('/api/auth', authRoutes)
   .route('/api/connect', connectRoutes)
+  .route('/api/public', publicRoutes)
   .route('/api/mcp', mcpRoutes(signedIn))
   .route('/api', signedIn)
   .notFound((c) => c.json(errorBody('not_found', 'No such endpoint.'), 404))

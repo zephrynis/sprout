@@ -246,7 +246,7 @@ function checkBranches(git: Git, { branches }: CheckRules, isNew: Set<string>, i
   for (const [i, { name, commit, expected, mayRewrite, above = [] }] of branches.entries()) {
     if (commit !== expected && !isNew.has(commit)) refuse(`${name} has no commits of its own yet.`)
     if (expected && !mayRewrite && !git.onlyAdds(expected, commit)) {
-      refuse(`Someone else has changed ${name}, so it can only be added to. Sync, and put your commits on top of what is there.`)
+      refuse(`${name} can only be added to, because someone else has changed it or an earlier run made it. Put your commits on top of what is there, and rewrite nothing.`)
     }
     for (const upper of branches.slice(i + 1)) {
       if (git.isAncestor(upper.commit, commit)) refuse(`${name} contains all of ${upper.name}, which belongs on top of it.`)

@@ -182,6 +182,7 @@ describe('sign-up and password settings', () => {
     assert.deepEqual((await admin.patch('/admin/settings', { allowSignUp: false })).body, {
       allowSignUp: false,
       allowPasswordSignIn: true,
+      allowPublicProjects: false,
     })
     assert.equal((await createClient().get('/auth/config')).body.allowSignUp, false)
 

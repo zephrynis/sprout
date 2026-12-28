@@ -44,6 +44,7 @@
   scrollbar-width: thin;
 }
 .input::placeholder { color: var(--text-muted); }
+.note { margin: 0; padding: 0 12px; color: var(--text-muted); font-size: var(--text-xs); }
 .bar { display: flex; align-items: center; gap: 6px; padding: 4px 6px 6px; }
 .spacer { flex: 1; }
 /* Arc's small buttons round to one pixel under the control radius; every non-circular control here uses 10px. */

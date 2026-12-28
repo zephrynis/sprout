@@ -9,6 +9,7 @@ import { db } from '../db/client.ts'
 import { issues, pullRequestReviewed } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
 import { act, chooseAccount, followUp, listActions, openPull, readAsActor, showAbilities } from '../pulls/acting.ts'
+import { markAgentReviews } from '../pulls/agent-reviews.ts'
 import { linkIssue, unlinkIssue } from '../pulls/links.ts'
 import {
   PULL_STATES,
@@ -187,7 +188,8 @@ export const pullRequestRoutes = new Hono<AppEnv>()
   .get('/:id/conversation', async (c) => {
     const found = await findPull(c.var.auth, c.req.param('id'))
     countRead(c)
-    return c.json(await readConversation(found).catch(readingFailed))
+    const conversation = await readConversation(found).catch(readingFailed)
+    return c.json(await markAgentReviews(conversation, found.repository.id, found.pull.number))
   })
 
   .get('/:id/checks', async (c) => {

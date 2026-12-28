@@ -27,9 +27,11 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group/toggl
 import { Tooltip } from '@/components/ui/tooltip/tooltip'
 import type { Project, ProjectStatus, Team } from '@/lib/api/client'
 import { projectsQuery, teamProjectsQuery } from '@/lib/api/queries'
+import { plainText } from '@/lib/plain-text'
 import { formatDeadline } from '@/lib/dates'
 import { CreateProjectDialog } from './create-project-dialog'
 import { STATUS, STATUS_ORDER, isProjectOverdue, percentOf } from './project-meta'
+import { PublicBadge } from './public-badge'
 import styles from './projects-page.module.css'
 
 type Filter = 'all' | 'active' | 'planned' | 'completed'
@@ -94,7 +96,7 @@ function ProjectCard({ project }: { project: Project }) {
       <Card
         className={styles.card}
         title={project.name}
-        description={project.description.trim() || 'No description yet.'}
+        description={plainText(project.description) || 'No description yet.'}
         avatar={
           project.lead ? (
             <Avatar name={project.lead.name} size="sm" className={styles.leadAvatar} />
@@ -109,7 +111,10 @@ function ProjectCard({ project }: { project: Project }) {
         data-overdue={due.overdue || undefined}
       >
         <div className={styles.cardMeta}>
-          <StatusBadge status={project.status} />
+          <span className={styles.badges}>
+            <StatusBadge status={project.status} />
+            {project.publicSince && <PublicBadge />}
+          </span>
           {project.teams.length > 0 && (
             <span className={styles.teams} title={project.teams.map((team) => team.name).join(', ')}>
               {project.teams.map((team) => team.key).join(' · ')}
@@ -123,13 +128,17 @@ function ProjectCard({ project }: { project: Project }) {
 }
 
 function ProjectRow({ project }: { project: Project }) {
+  const description = plainText(project.description)
   const due = dueInfo(project)
   return (
     <motion.li {...rowMotion}>
       <Link to="/projects/$projectId" params={{ projectId: project.id }} className={styles.row}>
         <span className={styles.rowName}>
-          <span className={styles.rowTitle}>{project.name}</span>
-          {project.description.trim() && <span className={styles.rowDescription}>{project.description}</span>}
+          <span className={styles.rowHeading}>
+            <span className={styles.rowTitle}>{project.name}</span>
+            {project.publicSince && <PublicBadge />}
+          </span>
+          {description && <span className={styles.rowDescription}>{description}</span>}
         </span>
         <span className={styles.rowStatus}>
           <StatusBadge status={project.status} />

@@ -199,6 +199,11 @@ export async function startCodeHost(kind: Kind, port = 0) {
         response.writeHead(204)
         return response.end()
       }
+      if (route === `/applications/${state.client.id}/token/scoped` && request.method === 'POST') {
+        const { access_token: whole, permissions } = JSON.parse(body)
+        if (!state.tokens.has(whole)) return refuse(404)
+        return json({ token: `narrow-${random()}`, expires_at: null, installation: { permissions, repository_selection: 'selected' } })
+      }
       const [, installedOn] = /^\/repos\/(.+)\/installation$/.exec(route) ?? []
       if (route === '/app' || route.startsWith('/app/') || installedOn) {
         try {

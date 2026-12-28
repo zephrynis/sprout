@@ -48,24 +48,31 @@ function StartButton({ label, onClick }: { label: string; onClick: () => void })
   )
 }
 
+/** Whose run it is and how it is going, as a row. */
+export function RunLink({ run }: { run: AgentRun }) {
+  const now = useNow(isActive(run))
+  const { label, tone } = stateOf(run)
+  return (
+    <Link to="/runs/$runId" params={{ runId: run.id }} className={`${issueStyles.ref} ${styles.runLink}`}>
+      <Icon icon={BotIcon} size={16} className={styles.quiet} />
+      <span className={issueStyles.refText}>{run.starter ? `${run.starter.name}’s agent` : 'An agent'}</span>
+      <span className={styles.runState}>
+        <Badge tone={tone} size="sm" dot pill>
+          {label}
+        </Badge>
+        <span className={styles.quiet}>{elapsed(run, now)}</span>
+      </span>
+    </Link>
+  )
+}
+
 function RunSummary({ run, canStart, onStart }: { run: AgentRun; canStart: boolean; onStart: () => void }) {
   const stopping = useStopQuestion(run)
   const needsSignIn = useNeedsSignIn(run)
   const active = isActive(run)
-  const now = useNow(active)
-  const { label, tone } = stateOf(run)
   return (
     <div className={styles.section}>
-      <Link to="/runs/$runId" params={{ runId: run.id }} className={`${issueStyles.ref} ${styles.runLink}`}>
-        <Icon icon={BotIcon} size={16} className={styles.quiet} />
-        <span className={issueStyles.refText}>{run.starter ? `${run.starter.name}’s agent` : 'An agent'}</span>
-        <span className={styles.runState}>
-          <Badge tone={tone} size="sm" dot pill>
-            {label}
-          </Badge>
-          <span className={styles.quiet}>{elapsed(run, now)}</span>
-        </span>
-      </Link>
+      <RunLink run={run} />
       {run.repositories.flatMap(({ pullRequests }) => pullRequests).map((pull) => (
         <RunPullLink key={pull.id} pull={pull} />
       ))}

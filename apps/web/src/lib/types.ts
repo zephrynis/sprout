@@ -60,6 +60,15 @@ export interface Issue {
   activity: ActivityEvent[]
 }
 
+/** Someone who is only shown. Public pages are not told the id. */
+export type Person = Pick<Named, 'name'> & Partial<Named>
+
+/** What a list draws of an issue. */
+export type ListedIssue = Pick<
+  Issue,
+  'key' | 'title' | 'status' | 'priority' | 'deadline' | 'labels' | 'createdAt' | 'updatedAt'
+> & { assignee: Person | null }
+
 export type PullRequestState = 'draft' | 'open' | 'merged' | 'closed'
 
 export type ActivityType = 'created' | 'assigned' | 'status_changed' | 'labeled' | 'commented'
@@ -68,6 +77,10 @@ export type ActivityType = 'created' | 'assigned' | 'status_changed' | 'labeled'
 export interface Reply {
   id: string
   actor: string
+  /** Whether an agent wrote it for someone, whom `actor` names too. */
+  isAgent: boolean
+  /** The agent's run. Left out on public pages. */
+  agentRunId?: string
   body: string
   time: string
   attachments?: Attachment[]
@@ -78,6 +91,10 @@ export interface ActivityEvent {
   id: string
   type: ActivityType
   actor: string
+  /** Whether an agent did it for someone, whom `actor` names too. */
+  isAgent: boolean
+  /** The agent's run. Left out on public pages. */
+  agentRunId?: string
   time: string
   /** What the event points at: the person assigned, or the new status or label. */
   target?: string

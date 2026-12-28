@@ -8,13 +8,13 @@ let server: Server
 let origin: string
 let port: number
 /** What the server received, newest last. */
-const seen: { method: string; url: string; host: string; body: string }[] = []
+const seen: { method: string; url: string; host: string; body: string; authorization?: string }[] = []
 
 before(async () => {
   server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
     let body = ''
     for await (const chunk of request) body += chunk
-    seen.push({ method: request.method!, url: request.url!, host: request.headers.host!, body })
+    seen.push({ method: request.method!, url: request.url!, host: request.headers.host!, body, authorization: request.headers.authorization })
     const url = new URL(request.url!, 'http://server')
     if (url.pathname === '/redirect') {
       response.writeHead(302, { Location: url.searchParams.get('to')! }).end()
@@ -22,6 +22,9 @@ before(async () => {
       response.writeHead(302, { Location: '/loop' }).end()
     } else if (url.pathname === '/large') {
       response.end('x'.repeat(5000))
+    } else if (url.pathname === '/long') {
+      for (let i = 0; i < 100; i++) response.write(`line ${i} ${'x'.repeat(1000)}\n`)
+      response.end('the end')
     } else if (url.pathname === '/slow') {
       setTimeout(() => response.end('late'), 2000).unref()
     } else if (url.pathname === '/drip') {
@@ -142,6 +145,26 @@ describe('guarded requests', () => {
     const posted = await outboundRequest(`${origin}/redirect?to=/moved`, local(), { method: 'POST', body: 'secret' })
     assert.equal(posted.status, 302)
     assert.equal(seen.at(-1)!.body, 'secret')
+  })
+
+  test('a log kept elsewhere is followed there without the credentials, under the same rules', async () => {
+    const to = (address: string) => `${origin}/redirect?to=${encodeURIComponent(address)}`
+    const options = { followElsewhere: true, headers: { Authorization: 'Bearer secret' } }
+    const response = await outboundRequest(to(`http://localhost:${port}/log`), local(), options)
+    assert.equal(response.status, 200)
+    assert.deepEqual(seen.slice(-2).map(({ url, authorization }) => [url.split('?')[0], authorization]), [['/redirect', 'Bearer secret'], ['/log', undefined]])
+
+    await assert.rejects(outboundRequest(to('http://169.254.169.254/'), local(), options), refused(/not allowed/))
+    const example = { origins: ['https://code.example'], allowPrivateNetwork: false }
+    // Not to a private address either, unless that is allowed.
+    await assert.rejects(outboundRequest('https://code.example/', example, options, resolvesTo('10.0.0.1')), refused(/private network/))
+  })
+
+  test('only the end of a long answer is kept if that is all that is wanted', async () => {
+    const { body } = await outboundRequest(`${origin}/long`, local(), { keepEnd: 3000 })
+    assert.ok(body.length >= 3000 && body.length < 100_000, String(body.length))
+    assert.ok(body.toString().endsWith('the end'))
+    await assert.rejects(outboundRequest(`${origin}/long`, local(), { keepEnd: 3000, maxBytes: 50_000 }), refused(/too much data/))
   })
 
   test('large, slow and unreachable answers end with a plain message', async () => {

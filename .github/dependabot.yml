@@ -1,0 +1,53 @@
+# Opens pull requests that update dependencies, once a week. CI checks each one.
+#
+# Not covered, and to be updated by hand:
+#   - Major versions of Node.js: they must change in the Dockerfiles, the workflows and the docs together.
+#   - PostgreSQL, in the compose files, the chart and CI: a new major version cannot read the old one's data.
+#   - Claude Code, in apps/runner/Dockerfile: its tests must pass first, and Dependabot does not read `npm install` there.
+version: 2
+
+updates:
+  # All packages of the pnpm workspace, which share the lockfile in the root.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    # Leaves time for a broken or malicious release to be noticed. Security updates do not wait.
+    cooldown:
+      default-days: 7
+    groups:
+      # One pull request for everything that should not break anything.
+      minor-and-patch:
+        update-types: [minor, patch]
+      # Major versions come one by one, except for packages that only work together.
+      react:
+        patterns: [react, react-dom, "@types/react", "@types/react-dom"]
+        update-types: [major]
+      tailwind:
+        patterns: [tailwindcss, "@tailwindcss/*"]
+        update-types: [major]
+
+  # Dependabot keeps the actions pinned to a commit, and updates the version in the comment beside it.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Base images. Most tags name only a major version, so smaller updates arrive with each build.
+  - package-ecosystem: docker
+    directories: [/, /apps/runner]
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "*node"
+        update-types: ["version-update:semver-major"]

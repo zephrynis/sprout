@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import noteStyles from '@/components/connections/connections.module.css'
-import type { Protection } from '@/lib/api/agents'
+import type { PreviewRepository, Protection } from '@/lib/api/agents'
 import { useSession } from '@/lib/session'
 import styles from './runs.module.css'
 
@@ -25,9 +25,20 @@ export function HowToProtect() {
 
 export const isWarned = (protection: Protection) => protection !== 'protected'
 
-/** Says that nothing is known to keep an agent's code out of the main branch. */
-export function ProtectionNote({ protection, repository, branch }: { protection: Protection; repository: string; branch: string }) {
-  if (!isWarned(protection)) return null
+/** Says that nothing is known to keep an agent's code out of the main branch, once for all of them. */
+export function ProtectionNote({ repositories }: { repositories: Pick<PreviewRepository, 'name' | 'branch' | 'protection'>[] }) {
+  const warned = repositories.filter(({ protection }) => protection !== null && isWarned(protection))
+  if (warned.length === 0) return null
+  if (warned.length > 1) {
+    return (
+      <div className={noteStyles.note} data-tone="warning">
+        <strong className={styles.noteTitle}>The main branch is not known to be protected in {warned.length} repositories</strong>
+        <span className={styles.anywhere}>{warned.map(({ name }) => name).join(', ')}.</span> Each push starts a repository’s own checks before anyone has read
+        the code. If those can write to the repository, they could merge it. <HowToProtect />
+      </div>
+    )
+  }
+  const [{ protection, name: repository, branch }] = warned
   return (
     <div className={noteStyles.note} data-tone="warning">
       <strong className={styles.noteTitle}>
