@@ -57,6 +57,8 @@ const updateIssueBody = z
     deadline: deadline.nullable(),
     labelIds: z.array(uuid).max(50),
     parentKey: issueKey.nullable(),
+    /** Has to be true to move the issue into a public project. */
+    confirmPublic: z.boolean(),
   })
   .partial()
 
@@ -147,7 +149,7 @@ async function loadIssues(database: Database, where: SQL | undefined) {
 }
 
 /** An issue's timeline, oldest first, with replies nested under the comment they answer. */
-async function loadActivity(database: Database, issueId: string) {
+export async function loadActivity(database: Database, issueId: string) {
   const rows = await database
     .select({
       id: issueEvents.id,
@@ -248,10 +250,25 @@ async function requireLabels(database: Database, workspaceId: string, labelIds: 
 
 async function requireProject(database: Database, workspaceId: string, projectId: string) {
   const [project] = await database
-    .select({ id: projects.id })
+    .select({ publicSince: projects.publicSince })
     .from(projects)
     .where(and(eq(projects.workspaceId, workspaceId), eq(projects.id, projectId)))
   if (!project) throw new ApiError(400, 'invalid_request', 'projectId: project does not exist.')
+  return project
+}
+
+/** Moving an issue into a public project shows everyone what was written for the workspace, comments included, so a person has to want it. */
+function requireConsentToPublish(auth: Auth, isConfirmed: boolean | undefined) {
+  if (auth.sessionId === null) {
+    throw new ApiError(
+      403,
+      'forbidden',
+      'This project is public, so moving an issue into it would show the issue and its comments to anyone on the internet. Only a person signed in to Sprout in a browser can do that.',
+    )
+  }
+  if (!isConfirmed) {
+    throw new ApiError(409, 'confirm_public', 'This project is public. Confirm that anyone on the internet may read this issue and its comments.')
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -380,6 +397,7 @@ export const issueRoutes = new Hono<AppEnv>()
         .select({
           id: issues.id,
           teamId: issues.teamId,
+          projectId: issues.projectId,
           status: issues.status,
           assigneeId: issues.assigneeId,
           createdById: issues.createdById,
@@ -402,7 +420,8 @@ export const issueRoutes = new Hono<AppEnv>()
         record('assigned', member.name)
       }
       if (input.projectId) {
-        await requireProject(tx, auth.workspace.id, input.projectId)
+        const project = await requireProject(tx, auth.workspace.id, input.projectId)
+        if (project.publicSince && input.projectId !== current.projectId) requireConsentToPublish(auth, input.confirmPublic)
         await linkProjectToTeam(tx, input.projectId, current.teamId)
       }
 
@@ -437,7 +456,7 @@ export const issueRoutes = new Hono<AppEnv>()
         }
       }
 
-      const { labelIds: _labelIds, parentKey: _parentKey, ...columns } = input
+      const { labelIds: _labelIds, parentKey: _parentKey, confirmPublic: _confirmPublic, ...columns } = input
       await tx
         .update(issues)
         .set({ ...columns, parentId, updatedAt: new Date() })

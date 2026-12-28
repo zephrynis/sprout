@@ -21,6 +21,7 @@ import { issueRoutes } from './routes/issues.ts'
 import { notificationRoutes } from './routes/notifications.ts'
 import { oauthPublicRoutes, oauthSessionRoutes, wellKnownRoutes } from './routes/oauth.ts'
 import { projectRoutes } from './routes/projects.ts'
+import { publicRoutes } from './routes/public.ts'
 import { referenceRoutes } from './routes/reference.ts'
 import { pullRequestRoutes } from './routes/pull-requests.ts'
 import { chooseRepositoryRoutes, repositoryRoutes } from './routes/repositories.ts'
@@ -85,6 +86,7 @@ export const app = new Hono()
   .get('/api/health', (c) => c.json({ ok: true }))
   .route('/api/auth', authRoutes)
   .route('/api/connect', connectRoutes)
+  .route('/api/public', publicRoutes)
   .route('/api/mcp', mcpRoutes(signedIn))
   .route('/api', signedIn)
   .notFound((c) => c.json(errorBody('not_found', 'No such endpoint.'), 404))

@@ -1,4 +1,4 @@
-import { Key01Icon, Link01Icon, LockIcon, UserIcon } from '@hugeicons/core-free-icons'
+import { Globe02Icon, Key01Icon, Link01Icon, LockIcon, UserIcon } from '@hugeicons/core-free-icons'
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { SettingsLayout, type SettingsNavItem } from '@/components/settings/settings-layout'
 import { sessionQuery } from '@/lib/api/queries'
@@ -7,6 +7,7 @@ const pages: SettingsNavItem[] = [
   { title: 'Sign-in and sign-up', to: '/admin/sign-in', icon: LockIcon },
   { title: 'Single sign-on', to: '/admin/single-sign-on', icon: Key01Icon },
   { title: 'Integrations', to: '/admin/integrations', icon: Link01Icon },
+  { title: 'Public projects', to: '/admin/public-projects', icon: Globe02Icon },
   { title: 'People', to: '/admin/people', icon: UserIcon },
 ]
 

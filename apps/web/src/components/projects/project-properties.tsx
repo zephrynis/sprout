@@ -9,12 +9,45 @@ import { Icon } from '@/components/ui/lib/icons'
 import { MultiMenu, NONE, PickMenu } from '@/components/ui/option-menu'
 import { Property, PropertyList, PropertySection } from '@/components/ui/property'
 import propertyStyles from '@/components/ui/property.module.css'
-import type { Project, ProjectStatus } from '@/lib/api/client'
+import type { Project, ProjectOverview, ProjectStatus } from '@/lib/api/client'
 import { membersQuery, teamsQuery, type useUpdateProject } from '@/lib/api/queries'
 import type { Issue } from '@/lib/types'
 import { STATUS, STATUS_ORDER, isProjectOverdue, percentOf } from './project-meta'
 import { ProgressBar } from './project-progress'
 import styles from './project-properties.module.css'
+
+/** How far along the project is. `issues` adds how many there are of each status. */
+export function ProjectProgress({ project, issues }: { project: ProjectOverview; issues?: Issue[] }) {
+  const percent = percentOf(project)
+  const byStatus = issues ? countBy(issues, (issue) => [issue.status]) : null
+  return (
+    <section className={propertyStyles.section} aria-labelledby="project-progress">
+      <div className={styles.progressHead}>
+        <h2 id="project-progress" className={propertyStyles.heading}>
+          Progress
+        </h2>
+        <span className={styles.progressPercent}>{project.issueCount === 0 ? '—' : `${percent}%`}</span>
+      </div>
+      <ProgressBar project={project} />
+      <p className={styles.progressCaption}>
+        {project.issueCount === 0
+          ? 'No issues yet'
+          : `${project.doneCount} of ${project.issueCount} ${project.issueCount === 1 ? 'issue' : 'issues'} done`}
+      </p>
+      {byStatus && project.issueCount > 0 && (
+        <ul className={styles.breakdown} aria-label="Issues by status">
+          {ISSUE_STATUS_ORDER.map((status) => (
+            <li key={status} className={styles.breakdownItem}>
+              <StatusGlyph status={status} />
+              <span className={styles.breakdownLabel}>{ISSUE_STATUS_LABEL[status]}</span>
+              <span className={styles.breakdownCount}>{byStatus[status] ?? 0}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
 
 /** The project's properties, each saved as soon as it is changed, and how far along it is. */
 export function ProjectProperties({
@@ -32,8 +65,6 @@ export function ProjectProperties({
     project.lead && !members.some((member) => member.id === project.lead?.id) ? [project.lead, ...members] : members
   const teamIds = project.teams.map((team) => team.id)
   const overdue = isProjectOverdue(project)
-  const percent = percentOf(project)
-  const byStatus = issues ? countBy(issues, (issue) => [issue.status]) : null
   const created = new Date(project.createdAt).toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
@@ -137,31 +168,7 @@ export function ProjectProperties({
         </PropertyList>
       </PropertySection>
 
-      <section className={propertyStyles.section} aria-labelledby="project-progress">
-        <div className={styles.progressHead}>
-          <h2 id="project-progress" className={propertyStyles.heading}>
-            Progress
-          </h2>
-          <span className={styles.progressPercent}>{project.issueCount === 0 ? '—' : `${percent}%`}</span>
-        </div>
-        <ProgressBar project={project} />
-        <p className={styles.progressCaption}>
-          {project.issueCount === 0
-            ? 'No issues yet'
-            : `${project.doneCount} of ${project.issueCount} ${project.issueCount === 1 ? 'issue' : 'issues'} done`}
-        </p>
-        {byStatus && project.issueCount > 0 && (
-          <ul className={styles.breakdown} aria-label="Issues by status">
-            {ISSUE_STATUS_ORDER.map((status) => (
-              <li key={status} className={styles.breakdownItem}>
-                <StatusGlyph status={status} />
-                <span className={styles.breakdownLabel}>{ISSUE_STATUS_LABEL[status]}</span>
-                <span className={styles.breakdownCount}>{byStatus[status] ?? 0}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      <ProjectProgress project={project} issues={issues} />
 
       <p className={styles.created}>Created {created}</p>
     </>

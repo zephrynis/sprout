@@ -189,6 +189,8 @@ function buildServer(auth: Auth, api: CallApi) {
   const issuePath = (key: string) => `/issues/${encodeURIComponent(normalKey(key))}`
   const readOnly = { readOnlyHint: true, openWorldHint: false }
   const writes = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+  /** For what can end up in a public project. */
+  const writesInPublic = { ...writes, openWorldHint: true }
 
   server.registerTool(
     'get_workspace',
@@ -196,7 +198,8 @@ function buildServer(auth: Auth, api: CallApi) {
       title: 'Get workspace',
       description:
         'The workspace you are connected to, who you are acting as, and its teams, members, labels and projects. ' +
-        'Call this first to learn the names that other tools accept.',
+        'Call this first to learn the names that other tools accept. ' +
+        'Anyone on the internet can read the projects in publicProjects, with their issues and the comments on those.',
       annotations: readOnly,
     },
     () =>
@@ -205,7 +208,7 @@ function buildServer(auth: Auth, api: CallApi) {
           teams(),
           api<Member[]>('GET', '/members'),
           api<Named[]>('GET', '/labels'),
-          api<Named[]>('GET', '/projects'),
+          api<(Named & { publicSince: string | null })[]>('GET', '/projects'),
         ])
         return {
           workspace: auth.workspace.name,
@@ -214,6 +217,7 @@ function buildServer(auth: Auth, api: CallApi) {
           members: members.map(({ name, email, role }) => ({ name, email, role })),
           labels: labels.map((label) => label.name),
           projects: projects.map((project) => project.name),
+          publicProjects: projects.filter((project) => project.publicSince).map((project) => project.name),
         }
       }),
   )
@@ -301,11 +305,14 @@ function buildServer(auth: Auth, api: CallApi) {
         priority: z.enum(PRIORITIES).optional().describe('Defaults to none'),
         assignee: z.string().optional().describe('Member name or email, or "me"'),
         labels: z.array(z.string()).optional().describe('Names of existing labels'),
-        project: z.string().optional().describe('Name of an existing project'),
+        project: z
+          .string()
+          .optional()
+          .describe('Name of an existing project. In a public one, anyone on the internet can read the issue'),
         deadline: z.iso.date().optional().describe('YYYY-MM-DD'),
         parent: z.string().optional().describe('Key of an issue to make this a sub-issue of. It cannot be a sub-issue itself'),
       },
-      annotations: writes,
+      annotations: writesInPublic,
     },
     (input) =>
       run(async () => {
@@ -341,7 +348,11 @@ function buildServer(auth: Auth, api: CallApi) {
         priority: z.enum(PRIORITIES).optional(),
         assignee: z.string().nullable().optional().describe('Member name or email, "me", or null to unassign'),
         labels: z.array(z.string()).optional().describe('Names of existing labels; replaces the current set'),
-        project: z.string().nullable().optional().describe('Name of an existing project, or null'),
+        project: z
+          .string()
+          .nullable()
+          .optional()
+          .describe('Name of an existing project, or null. Only a person in Sprout can move an issue into a public one'),
         deadline: z.iso.date().nullable().optional().describe('YYYY-MM-DD, or null'),
         parent: z
           .string()
@@ -349,7 +360,7 @@ function buildServer(auth: Auth, api: CallApi) {
           .optional()
           .describe('Key of the issue to make this a sub-issue of, or null. Neither a sub-issue nor an issue with sub-issues of its own fits there'),
       },
-      annotations: { ...writes, idempotentHint: true },
+      annotations: { ...writesInPublic, idempotentHint: true },
     },
     ({ key, ...input }) =>
       run(async () => {
@@ -376,7 +387,8 @@ function buildServer(auth: Auth, api: CallApi) {
     {
       title: 'Add comment',
       description:
-        'Adds a comment to an issue, or a reply to an existing comment. Returns the id of the new comment.',
+        'Adds a comment to an issue, or a reply to an existing comment. If the issue is in a public project, anyone on the internet can read it. ' +
+        'Returns the id of the new comment.',
       inputSchema: {
         key: issueKey,
         body: z.string().min(1).max(20_000),
@@ -385,7 +397,7 @@ function buildServer(auth: Auth, api: CallApi) {
           .optional()
           .describe('Id of the comment to reply to, from get_issue. Replies cannot be replied to.'),
       },
-      annotations: writes,
+      annotations: writesInPublic,
     },
     ({ key, body, replyTo }) =>
       run(async () => {
@@ -466,7 +478,7 @@ function buildServer(auth: Auth, api: CallApi) {
         name: z.string().trim().min(1).max(60).optional().describe('New name'),
         ...projectFields,
       },
-      annotations: { ...writes, idempotentHint: true },
+      annotations: { ...writesInPublic, idempotentHint: true },
     },
     ({ project, name, ...input }) =>
       run(async () => {

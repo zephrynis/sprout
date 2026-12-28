@@ -72,6 +72,8 @@ export const instanceSettings = pgTable('instance_settings', {
   allowSignUp: boolean().notNull().default(true),
   /** Whether people may sign in with an email and password. Administrators always can. */
   allowPasswordSignIn: boolean().notNull().default(true),
+  /** Whether workspace owners may show a project to anyone on the internet. */
+  allowPublicProjects: boolean().notNull().default(false),
 })
 
 /** Single sign-on providers that speak OpenID Connect, set up by an administrator. */
@@ -442,6 +444,9 @@ export const projects = pgTable(
     /** Who is responsible for the project; cleared if their account is deleted. */
     leadId: uuid().references(() => users.id, { onDelete: 'set null' }),
     targetDate: date(),
+    /** Since when anyone on the internet can read the project and its issues. Null: only the workspace can. */
+    publicSince: timestamp({ withTimezone: true }),
+    publishedById: uuid().references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
   },
   (table) => [unique().on(table.workspaceId, table.name)],
@@ -493,7 +498,7 @@ export const issues = pgTable(
     createdAt: createdAt(),
     updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [unique().on(table.workspaceId, table.key), index().on(table.teamId), index().on(table.parentId)],
+  (table) => [unique().on(table.workspaceId, table.key), index().on(table.teamId), index().on(table.projectId), index().on(table.parentId)],
 )
 
 export const issueLabels = pgTable(

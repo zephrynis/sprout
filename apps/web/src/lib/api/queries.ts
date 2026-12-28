@@ -1,4 +1,4 @@
-import { type QueryClient, queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
+import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Issue } from '@/lib/types'
 import {
   type AgentAccounts,
@@ -75,6 +75,17 @@ export const teamProjectsQuery = (teamId: string) =>
 
 export const projectQuery = (id: string) =>
   queryOptions({ queryKey: ['projects', 'detail', id], queryFn: () => api.getProject(id) })
+
+/** Ids of the projects that anyone on the internet can read. */
+export function usePublicProjectIds() {
+  const projects = useQuery(projectsQuery).data ?? []
+  return new Set(projects.filter((project) => project.publicSince).map((project) => project.id))
+}
+
+export const publicProjectQuery = (id: string) =>
+  queryOptions({ queryKey: ['public', 'project', id], queryFn: () => api.getPublicProject(id) })
+export const publicIssueQuery = (projectId: string, key: string) =>
+  queryOptions({ queryKey: ['public', 'issue', projectId, key], queryFn: () => api.getPublicIssue(projectId, key) })
 
 export const notificationsQuery = queryOptions({
   queryKey: ['notifications'],
@@ -189,6 +200,15 @@ export function useCreateProject() {
   return useMutation({
     mutationFn: api.createProject,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
+  })
+}
+
+export function useSetProjectPublic(id: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (isPublic: boolean) => api.setProjectPublic(id, isPublic),
+    onSuccess: (project) => queryClient.setQueryData(projectQuery(id).queryKey, project),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
   })
 }
 
@@ -379,6 +399,7 @@ export function useUpdateSettings() {
     mutationFn: api.updateSettings,
     onSuccess: (settings) => {
       queryClient.setQueryData(settingsQuery.queryKey, settings)
+      void queryClient.invalidateQueries({ queryKey: ['projects'] })
       return queryClient.invalidateQueries({ queryKey: authConfigQuery.queryKey })
     },
   })
@@ -456,7 +477,7 @@ export function useUpdateIssue(key: string) {
   return useMutation({
     mutationFn: (patch: IssuePatch) => api.updateIssue(key, patch),
     // Apply the change to the open issue immediately so edits feel instant.
-    onMutate: async (patch) => {
+    onMutate: async ({ confirmPublic: _confirmPublic, ...patch }) => {
       await queryClient.cancelQueries({ queryKey: detailKey })
       const previous = queryClient.getQueryData(detailKey)
       queryClient.setQueryData(detailKey, (issue) => (issue ? { ...issue, ...patch } : issue))

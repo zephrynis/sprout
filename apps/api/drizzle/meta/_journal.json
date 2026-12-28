@@ -201,8 +201,15 @@
     {
       "idx": 28,
       "version": "7",
-      "when": 1798298715894,
-      "tag": "0028_sub_issues",
+      "when": 1798321866750,
+      "tag": "0028_public_projects",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798418388236,
+      "tag": "0029_sub_issues",
       "breakpoints": true
     }
   ]

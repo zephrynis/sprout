@@ -1,13 +1,14 @@
 import { PlusSignIcon } from '@hugeicons/core-free-icons'
 import { Link } from '@tanstack/react-router'
 import { AnimatePresence, motion } from 'motion/react'
+import type { ComponentType, ReactNode } from 'react'
 import { Icon } from '@/components/ui/lib/icons'
 import { rowMotion } from '@/components/ui/row-motion'
 import { Tooltip } from '@/components/ui/tooltip/tooltip'
 import type { IssuePatch } from '@/lib/api/client'
 import { useUpdateListedIssue } from '@/lib/api/queries'
 import { formatDeadline } from '@/lib/dates'
-import type { Issue, IssueStatus } from '@/lib/types'
+import type { IssueStatus, ListedIssue } from '@/lib/types'
 import styles from './issue-list.module.css'
 import { ISSUE_GROUP_ORDER, ISSUE_STATUS_LABEL, StatusGlyph, type IssueSort, isOverdue, sortIssues } from './issue-meta'
 import { AssigneePicker, PriorityPicker, StatusPicker } from './issue-pickers'
@@ -17,7 +18,7 @@ import { AssigneePicker, PriorityPicker, StatusPicker } from './issue-pickers'
  * Narrower panels show only the first label (cut short if long) and count the others, so the stylesheet switches
  * between the wide "+N" and the compact one.
  */
-function Labels({ labels }: { labels: Issue['labels'] }) {
+function Labels({ labels }: { labels: ListedIssue['labels'] }) {
   if (labels.length === 0) return <span className={styles.labels} />
   const shown = labels.slice(0, 2)
   const rest = labels.length - shown.length
@@ -46,7 +47,7 @@ function Labels({ labels }: { labels: Issue['labels'] }) {
 }
 
 /** Phones: the first label and a count of the rest, on the line under the title. */
-function SublineLabel({ labels }: { labels: Issue['labels'] }) {
+function SublineLabel({ labels }: { labels: ListedIssue['labels'] }) {
   const [first] = labels
   if (!first) return null
   return (
@@ -57,26 +58,36 @@ function SublineLabel({ labels }: { labels: Issue['labels'] }) {
   )
 }
 
-function IssueRow({ issue }: { issue: Issue }) {
-  const update = useUpdateListedIssue()
-  const change = (patch: IssuePatch) => update.mutate({ key: issue.key, patch })
+/** How a row is laid out. Whether its cells can be changed, and where it leads, is up to the list. */
+export function IssueRowLayout({
+  issue,
+  priority,
+  status,
+  assignee,
+  link,
+}: {
+  issue: ListedIssue
+  priority: ReactNode
+  status: ReactNode
+  assignee: ReactNode
+  /** The title, as a link with the class `issueTitle`. */
+  link: ReactNode
+}) {
   const overdue = isOverdue(issue)
   const due = issue.deadline ? formatDeadline(issue.deadline) : null
 
   return (
     <motion.li {...rowMotion} className={styles.row} data-overdue={overdue || undefined}>
       <span className={styles.cellPriority}>
-        <PriorityPicker value={issue.priority} onChange={(priority) => change({ priority })} />
+        {priority}
       </span>
       <span className={styles.key}>{issue.key}</span>
       <span className={styles.cellStatus}>
-        <StatusPicker value={issue.status} onChange={(status) => change({ status })} />
+        {status}
       </span>
       <span className={styles.main}>
         {/* The link's ::after covers the whole row, so a click anywhere but the pickers opens the issue. */}
-        <Link to="/issues/$issueKey" params={{ issueKey: issue.key }} className={styles.issueTitle}>
-          {issue.title}
-        </Link>
+        {link}
         {/* Phones: the key and date move under the title. */}
         <span className={styles.subline} aria-hidden="true">
           <span className={styles.sublineKey}>{issue.key}</span>
@@ -93,9 +104,27 @@ function IssueRow({ issue }: { issue: Issue }) {
         )}
       </span>
       <span className={styles.cellAssignee}>
-        <AssigneePicker value={issue.assignee} onChange={(assignee) => change({ assignee })} />
+        {assignee}
       </span>
     </motion.li>
+  )
+}
+
+function IssueRow({ issue }: { issue: ListedIssue }) {
+  const update = useUpdateListedIssue()
+  const change = (patch: IssuePatch) => update.mutate({ key: issue.key, patch })
+  return (
+    <IssueRowLayout
+      issue={issue}
+      priority={<PriorityPicker value={issue.priority} onChange={(priority) => change({ priority })} />}
+      status={<StatusPicker value={issue.status} onChange={(status) => change({ status })} />}
+      assignee={<AssigneePicker value={issue.assignee} onChange={(assignee) => change({ assignee })} />}
+      link={
+        <Link to="/issues/$issueKey" params={{ issueKey: issue.key }} className={styles.issueTitle}>
+          {issue.title}
+        </Link>
+      }
+    />
   )
 }
 
@@ -103,12 +132,14 @@ function Group({
   status,
   issues,
   heading: Heading,
+  Row,
   onCreate,
 }: {
   status: IssueStatus
-  issues: Issue[]
+  issues: ListedIssue[]
   heading: 'h2' | 'h3'
-  onCreate: () => void
+  Row: ComponentType<{ issue: ListedIssue }>
+  onCreate?: () => void
 }) {
   const label = ISSUE_STATUS_LABEL[status]
   return (
@@ -119,16 +150,18 @@ function Group({
           {label}
         </Heading>
         <span className={styles.groupCount}>{issues.length}</span>
-        <Tooltip content={`New issue in ${label}`}>
-          <button type="button" className={styles.groupAdd} aria-label={`New issue in ${label}`} onClick={onCreate}>
-            <Icon icon={PlusSignIcon} size={16} />
-          </button>
-        </Tooltip>
+        {onCreate && (
+          <Tooltip content={`New issue in ${label}`}>
+            <button type="button" className={styles.groupAdd} aria-label={`New issue in ${label}`} onClick={onCreate}>
+              <Icon icon={PlusSignIcon} size={16} />
+            </button>
+          </Tooltip>
+        )}
       </div>
       <ul className={styles.rows}>
         <AnimatePresence initial={false} mode="popLayout">
           {issues.map((issue) => (
-            <IssueRow key={issue.key} issue={issue} />
+            <Row key={issue.key} issue={issue} />
           ))}
         </AnimatePresence>
       </ul>
@@ -141,15 +174,18 @@ export function IssueList({
   issues,
   heading = 'h2',
   sort = 'priority',
+  Row = IssueRow,
   onCreate,
 }: {
-  issues: Issue[]
+  issues: ListedIssue[]
   /** The order within each group. */
   sort?: IssueSort
   /** Level of the group headings, to suit the page around the list. */
   heading?: 'h2' | 'h3'
-  /** Called by a group's "+" button. */
-  onCreate: (status: IssueStatus) => void
+  /** Draws one issue. By default its priority, status and assignee can be changed from the row. */
+  Row?: ComponentType<{ issue: ListedIssue }>
+  /** Called by a group's "+" button, which is only there with this. */
+  onCreate?: (status: IssueStatus) => void
 }) {
   const groups = ISSUE_GROUP_ORDER.map((status) => ({
     status,
@@ -163,7 +199,8 @@ export function IssueList({
           status={group.status}
           issues={group.issues}
           heading={heading}
-          onCreate={() => onCreate(group.status)}
+          Row={Row}
+          onCreate={onCreate && (() => onCreate(group.status))}
         />
       ))}
     </div>

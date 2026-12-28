@@ -37,11 +37,11 @@ const EVENT: Record<ActivityType, { icon: typeof UserIcon; describe: (event: Act
   commented: { icon: Comment01Icon, describe: () => 'commented' },
 }
 
-type Written = Pick<ActivityEvent, 'actor' | 'agentRunId'>
+type Written = Pick<ActivityEvent, 'actor' | 'isAgent' | 'agentRunId'>
 
 /** An agent has a sign of its own, so that nobody takes it for the person it works for. */
 function Face({ by, className }: { by: Written; className: string }) {
-  if (!by.agentRunId) return <Avatar name={by.actor} size="sm" className={className} />
+  if (!by.isAgent) return <Avatar name={by.actor} size="sm" className={className} />
   return (
     <span className={`${styles.agentFace} ${className}`} aria-hidden="true">
       <Icon icon={BotIcon} size={14} />
@@ -49,7 +49,7 @@ function Face({ by, className }: { by: Written; className: string }) {
   )
 }
 
-/** For an agent, this leads to its run. */
+/** For an agent, this leads to its run if that is known. */
 function Actor({ by }: { by: Written }) {
   if (!by.agentRunId) return <span className={styles.actor}>{by.actor}</span>
   return (
@@ -61,10 +61,12 @@ function Actor({ by }: { by: Written }) {
 
 function Comment({
   event,
+  isPublic,
   onReply,
 }: {
   event: ActivityEvent
-  onReply: (body: string, attachments: Attachment[]) => void
+  isPublic?: boolean
+  onReply?: (body: string, attachments: Attachment[]) => void
 }) {
   const [replying, setReplying] = useState(false)
   const replies = event.replies ?? []
@@ -96,25 +98,28 @@ function Comment({
         </ul>
       )}
 
-      <div className={styles.replyArea}>
-        {replying ? (
-          <CommentComposer
-            autoFocus
-            placeholder={`Reply to ${event.actor}`}
-            submitLabel="Reply"
-            onCancel={() => setReplying(false)}
-            onSubmit={(body, attachments) => {
-              onReply(body, attachments)
-              setReplying(false)
-            }}
-          />
-        ) : (
-          <button type="button" className={styles.replyButton} onClick={() => setReplying(true)}>
-            <Icon icon={ArrowTurnBackwardIcon} size={14} />
-            Reply
-          </button>
-        )}
-      </div>
+      {onReply && (
+        <div className={styles.replyArea}>
+          {replying ? (
+            <CommentComposer
+              autoFocus
+              isPublic={isPublic}
+              placeholder={`Reply to ${event.actor}`}
+              submitLabel="Reply"
+              onCancel={() => setReplying(false)}
+              onSubmit={(body, attachments) => {
+                onReply(body, attachments)
+                setReplying(false)
+              }}
+            />
+          ) : (
+            <button type="button" className={styles.replyButton} onClick={() => setReplying(true)}>
+              <Icon icon={ArrowTurnBackwardIcon} size={14} />
+              Reply
+            </button>
+          )}
+        </div>
+      )}
     </article>
   )
 }
@@ -122,10 +127,14 @@ function Comment({
 /** The issue's history, oldest first: changes as quiet one-line events, comments as cards. */
 export function IssueActivity({
   events,
+  isPublic,
   onReply,
 }: {
   events: ActivityEvent[]
-  onReply: (eventId: string, body: string, attachments: Attachment[]) => void
+  /** Says at the reply field who can read it. */
+  isPublic?: boolean
+  /** Comments can only be replied to with this. */
+  onReply?: (eventId: string, body: string, attachments: Attachment[]) => void
 }) {
   if (events.length === 0) return <p className={styles.muted}>No activity yet.</p>
   return (
@@ -141,7 +150,8 @@ export function IssueActivity({
               </span>
               <Comment
                 event={event}
-                onReply={(body, attachments) => onReply(event.id, body, attachments)}
+                isPublic={isPublic}
+                onReply={onReply && ((body, attachments) => onReply(event.id, body, attachments))}
               />
             </li>
           )

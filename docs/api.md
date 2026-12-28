@@ -1,6 +1,6 @@
 # API
 
-All endpoints are under `/api` and speak JSON. Errors look like `{ "error": { "code", "message" } }`. Everything except `/api/auth/*` and `/api/health` needs either the session cookie that sign-in sets, or an API token sent as `Authorization: Bearer <token>`.
+All endpoints are under `/api` and speak JSON. Errors look like `{ "error": { "code", "message" } }`. Everything except `/api/auth/*`, `/api/public/*` and `/api/health` needs either the session cookie that sign-in sets, or an API token sent as `Authorization: Bearer <token>`.
 
 AI assistants can use the same data through the [MCP server](mcp.md) at `/api/mcp`.
 
@@ -32,7 +32,7 @@ For administrators of the installation, from a browser session; see [Admin setti
 | --- | --- |
 | `GET /auth/config` | What sign-in pages need: whether sign-up and passwords are allowed, and the single sign-on providers. Needs no session |
 | `GET /auth/oidc/:slug/start`, `GET /auth/oidc/:slug/callback` | Browser redirects that sign someone in through a provider |
-| `GET /admin/settings`, `PATCH /admin/settings` | Read and change `allowSignUp` and `allowPasswordSignIn` |
+| `GET /admin/settings`, `PATCH /admin/settings` | Read and change `allowSignUp`, `allowPasswordSignIn` and `allowPublicProjects`. Turning the last one off makes every project private again |
 | `GET /admin/providers`, `POST /admin/providers`, `PATCH /admin/providers/:id`, `DELETE /admin/providers/:id` | Manage OpenID Connect providers. The client secret is write-only |
 | `POST /admin/providers/:id/test` | Check the provider's settings can be read from its issuer |
 | `GET /admin/users`, `PATCH /admin/users/:id` | List accounts; grant or remove administrator access |
@@ -106,7 +106,8 @@ A token acts as its owner in the workspace it was created in. Requests made with
 | `GET /labels`, `POST /labels` | List and create labels |
 | `GET /projects?teamId=` | List projects with their lead, teams and progress (`issueCount`, `doneCount`). With `teamId`: only projects that belong to that team or have issues in it, counting only its issues |
 | `POST /projects` | Create a project: `name`, and optionally `description`, `status`, `leadId`, `targetDate`, `teamIds` |
-| `GET /projects/:id`, `PATCH /projects/:id` | Read and change one project. `status` is `planned`, `in_progress`, `completed` or `cancelled` |
+| `GET /projects/:id`, `PATCH /projects/:id` | Read and change one project. `status` is `planned`, `in_progress`, `completed` or `cancelled`. `publicSince` is null unless the project is public |
+| `PUT /projects/:id/public` | Make a project public or private (`isPublic`). Owners only, from a browser session, and only while an administrator allows public projects |
 
 ### Issues
 
@@ -114,7 +115,7 @@ A token acts as its owner in the workspace it was created in. Requests made with
 | --- | --- |
 | `GET /issues?teamId=&projectId=&parentKey=` | List issues, optionally for one team, one project or the sub-issues of one issue. Each has its `parent` (`key`, `title` and `status`, or null) and how many sub-issues it has (`subIssueCount`, `subIssueDoneCount`) |
 | `POST /issues` | Create an issue. With `parentKey` it becomes a [sub-issue](#sub-issues) |
-| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue. Reading includes its linked pull requests and its `subIssues` (`key`, `title`, `status`, `priority` and `assignee`). Changing `parentKey` moves it under another issue, or under none with null. An entry of its `activity` that has an `agentRunId`, also a reply, was made by an agent for the `actor`, in that run |
+| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue. Reading includes its linked pull requests and its `subIssues` (`key`, `title`, `status`, `priority` and `assignee`). Changing `parentKey` moves it under another issue, or under none with null. Moving an issue into a public project needs a browser session and `confirmPublic: true`. An entry of its `activity` that has an `agentRunId`, also a reply, was made by an agent for the `actor`, in that run |
 | `POST /issues/:key/comments` | Add a comment, or a reply with `parentId` |
 
 #### Sub-issues
@@ -125,7 +126,18 @@ A sub-issue is an ordinary issue with a parent, which can be in another team of 
 - it is the issue itself, or a sub-issue
 - the issue to be moved has sub-issues itself
 
-Deleting a parent keeps its sub-issues, without a parent. Finishing all of them does not change the parent's status. The `activity` of a sub-issue has an entry `parent_set` when it gets a parent, and `parent_removed` when it loses it, with the key of the parent as the `target`.
+Deleting a parent keeps its sub-issues, without a parent. Finishing all of them does not change the parent's status. The `activity` of a sub-issue has an entry `parent_set` when it gets a parent, and `parent_removed` when it loses it, with the key of the parent as the `target`. A sub-issue does not follow its parent into a project, or into a public one.
+
+### Public projects
+
+Anyone can read these, without a session. They are the only thing that a visitor sees of a workspace, and an issue is there exactly as long as it is in the project. Whatever is not public answers `404`.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /public/projects/:id` | The project with its lead, teams and progress, and up to 500 of its issues, open ones first. `truncated` says if there are more |
+| `GET /public/projects/:id/issues/:key` | One issue with its description, activity, comments and linked pull requests. Those in private repositories are left out, and so are those that only mention the issue, unless they were merged or opened with an account that is connected to the workspace. `isAgent` marks what an agent did for the `actor` |
+
+People are shown by name only. Parents and sub-issues are left out, also from the `activity`, as they can be outside the project.
 
 ### Pull requests
 

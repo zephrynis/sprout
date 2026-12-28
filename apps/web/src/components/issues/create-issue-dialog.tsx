@@ -1,4 +1,4 @@
-import { ArrowDown01Icon } from '@hugeicons/core-free-icons'
+import { ArrowDown01Icon, Folder01Icon, Globe02Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useId, useState, type FormEvent, type KeyboardEvent } from 'react'
@@ -100,9 +100,10 @@ function CreateIssueForm({
   const labelsId = useId()
   const teams = (useQuery(teamsQuery).data ?? []).filter((team) => team.joined)
   const members = useQuery(membersQuery).data ?? []
-  const knownProjects = useQuery(projectsQuery).data ?? []
+  const loadedProjects = useQuery(projectsQuery).data
+  const knownProjects = loadedProjects ?? []
   // The parent's project is offered even before the list has loaded.
-  const projects: Named[] =
+  const projects: (Named & { publicSince?: string | null })[] =
     parent?.project && !knownProjects.some(({ id }) => id === parent.project?.id) ? [parent.project, ...knownProjects] : knownProjects
   const knownLabels = useQuery(labelsQuery).data ?? []
 
@@ -120,8 +121,11 @@ function CreateIssueForm({
   // Someone who is not in the parent's team files it with their own.
   const parentTeam = teams.find((team) => team.id === parent?.teamId)
   const teamId = pickedTeam ?? initialTeamId ?? parentTeam?.id ?? projectTeam?.id ?? teams[0]?.id
+  const chosenProject = project ?? projects.find((candidate) => candidate.id === projectId)
   const trimmed = title.trim()
-  const canSubmit = trimmed !== '' && teamId !== undefined && !createIssue.isPending
+  // Until the list has loaded, nobody can be told whether the parent's project is public.
+  const isProjectKnown = !chosenProject || project !== undefined || loadedProjects !== undefined
+  const canSubmit = trimmed !== '' && teamId !== undefined && isProjectKnown && !createIssue.isPending
   // Labels just created are shown before the label list refetches.
   const allLabels = [...knownLabels, ...labels.filter((label) => !knownLabels.some((known) => known.id === label.id))]
 
@@ -129,7 +133,6 @@ function CreateIssueForm({
     event?.preventDefault()
     if (!canSubmit) return
     const assignee = members.find((member) => member.id === assigneeId)
-    const chosen = project ?? projects.find((candidate) => candidate.id === projectId)
     createIssue.mutate(
       {
         teamId,
@@ -138,7 +141,7 @@ function CreateIssueForm({
         status,
         priority,
         assignee: assignee ? { id: assignee.id, name: assignee.name } : null,
-        project: chosen ? { id: chosen.id, name: chosen.name } : null,
+        project: chosenProject ? { id: chosenProject.id, name: chosenProject.name } : null,
         labels,
         parent: parent && { key: parent.key, title: parent.title, status: parent.status },
       },
@@ -254,10 +257,20 @@ function CreateIssueForm({
             label="Project"
             value={projectId}
             onValueChange={setProjectId}
-            options={[{ value: NONE, label: 'No project' }, ...projects.map(({ id, name }) => ({ value: id, label: name }))]}
+            options={[
+              { value: NONE, label: 'No project' },
+              ...projects.map(({ id, name, publicSince }) => ({
+                value: id,
+                label: name,
+                icon: <Icon icon={publicSince ? Globe02Icon : Folder01Icon} size={16} />,
+              })),
+            ]}
           />
           {labelsField}
         </div>
+      )}
+      {chosenProject?.publicSince && (
+        <p className={styles.note}>{chosenProject.name} is public, so anyone on the internet will be able to read this issue.</p>
       )}
       <div className={styles.footer}>
         {createIssue.isError && (

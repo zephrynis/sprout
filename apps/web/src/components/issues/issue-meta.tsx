@@ -1,5 +1,5 @@
 import { todayISO } from '@/lib/dates'
-import type { Issue, IssuePriority, IssueStatus } from '@/lib/types'
+import type { IssuePriority, IssueStatus, ListedIssue } from '@/lib/types'
 import styles from './issue-meta.module.css'
 
 /**
@@ -138,7 +138,7 @@ export const ISSUE_SORT_LABEL: Record<IssueSort, string> = {
 const newestFirst = (a: string, b: string) => Date.parse(b) - Date.parse(a)
 
 /** Most urgent, soonest due, or most recent first. Issues without a deadline come last; ties go by priority. */
-export function sortIssues(issues: Issue[], sort: IssueSort) {
+export function sortIssues(issues: ListedIssue[], sort: IssueSort) {
   return [...issues].sort((a, b) => {
     let order = 0
     if (sort === 'deadline' && a.deadline !== b.deadline) {
@@ -150,7 +150,7 @@ export function sortIssues(issues: Issue[], sort: IssueSort) {
 }
 
 /** How many issues there are for each key, e.g. each status; an issue can count towards several, e.g. its labels. */
-export function countBy(issues: Issue[], keyOf: (issue: Issue) => string[]) {
+export function countBy(issues: ListedIssue[], keyOf: (issue: ListedIssue) => string[]) {
   const counts: Record<string, number> = {}
   for (const issue of issues) for (const key of keyOf(issue)) counts[key] = (counts[key] ?? 0) + 1
   return counts

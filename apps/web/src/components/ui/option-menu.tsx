@@ -12,6 +12,8 @@ export interface MenuOption {
   icon?: ReactNode
   /** Shown at the row's end, e.g. how many issues have this value. */
   count?: number
+  /** A word shown at the row's end. */
+  note?: string
 }
 
 /** Radio values must be strings, so "nobody" needs a stand-in. */
@@ -44,6 +46,7 @@ function OptionRow({ option }: { option: MenuOption }) {
       )}
       <span className={styles.label}>{option.label}</span>
       {option.count !== undefined && <span className={styles.count}>{option.count}</span>}
+      {option.note && <span className={styles.count}>{option.note}</span>}
       <Menu.ItemIndicator className={styles.check}>
         <Icon icon={Tick02Icon} size={16} />
       </Menu.ItemIndicator>

@@ -1,9 +1,9 @@
 import { and, eq, exists, inArray, or, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import type { AppEnv, Auth } from '../auth.ts'
+import { type AppEnv, type Auth, requireOwner, requireSession } from '../auth.ts'
 import { type Database, db } from '../db/client.ts'
-import { issues, projectTeams, projects, teams, users, workspaceMembers } from '../db/schema.ts'
+import { instanceSettings, issues, projectTeams, projects, teams, users, workspaceMembers } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
 import { isUniqueViolation } from './auth.ts'
 
@@ -27,6 +27,7 @@ const createBody = z.object({
   teamIds: fields.teamIds.optional(),
 })
 const updateBody = z.object(fields).partial()
+const publicBody = z.object({ isPublic: z.boolean() })
 
 /**
  * Projects with their lead, teams and how far along they are. With `teamId`, only projects
@@ -44,6 +45,7 @@ async function loadProjects(auth: Auth, options: { id?: string; teamId?: string 
       description: projects.description,
       status: projects.status,
       targetDate: projects.targetDate,
+      publicSince: projects.publicSince,
       createdAt: projects.createdAt,
       leadId: projects.leadId,
       leadName: users.name,
@@ -192,6 +194,39 @@ export const projectRoutes = new Hono<AppEnv>()
       if (isUniqueViolation(error)) throw nameTaken()
       throw error
     }
+    const [project] = await loadProjects(auth, { id })
+    return c.json(project)
+  })
+
+  /** Shows the project and its issues to anyone on the internet, or stops that. See `public.ts`. */
+  .put('/:id/public', requireOwner, jsonBody(publicBody), async (c) => {
+    const auth = c.var.auth
+    requireSession(auth)
+    const id = c.req.param('id')
+    const { isPublic } = c.req.valid('json')
+    if (!z.uuid().safeParse(id).success) throw notFound('Project')
+    await db.transaction(async (tx) => {
+      if (isPublic) {
+        // Locked, so that an administrator who forbids it meanwhile also takes this project back.
+        const [settings] = await tx.select({ isAllowed: instanceSettings.allowPublicProjects }).from(instanceSettings).for('share')
+        if (!settings?.isAllowed) {
+          throw new ApiError(403, 'public_projects_off', 'An administrator has to allow public projects first.')
+        }
+      }
+      const [changed] = await tx
+        .update(projects)
+        .set(
+          isPublic
+            ? {
+                publicSince: sql`coalesce(${projects.publicSince}, now())`,
+                publishedById: sql`coalesce(${projects.publishedById}, ${auth.user.id})`,
+              }
+            : { publicSince: null, publishedById: null },
+        )
+        .where(and(eq(projects.id, id), eq(projects.workspaceId, auth.workspace.id)))
+        .returning({ id: projects.id })
+      if (!changed) throw notFound('Project')
+    })
     const [project] = await loadProjects(auth, { id })
     return c.json(project)
   })

@@ -1,5 +1,5 @@
 {
-  "id": "f376ebdd-c962-43db-93ca-31cae3dcb8f4",
+  "id": "b24898c1-e7f3-443f-b0b1-ea128981f694",
   "prevId": "769fcd5c-4c29-4b22-99ef-f19691c9401e",
   "version": "7",
   "dialect": "postgresql",
@@ -1954,6 +1954,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": true
+        },
+        "allow_public_projects": {
+          "name": "allow_public_projects",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {},
@@ -2342,12 +2349,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "parent_id": {
-          "name": "parent_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "deadline": {
           "name": "deadline",
           "type": "date",
@@ -2391,11 +2392,11 @@
           "method": "btree",
           "with": {}
         },
-        "issues_parent_id_index": {
-          "name": "issues_parent_id_index",
+        "issues_project_id_index": {
+          "name": "issues_project_id_index",
           "columns": [
             {
-              "expression": "parent_id",
+              "expression": "project_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -2453,19 +2454,6 @@
           "tableTo": "projects",
           "columnsFrom": [
             "project_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "issues_parent_id_issues_id_fk": {
-          "name": "issues_parent_id_issues_id_fk",
-          "tableFrom": "issues",
-          "tableTo": "issues",
-          "columnsFrom": [
-            "parent_id"
           ],
           "columnsTo": [
             "id"
@@ -3383,6 +3371,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "public_since": {
+          "name": "public_since",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "published_by_id": {
+          "name": "published_by_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -3412,6 +3412,19 @@
           "tableTo": "users",
           "columnsFrom": [
             "lead_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "projects_published_by_id_users_id_fk": {
+          "name": "projects_published_by_id_users_id_fk",
+          "tableFrom": "projects",
+          "tableTo": "users",
+          "columnsFrom": [
+            "published_by_id"
           ],
           "columnsTo": [
             "id"
@@ -5149,9 +5162,7 @@
         "assigned",
         "status_changed",
         "labeled",
-        "commented",
-        "parent_set",
-        "parent_removed"
+        "commented"
       ]
     },
     "public.issue_priority": {

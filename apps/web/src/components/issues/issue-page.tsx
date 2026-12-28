@@ -11,6 +11,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { EditableMarkdown } from '@/components/markdown/editable-markdown'
+import { PublicBadge } from '@/components/projects/public-badge'
 import { TeamMark } from '@/components/teams/team-mark'
 import { Button } from '@/components/ui/button/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
@@ -20,24 +21,36 @@ import { EmptyState } from '@/components/ui/empty-state/empty-state'
 import { Icon } from '@/components/ui/lib/icons'
 import optionStyles from '@/components/ui/option-menu.module.css'
 import { Tooltip } from '@/components/ui/tooltip/tooltip'
-import { NotFoundError, type IssuePatch } from '@/lib/api/client'
-import { issueQuery, teamsQuery, useAddComment, useDeleteIssue, useUpdateIssue } from '@/lib/api/queries'
-import type { Issue } from '@/lib/types'
+import { ApiError, NotFoundError, type IssuePatch } from '@/lib/api/client'
+import { issueQuery, teamsQuery, useAddComment, useDeleteIssue, usePublicProjectIds, useUpdateIssue } from '@/lib/api/queries'
+import type { Issue, Named } from '@/lib/types'
 import { CommentComposer } from './comment-composer'
 import { IssueActivity } from './issue-activity'
+import { LoadingIssue } from './issue-loading'
 import styles from './issue-page.module.css'
 import { IssueProperties } from './issue-properties'
+import { MoveToPublicDialog } from './move-to-public-dialog'
 import { SubIssues } from './sub-issues'
 
 function LoadedIssue({ issue }: { issue: Issue }) {
   const updateIssue = useUpdateIssue(issue.key)
   const addComment = useAddComment(issue.key)
-  const change = (patch: IssuePatch) => updateIssue.mutate(patch)
+  const publicProjects = usePublicProjectIds()
+  const isPublic = issue.project !== null && publicProjects.has(issue.project.id)
+  const [movingTo, setMovingTo] = useState<Named | null>(null)
+  // The project may have become public after this page loaded, in which case the server asks.
+  const isUnconfirmed = updateIssue.error instanceof ApiError && updateIssue.error.code === 'confirm_public'
+  const publicTarget = movingTo ?? (isUnconfirmed ? updateIssue.variables?.project : null) ?? null
+
+  function change(patch: IssuePatch) {
+    if (patch.project && publicProjects.has(patch.project.id)) setMovingTo(patch.project)
+    else updateIssue.mutate(patch)
+  }
   const comments = issue.activity.filter((event) => event.body).length
 
   return (
     <div className={styles.scroll}>
-      {(updateIssue.isError || addComment.isError) && (
+      {((updateIssue.isError && !isUnconfirmed) || addComment.isError) && (
         <p role="alert" className={styles.alert}>
           <Icon icon={AlertCircleIcon} size={16} />
           Your last change could not be saved. Check your connection and try again.
@@ -76,37 +89,27 @@ function LoadedIssue({ issue }: { issue: Issue }) {
           </div>
           <IssueActivity
             events={issue.activity}
+            isPublic={isPublic}
             onReply={(parentId, body, attachments) => addComment.mutate({ body, attachments, parentId })}
           />
           <div className={styles.newComment}>
-            <CommentComposer onSubmit={(body, attachments) => addComment.mutate({ body, attachments })} />
+            <CommentComposer isPublic={isPublic} onSubmit={(body, attachments) => addComment.mutate({ body, attachments })} />
           </div>
         </section>
       </div>
-    </div>
-  )
-}
 
-function LoadingIssue() {
-  return (
-    <div className={styles.scroll} aria-busy="true" aria-label="Loading issue">
-      <div className={styles.layout} aria-hidden="true">
-        <div className={styles.head}>
-          <span className={styles.placeholder} style={{ width: '62%', height: 20 }} />
-          <span className={styles.placeholder} style={{ width: '92%' }} />
-          <span className={styles.placeholder} style={{ width: '78%' }} />
-        </div>
-        <div className={styles.side}>
-          <div className={styles.sideInner}>
-            {[54, 46, 60, 40, 52].map((width, index) => (
-              <span key={index} className={styles.placeholderRow}>
-                <span className={styles.placeholder} style={{ width: 56 }} />
-                <span className={styles.placeholder} style={{ width: `${width}%` }} />
-              </span>
-            ))}
-          </div>
-        </div>
-      </div>
+      <MoveToPublicDialog
+        issueKey={issue.key}
+        project={publicTarget}
+        onCancel={() => {
+          setMovingTo(null)
+          if (isUnconfirmed) updateIssue.reset()
+        }}
+        onConfirm={(project) => {
+          setMovingTo(null)
+          updateIssue.mutate({ project, confirmPublic: true })
+        }}
+      />
     </div>
   )
 }
@@ -124,8 +127,10 @@ export function IssuePage({ issueKey, onOpenNavigation }: { issueKey: string; on
   // The page keeps showing the issue it had until it navigates away.
   const shown = useRef<Issue | undefined>(undefined)
   if (issue.data) shown.current = issue.data
-  const teamId = (issue.data ?? (deleting ? shown.current : undefined))?.teamId
+  const current = issue.data ?? (deleting ? shown.current : undefined)
+  const teamId = current?.teamId
   const team = useQuery(teamsQuery).data?.find((candidate) => candidate.id === teamId)
+  const publicProjects = usePublicProjectIds()
 
   function confirmDelete() {
     setDeleting(true)
@@ -211,6 +216,7 @@ export function IssuePage({ issueKey, onOpenNavigation }: { issueKey: string; on
             {issueKey}
           </span>
         </nav>
+        {current?.project && publicProjects.has(current.project.id) && <PublicBadge />}
         {issue.isSuccess && !deleting && (
           <Menu.Root>
             <Tooltip content="Issue actions">

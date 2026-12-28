@@ -160,6 +160,7 @@
 .cardMeta { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; margin-top: 16px; }
 .teams { min-width: 0; overflow: hidden; color: var(--text-muted); font-size: var(--text-xs); letter-spacing: .02em; text-overflow: ellipsis; white-space: nowrap; }
 .cancelled { opacity: .7; }
+.badges { display: flex; flex: none; align-items: center; gap: 6px; }
 
 .progress { display: flex; min-width: 0; align-items: center; gap: 10px; margin-top: 12px; }
 .progressBar { min-width: 0; flex: 1; }
@@ -212,6 +213,7 @@
 .row { min-height: 56px; color: inherit; text-decoration: none; transition: background-color var(--duration-fast) var(--ease-standard); }
 @media (hover: hover) and (pointer: fine) { .row:hover { background: var(--surface-muted); } }
 .rowName { display: grid; min-width: 0; line-height: 1.35; }
+.rowHeading { display: flex; min-width: 0; align-items: center; gap: 8px; }
 .rowTitle { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .rowDescription { overflow: hidden; color: var(--text-muted); font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
 .rowStatus { display: flex; min-width: 0; }

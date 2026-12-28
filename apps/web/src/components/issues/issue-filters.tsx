@@ -6,7 +6,7 @@ import { Icon } from '@/components/ui/lib/icons'
 import { MultiMenu, NONE, PickMenu } from '@/components/ui/option-menu'
 import { SearchField } from '@/components/ui/search-field/search-field'
 import { labelsQuery, membersQuery } from '@/lib/api/queries'
-import type { Issue } from '@/lib/types'
+import type { ListedIssue } from '@/lib/types'
 import styles from './issue-filters.module.css'
 import { ISSUE_SORTS, ISSUE_SORT_LABEL, countBy, type IssueSort } from './issue-meta'
 import { peopleOptions, statusOptions } from './issue-pickers'
@@ -18,7 +18,7 @@ export interface IssueListState {
   setQuery: (query: string) => void
   filters: Filters
   setFilters: (patch: Partial<Filters>) => void
-  visible: Issue[]
+  visible: ListedIssue[]
   activeCount: number
   /** Whether anything is being left out on purpose. */
   narrowed: boolean
@@ -28,7 +28,7 @@ export interface IssueListState {
   sorting?: { sort: IssueSort; setSort: (sort: IssueSort) => void }
 }
 
-function narrow(issues: Issue[], query: string, filters: Filters) {
+function narrow(issues: ListedIssue[], query: string, filters: Filters) {
   const needle = query.trim().toLowerCase()
   const visible = issues.filter(
     (issue) =>
@@ -42,7 +42,7 @@ function narrow(issues: Issue[], query: string, filters: Filters) {
 }
 
 /** Search and filter state for a list of issues that is only part of a page. */
-export function useIssueFilters(issues: Issue[]): IssueListState {
+export function useIssueFilters(issues: ListedIssue[]): IssueListState {
   const [query, setQuery] = useState('')
   const [filters, setFilters] = useState<Filters>(NO_FILTERS)
   return {
@@ -64,7 +64,7 @@ const TYPING_PAUSE = 250
 
 /** The same, with sorting, kept in the page's address so that it survives a reload and can be shared. */
 export function useIssueFiltersInAddress(
-  issues: Issue[],
+  issues: ListedIssue[],
   search: IssueSearch,
   onSearch: (change: IssueSearch) => void,
 ): IssueListState {
@@ -118,7 +118,7 @@ export function IssueToolbar({
   className,
 }: {
   /** Every issue in the list, for the counts beside each option. */
-  issues: Issue[]
+  issues: ListedIssue[]
   state: IssueListState
   searchLabel: string
   searchRef?: Ref<HTMLInputElement>

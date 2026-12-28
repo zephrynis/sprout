@@ -82,6 +82,8 @@ export const LIMITS = {
   passwordCheckPerUser: { name: 'password-check', limit: 10, windowMs: 10 * MINUTE },
   oauthRegisterPerAddress: { name: 'oauth-register', limit: 30, windowMs: 60 * MINUTE },
   oauthTokenPerAddress: { name: 'oauth-token', limit: 120, windowMs: MINUTE },
+  /** Reading public projects, which takes no account. */
+  publicReadPerAddress: { name: 'public-read', limit: 300, windowMs: MINUTE },
   ssoStartPerAddress: { name: 'sso-start', limit: 60, windowMs: 10 * MINUTE },
   /** Adding or reconnecting a connection, each of which calls the outside service. */
   connectPerUser: { name: 'connect', limit: 40, windowMs: 10 * MINUTE },

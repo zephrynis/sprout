@@ -1,0 +1,13 @@
+/* A public page fills the window, as there is no sidebar beside it. */
+.shell {
+  height: 100dvh;
+  background: var(--surface);
+  color: var(--foreground);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-body);
+}
+.workspace { min-width: 0; flex: 0 1 auto; overflow: hidden; color: var(--text-secondary); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.backText { max-width: min(320px, 40vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.truncated { margin: 12px 0 0; color: var(--text-muted); font-size: var(--text-sm); }
+.empty { margin: 0; color: var(--text-muted); }
