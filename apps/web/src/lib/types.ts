@@ -94,6 +94,7 @@ export type ActivityType =
   | 'commented'
   | 'parent_set'
   | 'parent_removed'
+  | 'mentioned'
 
 /** A reply in the thread under a comment. */
 export interface Reply {
@@ -118,7 +119,7 @@ export interface ActivityEvent {
   /** The agent's run. Left out on public pages. */
   agentRunId?: string
   time: string
-  /** What the event points at: the person assigned, the new status or label, or the key of the parent issue. */
+  /** What the event points at: the person assigned, the new status or label, the key of the parent issue, or who is mentioned. */
   target?: string
   /** Text written by the actor, for comments. */
   body?: string

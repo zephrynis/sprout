@@ -4,6 +4,7 @@ import { AGENT_VERDICT, reasonText } from '@/components/agents/runs'
 
 export const NOTIFICATION_TYPES: { value: InboxNotification['type']; label: string }[] = [
   { value: 'assignment', label: 'Assignments' },
+  { value: 'mention', label: 'Mentions' },
   { value: 'comment', label: 'Comments' },
   { value: 'status', label: 'Status changes' },
   { value: 'pull_request', label: 'Pull requests' },
@@ -72,29 +73,17 @@ export const runTitle = ({ run }: Pick<AgentNotification, 'run'>) => (run.kind =
 
 export function verbFor(notification: IssueNotification) {
   if (notification.type === 'assignment') return 'assigned you'
+  if (notification.type === 'mention') return 'mentioned you'
   if (notification.type === 'status') return `moved it to ${notification.target ?? 'a new status'}`
   return notification.isReply ? 'replied' : 'commented'
 }
 
-/**
- * The comment a notification points at. Notifications carry no event id on the client, so this is the latest comment
- * (or reply, for replies) by the same person on the issue: the one that most likely triggered it.
- */
-export function findComment(issue: Issue | undefined, notification: Pick<IssueNotification, 'actor' | 'isReply'>) {
-  if (!issue) return undefined
-  if (notification.isReply) {
-    for (let index = issue.activity.length - 1; index >= 0; index--) {
-      const parent = issue.activity[index]
-      const replies = parent.replies ?? []
-      for (let r = replies.length - 1; r >= 0; r--) {
-        if (replies[r].actor === notification.actor) return { body: replies[r].body, parent }
-      }
-    }
-    return undefined
-  }
-  for (let index = issue.activity.length - 1; index >= 0; index--) {
-    const event = issue.activity[index]
-    if (event.type === 'commented' && event.actor === notification.actor && event.body) return { body: event.body }
+/** The comment or reply that a notification is about, if it is about one that has text. */
+export function findComment(issue: Issue | undefined, { eventId }: Pick<IssueNotification, 'eventId'>) {
+  for (const event of issue?.activity ?? []) {
+    if (event.id === eventId) return event.body ? { body: event.body } : undefined
+    const reply = event.replies?.find(({ id }) => id === eventId)
+    if (reply) return reply.body ? { body: reply.body, parent: event } : undefined
   }
   return undefined
 }

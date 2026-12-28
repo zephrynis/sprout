@@ -18,7 +18,7 @@ import {
   detailTitle,
 } from '@/components/page/detail-page'
 import { PullRefLine, pullRefTitle } from '@/components/pull-requests/pull-ref'
-import { TeamMark } from '@/components/teams/team-mark'
+import { TeamIcon } from '@/components/teams/team-icon'
 import { ButtonLink } from '@/components/ui/button-link'
 import { Icon } from '@/components/ui/lib/icons'
 import { Property, PropertyList, PropertySection } from '@/components/ui/property'
@@ -71,7 +71,7 @@ function LoadedIssue({ issue, project }: { issue: PublicIssue; project: Named })
               <PublicProperty label="Project" icon={<Icon icon={Folder01Icon} size={16} className={propertyStyles.icon} />}>
                 {project.name}
               </PublicProperty>
-              <PublicProperty label="Team" icon={<TeamMark team={issue.team} />}>
+              <PublicProperty label="Team" icon={<TeamIcon team={issue.team} />}>
                 {issue.team.name}
               </PublicProperty>
             </PropertyList>

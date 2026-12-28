@@ -30,10 +30,11 @@ export const issueEventType = pgEnum('issue_event_type', [
   'commented',
   'parent_set',
   'parent_removed',
+  'mentioned',
 ])
 
 export const workspaceRole = pgEnum('workspace_role', ['owner', 'member'])
-export const notificationType = pgEnum('notification_type', ['assignment', 'comment', 'status', 'pull_request', 'agent'])
+export const notificationType = pgEnum('notification_type', ['assignment', 'comment', 'status', 'pull_request', 'agent', 'mention'])
 
 export const users = pgTable('users', {
   id: id(),
@@ -395,6 +396,7 @@ export const teams = pgTable(
      * the workspace. It prefixes issue keys (`ENG` in `ENG-142`) and appears in URLs.
      */
     key: text().notNull(),
+    /** The name of a built-in icon, an emoji, or a small image as a `data:` URL. */
     icon: text().notNull().default('flag'),
     color: text().notNull().default('#22d3ee'),
     /** The number the team's next issue will get. */
@@ -541,7 +543,7 @@ export const issueEvents = pgTable(
     agentRunId: uuid().references((): AnyPgColumn => agentRuns.id, { onDelete: 'set null' }),
     /** The runner's id for what the agent asked for, so that it is done once. */
     agentRequestId: uuid(),
-    /** Display text for what the event points at: the new status, assignee or label, or the key of the parent issue. */
+    /** Display text for what the event points at: the new status, assignee or label, the key of the parent issue, or who is mentioned. */
     target: text(),
     body: text(),
     /** The files themselves are kept elsewhere; see `attachments.ts`. */

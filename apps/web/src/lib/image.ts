@@ -1,9 +1,9 @@
 /**
- * Turns a picture someone picked into a small square one for a profile picture: the middle
+ * Turns a picture someone picked into a small square one: the middle
  * of the image, scaled to `size` pixels. Returns it as a `data:` URL. Rejects if the file is
  * not an image the browser can read.
  */
-export async function squareImage(file: File, size = 256): Promise<string> {
+export async function squareImage(file: File, size: number): Promise<string> {
   const bitmap = await createImageBitmap(file)
   try {
     const side = Math.min(bitmap.width, bitmap.height)

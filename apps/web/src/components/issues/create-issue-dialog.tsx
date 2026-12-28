@@ -1,7 +1,8 @@
 import { ArrowDown01Icon, Folder01Icon, Globe02Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useId, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { MentionMenu } from '@/components/markdown/mention-menu'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Button } from '@/components/ui/button/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
@@ -112,6 +113,7 @@ function CreateIssueForm({
 
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
+  const descriptionField = useRef<HTMLTextAreaElement>(null)
   const [pickedTeam, setPickedTeam] = useState<string>()
   const [status, setStatus] = useState<IssueStatus>(initialStatus)
   const [priority, setPriority] = useState<IssuePriority>('none')
@@ -202,12 +204,14 @@ function CreateIssueForm({
         }}
       />
       <Textarea
+        ref={descriptionField}
         label="Description"
         placeholder="Add a description"
         rows={3}
         value={description}
         onChange={(event) => setDescription(event.target.value)}
       />
+      <MentionMenu field={descriptionField} members={members} />
       <div className={styles.pair}>
         <Select
           label="Team"

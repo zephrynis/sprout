@@ -156,6 +156,16 @@ describe('commenting', () => {
     for (const who of [owner, ada, ben]) assert.deepEqual(await inbox(who), [news(true), news(true), news(false)])
   })
 
+  test('tells those it mentions, the starter too', async () => {
+    const issue = await createIssue()
+    const username = `ada${Date.now()}`
+    await ada.patch('/account', { username })
+    await ada.delete('/notifications?scope=all')
+    const run = await startRun(issue, [{ kind: 'comment', body: `Done, @${username}.` }])
+    await ends(run)
+    assert.deepEqual(await inbox(ada), [{ type: 'mention', actor: 'Ada', agentRunId: run, isReply: false }])
+  })
+
   test('hides tokens and what cannot be seen, and posts nothing that is empty then', async () => {
     const issue = await createIssue()
     const token = `ghp_${'a'.repeat(36)}`

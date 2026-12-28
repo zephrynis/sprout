@@ -6,7 +6,7 @@
   box-sizing: border-box;
   align-items: center;
   gap: 6px;
-  padding: 0 8px 0 3px;
+  padding: 0 8px 0 5px;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 99px;
@@ -15,8 +15,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-.teamPill .pillMark { border-radius: 99px; }
 
 /* Project status as a small dot, in the same tones as its badge. */
 .statusDot { display: block; width: 8px; height: 8px; flex: none; margin-inline: 4px; border-radius: 50%; background: var(--text-muted); }

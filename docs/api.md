@@ -104,6 +104,9 @@ A token acts as its owner in the workspace it was created in. Requests made with
 | --- | --- |
 | `GET /teams`, `POST /teams`, `POST /teams/:id/join` | List, create and join teams. Creating takes a `name` and a `key`: the team's ID, 2 to 10 letters and digits, unique in the workspace |
 | `POST /teams/:id/leave` | Leave a team. Its issues, projects and assignments stay as they are. A team whose last member leaves stays too, and can be joined again. Leaving a team you are not in changes nothing |
+| `PATCH /teams/:id` | Change a team's `name`, `icon` or `color` (a hex colour, such as `#22d3ee`). The icon is `terminal`, `palette`, `flame`, `lifebuoy`, `coin`, `settings` or `flag`, one emoji, or a `data:` URL (PNG, JPEG or WebP, up to 40 KB). Its `key` cannot be changed |
+| `GET /teams/:id/members` | Who is in a team |
+| `PUT /teams/:id/members/:userId`, `DELETE /teams/:id/members/:userId` | Add someone from the workspace to a team, or take them out. With your own ID, `DELETE` leaves the team. Issues stay assigned to whoever leaves |
 | `GET /labels`, `POST /labels` | List and create labels |
 | `GET /projects?teamId=` | List projects with their lead, teams and progress (`issueCount`, `doneCount`). With `teamId`: only projects that belong to that team or have issues in it, counting only its issues |
 | `POST /projects` | Create a project: `name`, and optionally `description`, `status`, `leadId`, `targetDate`, `teamIds` |
@@ -121,6 +124,10 @@ A token acts as its owner in the workspace it was created in. Requests made with
 | `POST /issues/:key/attachments` | Start uploading a file for a comment on this issue: `name` and `size` in bytes, at most 25 MB. Answers with its `id` and an `uploadUrl` |
 | `PUT <uploadUrl>` | Send the file itself, with the content type `application/octet-stream`. If the address starts with `/api`, it needs the session or token like any other. Otherwise it is one in a bucket that works for five minutes, and must not get them. A file that no comment names within a day is removed |
 | `GET /issues/:key/attachments/:id` | One attached file, or a redirect to it. Its address is the `url` of an entry in a comment's `attachments`, which is null for those from before files were kept |
+
+#### Mentions
+
+`@username` in a comment, or in the description of an issue, mentions the member with that username and notifies them. Those between backticks or in a fenced block of code do not count, and neither do people outside the workspace. When a description changes, only those it did not mention before are notified. The `activity` then has an entry `mentioned`, with their usernames as the `target`.
 
 #### Sub-issues
 
@@ -141,7 +148,7 @@ Anyone can read these, without a session. They are the only thing that a visitor
 | `GET /public/projects/:id` | The project with its lead, teams and progress, and up to 500 of its issues, open ones first. `truncated` says if there are more |
 | `GET /public/projects/:id/issues/:key` | One issue with its description, activity, comments and linked pull requests. Those in private repositories are left out, and so are those that only mention the issue, unless they were merged or opened with an account that is connected to the workspace. `isAgent` marks what an agent did for the `actor` |
 
-People are shown by name only. Parents and sub-issues are left out, also from the `activity`, as they can be outside the project.
+People are shown by name only. Parents and sub-issues are left out, also from the `activity`, as they can be outside the project. So are the entries about [mentions](#mentions).
 
 ### Pull requests
 
@@ -214,7 +221,7 @@ Every request here needs the header `X-Sprout-Viewer: <user id>.<workspace id>`:
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /notifications` | The signed-in user's inbox, newest first. `agentRunId` is set if an agent did it for the `actor`. With `?include=pull_requests` also those about pull requests, which have `pullRequest` and `event` instead of `issue`, and with `?include=pull_requests,agents` those about agents' runs you started, which have `run` and `event` (`finished`, `failed` or `needs_you`) |
+| `GET /notifications` | The signed-in user's inbox, newest first. The `type` of those about issues is `assignment`, `mention`, `comment` or `status`, and `eventId` is the entry in the issue's `activity` that it is about. `agentRunId` is set if an agent did it for the `actor`. With `?include=pull_requests` also those about pull requests, which have `pullRequest` and `event` instead of `issue`, and with `?include=pull_requests,agents` those about agents' runs you started, which have `run` and `event` (`finished`, `failed` or `needs_you`) |
 | `PATCH /notifications/:id` | Mark one read or unread |
 | `POST /notifications/read-all` | Mark all read |
 | `DELETE /notifications/:id` | Delete one |

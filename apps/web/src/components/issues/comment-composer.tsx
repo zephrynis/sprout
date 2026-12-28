@@ -1,10 +1,11 @@
 import { Attachment01Icon, Cancel01Icon } from '@hugeicons/core-free-icons'
 import { useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
+import { MentionMenu } from '@/components/markdown/mention-menu'
 import { Button } from '@/components/ui/button/button'
 import { Icon } from '@/components/ui/lib/icons'
 import { Tooltip } from '@/components/ui/tooltip/tooltip'
 import { useAutoHeight } from '@/components/ui/use-auto-height'
-import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '@/lib/api/client'
+import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, type Member } from '@/lib/api/client'
 import { AttachmentChip } from './attachments'
 import attachmentStyles from './attachments.module.css'
 import styles from './comment-composer.module.css'
@@ -20,6 +21,7 @@ export function CommentComposer({
   submitLabel = 'Comment',
   autoFocus = false,
   isPublic = false,
+  members,
   onCancel,
 }: {
   onSubmit: (body: string, files: File[]) => Promise<unknown>
@@ -28,6 +30,8 @@ export function CommentComposer({
   autoFocus?: boolean
   /** Says that anyone on the internet can read what is written here. */
   isPublic?: boolean
+  /** Who can be mentioned. */
+  members?: Member[]
   /** Shows a Cancel button (for replies); Escape also cancels while nothing has been written. */
   onCancel?: () => void
 }) {
@@ -112,6 +116,7 @@ export function CommentComposer({
         readOnly={isSending}
         className={styles.input}
       />
+      {members && <MentionMenu field={textarea} members={members} />}
       {isPublic && <p className={styles.note}>Anyone on the internet can read this.</p>}
       <div className={styles.bar}>
         <input ref={fileInput} type="file" multiple hidden tabIndex={-1} onChange={addFiles} />

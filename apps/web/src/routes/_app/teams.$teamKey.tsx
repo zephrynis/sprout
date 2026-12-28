@@ -73,6 +73,7 @@ function TeamLayout() {
           ['Issues', '/teams/$teamKey/issues'],
           ['Projects', '/teams/$teamKey/projects'],
           ['Docs', '/teams/$teamKey/docs'],
+          ['Settings', '/teams/$teamKey/settings'],
         ] as const).map(([label, to]) => (
           <Link key={to} to={to} params={{ teamKey }} activeOptions={{ exact: true }} className={styles.tab}>{label}</Link>
         ))}

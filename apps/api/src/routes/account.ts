@@ -4,7 +4,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { type AppEnv, hashPassword, requireSession, verifyPassword } from '../auth.ts'
 import { db } from '../db/client.ts'
-import { MAX_AVATAR_BYTES, avatarUrl, readAvatarUpload } from '../avatar.ts'
+import { MAX_AVATAR_BYTES, avatarUrl, readImageUpload } from '../avatar.ts'
 import { notificationSettings, sessions, userAvatars, users } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
 import { LIMITS, countAttempt } from '../rate-limit.ts'
@@ -143,7 +143,7 @@ export const accountRoutes = new Hono<AppEnv>()
 
   /** Sets the profile picture from a `data:` URL holding a PNG, JPEG or WebP. */
   .put('/avatar', jsonBody(avatarBody), async (c) => {
-    const upload = readAvatarUpload(c.req.valid('json').image)
+    const upload = readImageUpload(c.req.valid('json').image)
     if (!upload) throw new ApiError(400, 'invalid_request', 'Choose a PNG, JPEG or WebP image.')
     if (upload.size > MAX_AVATAR_BYTES) throw new ApiError(400, 'invalid_request', 'That image is too large.')
     const userId = c.var.auth.user.id

@@ -1,7 +1,7 @@
 import { Folder01Icon, Globe02Icon, Tag01Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { TeamMark } from '@/components/teams/team-mark'
+import { TeamIcon } from '@/components/teams/team-icon'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { DateProperty } from '@/components/ui/date-property'
 import { Icon } from '@/components/ui/lib/icons'
@@ -230,7 +230,7 @@ export function IssueProperties({
           {/* Moving an issue to another team would change its key, so the team is shown, not edited. */}
           <Property label="Team">
             <span className={propertyStyles.static} title="The team is fixed once an issue is filed">
-              {team ? <TeamMark team={team} /> : null}
+              {team ? <TeamIcon team={team} /> : null}
               <span className={propertyStyles.text}>{team?.name ?? issue.teamId}</span>
             </span>
           </Property>

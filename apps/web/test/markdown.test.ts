@@ -98,3 +98,13 @@ test('a snippet of anything takes no time', () => {
     assert.ok(performance.now() - from < 200, part)
   }
 })
+
+test('marks mentions of members, and nothing else', () => {
+  const members = [{ name: 'Ada Lovelace', username: 'ada' }, { name: 'Ben', username: 'ben.k' }, { name: 'Cat', username: null }, { name: 'Ada Two', username: 'ada_' }]
+  const marked = (text: string, props = {}) => Array.from(render(text, { members, ...props }).matchAll(/<span class="[^"]*mention[^"]*" title="([^"]*)">(.*?)<\/span>/g), ([, title, shown]) => [title, shown])
+  assert.deepEqual(marked('Hi **@ada**, _@Ada_ and (@ben.k).\n@ada.', { breaks: true }), [['Ada Lovelace', '@ada'], ['Ada Lovelace', '@Ada'], ['Ben', '@ben.k'], ['Ada Lovelace', '@ada']])
+  assert.deepEqual(marked('@ada_. and @ada...'), [['Ada Two', '@ada_'], ['Ada Lovelace', '@ada']])
+  assert.match(render('Ask @ada.', { members }), /<\/span>\.<\/p>/)
+  for (const text of ['`@ada`', '```\n@ada\n```', 'x@ada.com', 'x@ada', '@ada/types', '@ada@example.com', 'https://example.com/@ada', '@ada-x', '@ben', '@cat']) assert.deepEqual(marked(text), [], text)
+  assert.deepEqual(marked('@ada', { members: undefined }), [])
+})

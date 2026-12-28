@@ -17,7 +17,7 @@ import {
   detailTitle,
 } from '@/components/page/detail-page'
 import { PublicBadge } from '@/components/projects/public-badge'
-import { TeamMark } from '@/components/teams/team-mark'
+import { TeamIcon } from '@/components/teams/team-icon'
 import { ActionItem, ActionMenu } from '@/components/ui/action-menu'
 import { Button } from '@/components/ui/button/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -26,7 +26,7 @@ import { EmptyState } from '@/components/ui/empty-state/empty-state'
 import { ErrorState } from '@/components/ui/error-state'
 import { Icon } from '@/components/ui/lib/icons'
 import { ApiError, NotFoundError, type IssuePatch } from '@/lib/api/client'
-import { issueQuery, teamsQuery, useAddComment, useDeleteIssue, usePublicProjectIds, useUpdateIssue } from '@/lib/api/queries'
+import { issueQuery, membersQuery, teamsQuery, useAddComment, useDeleteIssue, usePublicProjectIds, useUpdateIssue } from '@/lib/api/queries'
 import type { Issue, Named } from '@/lib/types'
 import { CommentComposer } from './comment-composer'
 import { IssueActivity } from './issue-activity'
@@ -38,6 +38,7 @@ import { SubIssues } from './sub-issues'
 function LoadedIssue({ issue }: { issue: Issue }) {
   const updateIssue = useUpdateIssue(issue.key)
   const addComment = useAddComment(issue.key)
+  const members = useQuery(membersQuery).data
   const publicProjects = usePublicProjectIds()
   const isPublic = issue.project !== null && publicProjects.has(issue.project.id)
   const [movingTo, setMovingTo] = useState<Named | null>(null)
@@ -57,7 +58,12 @@ function LoadedIssue({ issue }: { issue: Issue }) {
       head={
         <>
           <EditableText value={issue.title} onCommit={(title) => change({ title })} label="Title" required className={detailTitle} />
-          <EditableMarkdown value={issue.description} onSave={(description) => updateIssue.mutateAsync({ description })} maxLength={20_000} />
+          <EditableMarkdown
+            value={issue.description}
+            onSave={(description) => updateIssue.mutateAsync({ description })}
+            maxLength={20_000}
+            members={members}
+          />
           {/* There is only one level. */}
           {!issue.parent && <SubIssues issue={issue} />}
         </>
@@ -68,10 +74,11 @@ function LoadedIssue({ issue }: { issue: Issue }) {
         <IssueActivity
           events={issue.activity}
           isPublic={isPublic}
+          members={members}
           onReply={(parentId, body, files) => addComment.mutateAsync({ body, files, parentId })}
         />
         <div className={styles.newComment}>
-          <CommentComposer isPublic={isPublic} onSubmit={(body, files) => addComment.mutateAsync({ body, files })} />
+          <CommentComposer isPublic={isPublic} members={members} onSubmit={(body, files) => addComment.mutateAsync({ body, files })} />
         </div>
       </DetailSection>
       <MoveToPublicDialog
@@ -158,7 +165,7 @@ export function IssuePage({ issueKey }: { issueKey: string }) {
             {team && (
               <>
                 <span className={styles.crumbTeam}>
-                  <TeamMark team={team} />
+                  <TeamIcon team={team} />
                   <span className={styles.crumbTeamName}>{team.name}</span>
                 </span>
                 <CrumbSeparator className={styles.crumbTeamSeparator} />

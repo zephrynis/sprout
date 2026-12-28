@@ -84,7 +84,7 @@ export function InboxPage() {
   // and the issue page, so opening one of these is instant.
   const commentKeys = useMemo(
     () =>
-      Array.from(new Set(issueNotifications.filter((n) => n.type === 'comment').map((n) => n.issue.key))).slice(
+      Array.from(new Set(issueNotifications.filter((n) => n.type === 'comment' || n.type === 'mention').map((n) => n.issue.key))).slice(
         0,
         EXCERPT_FETCH_LIMIT,
       ),
@@ -127,10 +127,7 @@ export function InboxPage() {
       ref: notification.issue.key,
       title: notification.issue.title,
       status: notification.issue.status,
-      excerpt:
-        notification.type === 'comment'
-          ? plainText(findComment(issuesByKey.get(notification.issue.key), notification)?.body ?? '')
-          : undefined,
+      excerpt: plainText(findComment(issuesByKey.get(notification.issue.key), notification)?.body ?? ''),
     }
   })
 
@@ -209,7 +206,7 @@ export function InboxPage() {
         className={styles.state}
         icon={<Icon icon={InboxCheckIcon} size={20} />}
         title="You're all caught up"
-        description="Assignments, comments and changes on your issues and pull requests show up here."
+        description="Assignments, mentions, comments and changes on your issues and pull requests show up here."
       />
     )
   } else if (visible.length === 0) {

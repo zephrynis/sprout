@@ -26,7 +26,7 @@ import styles from '@/components/projects/project-page.module.css'
 import { ProjectProgress } from '@/components/projects/project-properties'
 import propertiesStyles from '@/components/projects/project-properties.module.css'
 import { ProjectSummary } from '@/components/projects/project-summary'
-import { TeamMark } from '@/components/teams/team-mark'
+import { TeamIcon } from '@/components/teams/team-icon'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Button } from '@/components/ui/button/button'
 import { ButtonLink } from '@/components/ui/button-link'
@@ -166,7 +166,7 @@ function LoadedProject({ project, issues, truncated }: PublicProject) {
                   <span className={`${propertyStyles.static} ${propertiesStyles.teamsButton}`}>
                     {project.teams.map((team) => (
                       <span key={team.id} className={propertiesStyles.teamPill}>
-                        <TeamMark team={team} className={propertiesStyles.pillMark} />
+                        <TeamIcon team={team} />
                         {team.name}
                       </span>
                     ))}

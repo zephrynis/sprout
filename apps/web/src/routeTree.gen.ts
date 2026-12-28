@@ -52,6 +52,7 @@ import { Route as AppTeamsTeamKeyIndexRouteImport } from './routes/_app/teams.$t
 import { Route as AppTeamsTeamKeyDocsRouteImport } from './routes/_app/teams.$teamKey.docs'
 import { Route as AppTeamsTeamKeyIssuesRouteImport } from './routes/_app/teams.$teamKey.issues'
 import { Route as AppTeamsTeamKeyProjectsRouteImport } from './routes/_app/teams.$teamKey.projects'
+import { Route as AppTeamsTeamKeySettingsRouteImport } from './routes/_app/teams.$teamKey.settings'
 import { Route as AppTeamsTeamKeyTriageRouteImport } from './routes/_app/teams.$teamKey.triage'
 
 const AppRoute = AppRouteImport.update({
@@ -270,6 +271,11 @@ const AppTeamsTeamKeyProjectsRoute = AppTeamsTeamKeyProjectsRouteImport.update({
   path: '/projects',
   getParentRoute: () => AppTeamsTeamKeyRoute,
 } as any)
+const AppTeamsTeamKeySettingsRoute = AppTeamsTeamKeySettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => AppTeamsTeamKeyRoute,
+} as any)
 const AppTeamsTeamKeyTriageRoute = AppTeamsTeamKeyTriageRouteImport.update({
   id: '/triage',
   path: '/triage',
@@ -318,6 +324,7 @@ export interface FileRoutesByFullPath {
   '/teams/$teamKey/docs': typeof AppTeamsTeamKeyDocsRoute
   '/teams/$teamKey/issues': typeof AppTeamsTeamKeyIssuesRoute
   '/teams/$teamKey/projects': typeof AppTeamsTeamKeyProjectsRoute
+  '/teams/$teamKey/settings': typeof AppTeamsTeamKeySettingsRoute
   '/teams/$teamKey/triage': typeof AppTeamsTeamKeyTriageRoute
   '/teams/$teamKey/': typeof AppTeamsTeamKeyIndexRoute
 }
@@ -359,6 +366,7 @@ export interface FileRoutesByTo {
   '/teams/$teamKey/docs': typeof AppTeamsTeamKeyDocsRoute
   '/teams/$teamKey/issues': typeof AppTeamsTeamKeyIssuesRoute
   '/teams/$teamKey/projects': typeof AppTeamsTeamKeyProjectsRoute
+  '/teams/$teamKey/settings': typeof AppTeamsTeamKeySettingsRoute
   '/teams/$teamKey/triage': typeof AppTeamsTeamKeyTriageRoute
   '/teams/$teamKey': typeof AppTeamsTeamKeyIndexRoute
 }
@@ -406,6 +414,7 @@ export interface FileRoutesById {
   '/_app/teams/$teamKey/docs': typeof AppTeamsTeamKeyDocsRoute
   '/_app/teams/$teamKey/issues': typeof AppTeamsTeamKeyIssuesRoute
   '/_app/teams/$teamKey/projects': typeof AppTeamsTeamKeyProjectsRoute
+  '/_app/teams/$teamKey/settings': typeof AppTeamsTeamKeySettingsRoute
   '/_app/teams/$teamKey/triage': typeof AppTeamsTeamKeyTriageRoute
   '/_app/teams/$teamKey/': typeof AppTeamsTeamKeyIndexRoute
 }
@@ -453,6 +462,7 @@ export interface FileRouteTypes {
     | '/teams/$teamKey/docs'
     | '/teams/$teamKey/issues'
     | '/teams/$teamKey/projects'
+    | '/teams/$teamKey/settings'
     | '/teams/$teamKey/triage'
     | '/teams/$teamKey/'
   fileRoutesByTo: FileRoutesByTo
@@ -494,6 +504,7 @@ export interface FileRouteTypes {
     | '/teams/$teamKey/docs'
     | '/teams/$teamKey/issues'
     | '/teams/$teamKey/projects'
+    | '/teams/$teamKey/settings'
     | '/teams/$teamKey/triage'
     | '/teams/$teamKey'
   id:
@@ -540,6 +551,7 @@ export interface FileRouteTypes {
     | '/_app/teams/$teamKey/docs'
     | '/_app/teams/$teamKey/issues'
     | '/_app/teams/$teamKey/projects'
+    | '/_app/teams/$teamKey/settings'
     | '/_app/teams/$teamKey/triage'
     | '/_app/teams/$teamKey/'
   fileRoutesById: FileRoutesById
@@ -857,6 +869,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTeamsTeamKeyProjectsRouteImport
       parentRoute: typeof AppTeamsTeamKeyRoute
     }
+    '/_app/teams/$teamKey/settings': {
+      id: '/_app/teams/$teamKey/settings'
+      path: '/settings'
+      fullPath: '/teams/$teamKey/settings'
+      preLoaderRoute: typeof AppTeamsTeamKeySettingsRouteImport
+      parentRoute: typeof AppTeamsTeamKeyRoute
+    }
     '/_app/teams/$teamKey/triage': {
       id: '/_app/teams/$teamKey/triage'
       path: '/triage'
@@ -939,6 +958,7 @@ interface AppTeamsTeamKeyRouteChildren {
   AppTeamsTeamKeyDocsRoute: typeof AppTeamsTeamKeyDocsRoute
   AppTeamsTeamKeyIssuesRoute: typeof AppTeamsTeamKeyIssuesRoute
   AppTeamsTeamKeyProjectsRoute: typeof AppTeamsTeamKeyProjectsRoute
+  AppTeamsTeamKeySettingsRoute: typeof AppTeamsTeamKeySettingsRoute
   AppTeamsTeamKeyTriageRoute: typeof AppTeamsTeamKeyTriageRoute
   AppTeamsTeamKeyIndexRoute: typeof AppTeamsTeamKeyIndexRoute
 }
@@ -947,6 +967,7 @@ const AppTeamsTeamKeyRouteChildren: AppTeamsTeamKeyRouteChildren = {
   AppTeamsTeamKeyDocsRoute: AppTeamsTeamKeyDocsRoute,
   AppTeamsTeamKeyIssuesRoute: AppTeamsTeamKeyIssuesRoute,
   AppTeamsTeamKeyProjectsRoute: AppTeamsTeamKeyProjectsRoute,
+  AppTeamsTeamKeySettingsRoute: AppTeamsTeamKeySettingsRoute,
   AppTeamsTeamKeyTriageRoute: AppTeamsTeamKeyTriageRoute,
   AppTeamsTeamKeyIndexRoute: AppTeamsTeamKeyIndexRoute,
 }

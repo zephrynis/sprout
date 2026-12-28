@@ -1,5 +1,6 @@
 import {
   ArrowTurnBackwardIcon,
+  AtIcon,
   BotIcon,
   CheckmarkCircle02Icon,
   Comment01Icon,
@@ -13,6 +14,7 @@ import { useState } from 'react'
 import { Markdown } from '@/components/markdown/markdown'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Icon } from '@/components/ui/lib/icons'
+import type { Member } from '@/lib/api/client'
 import type { ActivityEvent, ActivityType, IssueStatus } from '@/lib/types'
 import { AttachmentList } from './attachments'
 import { CommentComposer } from './comment-composer'
@@ -34,6 +36,7 @@ const EVENT: Record<ActivityType, { icon: typeof UserIcon; describe: (event: Act
   labeled: { icon: Tag01Icon, describe: (event) => `added the label ${event.target ?? ''}`.trimEnd() },
   parent_set: { icon: HierarchyIcon, describe: (event) => `made it a sub-issue of ${event.target ?? 'another issue'}` },
   parent_removed: { icon: HierarchyIcon, describe: (event) => `removed it from ${event.target ?? 'its parent issue'}` },
+  mentioned: { icon: AtIcon, describe: (event) => `mentioned ${event.target ?? 'someone'} in the description` },
   commented: { icon: Comment01Icon, describe: () => 'commented' },
 }
 
@@ -62,10 +65,12 @@ function Actor({ by }: { by: Written }) {
 function Comment({
   event,
   isPublic,
+  members,
   onReply,
 }: {
   event: ActivityEvent
   isPublic?: boolean
+  members?: Member[]
   onReply?: (body: string, files: File[]) => Promise<unknown>
 }) {
   const [replying, setReplying] = useState(false)
@@ -77,7 +82,7 @@ function Comment({
         <Actor by={event} />
         <span className={styles.time}>{event.time}</span>
       </header>
-      {event.body && <Markdown breaks className={styles.commentBody}>{event.body}</Markdown>}
+      {event.body && <Markdown breaks members={members} className={styles.commentBody}>{event.body}</Markdown>}
       <AttachmentList attachments={event.attachments} className={styles.files} />
 
       {replies.length > 0 && (
@@ -90,7 +95,7 @@ function Comment({
                   <Actor by={reply} />
                   <span className={styles.time}>{reply.time}</span>
                 </div>
-                {reply.body && <Markdown breaks className={styles.commentBody}>{reply.body}</Markdown>}
+                {reply.body && <Markdown breaks members={members} className={styles.commentBody}>{reply.body}</Markdown>}
                 <AttachmentList attachments={reply.attachments} className={styles.files} />
               </div>
             </li>
@@ -104,6 +109,7 @@ function Comment({
             <CommentComposer
               autoFocus
               isPublic={isPublic}
+              members={members}
               placeholder={`Reply to ${event.actor}`}
               submitLabel="Reply"
               onCancel={() => setReplying(false)}
@@ -128,11 +134,14 @@ function Comment({
 export function IssueActivity({
   events,
   isPublic,
+  members,
   onReply,
 }: {
   events: ActivityEvent[]
   /** Says at the reply field who can read it. */
   isPublic?: boolean
+  /** Who can be mentioned. */
+  members?: Member[]
   /** Comments can only be replied to with this. */
   onReply?: (eventId: string, body: string, files: File[]) => Promise<unknown>
 }) {
@@ -151,6 +160,7 @@ export function IssueActivity({
               <Comment
                 event={event}
                 isPublic={isPublic}
+                members={members}
                 onReply={onReply && ((body, files) => onReply(event.id, body, files))}
               />
             </li>

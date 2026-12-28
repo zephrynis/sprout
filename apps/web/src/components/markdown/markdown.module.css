@@ -30,6 +30,7 @@
 .markdown blockquote { padding-left: 12px; border-left: 2px solid var(--border-strong); color: var(--text-secondary); }
 .markdown blockquote > * + * { margin-top: 8px; }
 .markdown hr { height: 1px; border: 0; background: var(--border); }
+.markdown .mention { color: color-mix(in oklab, var(--link-accent) 75%, var(--foreground)); font-weight: 500; }
 .markdown strong { color: var(--foreground); font-weight: 600; }
 .table { overflow-x: auto; scrollbar-width: thin; }
 .table table { border-collapse: collapse; font-size: var(--text-sm); }

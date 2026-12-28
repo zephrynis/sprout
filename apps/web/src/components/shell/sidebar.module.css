@@ -101,8 +101,6 @@
 .sectionChevron { transition: transform var(--duration-fast) var(--ease-standard); }
 .sectionHead[aria-expanded="false"] .sectionChevron { transform: rotate(-90deg); }
 
-.teamMark { margin-left: -1px; }
-
 .itemPlaceholder { display: flex; height: 32px; align-items: center; gap: 10px; padding: 0 12px; }
 .itemPlaceholder span { height: 10px; border-radius: 99px; background: var(--surface-muted); }
 .itemPlaceholder span:first-child { width: 16px; height: 16px; border-radius: 6px; }
@@ -164,7 +162,6 @@
   font-size: 0;
 }
 .sidebar[data-collapsed] .section { width: 100%; padding-top: 12px; border-top: 1px solid color-mix(in oklab, var(--border) 60%, transparent); }
-.sidebar[data-collapsed] .teamMark { margin: 0; }
 .sidebar[data-collapsed] .bottom { width: 100%; display: grid; justify-items: center; }
 
 .teamList { display: grid; grid-template-rows: 1fr; }

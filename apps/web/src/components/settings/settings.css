@@ -8,6 +8,8 @@
   --page-inset: max(0px, (100cqw - var(--page-form)) / 2);
   --field-surface: var(--surface-raised);
 }
+/* Lines up with the tabs of a team, which are as wide as its other pages. */
+.settings[data-wide] { --page-inset: max(0px, (100cqw - var(--page-wide)) / 2); }
 .settings > header {
   display: flex;
   gap: 10px;

@@ -19,7 +19,7 @@ import {
   workspaceMembers,
 } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
-import { STATUS_NAME, addComment, deleteIssue, lockHierarchy, requireParent } from '../issue-changes.ts'
+import { STATUS_NAME, addComment, announceMentions, deleteIssue, lockHierarchy, requireParent } from '../issue-changes.ts'
 import { notify } from '../notify.ts'
 import { pullRequestsOf } from '../pulls/links.ts'
 import { linkProjectToTeam } from './projects.ts'
@@ -370,7 +370,7 @@ export const issueRoutes = new Hono<AppEnv>()
           parentId: parent?.id ?? null,
           createdById: auth.user.id,
         })
-        .returning({ id: issues.id, key: issues.key })
+        .returning({ id: issues.id, key: issues.key, workspaceId: issues.workspaceId, description: issues.description })
 
       if (chosenLabels.length > 0) {
         await tx
@@ -397,6 +397,7 @@ export const issueRoutes = new Hono<AppEnv>()
           recipients: [assignee.id],
         })
       }
+      await announceMentions(tx, issue, { description: issue.description, assigneeId: assignee?.id }, auth.user.id)
       return issue.key
     })
 
@@ -414,8 +415,10 @@ export const issueRoutes = new Hono<AppEnv>()
       const [current] = await tx
         .select({
           id: issues.id,
+          workspaceId: issues.workspaceId,
           teamId: issues.teamId,
           projectId: issues.projectId,
+          description: issues.description,
           status: issues.status,
           assigneeId: issues.assigneeId,
           createdById: issues.createdById,
@@ -479,6 +482,9 @@ export const issueRoutes = new Hono<AppEnv>()
         .update(issues)
         .set({ ...columns, parentId, updatedAt: new Date() })
         .where(eq(issues.id, current.id))
+      if (input.description) {
+        await announceMentions(tx, current, { description: input.description, before: current.description }, auth.user.id)
+      }
       if (events.length === 0) return
 
       const recorded = await tx

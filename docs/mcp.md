@@ -63,9 +63,9 @@ The token is shown once. It can do what you can do in that workspace, so treat i
 
 `create_issue`, `update_issue` and `add_comment` answer with a short summary rather than the whole issue, so filing or moving many issues in a row stays cheap. Use `get_issue` to read one in full.
 
-Tools take the names people use: a team's ID (`ENG`), a person's name or email (or `me`), and label and project names. Names made with `create_project`, `create_label` and `create_team` work in the issue tools straight away. Changes made through MCP show up in the issue's activity and send the same notifications as changes made in the app.
+Tools take the names people use: a team's ID (`ENG`), a person's name or email (or `me`), and label and project names. Names made with `create_project`, `create_label` and `create_team` work in the issue tools straight away. `@username` in a comment or an issue's description mentions a member; `get_workspace` lists the usernames. Changes made through MCP show up in the issue's activity and send the same notifications as changes made in the app.
 
-`delete_issue` cannot be undone, so MCP clients that ask before running destructive tools will ask before this one. There are no tools yet for renaming or deleting labels, projects or teams, because the API has no endpoints for them.
+`delete_issue` cannot be undone, so MCP clients that ask before running destructive tools will ask before this one. There are no tools yet for renaming or deleting labels, or for deleting projects or teams, because the API has no endpoints for them. Teams can be renamed in their settings in Sprout.
 
 **An assistant cannot move an issue into a public project**, because that shows the issue and its comments to anyone on the internet. A person has to do it in Sprout. It can create issues there, and change and comment on those that are already public.
 

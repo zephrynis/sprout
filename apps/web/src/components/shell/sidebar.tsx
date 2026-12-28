@@ -18,7 +18,7 @@ import * as Menu from '@radix-ui/react-dropdown-menu'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useRef, useState, type ReactElement, type ReactNode } from 'react'
-import { TeamMark } from '@/components/teams/team-mark'
+import { TeamIcon } from '@/components/teams/team-icon'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import menuStyles from '@/components/ui/dropdown-menu/dropdown-menu.module.css'
 import { Icon } from '@/components/ui/lib/icons'
@@ -263,7 +263,7 @@ function Teams({ onCreateTeam, onNavigate, collapsed }: { onCreateTeam: () => vo
                       aria-label={collapsed ? team.name : undefined}
                       onClick={onNavigate}
                     >
-                      <TeamMark team={team} className={styles.teamMark} />
+                      <TeamIcon team={team} />
                       <span className={styles.itemLabel}>{team.name}</span>
                       {count > 0 && (
                         <span className={styles.count} aria-label={`${count} projects`}>

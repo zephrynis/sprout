@@ -126,6 +126,8 @@ export const notificationRoutes = new Hono<AppEnv>()
         type: notifications.type,
         read: sql<boolean>`${notifications.readAt} is not null`,
         createdAt: notifications.createdAt,
+        /** The entry in the issue's activity that it is about. */
+        eventId: issueEvents.id,
         actorId: issueEvents.actorId,
         actorName: users.name,
         /** Set if an agent did it for the actor. */

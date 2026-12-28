@@ -5,6 +5,8 @@
 /* Tailwind's colour and radius utilities, drawn from the design tokens in foundation.css. */
 @theme inline {
   --font-sans: "Geist Variable", sans-serif;
+  /* Other fonts have some of the emoji too, but without colour. */
+  --font-emoji: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-muted: var(--surface-muted);

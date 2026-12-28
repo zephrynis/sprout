@@ -2,7 +2,7 @@ import { UserGroupIcon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { ISSUE_STATUS_LABEL, ISSUE_STATUS_ORDER, StatusGlyph, countBy } from '@/components/issues/issue-meta'
 import { UnassignedMark, peopleOptions } from '@/components/issues/issue-pickers'
-import { TeamMark } from '@/components/teams/team-mark'
+import { TeamIcon } from '@/components/teams/team-icon'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { DateProperty } from '@/components/ui/date-property'
 import { Icon } from '@/components/ui/lib/icons'
@@ -128,7 +128,7 @@ export function ProjectProperties({
           <Property label="Teams" align="top">
             <MultiMenu
               label="Teams"
-              options={teams.map((team) => ({ value: team.id, label: team.name, icon: <TeamMark team={team} /> }))}
+              options={teams.map((team) => ({ value: team.id, label: team.name, icon: <TeamIcon team={team} /> }))}
               value={teamIds}
               onChange={(ids) => onChange({ teamIds: ids })}
               empty="No teams yet"
@@ -145,7 +145,7 @@ export function ProjectProperties({
                       const full = teams.find((candidate) => candidate.id === team.id)
                       return (
                         <span key={team.id} className={styles.teamPill}>
-                          {full && <TeamMark team={full} className={styles.pillMark} />}
+                          {full && <TeamIcon team={full} />}
                           {team.name}
                         </span>
                       )

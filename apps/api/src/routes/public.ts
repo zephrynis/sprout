@@ -74,12 +74,12 @@ const publicEntry = ({ id, actor, agentRunId, body, attachments, createdAt }: Om
   createdAt,
 })
 
-/** These name another issue, which can be outside the project. */
-const isAboutParent = ({ type }: Entry) => type === 'parent_set' || type === 'parent_removed'
+/** These name another issue, which can be outside the project, or people by their username. */
+const isPrivate = ({ type }: Entry) => type === 'parent_set' || type === 'parent_removed' || type === 'mentioned'
 
 const publicActivity = (events: Entry[]) =>
   events
-    .filter((event) => !isAboutParent(event))
+    .filter((event) => !isPrivate(event))
     .map((event) => ({
       ...publicEntry(event),
       type: event.type,

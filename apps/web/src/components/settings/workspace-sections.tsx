@@ -1,6 +1,6 @@
 import { IconUserPlus } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ErrorState } from '@/components/ui/error-state'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
@@ -18,10 +18,29 @@ import { PersonAvatar } from './person-avatar'
 import { SettingsButton } from './settings-button'
 import { Section, row } from './settings-layout'
 
+/** Someone in a list of members. `children` go at the end of the row. */
+export function MemberRow({ member, children }: { member: Member; children?: ReactNode }) {
+  const currentUserId = useSession()?.user.id
+  return (
+    <li className={row}>
+      <PersonAvatar name={member.name} src={member.avatarUrl} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-medium">
+          {member.name}
+          {member.id === currentUserId && <span className="font-normal text-muted-foreground"> (you)</span>}
+        </p>
+        <p className="truncate text-xs text-muted-foreground">
+          {member.jobTitle ? `${member.jobTitle} · ` : ''}
+          {member.email}
+        </p>
+      </div>
+      {children}
+    </li>
+  )
+}
+
 export function Members() {
-  const session = useSession()
-  const isOwner = session?.role === 'owner'
-  const currentUserId = session?.user.id
+  const isOwner = useSession()?.role === 'owner'
   const members = useQuery(membersQuery)
   const removeMember = useRemoveMember()
   const [removing, setRemoving] = useState<Member | null>(null)
@@ -38,20 +57,7 @@ export function Members() {
       ) : (
         <ul className="rounded-lg border">
           {members.data.map((member) => (
-            <li key={member.id} className={row}>
-              <PersonAvatar name={member.name} src={member.avatarUrl} />
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-medium">
-                  {member.name}
-                  {member.id === currentUserId && (
-                    <span className="font-normal text-muted-foreground"> (you)</span>
-                  )}
-                </p>
-                <p className="truncate text-xs text-muted-foreground">
-                  {member.jobTitle ? `${member.jobTitle} · ` : ''}
-                  {member.email}
-                </p>
-              </div>
+            <MemberRow key={member.id} member={member}>
               <span className="text-xs text-muted-foreground">
                 {member.role === 'owner' ? 'Owner' : 'Member'}
               </span>
@@ -60,7 +66,7 @@ export function Members() {
                   Remove
                 </SettingsButton>
               )}
-            </li>
+            </MemberRow>
           ))}
         </ul>
       )}

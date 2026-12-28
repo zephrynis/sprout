@@ -8,12 +8,12 @@ import { Avatar } from '@/components/ui/avatar/avatar'
 import { InlineError } from '@/components/ui/error-state'
 import { Icon } from '@/components/ui/lib/icons'
 import { NotFoundError, type IssueNotification } from '@/lib/api/client'
-import { issueQuery, teamsQuery } from '@/lib/api/queries'
+import { issueQuery, membersQuery, teamsQuery } from '@/lib/api/queries'
 import { plainText } from '@/lib/plain-text'
 import { currentUserName } from '@/lib/session'
 import type { Issue, IssueStatus } from '@/lib/types'
 import styles from './issue-preview.module.css'
-import { findComment } from './notifications'
+import { findComment, verbFor } from './notifications'
 import { BarButton, EventHeader, PreviewBar } from './preview-parts'
 
 function describeEvent(event: Issue['activity'][number]) {
@@ -31,6 +31,8 @@ function describeEvent(event: Issue['activity'][number]) {
       return `made it a sub-issue of ${event.target ?? 'another issue'}`
     case 'parent_removed':
       return `removed it from ${event.target ?? 'its parent issue'}`
+    case 'mentioned':
+      return `mentioned ${event.target ?? 'someone'} in the description`
     case 'commented':
       return 'commented'
     default:
@@ -90,9 +92,11 @@ export function IssuePreview({
   onDelete: () => void
 }) {
   const key = notification.issue.key
-  const issue = useQuery(issueQuery(key))
+  // What was loaded a moment ago may be from before this happened.
+  const issue = useQuery({ ...issueQuery(key), refetchOnMount: 'always' })
   const team = useQuery(teamsQuery).data?.find((candidate) => candidate.id === issue.data?.teamId)
-  const comment = notification.type === 'comment' ? findComment(issue.data, notification) : undefined
+  const members = useQuery(membersQuery).data
+  const comment = findComment(issue.data, notification)
   const missing = issue.error instanceof NotFoundError
   const status = issue.data?.status ?? notification.issue.status
 
@@ -104,14 +108,10 @@ export function IssuePreview({
   )
 
   let event: ReactNode
-  if (notification.type === 'comment') {
+  if (notification.type === 'comment' || notification.type === 'mention') {
     event = (
       <>
-        <EventHeader
-          actor={notification.actor}
-          verb={notification.isReply ? 'replied' : 'commented'}
-          time={notification.time}
-        />
+        <EventHeader actor={notification.actor} verb={verbFor(notification)} time={notification.time} />
         {comment?.parent && (
           <p className={styles.replyTo}>
             In reply to <span className={styles.replyToName}>{comment.parent.actor}</span>
@@ -120,7 +120,7 @@ export function IssuePreview({
         )}
         {comment ? (
           <blockquote className={`${styles.quote} ${styles.markdownQuote}`}>
-            <Markdown breaks>{comment.body}</Markdown>
+            <Markdown breaks members={members}>{comment.body}</Markdown>
           </blockquote>
         ) : issue.isPending ? (
           <div className={styles.quote} aria-hidden="true">
@@ -232,7 +232,7 @@ export function IssuePreview({
                     </ul>
                   )}
                   {issue.data.description.trim() ? (
-                    <Markdown breaks className={styles.description}>{issue.data.description}</Markdown>
+                    <Markdown breaks members={members} className={styles.description}>{issue.data.description}</Markdown>
                   ) : (
                     <p className={styles.descriptionEmpty}>No description.</p>
                   )}

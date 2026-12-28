@@ -33,6 +33,7 @@ interface Team extends Named {
 }
 interface Member extends Named {
   email: string
+  username: string | null
   role: string
 }
 interface IssueSummary {
@@ -139,7 +140,8 @@ function buildServer(auth: Auth, api: CallApi) {
         `Sprout is a project manager. You are acting as ${auth.user.name} in the "${auth.workspace.name}" workspace. ` +
         'Issues are identified by keys such as ENG-142, where the prefix is the team ID. ' +
         'Teams are referred to by ID, people by name or email (or "me"), and labels and projects by name. ' +
-        'An issue can have sub-issues, one level deep: each is an ordinary issue that names its parent.',
+        'An issue can have sub-issues, one level deep: each is an ordinary issue that names its parent. ' +
+        'Writing @username in the description of an issue or in a comment notifies that member.',
     },
   )
 
@@ -214,7 +216,7 @@ function buildServer(auth: Auth, api: CallApi) {
           workspace: auth.workspace.name,
           you: { name: auth.user.name, email: auth.user.email, role: auth.role },
           teams: allTeams.map(({ key, name, joined }) => ({ id: key, name, joined })),
-          members: members.map(({ name, email, role }) => ({ name, email, role })),
+          members: members.map(({ name, email, username, role }) => ({ name, email, username, role })),
           labels: labels.map((label) => label.name),
           projects: projects.map((project) => project.name),
           publicProjects: projects.filter((project) => project.publicSince).map((project) => project.name),
@@ -525,7 +527,7 @@ function buildServer(auth: Auth, api: CallApi) {
     {
       title: 'List notifications',
       description:
-        'Your inbox, newest first: assignments, comments, replies and status changes on issues you are involved in, and news about ' +
+        'Your inbox, newest first: assignments, mentions, comments, replies and status changes on issues you are involved in, and news about ' +
         'pull requests: reviews asked of you, and reviews, comments, failed checks and merges on yours.',
       inputSchema: { unreadOnly: z.boolean().optional() },
       annotations: readOnly,

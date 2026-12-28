@@ -8,9 +8,9 @@ import {
   IconTerminal2Filled,
   type Icon,
 } from '@tabler/icons-react'
-import type { Team, TeamIconName } from '@/lib/api/client'
+import type { Team } from '@/lib/api/client'
 
-const ICONS: Record<TeamIconName, Icon> = {
+const SYMBOLS: Record<string, Icon> = {
   terminal: IconTerminal2Filled,
   palette: IconPaletteFilled,
   flame: IconFlameFilled,
@@ -20,11 +20,25 @@ const ICONS: Record<TeamIconName, Icon> = {
   flag: IconFlagFilled,
 }
 
-/** A team's icon, drawn in the team's colour. */
+export const TEAM_SYMBOLS = Object.keys(SYMBOLS)
+
+export function teamIconKind(icon: string) {
+  if (icon.startsWith('data:')) return 'image'
+  return /^[a-z]/.test(icon) ? 'symbol' : 'emoji'
+}
+
+/** A team's icon, wherever the team is named: a symbol in the team's colour, an emoji or an image. */
 export function TeamIcon({ team }: { team: Pick<Team, 'icon' | 'color'> }) {
+  const kind = teamIconKind(team.icon)
+  if (kind === 'image') return <img src={team.icon} alt="" className="size-4 shrink-0 rounded-sm" />
+  if (kind === 'emoji') {
+    return (
+      <span aria-hidden="true" className="grid size-4 shrink-0 place-items-center font-emoji text-sm/none">
+        {team.icon}
+      </span>
+    )
+  }
   // Fall back to the flag for an icon name this version of the app does not know.
-  const IconComponent = ICONS[team.icon] ?? IconFlagFilled
-  return (
-    <IconComponent aria-hidden="true" style={{ color: team.color }} className="size-4 shrink-0" />
-  )
+  const Symbol = SYMBOLS[team.icon] ?? IconFlagFilled
+  return <Symbol aria-hidden="true" style={{ color: team.color }} className="size-4 shrink-0" />
 }

@@ -3,6 +3,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import type { Transaction } from './connections/lock.ts'
 import { type Attachment, issueEvents, issues } from './db/schema.ts'
 import { ApiError } from './http.ts'
+import { newlyMentioned } from './mentions.ts'
 import { notify } from './notify.ts'
 
 export const STATUS_NAME: Record<typeof issues.$inferSelect.status, string> = {
@@ -39,16 +40,41 @@ export async function addComment(
     .values({ issueId: issue.id, parentId: parent?.id ?? null, type: 'commented', ...signed(by), body, attachments })
     .returning({ id: issueEvents.id })
   await tx.update(issues).set({ updatedAt: new Date() }).where(eq(issues.id, issue.id))
+  const news = { workspaceId: issue.workspaceId, issueId: issue.id, eventId: comment.id, actorId: by.agent ? null : by.userId }
+  const mentioned = (await newlyMentioned(tx, issue.workspaceId, body)).map(({ id }) => id)
+  await notify(tx, { ...news, type: 'mention', recipients: mentioned })
+  await notify(tx, {
+    ...news,
+    type: 'comment',
+    // Whoever started an agent wants to hear what it says.
+    recipients: [issue.assigneeId, issue.createdById, parent?.actorId, ...earlier.map((row) => row.actorId), by.agent && by.userId].filter(
+      (id) => !id || !mentioned.includes(id),
+    ),
+  })
+  return comment.id
+}
+
+/** Tells the members who are mentioned in an issue's description, and were not in the one before. `assigneeId`: who has just been told of the issue anyway. */
+export async function announceMentions(
+  tx: Transaction,
+  issue: Pick<Issue, 'id' | 'workspaceId'>,
+  { description, before, assigneeId }: { description: string; before?: string; assigneeId?: string },
+  actorId: string,
+) {
+  const mentioned = (await newlyMentioned(tx, issue.workspaceId, description, before)).filter(({ id }) => id !== actorId && id !== assigneeId)
+  if (mentioned.length === 0) return
+  const [event] = await tx
+    .insert(issueEvents)
+    .values({ issueId: issue.id, type: 'mentioned', actorId, target: mentioned.map(({ username }) => `@${username}`).join(', ') })
+    .returning({ id: issueEvents.id })
   await notify(tx, {
     workspaceId: issue.workspaceId,
     issueId: issue.id,
-    eventId: comment.id,
-    type: 'comment',
-    actorId: by.agent ? null : by.userId,
-    // Whoever started an agent wants to hear what it says.
-    recipients: [issue.assigneeId, issue.createdById, parent?.actorId, ...earlier.map((row) => row.actorId), by.agent && by.userId],
+    eventId: event.id,
+    type: 'mention',
+    actorId,
+    recipients: mentioned.map(({ id }) => id),
   })
-  return comment.id
 }
 
 /** The issue has to be locked, and to have another status now. */

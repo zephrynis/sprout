@@ -1,5 +1,5 @@
 import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { Issue } from '@/lib/types'
+import type { Issue, Named } from '@/lib/types'
 import {
   type AgentAccounts,
   type CommentBody,
@@ -12,6 +12,7 @@ import {
   type IssuePatch,
   type OidcProviderInput,
   type ProjectInput,
+  type TeamChanges,
   api,
 } from './client'
 
@@ -25,6 +26,8 @@ export const sessionQuery = queryOptions({
 
 export const workspacesQuery = queryOptions({ queryKey: ['workspaces'], queryFn: api.listWorkspaces })
 export const teamsQuery = queryOptions({ queryKey: ['teams'], queryFn: api.listTeams })
+export const teamMembersQuery = (teamId: string) =>
+  queryOptions({ queryKey: ['teams', teamId, 'members'], queryFn: () => api.listTeamMembers(teamId) })
 export const membersQuery = queryOptions({ queryKey: ['members'], queryFn: api.listMembers })
 export const invitesQuery = queryOptions({ queryKey: ['invites'], queryFn: api.listInvites })
 export const connectedAppsQuery = queryOptions({
@@ -194,6 +197,47 @@ export function useCreateTeam() {
   return useMutation({
     mutationFn: api.createTeam,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: teamsQuery.queryKey }),
+  })
+}
+
+export function useUpdateTeam(id: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (changes: TeamChanges) => api.updateTeam(id, changes),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: teamsQuery.queryKey }),
+        // Projects carry the names of their teams.
+        queryClient.invalidateQueries({ queryKey: ['projects'] }),
+      ]),
+  })
+}
+
+/** Adds someone to a team, or takes them out. */
+export function useSetTeamMember(id: string) {
+  const queryClient = useQueryClient()
+  const membersKey = teamMembersQuery(id).queryKey
+  const show = (person: Named, isMember: boolean) =>
+    queryClient.setQueryData(membersKey, (members) => {
+      const others = members?.filter((member) => member.id !== person.id)
+      return others && isMember ? [...others, person] : others
+    })
+  return useMutation({
+    mutationKey: membersKey,
+    meta: { failure: 'The members of this team could not be changed. Try again.' },
+    mutationFn: ({ person, isMember }: { person: Named; isMember: boolean }) =>
+      isMember ? api.addTeamMember(id, person.id) : api.removeTeamMember(id, person.id),
+    // Show the change straight away, and undo it if saving fails.
+    onMutate: async ({ person, isMember }) => {
+      await queryClient.cancelQueries({ queryKey: membersKey })
+      show(person, isMember)
+    },
+    onError: (_error, { person, isMember }) => show(person, !isMember),
+    onSettled: () => {
+      // Only after the last of several changes: the server does not know the others yet.
+      if (queryClient.isMutating({ mutationKey: membersKey }) > 1) return
+      return queryClient.invalidateQueries({ queryKey: teamsQuery.queryKey })
+    },
   })
 }
 
