@@ -200,6 +200,10 @@ function Form({
           )}
           , for up to {preview.usualMinutes} minutes. Sprout never merges for it.
         </p>
+        <p className={styles.may}>
+          If a pull request in another repository, such as a fork, also uses <strong>{preview.branch}</strong>, it gets these commits too, even if it is ready for review
+          or set to merge by itself. Sprout can’t check for that.
+        </p>
         {preview.hasIssue && <IssueNote />}
       </div>
       <ProtectionNote repositories={[{ protection: preview.protection, name: repository, branch: preview.baseBranch }]} />

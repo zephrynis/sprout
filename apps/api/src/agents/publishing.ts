@@ -145,6 +145,12 @@ function isOnTopOf(facts: RunFacts, upper: string, lower: string, layers = new M
   return false
 }
 
+/**
+ * Whether this is the branch of the pull request that a person sent the agent back to. They were told that a
+ * pull request into another repository would get the commits too, which Sprout cannot check.
+ */
+const isContinued = (facts: RunFacts, name: string) => facts.continues?.branch === name && recorded(facts, name)?.takenOver === true
+
 /** Which branch each requested one is on top of, once this is done. Null: the starting branch. */
 export function layersOf(facts: RunFacts, request: PublishRequest) {
   return new Map(
@@ -165,7 +171,7 @@ type Repository = Awaited<ReturnType<PublishingHost['repository']>>
  * or null.
  *
  * - Only to public ones, as long as nobody has tried all of this with the real GitHub (see `provider-trial.ts`).
- * - Only confirmed originals. See `refuseThere` for the extra restriction with forks.
+ * - Only confirmed originals. See `refuseThere` for the extra restriction where there are forks of it.
  */
 export function whyNotThere({ name, isSurelyPublic, original, forkCount }: Repository): string | null {
   if (!isSurelyPublic) return `${name} is not public, or GitHub does not say that it is. Agents publish only to public repositories.`
@@ -173,23 +179,27 @@ export function whyNotThere({ name, isSurelyPublic, original, forkCount }: Repos
   return null
 }
 
-function refuseThere(repository: Repository, fresh: boolean) {
+/**
+ * `forksAllowed`: nothing depends on whether there are pull requests into forks. Either the branch is new, so
+ * there can be none from it yet, or the starter was told about them. See `isContinued`.
+ */
+function refuseThere(repository: Repository, forksAllowed: boolean) {
   const why = whyNotThere(repository)
   if (why) throw new PublishRefusal(why)
-  if (!fresh && repository.forkCount !== 0) {
+  if (!forksAllowed && repository.forkCount !== 0) {
     throw new PublishRefusal(`${repository.name} has forks. Sprout cannot check for pull requests into other repositories. Publish only to fresh branch names under this run's prefix.`)
   }
 }
 
 /** Whether Sprout may write anything to this repository now. Asked again before each write. */
-async function checkRepository(host: PublishingHost, client: ProviderClient, repo: RepoRef, facts: RunFacts, fresh: boolean) {
+async function checkRepository(host: PublishingHost, client: ProviderClient, repo: RepoRef, facts: RunFacts, forksAllowed: boolean) {
   const repository = await host.repository(client, repo)
   const { name, canWrite, isPublic } = repository
   if (!canWrite) throw new PublishRefusal(`The person who started this run cannot change ${name}.`)
   if (isPublic && facts.openedPrivate && !facts.allowPrivateToPublic) {
     throw new PublishRefusal(`${name} is public, and this run has opened a private repository. This workspace does not allow publishing from one to the other.`)
   }
-  refuseThere(repository, fresh)
+  refuseThere(repository, forksAllowed)
   return repository
 }
 
@@ -197,10 +207,23 @@ async function checkRepository(host: PublishingHost, client: ProviderClient, rep
  * A run may rewrite its own branches, but people can make one of them the repository's default branch at
  * any time. The commit it is at does not show that, so it is asked for anew before every push.
  */
-function refuseDefault({ name, defaultBranch }: Repository, request: PublishRequest) {
+function refuseDefault({ name, defaultBranch }: Repository, branches: string[]) {
   if (!defaultBranch) throw new PublishRefusal(`GitHub does not say which branch of ${name} is the default one, so nothing can be published there.`)
-  if (request.branches.some((branch) => branch.name === defaultBranch)) {
+  if (branches.includes(defaultBranch)) {
     throw new PublishRefusal(`${defaultBranch} is now the default branch of ${name}. Agents never push to that one.`)
+  }
+}
+
+/**
+ * The same for a branch that an earlier run made, before anything is added to it, and for one that people
+ * protected since. The starter may be let past such rules, so GitHub's own refusal is not enough. Asked
+ * before a follow-up starts and again before each of its pushes.
+ */
+export async function refuseGuarded(host: PublishingHost, client: ProviderClient, repo: RepoRef, branch: string) {
+  const repository = await host.repository(client, repo)
+  refuseDefault(repository, [branch])
+  if (await host.isProtected(client, repo, branch)) {
+    throw new PublishRefusal(`${branch} is protected in ${repository.name}. Agents never push to a protected branch.`)
   }
 }
 
@@ -209,9 +232,9 @@ function refuseDefault({ name, defaultBranch }: Repository, request: PublishRequ
  * branch itself, or from any branch on top of it, whoever opened it. A merge that is under way needs no
  * check of its own, because drafts cannot be merged.
  *
- * Throws if it cannot promise to have seen them all. A pull request can also go into another repository,
- * but only into one that is a fork of this one or the other way round. GitHub documents no way to find
- * those reliably, and some can be invisible to the starter, so a repository with forks is refused.
+ * Throws if it cannot promise to have seen all of them in this repository. A pull request can also go into
+ * another one, but only into a fork of this one, as this one is no fork itself. GitHub documents no way to find
+ * those reliably. So this is for a follow-up, where the person who starts it is told so.
  */
 export async function findFrozen(
   host: PublishingHost,
@@ -221,13 +244,12 @@ export async function findFrozen(
   /** The number of one that is not looked for. */
   except: number | null = null,
 ): Promise<AgentPull | null> {
-  return scanFrozen(host, client, repo, false, branch, except)
+  return scanFrozen(host, client, repo, true, branch, except)
 }
 
 // A new ref with a create-only lease cannot already feed a pull request into another repo.
-// Keep the exported check strict for follow-ups and edits.
-async function scanFrozen(host: PublishingHost, client: ProviderClient, repo: RepoRef, fresh: boolean, branch: string, except: number | null = null): Promise<AgentPull | null> {
-  refuseThere(await host.repository(client, repo), fresh)
+async function scanFrozen(host: PublishingHost, client: ProviderClient, repo: RepoRef, forksAllowed: boolean, branch: string, except: number | null = null): Promise<AgentPull | null> {
+  refuseThere(await host.repository(client, repo), forksAllowed)
   return scanLocalPulls(host, client, repo, branch, except)
 }
 
@@ -253,8 +275,9 @@ async function scanLocalPulls(host: PublishingHost, client: ProviderClient, repo
 const whyFrozen = ({ number, isDraft, isQueued }: AgentPull) =>
   `Pull request #${number} ${!isDraft ? 'is no longer a draft' : isQueued ? 'is in a merge queue' : 'is set to merge by itself'}. A person has to make it a draft again, and turn off automatic merging, before you can go on.`
 
-const allNew = (facts: RunFacts, request: PublishRequest) =>
-  !facts.continues && request.branches.every(({ name }) => !recorded(facts, name))
+/** See `refuseThere`. */
+const forksAllowedFor = (facts: RunFacts, name: string) => (facts.continues ? isContinued(facts, name) : !recorded(facts, name))
+const forksAllowedForAll = (facts: RunFacts, request: PublishRequest) => request.branches.every(({ name }) => forksAllowedFor(facts, name))
 
 /** Compares the request with how things are on the code host now, and writes down exactly what may move. */
 export async function decidePush(
@@ -265,7 +288,7 @@ export async function decidePush(
   request: PublishRequest,
 ): Promise<Omit<AllowedPush, 'token'>> {
   checkRequest(facts, request)
-  await checkRepository(host, client, repo, facts, allNew(facts, request))
+  await checkRepository(host, client, repo, facts, forksAllowedForAll(facts, request))
 
   const changed: string[] = []
   for (const branch of request.branches) {
@@ -278,18 +301,19 @@ export async function decidePush(
 
   if (facts.continues) {
     const { branch, pullNumber } = facts.continues
-    const pull = (await host.pullsFrom(client, repo, branch)).find(({ number }) => number === pullNumber)
+    const pull = (await host.pullsFrom(client, repo, branch)).find(({ number, sourceRepositoryId }) => number === pullNumber && sourceRepositoryId === repo.hostId)
     if (pull?.state !== 'open') throw new PublishRefusal(`Pull request #${pullNumber} is ${pull?.state ?? 'no longer there'}, so nothing is added to it any more.`)
   }
   // Last, so that as little time as possible passes before the push.
   for (const branch of request.branches) {
     if (recorded(facts, branch.name)?.commit === branch.commit) continue
-    const frozen = await scanFrozen(host, client, repo, !recorded(facts, branch.name), branch.name)
+    const frozen = await scanFrozen(host, client, repo, forksAllowedFor(facts, branch.name), branch.name)
     if (frozen) throw new PublishRefusal(whyFrozen(frozen))
   }
+  if (facts.continues) await refuseGuarded(host, client, repo, facts.continues.branch)
   // Read again, because all of that took time. The runner looks once more right before it pushes.
-  const repository = await checkRepository(host, client, repo, facts, allNew(facts, request))
-  refuseDefault(repository, request)
+  const repository = await checkRepository(host, client, repo, facts, forksAllowedForAll(facts, request))
+  refuseDefault(repository, request.branches.map(({ name }) => name))
 
   const layers = layersOf(facts, request)
   return {
@@ -382,7 +406,7 @@ export async function updatePulls(
     const checkNow = async (fresh = created.has(branch.name)) => {
       const facts = await readFacts()
       checkRequest(facts, request)
-      await checkRepository(host, actor, repo, facts, fresh)
+      await checkRepository(host, actor, repo, facts, fresh || isContinued(facts, branch.name))
       return facts
     }
     try {
@@ -560,7 +584,7 @@ export async function publish(
     // Without this a request that makes no sense would cost a token.
     checkRequest(before, request)
     // Nor for a repository where nothing may be published. All of it is looked at again right before the push.
-    await checkRepository(host, actor, repo, before, allNew(before, request))
+    await checkRepository(host, actor, repo, before, forksAllowedForAll(before, request))
     const wanted = layersOf(before, request)
     layers = wanted
     result = await steps.withToken(before.allowWorkflowChanges, async (token) => {
@@ -598,6 +622,7 @@ async function afterPush(
 ): Promise<PublishOutcome> {
   const { host, actor, repo } = steps
   const created = new Set(branches.filter(({ before }) => before === null).map(({ name }) => name))
+  const facts = await steps.facts()
   const pulls = await updatePulls(host, actor, repo, steps.facts, request, created, steps.pullStarting, steps.pullOpened)
   const warnings: string[] = []
   let freshBranchesOnly = false
@@ -606,8 +631,9 @@ async function afterPush(
     let frozen: AgentPull | null
     try {
       const repository = await host.repository(actor, repo)
-      if (repository.forkCount !== 0) freshBranchesOnly = true
-      refuseThere(repository, before === null)
+      const continued = isContinued(facts, name)
+      if (repository.forkCount !== 0 && !continued) freshBranchesOnly = true
+      refuseThere(repository, before === null || continued)
       frozen = await scanLocalPulls(host, actor, repo, name)
     } catch {
       // The push is done, so this can only be told. Saying nothing would look like all is well.

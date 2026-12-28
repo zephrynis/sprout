@@ -40,6 +40,11 @@ export interface PublishingHost {
   }>
   /** The commit a branch is at, or null if there is none of that name. */
   branchCommit(client: ProviderClient, repo: RepoRef, branch: string): Promise<string | null>
+  /**
+   * Whether there are any rules about who may change a branch that is there, of the older kind or in a
+   * ruleset. GitHub lets some people past them, so that it takes a push does not show that there are none.
+   */
+  isProtected(client: ProviderClient, repo: RepoRef, branch: string): Promise<boolean>
   /** Every pull request into this repository that was ever opened from branches of this name, forks included, newest first. */
   pullsFrom(client: ProviderClient, repo: RepoRef, branch: string): Promise<AgentPull[]>
   /** The open ones that go into it. */
@@ -172,6 +177,14 @@ export const githubPublishing: PublishingHost = {
     return object.sha
   },
 
+  async isProtected(client, repo, branch) {
+    const { data } = await client.api(`${repoPath(repo)}/branches/${encodeURIComponent(branch)}`)
+    const row = parsed(client, z.object({ name: z.string(), protected: z.boolean() }), data)
+    // One that was renamed is answered for under its new name.
+    if (row.name !== branch) throw client.unexpected()
+    return row.protected
+  },
+
   pullsFrom: (client, repo, branch) => readPulls(client, repo, PULLS_FROM, branch),
   pullsInto: (client, repo, branch) => readPulls(client, repo, PULLS_INTO, branch),
 
@@ -200,9 +213,13 @@ export const githubPublishing: PublishingHost = {
     if (method === 'GET') {
       if (json !== undefined) return null
       const refs = `${root}/git/ref/heads/`
+      const branches = `${root}/branches/`
       // Unchanged by parsing, so there is no `..` in it, however it is written.
-      const isRef = address.startsWith(refs) && !/[?#]/.test(address) && URL.parse(address)?.href === address
-      return address === root || isRef ? 'read' : null
+      const isPlain = !/[?#]/.test(address) && URL.parse(address)?.href === address
+      const isRef = isPlain && address.startsWith(refs)
+      // Nothing below a branch, such as the details of its protection.
+      const isBranch = isPlain && address.startsWith(branches) && /^[^/]+$/.test(address.slice(branches.length))
+      return address === root || isRef || isBranch ? 'read' : null
     }
     if (typeof json !== 'object' || json === null) return null
     const has = (...names: string[]) => Object.keys(json).every((name) => names.includes(name))

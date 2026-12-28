@@ -288,6 +288,105 @@ describe('frozen pull requests', () => {
   })
 })
 
+describe('going on with a pull request', () => {
+  const next = ask({ name: one, commit: sha('c') })
+  /** A follow-up on #1, in a repository with forks. */
+  function followUp(given: Partial<RunFacts> = {}, push?: Parameters<typeof run>[1]) {
+    github.reset()
+    github.state.repo.forks_count = 3
+    github.state.pulls = [hostPull({ number: 1, head: one })]
+    const branches = there(branch(one, sha('b'), { takenOver: true, pullNumber: 1 }), branch(two, sha('e'), { takenOver: true, below: one }))
+    return run({ branches, continues: { branch: one, pullNumber: 1 }, ...given }, push)
+  }
+
+  test('adds commits to its branch on an original with forks, more than once, and never rewrites it', async () => {
+    const { publish: go, pushes, log } = followUp()
+    for (const commit of [sha('c'), sha('d')]) {
+      const { answer, warnings, pulls } = await go(ask({ name: one, commit, title: 'Another title' }))
+      assert.deepEqual([answer.ok, warnings, pulls.map(({ number, result }) => [number, result])], [true, [], [[1, 'unchanged']]], answer.message)
+      // Otherwise the runner would put what is left on other branches, which this run may not publish to.
+      assert.equal(answer.freshBranchesOnly, undefined)
+      assert.doesNotMatch(answer.message, /fresh/)
+    }
+    assert.deepEqual(pushes.map(({ branches }) => branches.map(({ name, expected, mayRewrite }) => [name, expected, mayRewrite])), [
+      [[one, sha('b'), false]],
+      [[one, sha('c'), false]],
+    ])
+    assert.deepEqual(log, ['started', 'pushed', 'started', 'pushed'])
+    assert.deepEqual(github.writes(), [])
+  })
+
+  test('goes on when the first fork appears during the push', async () => {
+    const { publish: go, move } = followUp({}, async (allowed) => {
+      github.state.repo.forks_count = 1
+      return move(allowed)
+    })
+    github.state.repo.forks_count = 0
+    const { answer, warnings } = await go(next)
+    assert.deepEqual([answer.ok, answer.freshBranchesOnly, warnings], [true, undefined, []])
+  })
+
+  test('is still refused for everything Sprout can see, with forks or without', async () => {
+    const { state } = github
+    const cases: [string, () => void, RegExp][] = [
+      ['a fork', () => (state.repo.fork = true), /is a fork or GitHub/],
+      ['no word on whether it is a fork', () => (state.repo.fork = undefined), /is a fork or GitHub/],
+      ['no number of forks', () => (state.repo.forks_count = undefined), /is a fork or GitHub/],
+      ['private', () => Object.assign(state.repo, { private: true, visibility: 'private' }), /only to public/],
+      ['not surely public', () => (state.repo.visibility = undefined), /only to public/],
+      ['read only', () => (state.repo.push = false), /cannot change/],
+      ['archived', () => (state.repo.archived = true), /cannot change/],
+      ['the default branch', () => (state.repo.default_branch = one), /is now the default branch/],
+      ['no word on the default branch', () => (state.repo.default_branch = null), /does not say which branch/],
+      ['a protected branch', () => (state.protectedBranches = [one]), /1-schema is protected in acme\/website/],
+      ['rules that cannot be read', () => (state.fails = (_method, path) => path.includes('/branches/')), /\(500\)/],
+      ['merged', () => (state.pulls[0].state = 'MERGED'), /#1 is merged/],
+      ['closed', () => (state.pulls[0].state = 'CLOSED'), /#1 is closed/],
+      ['gone', () => (state.pulls = []), /#1 is no longer there/],
+      ['from a fork, with the same name', () => (state.pulls[0].headRepo = 77), /#1 is no longer there/],
+      ['ready for review', () => (state.pulls[0].draft = false), /#1 is no longer a draft/],
+      ['merging by itself', () => (state.pulls[0].autoMerge = true), /#1 is set to merge/],
+      ['in a queue', () => (state.pulls[0].queued = true), /#1 is in a merge queue/],
+      ['another ready one from it', () => state.pulls.push(hostPull({ number: 2, head: one, base: 'release', draft: false })), /#2 is no longer a draft/],
+      ['a ready one on top', () => state.pulls.push(hostPull({ number: 2, head: two, base: one, draft: false })), /#2 is no longer a draft/],
+      ['moved by someone else', () => state.branches.set(one, sha('9')), /Sync first/],
+      ['deleted', () => state.branches.delete(one), /Sync first/],
+    ]
+    for (const forks of [0, 3]) {
+      for (const [what, change, reason] of cases) {
+        const { publish: go, pushes } = followUp()
+        state.repo.forks_count = forks
+        change()
+        const at = state.branches.get(one)
+        const { answer } = await go(next)
+        assert.equal(answer.ok, false, what)
+        assert.match(answer.message, reason, what)
+        assert.deepEqual([pushes, github.writes(), state.branches.get(one)], [[], [], at], what)
+        assert.equal(state.narrowTokens.size, 0, what)
+      }
+    }
+  })
+
+  test('is refused for a branch that was protected while deciding', async () => {
+    const { publish: go, pushes } = followUp()
+    github.state.before = (_method, path) => void (path === '/api/graphql' && (github.state.protectedBranches = [one]))
+    assert.match((await go(next)).answer.message, /is protected/)
+    assert.deepEqual(pushes, [])
+  })
+
+  test('covers no other branch, and none that the run did not take over', async () => {
+    for (const request of [ask({ name: two, commit: sha('f') }), ask({ name: three, commit: sha('f') }), ask({ name: one, commit: sha('c') }, { name: two, commit: sha('f') })]) {
+      const { publish: go, pushes } = followUp()
+      assert.match((await go(request)).answer.message, /can only publish to .+1-schema/)
+      assert.deepEqual(pushes, [])
+    }
+    const { publish: go, pushes, facts } = followUp()
+    facts.branches[0].takenOver = false
+    assert.match((await go(next)).answer.message, /has forks/)
+    assert.deepEqual(pushes, [])
+  })
+})
+
 describe('the token for a push', () => {
   const narrow = async (workflows = false, use = async (token: string) => token) => withPushToken((await loadConnection(connectionId))!, repo, { workflows }, use, [github.baseUrl])
 
@@ -686,7 +785,6 @@ describe('publishing', () => {
     assert.deepEqual(first.warnings, [])
     assert.deepEqual(pushes[0].branches.map(({ expected }) => expected), [null, null])
     assert.deepEqual(github.state.pulls.map(({ head, base, draft }) => [head, base, draft]), [[one, 'main', true], [two, one, true]])
-    await assert.rejects(asAda((actor) => findFrozen(host, actor, repo, one, 1)), /has forks/)
     for (const request of [
       ask({ name: one, commit: sha('d') }),
       ask({ name: one, commit: sha('b'), title: 'Changed' }),

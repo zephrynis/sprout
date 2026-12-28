@@ -277,7 +277,7 @@ const publishTool = {
   description:
     'Publishes commits and opens a draft pull request for each branch, or updates the one that is there. This is the only way ' +
     'to push. First commit your work to a local branch with a short name, or to the one you were told to go on with. Call it once the work is ready, and again after ' +
-    'later commits. On repositories with forks, use a fresh local branch for later commits and leave already published branches out of the request. ' +
+    'later commits. If you were told to go on with a pull request, always use its branch. Otherwise, on repositories with forks, use a fresh local branch for later commits and leave already published branches out of the request. ' +
     `On the code host the branch is called ${BRANCH_PREFIX}/<name>. If something is refused, the answer says why.`,
   inputSchema: {
     type: 'object',

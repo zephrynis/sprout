@@ -859,6 +859,9 @@ describe('acting for a run', () => {
       github.state.branches.set('x', sha('b'))
       await githubPublishing.repository(actor, repo)
       assert.equal(await githubPublishing.branchCommit(actor, repo, 'x'), sha('b'))
+      github.state.branches.set(`${run.branchPrefix}/x`, sha('b'))
+      github.state.protectedBranches = ['x']
+      assert.deepEqual([await githubPublishing.isProtected(actor, repo, 'x'), await githubPublishing.isProtected(actor, repo, `${run.branchPrefix}/x`)], [true, false])
       await githubPublishing.pullsFrom(actor, repo, 'x')
       await githubPublishing.pullsInto(actor, repo, 'x')
       const { query, variables } = github.state.requests.at(-1)!.body
@@ -880,6 +883,14 @@ describe('acting for a run', () => {
         [`${site}/git/ref/heads/../../../api`, {}],
         [`${site}/git/ref/heads/%2e%2e/%2e%2e/%2e%2e/contents`, {}],
         [`${site}/git/ref/heads/x?y`, {}],
+        [`${site}/branches`, {}],
+        [`${site}/branches/`, {}],
+        [`${site}/branches/..`, {}],
+        [`${site}/branches/%2e%2e`, {}],
+        [`${site}/branches/x/protection`, {}],
+        [`${site}/branches/x?y`, {}],
+        [`${site}/branches/x/protection`, { method: 'DELETE', isRead: true }],
+        [`${site}/branches/x/rename`, { method: 'POST', isRead: true, json: { new_name: 'y' } }],
         [site, { headers: { 'X-HTTP-Method-Override': 'DELETE' } }],
       ]
       for (const [address, options] of refused) {
