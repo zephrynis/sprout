@@ -135,10 +135,19 @@ async function write({ attemptId, connection }: { attemptId: string; connection:
     if (!isKnown) console.error('Writing a guide failed:', error)
     result = { failure: isKnown ? error.message : 'Something went wrong on the server.' }
   }
-  await db
-    .update(pullRequestGuides)
-    .set({ ...result, attemptId: null })
-    .where(eq(pullRequestGuides.attemptId, attemptId))
+  const save = (values: Partial<GuideRow>) =>
+    db
+      .update(pullRequestGuides)
+      .set({ ...values, attemptId: null })
+      .where(eq(pullRequestGuides.attemptId, attemptId))
+  try {
+    await save(result)
+  } catch (error) {
+    // Otherwise the page would say that it is being written until the attempt is too old. Only the cause is logged:
+    // the error around it quotes the whole guide.
+    console.error('Saving a guide failed:', error instanceof Error && error.cause instanceof Error ? error.cause.message : error)
+    await save({ failure: 'The guide could not be saved.' })
+  }
 }
 
 /**
@@ -164,7 +173,7 @@ export async function startGuide(auth: Auth, found: FoundPull, again: boolean) {
     const { files, truncated, headSha } = changes
     const { number, title, sourceBranch, targetBranch } = pull
     const work = write(claimed, headSha, { repository: name, number, title, description, sourceBranch, targetBranch, files, truncated })
-      .catch((error: unknown) => console.error('Saving a guide failed:', error))
+      .catch((error: unknown) => console.error('Saving how a guide went failed:', error))
       .finally(() => underWay.delete(work))
     underWay.add(work)
   }

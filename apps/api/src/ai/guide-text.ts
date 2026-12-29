@@ -48,6 +48,9 @@ function partOf(patch: string, room: number) {
   return end < MIN_PART ? null : patch.slice(0, end)
 }
 
+/** The first `most` characters, or one less where that would leave half an emoji. */
+const startOf = (text: string, most: number) => text.slice(0, most).replace(/[\uD800-\uDBFF]$/, '')
+
 /** The question, and which files the model does not get to see in full. */
 export function askForGuide(pull: Described) {
   let left = MAX_CHANGES
@@ -102,7 +105,7 @@ export function askForGuide(pull: Described) {
     `<${mark}>`,
     `Pull request #${pull.number} in ${pull.repository}, from ${pull.sourceBranch} into ${pull.targetBranch}`,
     `Title: ${clean(pull.title)}`,
-    `Description:\n${description.length > MAX_DESCRIPTION ? `${description.slice(0, MAX_DESCRIPTION)}\n(The rest is left out.)` : description.trim() || '(None.)'}`,
+    `Description:\n${description.length > MAX_DESCRIPTION ? `${startOf(description, MAX_DESCRIPTION)}\n(The rest is left out.)` : description.trim() || '(None.)'}`,
     ...shown,
     ...(named.length > 0
       ? [`Also changed, but not shown, because they are generated, too large, not text, or only renamed:\n${[...named.slice(0, MAX_NAMES), ...(unnamed > 0 ? [`and ${unnamed} more`] : [])].join('\n')}`]
@@ -110,7 +113,10 @@ export function askForGuide(pull: Described) {
     ...(pull.truncated ? ['The code host did not name all the files that were changed.'] : []),
     `</${mark}>`,
     'Write the guide.',
-  ].join('\n\n')
+  ]
+    .join('\n\n')
+    // Half an emoji is no valid text, and a provider can refuse the whole request for it.
+    .toWellFormed()
   return { system, text, notSeen }
 }
 
@@ -139,7 +145,8 @@ function parse(said: string) {
   return null
 }
 
-const cut = (text: string, most: number) => (text.length > most ? `${text.slice(0, most)}…` : text)
+/** Without halves of emoji, wherever they come from: Postgres does not store them. */
+const cut = (text: string, most: number) => (text.length > most ? `${startOf(text, most)}…` : text).toWellFormed()
 
 /** The guide in a model's answer, or null if there is none that makes sense. Only files that the pull request changes are kept. */
 export function readGuide(said: string, { files, truncated, notSeen }: Pick<Described, 'files' | 'truncated'> & { notSeen: string[] }): GuideContent | null {

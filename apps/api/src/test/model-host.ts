@@ -11,7 +11,8 @@ export interface Asked {
 export const aGuide = (steps: object[] = [{ title: 'Read this', body: 'It changes.', files: ['src/a.ts'] }], summary = 'It does a thing.') =>
   `Let me see.\n<guide>\n${JSON.stringify({ summary, steps })}\n</guide>`
 
-export async function startModel(key = 'sk-test-key') {
+/** Without a key, it refuses whoever sends one. */
+export async function startModel(key: string | null = 'sk-test-key') {
   const state = {
     asked: [] as Asked[],
     /** What it says. Trying it out is answered as well. */
@@ -34,7 +35,7 @@ export async function startModel(key = 'sk-test-key') {
     await state.beforeAnswer?.()
     // Real ones can repeat the request. Sprout must never pass that on.
     if (state.outage) return json({ error: { message: `SECRET ${given} ${text}` } }, state.outage)
-    if (given !== key) return json({ error: { message: `bad key ${given}` } }, 401)
+    if ((given ?? null) !== key) return json({ error: { message: `bad key ${given}` } }, 401)
     if (isAnthropic) return json({ content: [{ type: 'thinking', thinking: 'Hm.' }, { type: 'text', text: state.says }], stop_reason: state.end ?? 'end_turn' })
     if (request.url === '/v1/chat/completions') return json({ choices: [{ message: { role: 'assistant', content: state.says }, finish_reason: state.end ?? 'stop' }] })
     return json({}, 404)

@@ -14,7 +14,7 @@ const { aiConnections, aiRequests, pullRequestGuides, pullRequests, repositories
 const { anthropic, readBaseUrl } = await import('../ai/model.ts')
 const { guidesWritten } = await import('../ai/guides.ts')
 const { askForGuide, changesHash, readGuide } = await import('../ai/guide-text.ts')
-const { reencryptConnectionSecrets } = await import('../connections/credentials.ts')
+const { reencryptConnectionSecrets, sealAiKey } = await import('../connections/credentials.ts')
 const { forgetPages } = await import('../pulls/pages-cache.ts')
 const { limitsForTests } = await import('../rate-limit.ts')
 
@@ -110,7 +110,7 @@ describe('connecting a model', () => {
       ...{ allowPrivateNetwork: false, allowPrivateCode: false, dailyLimit: 50 },
     })
     const [row] = await db.select().from(aiConnections)
-    assert.doesNotMatch(JSON.stringify([connected.body, row]), new RegExp(model.key))
+    assert.doesNotMatch(JSON.stringify([connected.body, row]), new RegExp(model.key!))
     // The key still works after it was encrypted anew.
     await reencryptConnectionSecrets()
     assert.equal((await connect(owner, { apiKey: undefined, model: 'claude-other' })).status, 200)
@@ -152,6 +152,28 @@ describe('connecting a model', () => {
       assert.equal((await connect(admin, { ...moved, apiKey: 'another' })).body.connection.allowPrivateCode, false)
     } finally {
       await other.stop()
+    }
+  })
+
+  test('a key can be given up, for another server and for the same one', async () => {
+    assert.equal((await connect(admin)).status, 200)
+    const keyless = await startModel(null)
+    try {
+      const own = { provider: 'openai', baseUrl: `${keyless.baseUrl}/v1`, allowPrivateNetwork: true }
+      assert.equal((await connect(admin, { ...own, apiKey: undefined })).body.error.code, 'key_needed')
+      const moved = await connect(admin, { ...own, apiKey: null })
+      assert.deepEqual([moved.status, moved.body.connection?.hasKey], [200, false], JSON.stringify(moved.body))
+
+      // One that is stored although the server wants none.
+      const { id } = (await db.select().from(aiConnections))[0]
+      await db.update(aiConnections).set({ secrets: sealAiKey(id, 'sk-unwanted') })
+      assert.equal((await connect(admin, { ...own, apiKey: undefined })).body.error.code, 'provider_failed')
+      const dropped = await connect(admin, { ...own, apiKey: null })
+      assert.deepEqual([dropped.status, dropped.body.connection?.hasKey], [200, false], JSON.stringify(dropped.body))
+      assert.deepEqual(keyless.state.asked.map(({ key }) => key), [null, 'sk-unwanted', null])
+      assert.equal((await connect(admin, { apiKey: null })).body.error.code, 'key_needed')
+    } finally {
+      await keyless.stop()
     }
   })
 
@@ -230,6 +252,26 @@ describe('writing a guide', () => {
       assert.equal(guide.isOutdated, true)
     }
     assert.equal(await db.$count(aiRequests), 5)
+  })
+
+  test('half an emoji in the answer costs nobody their guide', async () => {
+    const { open } = await ready()
+    model.state.says = aGuide([{ title: 'Half \ud83d', body: `${'x'.repeat(5_999)}😀`, files: ['src/a.ts'] }], `${'y'.repeat(3_999)}😀 and more`)
+    const { guide, failure } = await open()
+    assert.equal(failure, null)
+    assert.equal(guide.summary, `${'y'.repeat(3_999)}…`)
+    assert.deepEqual(guide.steps, [{ title: 'Half \ufffd', body: `${'x'.repeat(5_999)}…`, files: ['src/a.ts'] }])
+  })
+
+  test('one that cannot be saved is a failure at once, and the one before stays', async () => {
+    const { open, push } = await ready()
+    await open()
+    // A path that Postgres refuses.
+    await push([FILES[0], { ...FILES[1], path: 'src/\ud83d.ts' }])
+    const { guide, failure, isWriting } = await open()
+    assert.deepEqual([failure, isWriting, guide.isOutdated], ['The guide could not be saved.', false, true])
+    await push()
+    assert.equal((await open()).failure, null)
   })
 
   test('one that was interrupted says so and can be asked for again', async () => {
@@ -380,6 +422,13 @@ describe('what the model is sent', () => {
     assert.doesNotMatch(text, new RegExp(token))
     assert.ok(text.includes('File src/c.ts'))
     assert.deepEqual(notSeen, ['src/a.ts', 'src/b.ts'])
+  })
+
+  test('no half of an emoji is sent', () => {
+    const { text } = ask([file('src/a.ts')], { title: 'Half \ud83d', description: `${'x'.repeat(9_999)}😀` })
+    assert.ok(text.isWellFormed())
+    assert.ok(text.includes(`${'x'.repeat(9_999)}\n(The rest is left out.)`))
+    assert.ok(ask([file('src/a.ts')], { description: `${'x'.repeat(9_998)}😀` }).text.includes('😀'))
   })
 
   test('of the answer only what fits the pull request is kept', () => {
