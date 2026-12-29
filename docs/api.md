@@ -121,7 +121,7 @@ Guests can work with the issues of their teams. Anything about repositories, pul
 | `GET /projects?teamId=` | List projects with their lead, teams and progress (`issueCount`, `doneCount`). With `teamId`: only projects that belong to that team or have issues in it, counting only its issues |
 | `POST /projects` | Create a project: `name`, and optionally `description`, `status`, `leadId`, `targetDate`, `teamIds`. One with no teams is for everyone except guests |
 | `GET /projects/:id`, `PATCH /projects/:id` | Read and change one project. `status` is `planned`, `in_progress`, `completed` or `cancelled`. `publicSince` is null unless the project is public |
-| `PUT /projects/:id/public` | Make a project public or private (`isPublic`). Owners only, from a browser session, and only while an administrator allows public projects. One whose teams are all private is refused with 409 `private_teams` |
+| `PUT /projects/:id/public` | Make a project public or private (`isPublic`). Owners only, from a browser session, and only while an administrator allows public projects. One whose teams are all private is refused with 409 `private_teams`, and one that is public stops being so once they all are |
 
 ### Issues
 

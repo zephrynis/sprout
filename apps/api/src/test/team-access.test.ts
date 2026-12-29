@@ -2,13 +2,13 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, before, beforeEach, describe, test } from 'node:test'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNotNull } from 'drizzle-orm'
 import { type Client, PASSWORD, closeDatabase, createClient, signUpInvited, signUpOwner, uniqueEmail } from './helpers.ts'
 
 const { db, pool } = await import('../db/client.ts')
 const {
   agentReviews, agentRuns, integrations, connections, issues, notifications, projectTeams, pullRequestEvents, pullRequestIssues, pullRequests, repositories,
-  teamMembers, workspaceMembers,
+  projects, teamMembers, teams, workspaceMembers,
 } = await import('../db/schema.ts')
 const { problemWith } = await import('../agents/runs.ts')
 const { changeStatus, requireStatus } = await import('../issue-changes.ts')
@@ -126,6 +126,8 @@ async function whileChanging<T>(changes: [string, unknown[]][], send: () => Prom
 }
 const lockRow = 'select 1 from teams where id = $1 for no key update'
 const makePrivate = 'update teams set is_private = true where id = $1'
+const lockProject = 'select 1 from projects where id = $1 for no key update'
+const makeGuest = "update workspace_members set role = 'guest' where user_id = $1"
 const takeOut = 'delete from team_members where team_id = $1 and user_id = $2'
 
 describe('teams', () => {
@@ -228,6 +230,46 @@ describe('teams', () => {
     assert.equal((await olga.get('/teams')).body.length, 2)
     assert.equal((await olga.delete(`/members/${stays.id}`)).status, 204)
     assert.equal((await olga.get('/teams')).body.length, 3)
+  })
+
+  test('is not lost if it becomes private just when its last manager is removed or made a guest', async () => {
+    const { olga, ina, max, workspaceId, ids } = setup
+    const keys = async () => (await olga.get('/teams')).body.map(({ key }: any) => key)
+    const own = await createTeam(max, 'Own', 'OWN')
+    const demoted = await whileChanging([[makePrivate, [own.id]]], () => olga.patch(`/members/${ids.max}`, { role: 'guest' }))
+    assert.equal(demoted.status, 204)
+    assert.ok((await keys()).includes('OWN'))
+
+    const inas = await createTeam(ina, 'Inas', 'INA')
+    assert.equal((await whileChanging([[makePrivate, [inas.id]]], () => olga.delete(`/members/${ids.ina}`))).status, 204)
+    assert.ok((await keys()).includes('INA'))
+
+    // The team can also be so new that the owner's request did not find it at first.
+    const { client: eve, session } = await signUpInvited(olga, 'Eve')
+    const id = randomUUID()
+    const answer = await whileChanging(
+      [
+        ['select 1 from workspace_members where user_id = $1 for share', [session.user.id]],
+        ["insert into teams (id, workspace_id, name, key, color, is_private) values ($1, $2, 'New', 'NEW', '#22d3ee', true)", [id, workspaceId]],
+        ['insert into team_members (team_id, user_id) values ($1, $2)', [id, session.user.id]],
+      ],
+      () => olga.patch(`/members/${session.user.id}`, { role: 'guest' }),
+    )
+    assert.equal(answer.status, 204)
+    assert.ok((await keys()).includes('NEW'))
+    assert.equal((await eve.get('/teams')).body.length, 1)
+  })
+
+  test('is not made by someone who is just becoming a guest', async () => {
+    const { max, ids } = setup
+    const own = await createTeam(max, 'Own', 'OWN')
+    const hidden = await whileChanging([[lockRow, [own.id]], [makeGuest, [ids.max]]], () => max.patch(`/teams/${own.id}`, { isPrivate: true }))
+    assert.equal(hidden.status, 403)
+    assert.equal(await db.$count(teams, and(eq(teams.id, own.id), eq(teams.isPrivate, false))), 1)
+    await db.update(workspaceMembers).set({ role: 'member' }).where(eq(workspaceMembers.userId, ids.max))
+    const created = await whileChanging([[makeGuest, [ids.max]]], () => max.post('/teams', { name: 'New', key: 'NEW', isPrivate: true }))
+    assert.equal(created.status, 403)
+    assert.equal(await db.$count(teams, and(eq(teams.workspaceId, setup.workspaceId), eq(teams.key, 'NEW'))), 0)
   })
 
   test('an owner who does not remove its last manager gets nowhere', async () => {
@@ -799,5 +841,80 @@ describe('public projects', () => {
     assert.deepEqual([(await share()).status, (await share()).body.error.code], [409, 'private_teams'])
     assert.equal((await olga.request('PUT', `/projects/${project}/public`, { isPublic: false })).status, 200)
     assert.equal(await db.$count(projectTeams, eq(projectTeams.projectId, project)), 1)
+  })
+
+  const share = async (client: Client, id: string) => assert.equal((await client.request('PUT', `/projects/${id}/public`, { isPublic: true })).status, 200)
+  const isShared = async (id: string) => (await db.$count(projects, and(eq(projects.id, id), isNotNull(projects.publicSince)))) === 1
+
+  test('do not come back by themselves once all their teams were private', async () => {
+    const { olga, max, eng, ops, ids } = await setUp()
+    // Showing the team again. The project has none of its issues, so nothing would have asked.
+    const first = await createProject(olga, 'First', [ops.id])
+    await share(olga, first)
+    await olga.patch(`/teams/${ops.id}`, { isPrivate: true })
+    assert.equal((await olga.get(`/projects/${first}`)).body.publicSince, null)
+    await olga.patch(`/projects/${first}`, { description: SECRET })
+    assert.equal((await olga.patch(`/teams/${ops.id}`, { isPrivate: false })).status, 200)
+    assert.equal((await read(first)).status, 404)
+
+    // Changing its teams, to others or to none, as someone who could not share it.
+    await olga.request('PUT', `/teams/${ops.id}/members/${ids.max}`)
+    for (const teamIds of [[eng.id], []]) {
+      const project = await createProject(olga, `Second ${teamIds.length}`, [ops.id])
+      await share(olga, project)
+      await olga.patch(`/teams/${ops.id}`, { isPrivate: true })
+      assert.equal((await max.patch(`/projects/${project}`, { teamIds })).status, 200)
+      assert.equal((await read(project)).status, 404)
+      assert.equal((await olga.patch(`/teams/${ops.id}`, { isPrivate: false })).status, 200)
+    }
+
+    // Losing its last team that is not private to a change of its teams.
+    const third = await createProject(olga, 'Third', [eng.id])
+    await share(olga, third)
+    await olga.patch(`/teams/${ops.id}`, { isPrivate: true })
+    assert.equal((await olga.patch(`/projects/${third}`, { teamIds: [ops.id] })).body.publicSince, null)
+    await olga.patch(`/projects/${third}`, { teamIds: [eng.id] })
+    assert.equal((await read(third)).status, 404)
+    await share(olga, third)
+    assert.equal((await read(third)).status, 200)
+  })
+
+  test('stay public while one of their teams is not private', async () => {
+    const { olga, eng, ops } = await setUp()
+    const project = await createProject(olga, 'Launch', [eng.id, ops.id])
+    await share(olga, project)
+    await olga.patch(`/teams/${ops.id}`, { isPrivate: true })
+    await olga.patch(`/projects/${project}`, { teamIds: [eng.id] })
+    assert.equal((await read(project)).status, 200)
+  })
+
+  test('stop being shared also if two things change at once', async () => {
+    const { olga, eng, ops, open } = await setUp()
+    // Both of its teams become private.
+    const both = await createProject(olga, 'Both', [eng.id, ops.id])
+    await share(olga, both)
+    assert.equal((await whileChanging([[makePrivate, [ops.id]], [lockProject, [both]]], () => olga.patch(`/teams/${eng.id}`, { isPrivate: true }))).status, 200)
+    assert.equal(await isShared(both), false)
+    for (const { id } of [eng, ops]) await olga.patch(`/teams/${id}`, { isPrivate: false })
+
+    // It gets a team that is just becoming private, as its only one.
+    const moved = await createProject(olga, 'Moved', [eng.id])
+    await share(olga, moved)
+    assert.equal((await whileChanging([[makePrivate, [ops.id]]], () => olga.patch(`/projects/${moved}`, { teamIds: [ops.id] }))).status, 200)
+    assert.equal(await isShared(moved), false)
+    await olga.patch(`/teams/${ops.id}`, { isPrivate: false })
+
+    // It is shared while its team becomes private.
+    const shared = await createProject(olga, 'Shared', [ops.id])
+    const refused = await whileChanging([[makePrivate, [ops.id]], [lockProject, [shared]]], () => olga.request('PUT', `/projects/${shared}/public`, { isPublic: true }))
+    assert.equal(refused.status, 409)
+    assert.equal(await isShared(shared), false)
+
+    // An issue of a team that is just becoming private is put in one of no team, which stays as it is.
+    const all = await createProject(olga, 'All', [])
+    await share(olga, all)
+    assert.equal((await whileChanging([[makePrivate, [eng.id]]], () => olga.patch(`/issues/${open.key}`, { projectId: all, confirmPublic: true }))).status, 200)
+    assert.equal(await db.$count(projectTeams, eq(projectTeams.projectId, all)), 0)
+    assert.equal((await read(all)).status, 200)
   })
 })

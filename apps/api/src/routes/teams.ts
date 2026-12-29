@@ -1,12 +1,12 @@
-import { and, eq, isNotNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { hasOtherManagers, lockTeam, personOf, seesTeam } from '../access.ts'
+import { hasOtherManagers, isNotGuest, lockTeam, personOf, seesTeam, stopSharingHidden } from '../access.ts'
 import { type AppEnv, type Auth, refuseGuests, requireSession } from '../auth.ts'
 import { readImageUpload } from '../avatar.ts'
 import type { Transaction } from '../connections/lock.ts'
 import { db } from '../db/client.ts'
-import { issues, projects, teamMembers, teams, users, workspaceMembers } from '../db/schema.ts'
+import { issues, projectTeams, projects, teamMembers, teams, users, workspaceMembers } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
 
 const NEW_TEAM_COLORS = ['#22d3ee', '#f87171', '#a3e635', '#c084fc', '#fbbf24']
@@ -119,6 +119,9 @@ async function changePrivacy(tx: Transaction, auth: Auth, teamId: string, isPriv
     .from(teamMembers)
     .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, auth.user.id)))
   if (!own) throw new ApiError(403, 'forbidden', 'Join the team first. Only the people in it can make it private.')
+  // They can have become a guest since the request came in. Nobody else may be there to manage the team.
+  const [manager] = await tx.select({ id: teams.id }).from(teams).where(and(eq(teams.id, teamId), isNotGuest(personOf(auth))))
+  if (!manager) throw new ApiError(403, 'forbidden', 'Guests of a workspace cannot do this.')
   if (isPrivate) return
   // Everyone in the workspace can read what was written for the team, so a person has to want it.
   requireSession(auth)
@@ -143,6 +146,14 @@ export const teamRoutes = new Hono<AppEnv>()
     const { name, key, isPrivate } = c.req.valid('json')
 
     const team = await db.transaction(async (tx) => {
+      // Nobody can make them a guest or remove them until they are in the team. See `takeOverTeams`.
+      const [creator] = await tx
+        .select({ role: workspaceMembers.role })
+        .from(workspaceMembers)
+        .where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.userId, user.id)))
+        .for('share')
+      if (!creator || creator.role === 'guest') throw new ApiError(403, 'forbidden', 'Guests of a workspace cannot do this.')
+
       const existing = await tx
         .select({ id: teams.id })
         .from(teams)
@@ -177,6 +188,9 @@ export const teamRoutes = new Hono<AppEnv>()
       await db.transaction(async (tx) => {
         if (changes.isPrivate !== undefined) await changePrivacy(tx, c.var.auth, team.id, changes.isPrivate, confirmPublic)
         await tx.update(teams).set(changes).where(eq(teams.id, team.id))
+        if (changes.isPrivate) {
+          await stopSharingHidden(tx, inArray(projects.id, tx.select({ id: projectTeams.projectId }).from(projectTeams).where(eq(projectTeams.teamId, team.id))))
+        }
       })
     }
     return c.json({ ...team, ...changes })

@@ -4,7 +4,7 @@
  *
  * All of it are conditions for a query, so that they hold at the moment something is read or changed.
  */
-import { type SQL, type SQLWrapper, and, eq, inArray, sql } from 'drizzle-orm'
+import { type SQL, type SQLWrapper, and, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import type { Auth } from './auth.ts'
 import type { Transaction } from './connections/lock.ts'
 import type { Database } from './db/client.ts'
@@ -89,21 +89,50 @@ export async function hasOtherManagers(tx: Transaction, teamId: string, userId: 
 /**
  * Takes someone's place in the private teams that nobody else could manage, before they leave the workspace or
  * become a guest. Otherwise nobody could ever see these again.
+ *
+ * Locks all of their teams, because one that is not private can be about to become it. Locking the person as well
+ * keeps them from getting another team until this is done, so the teams are read once more after that.
  */
 export async function takeOverTeams(tx: Transaction, { userId, workspaceId }: Person, successorId: string) {
-  const own = await tx
-    .select({ id: teams.id })
-    .from(teams)
-    .where(
-      and(
-        eq(teams.workspaceId, workspaceId),
-        eq(teams.isPrivate, true),
-        sql`exists (select 1 from ${teamMembers} where ${teamMembers.teamId} = ${teams.id} and ${teamMembers.userId} = ${userId})`,
-      ),
-    )
-    .orderBy(teams.id)
+  const lockOwn = () =>
+    tx
+      .select({ id: teams.id, isPrivate: teams.isPrivate })
+      .from(teams)
+      .where(
+        and(
+          eq(teams.workspaceId, workspaceId),
+          sql`exists (select 1 from ${teamMembers} where ${teamMembers.teamId} = ${teams.id} and ${teamMembers.userId} = ${userId})`,
+        ),
+      )
+      .orderBy(teams.id)
+      .for('no key update')
+  await lockOwn()
+  await tx
+    .select({ userId: workspaceMembers.userId })
+    .from(workspaceMembers)
+    .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId)))
     .for('no key update')
-  for (const { id } of own) {
-    if (!(await hasOtherManagers(tx, id, userId))) await tx.insert(teamMembers).values({ teamId: id, userId: successorId }).onConflictDoNothing()
+  for (const { id, isPrivate } of await lockOwn()) {
+    if (isPrivate && !(await hasOtherManagers(tx, id, userId))) await tx.insert(teamMembers).values({ teamId: id, userId: successorId }).onConflictDoNothing()
   }
+}
+
+// ---------------------------------------------------------------------------
+// Projects on the internet
+
+/**
+ * Ends the sharing of those of these projects whose teams are all private by now. Otherwise they would be back on the
+ * internet as soon as they get a team that is not, without anyone having asked for that. Call it after the change.
+ *
+ * Whoever changes the teams of a project, or whether one is private, locks teams before projects. The projects are
+ * locked before this looks at their teams, so that two changes at once do not both miss the other.
+ */
+export async function stopSharingHidden(tx: Transaction, which: SQL) {
+  const locked = await tx.select({ id: projects.id }).from(projects).where(which).orderBy(projects.id).for('no key update')
+  if (locked.length === 0) return
+  const ids = locked.map(({ id }) => id)
+  await tx
+    .update(projects)
+    .set({ publicSince: null, publishedById: null })
+    .where(and(inArray(projects.id, ids), isNotNull(projects.publicSince), sql`not ${seesProject('public')}`))
 }

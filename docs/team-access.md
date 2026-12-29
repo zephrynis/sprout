@@ -30,7 +30,7 @@ What someone cannot see **does not seem to exist**: a 404, or the same 400 as fo
 | Repositories, pull request pages and agents | yes | yes | no |
 | Invite people, and choose who is a guest | yes | no | no |
 
-- **A private team always has someone who can manage it.** Its last person who is not a guest cannot leave. If an owner removes that person from the workspace, or makes them a guest, the owner takes their place in the team. That is the only way an owner gets into a private team uninvited.
+- **A private team always has someone who can manage it.** Its last person who is not a guest cannot leave. If an owner removes that person from the workspace, or makes them a guest, the owner takes their place in the team, also if the team becomes private at that very moment. That is the only way an owner gets into a private team uninvited.
 - **Making a private team visible** to the workspace takes a browser session, not an API token. If it has issues in a public project, those would be on the internet from then on, so it has to be confirmed, as moving an issue into one has to be.
 - **An invite for guests** names their teams. They get those that the inviter can still see when the invite is used. An invite never changes the role of someone who is already in the workspace.
 
@@ -48,8 +48,8 @@ What someone cannot see **does not seem to exist**: a 404, or the same 400 as fo
 | **Linked pull requests** | An issue shows its pull requests (title, state and address) to everyone who sees the issue, guests too, who are sent to the code host for the rest. A pull request does not show links to hidden issues, and they cannot be linked or unlinked. |
 | **API, MCP and tokens** | A token acts as its person, with the role and teams they have at that moment. MCP calls the same API. |
 | **Agent runs and reviews** | A run is visible to those who see its issue's team, also once the issue is deleted. If its starter stops seeing the team, or becomes a guest, the run is ended, and its requests about the issue are refused at once. Reviews belong to a pull request and are visible to everyone except guests. |
-| **Public sharing** | The public page never shows a private team, its issues, or how many there are. A project whose teams are all private cannot be shared, and stops being readable if it was. |
-| **The copy in browsers** | The same rules in `sync/entities.ts`. When someone's access changes, their copy is thrown away and read anew. |
+| **Public sharing** | The public page never shows a private team, its issues, or how many there are. A project whose teams are all private cannot be shared, and one that was stops being shared for good: showing a team again or giving the project another one does not bring it back. An owner has to share it anew. |
+| **The copy in browsers** | The same rules in `sync/entities.ts`. When someone's access changes, their copy is thrown away and read anew. If their role changed, so is their session, which says what the page offers them. |
 
 ## What stays visible, on purpose
 

@@ -1,7 +1,7 @@
 import { and, eq, exists, inArray, or, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { personOf, seesProject, seesTeam } from '../access.ts'
+import { personOf, seesProject, seesTeam, stopSharingHidden } from '../access.ts'
 import { type AppEnv, type Auth, refuseGuests, requireOwner, requireSession } from '../auth.ts'
 import type { Transaction } from '../connections/lock.ts'
 import { db } from '../db/client.ts'
@@ -104,12 +104,21 @@ async function loadProjects(auth: Auth, options: { id?: string; teamId?: string 
   }))
 }
 
-/** Checks that these are teams the person sees and returns their ids without repeats. */
-async function requireTeams(auth: Auth, teamIds: string[] | undefined) {
+/**
+ * Checks that these are teams the person sees and returns their ids without repeats. Nobody can make them private
+ * until the transaction ends.
+ */
+async function requireTeams(tx: Transaction, auth: Auth, teamIds: string[] | undefined) {
   if (teamIds === undefined) return undefined
   const unique = [...new Set(teamIds)]
   if (unique.length === 0) return unique
-  const found = await db
+  await tx
+    .select({ id: teams.id })
+    .from(teams)
+    .where(and(eq(teams.workspaceId, auth.workspace.id), inArray(teams.id, unique)))
+    .orderBy(teams.id)
+    .for('share')
+  const found = await tx
     .select({ id: teams.id })
     .from(teams)
     .where(and(seesTeam(personOf(auth), teams.id), inArray(teams.id, unique)))
@@ -123,6 +132,7 @@ async function requireTeams(auth: Auth, teamIds: string[] | undefined) {
  * Records that a project belongs to a team, because one of the team's issues is in it now. Does nothing if it
  * already does. Nor in two cases where nobody asked to change who sees the project: a private team must not take a
  * project of no team away from everyone, and no team may show others a project whose teams are all private.
+ * Lock the team, and then the project, before: otherwise either can be just changing.
  */
 export async function linkProjectToTeam(database: Transaction, projectId: string, teamId: string) {
   await database.execute(sql`
@@ -168,8 +178,8 @@ export const projectRoutes = new Hono<AppEnv>()
     const auth = c.var.auth
     const { teamIds, ...input } = c.req.valid('json')
     await requireLead(auth, input.leadId)
-    const linked = await requireTeams(auth, teamIds)
     const id = await db.transaction(async (tx) => {
+      const linked = await requireTeams(tx, auth, teamIds)
       const [created] = await tx
         .insert(projects)
         .values({ workspaceId: auth.workspace.id, ...input })
@@ -197,10 +207,10 @@ export const projectRoutes = new Hono<AppEnv>()
       .where(and(eq(projects.id, id), eq(projects.workspaceId, auth.workspace.id), seesProject(personOf(auth))))
     if (!existing) throw notFound('Project')
     await requireLead(auth, changes.leadId)
-    const linked = await requireTeams(auth, teamIds)
 
     try {
       await db.transaction(async (tx) => {
+        const linked = await requireTeams(tx, auth, teamIds)
         if (Object.keys(changes).length > 0) {
           await tx.update(projects).set(changes).where(eq(projects.id, id))
         }
@@ -212,6 +222,7 @@ export const projectRoutes = new Hono<AppEnv>()
           }
           const [seen] = await tx.select({ id: projects.id }).from(projects).where(and(eq(projects.id, id), seesProject(personOf(auth))))
           if (!seen) throw new ApiError(400, 'invalid_request', 'teamIds: you could no longer see the project then. Keep one of your teams.')
+          await stopSharingHidden(tx, eq(projects.id, id))
         }
       })
     } catch (error) {
@@ -236,8 +247,8 @@ export const projectRoutes = new Hono<AppEnv>()
         if (!settings?.isAllowed) {
           throw new ApiError(403, 'public_projects_off', 'An administrator has to allow public projects first.')
         }
-      }
-      if (isPublic) {
+        // Then its teams stay as they are until it is shared, or whoever changes them sees that it is. See `stopSharingHidden`.
+        await tx.select({ id: projects.id }).from(projects).where(and(eq(projects.id, id), eq(projects.workspaceId, auth.workspace.id))).for('no key update')
         const [shown] = await tx.select({ id: projects.id }).from(projects).where(and(eq(projects.id, id), seesProject(personOf(auth)), seesProject('public')))
         const [seen] = await tx.select({ id: projects.id }).from(projects).where(and(eq(projects.id, id), seesProject(personOf(auth))))
         if (seen && !shown) throw new ApiError(409, 'private_teams', 'All teams of this project are private, so it cannot be shared.')

@@ -118,7 +118,7 @@ function TeamAccess({ team }: { team: Team }) {
           label="Private team"
           description={
             team.joined || team.isPrivate
-              ? 'Only the people in this team can see it and what is in it. Nobody can join by themselves, and workspace owners who are not in it do not see it either.'
+              ? 'Only the people in this team can see it and what is in it. Nobody can join by themselves, and workspace owners who are not in it do not see it either. A public project whose teams are all private stops being shared.'
               : 'Only the people in a private team can see it. Join this team first to make it private.'
           }
           checked={team.isPrivate}

@@ -336,11 +336,13 @@ async function requireLabels(database: Database, workspaceId: string, labelIds: 
   return found
 }
 
-async function requireProject(database: Database, who: Person, projectId: string) {
-  const [project] = await database
+/** Nobody can share the project or change its teams until the transaction ends. */
+async function requireProject(tx: Transaction, who: Person, projectId: string) {
+  const [project] = await tx
     .select({ publicSince: projects.publicSince })
     .from(projects)
     .where(and(eq(projects.workspaceId, who.workspaceId), eq(projects.id, projectId), seesProject(who)))
+    .for('share')
   if (!project) throw new ApiError(400, 'invalid_request', 'projectId: project does not exist.')
   return project
 }
@@ -487,6 +489,10 @@ export const issueRoutes = new Hono<AppEnv>()
 
     await db.transaction(async (tx) => {
       if (input.parentKey !== undefined) await lockHierarchy(tx, auth.workspace.id)
+      // Its team can become one of the project's, so nobody can make it private meanwhile. Teams are locked before issues.
+      if (input.projectId) {
+        await tx.select({ id: teams.id }).from(teams).where(inArray(teams.id, tx.select({ id: issues.teamId }).from(issues).where(isIssue(personOf(auth), key)))).for('share')
+      }
       // Before the issue, in the same order as when a status is deleted.
       const status = input.statusId
         ? await requireStatus(tx, auth.workspace.id, { id: input.statusId })
