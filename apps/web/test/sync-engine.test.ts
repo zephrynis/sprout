@@ -298,9 +298,9 @@ describe('starting over', () => {
       const answer = promise<object>()
       tab.on.bootstrap = () => answer.kept
       const old = tab.stream()
-      if (how === 'stream') tab.stream().send('reset', { reset: true, schema: 1 })
+      if (how === 'stream') tab.stream().send('reset', { reset: true, schema: 2 })
       else {
-        tab.on.changes = () => ({ reset: true, schema: 1 })
+        tab.on.changes = () => ({ reset: true, schema: 2 })
         tab.stream().send('ping', { version: 11 })
       }
       await settle()
@@ -316,7 +316,7 @@ describe('starting over', () => {
     })
   }
 
-  for (const [what, late] of [['a reset as well', { reset: true, schema: 1 }], ['from before it', change(10, 11)]] as const) {
+  for (const [what, late] of [['a reset as well', { reset: true, schema: 2 }], ['from before it', change(10, 11)]] as const) {
     test(`a reset while changes are being read, whose answer is ${what}: reads everything once, and nothing failed`, async () => {
       const tab = open()
       await tab.start()
@@ -325,7 +325,7 @@ describe('starting over', () => {
       tab.on.changes = () => changes.kept
       tab.on.bootstrap = () => all.kept
       tab.stream().send('ping', { version: 11 })
-      tab.stream().send('reset', { reset: true, schema: 1 })
+      tab.stream().send('reset', { reset: true, schema: 2 })
       changes.keep(late)
       await settle()
       assert.deepEqual([tab.engine.status().error, tab.engine.isBehind(), tab.done()], [null, true, ['changes 10', 'close', 'bootstrap']])
@@ -337,10 +337,10 @@ describe('starting over', () => {
 
   test('an API that resets again and again is not asked for everything in a loop', async () => {
     const tab = open()
-    tab.on.changes = () => ({ reset: true, schema: 1 })
+    tab.on.changes = () => ({ reset: true, schema: 2 })
     await tab.start()
     for (let i = 0; i < 300; i++) {
-      if (tab.stream().isOpen) tab.stream().send('reset', { reset: true, schema: 1 })
+      if (tab.stream().isOpen) tab.stream().send('reset', { reset: true, schema: 2 })
       await tab.clock.pass(SECOND)
     }
     const asked = tab.done().filter((one) => one === 'bootstrap').length
@@ -349,7 +349,7 @@ describe('starting over', () => {
 
   test('nor is one whose stream ends each time as well', async () => {
     const tab = open()
-    tab.on.changes = () => ({ reset: true, schema: 1 })
+    tab.on.changes = () => ({ reset: true, schema: 2 })
     await tab.start()
     for (let i = 0; i < 600; i++) {
       for (let j = 0; j < 5; j++) {
@@ -364,7 +364,7 @@ describe('starting over', () => {
 
   test('the API knows newer rows: loads the page anew, and goes no further', async () => {
     const tab = open({ kept })
-    tab.on.changes = () => ({ reset: true, schema: 2 })
+    tab.on.changes = () => ({ reset: true, schema: 3 })
     tab.on.loadAnew = () => true
     await tab.start()
     await tab.clock.pass(600 * SECOND)
@@ -373,7 +373,7 @@ describe('starting over', () => {
 
   test('if that brought back the same page, it waits, says so, and never uses rows it does not know', async () => {
     const tab = open()
-    tab.on.bootstrap = () => everything({ issue: [issue('1', { title: 'Newer' })] }, { schema: 2 })
+    tab.on.bootstrap = () => everything({ issue: [issue('1', { title: 'Newer' })] }, { schema: 3 })
     await tab.start()
     assert.deepEqual(tab.state(), ['failed', false])
     assert.match(tab.engine.status().error.message, /has been updated/)
@@ -386,8 +386,8 @@ describe('starting over', () => {
   for (const [what, saved] of [['with something to show', kept], ['with nothing yet', null]] as const) {
     test(`the API knows older rows, ${what}: waits until the update is through`, async () => {
       const tab = open({ kept: saved })
-      let schema = 0
-      tab.on.changes = ({ version }) => (schema === 1 ? change(version, 8) : { reset: true, schema })
+      let schema = 1
+      tab.on.changes = ({ version }) => (schema === 2 ? change(version, 8) : { reset: true, schema })
       tab.on.bootstrap = () => everything({ issue: [issue('1', { title: 'Older' })] }, { schema })
       await tab.start()
       assert.deepEqual([tab.state(), tab.titles()], saved ? [['ready', false], ['Saved']] : [['failed', false], []])
@@ -395,7 +395,7 @@ describe('starting over', () => {
       await tab.clock.pass(20 * SECOND)
       assert.ok(!tab.log.some((one) => one.startsWith('load anew')))
       assert.ok(tab.done().length < 8)
-      schema = 1
+      schema = 2
       await tab.clock.pass(30 * SECOND)
       assert.deepEqual([tab.state(), tab.titles()], [['ready', true], [saved ? 'Version 8' : 'Older']])
     })

@@ -1,9 +1,10 @@
 /** Changes to an issue that people, agents and merged pull requests can make, with their timeline entry and news in inboxes. */
-import { and, asc, eq, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Transaction } from './connections/lock.ts'
-import { type Attachment, issueEvents, issueStatuses, issues } from './db/schema.ts'
-import { ApiError } from './http.ts'
+import type { Database } from './db/client.ts'
+import { type Attachment, issueEvents, issueRelations, issueStatuses, issues } from './db/schema.ts'
+import { ApiError, notFound } from './http.ts'
 import { newlyMentioned } from './mentions.ts'
 import { notify } from './notify.ts'
 
@@ -120,7 +121,7 @@ export async function changeStatus(tx: Transaction, issue: Issue, status: Awaite
 
 /**
  * Keeps issues one level deep. Whether an issue can get a parent depends on other issues than the ones that change,
- * so everything that sets or removes a parent, or deletes an issue, or changes the statuses, waits here for its turn in the workspace.
+ * so everything that sets or removes a parent or a relation, or deletes an issue, or changes the statuses, waits here for its turn in the workspace.
  * Take it before locking any issue.
  */
 export async function lockHierarchy(tx: Transaction, workspaceId: string) {
@@ -147,18 +148,94 @@ export async function requireParent(tx: Transaction, workspaceId: string, parent
   return parent
 }
 
+/** What another issue is to one: it blocks it, waits for it, or is only related. */
+export const RELATION_TYPES = ['blocked_by', 'blocking', 'related'] as const
+export type RelationType = (typeof RELATION_TYPES)[number]
+/** The same relation, as the other issue has it. */
+const MIRRORED = { blocked_by: 'blocking', blocking: 'blocked_by', related: 'related' } as const satisfies Record<RelationType, RelationType>
+
+/** The issues that one has a relation with, oldest first. */
+export async function relationsOf(database: Pick<Database, 'select'>, workspaceId: string, issueId: string) {
+  const rows = await database
+    .select({ id: issues.id, key: issues.key, title: issues.title, status: issues.status, firstId: issueRelations.issueId, stored: issueRelations.type })
+    .from(issueRelations)
+    .innerJoin(
+      issues,
+      or(
+        and(eq(issueRelations.issueId, issueId), eq(issues.id, issueRelations.otherId)),
+        and(eq(issueRelations.otherId, issueId), eq(issues.id, issueRelations.issueId)),
+      ),
+    )
+    // The workspace is compared as well, so that nothing could ever show an issue from another one.
+    .where(eq(issues.workspaceId, workspaceId))
+    .orderBy(asc(issues.createdAt), asc(issues.id))
+  return rows.map(({ firstId, stored, ...issue }) => ({
+    issue,
+    type: (stored === 'related' ? 'related' : firstId === issueId ? 'blocking' : 'blocked_by') as RelationType,
+  }))
+}
+
 /**
- * Deletes an issue. Its sub-issues stay, and their history says that they have lost their parent. Returns the
- * attachments it had, whose files are to be removed once this is committed, or null if there is no such issue.
+ * Makes `otherKey` something else to the issue, or nothing with null. Both have it in their history, unless it was so
+ * already.
+ */
+export async function setRelation(tx: Transaction, workspaceId: string, key: string, otherKey: string, type: RelationType | null, by: Author) {
+  await lockHierarchy(tx, workspaceId)
+  // In a fixed order, as when a merged pull request closes several.
+  const found = await tx
+    .select({ id: issues.id, key: issues.key })
+    .from(issues)
+    .where(or(isIssue(workspaceId, key), isIssue(workspaceId, otherKey)))
+    .orderBy(issues.id)
+    .for('no key update')
+  const named = (keyOrId: string) => found.find((issue) => issue.key === keyOrId || issue.id === keyOrId.toLowerCase())
+  const [issue, other] = [named(key), named(otherKey)]
+  if (!issue || !other) throw notFound('Issue')
+  if (issue.id === other.id) throw new ApiError(400, 'invalid_request', 'An issue cannot have a relation with itself.')
+
+  const before = (await relationsOf(tx, workspaceId, issue.id)).find((relation) => relation.issue.id === other.id)?.type ?? null
+  if (before === type) return
+  if (before) {
+    await tx
+      .delete(issueRelations)
+      .where(
+        or(
+          and(eq(issueRelations.issueId, issue.id), eq(issueRelations.otherId, other.id)),
+          and(eq(issueRelations.issueId, other.id), eq(issueRelations.otherId, issue.id)),
+        ),
+      )
+  }
+  if (type) {
+    const [first, second] = type === 'blocked_by' ? [other, issue] : [issue, other]
+    await tx.insert(issueRelations).values({ issueId: first.id, otherId: second.id, type: type === 'related' ? 'related' : 'blocks' })
+  }
+  const now = (type ?? before)!
+  const what = type ? 'added' : 'removed'
+  await tx.insert(issueEvents).values([
+    { issueId: issue.id, type: `${now}_${what}` as const, ...signed(by), target: other.key },
+    { issueId: other.id, type: `${MIRRORED[now]}_${what}` as const, ...signed(by), target: issue.key },
+  ])
+  await tx.update(issues).set({ updatedAt: new Date() }).where(inArray(issues.id, [issue.id, other.id]))
+}
+
+/**
+ * Deletes an issue. Its sub-issues and those it had a relation with stay, and their history says what they have lost.
+ * Returns the attachments it had, whose files are to be removed once this is committed, or null if there is no such issue.
  */
 export async function deleteIssue(tx: Transaction, workspaceId: string, key: string, by: Author) {
   await lockHierarchy(tx, workspaceId)
-  const [issue] = await tx
+  const [found] = await tx.select({ id: issues.id }).from(issues).where(isIssue(workspaceId, key))
+  if (!found) return null
+  const related = (await relationsOf(tx, workspaceId, found.id)).map((relation) => relation.issue.id)
+  // Everything that changes below, at once and in a fixed order, as when a merged pull request closes several.
+  // From here on nobody can comment, so no attachment is missed.
+  const locked = await tx
     .select({ id: issues.id, key: issues.key })
     .from(issues)
-    .where(isIssue(workspaceId, key))
-    // From here on nobody can comment, so no attachment is missed.
+    .where(or(inArray(issues.id, [found.id, ...related]), eq(issues.parentId, found.id)))
+    .orderBy(issues.id)
     .for('update')
+  const issue = locked.find(({ id }) => id === found.id)
   if (!issue) return null
   const comments = await tx.select({ attachments: issueEvents.attachments }).from(issueEvents).where(eq(issueEvents.issueId, issue.id))
   const orphans = await tx
@@ -170,6 +247,13 @@ export async function deleteIssue(tx: Transaction, workspaceId: string, key: str
     await tx
       .insert(issueEvents)
       .values(orphans.map(({ id }) => ({ issueId: id, type: 'parent_removed' as const, ...signed(by), target: issue.key })))
+  }
+  const relations = await relationsOf(tx, workspaceId, issue.id)
+  if (relations.length > 0) {
+    await tx
+      .insert(issueEvents)
+      .values(relations.map(({ issue: { id }, type }) => ({ issueId: id, type: `${MIRRORED[type]}_removed` as const, ...signed(by), target: issue.key })))
+    await tx.update(issues).set({ updatedAt: new Date() }).where(inArray(issues.id, relations.map((relation) => relation.issue.id)))
   }
   await tx.delete(issues).where(eq(issues.id, issue.id))
   return comments.flatMap((comment) => comment.attachments)

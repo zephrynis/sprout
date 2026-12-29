@@ -2,9 +2,11 @@ import {
   ArrowRight02Icon,
   ArrowTurnBackwardIcon,
   AtIcon,
+  BlockedIcon,
   BotIcon,
   Comment01Icon,
   HierarchyIcon,
+  Link01Icon,
   PlusSignCircleIcon,
   Tag01Icon,
   UserIcon,
@@ -19,8 +21,10 @@ import type { ActivityEvent, ActivityType, WorkspaceStatus } from '@/lib/types'
 import { AttachmentList } from './attachments'
 import { CommentComposer } from './comment-composer'
 import styles from './issue-activity.module.css'
-import { StatusGlyph, categoryOf } from './issue-meta'
+import { StatusGlyph, categoryOf, describeRelation } from './issue-meta'
 import { useUnsent } from './unsent-comments'
+
+const describeRelated = ({ type, target }: ActivityEvent) => describeRelation(type as Parameters<typeof describeRelation>[0], target)
 
 const EVENT: Record<ActivityType, { icon: typeof UserIcon; describe: (event: ActivityEvent) => string }> = {
   created: { icon: PlusSignCircleIcon, describe: () => 'created the issue' },
@@ -34,6 +38,12 @@ const EVENT: Record<ActivityType, { icon: typeof UserIcon; describe: (event: Act
   parent_set: { icon: HierarchyIcon, describe: (event) => `made it a sub-issue of ${event.target ?? 'another issue'}` },
   parent_removed: { icon: HierarchyIcon, describe: (event) => `removed it from ${event.target ?? 'its parent issue'}` },
   mentioned: { icon: AtIcon, describe: (event) => `mentioned ${event.target ?? 'someone'} in the description` },
+  blocked_by_added: { icon: BlockedIcon, describe: describeRelated },
+  blocked_by_removed: { icon: BlockedIcon, describe: describeRelated },
+  blocking_added: { icon: BlockedIcon, describe: describeRelated },
+  blocking_removed: { icon: BlockedIcon, describe: describeRelated },
+  related_added: { icon: Link01Icon, describe: describeRelated },
+  related_removed: { icon: Link01Icon, describe: describeRelated },
   commented: { icon: Comment01Icon, describe: () => 'commented' },
 }
 

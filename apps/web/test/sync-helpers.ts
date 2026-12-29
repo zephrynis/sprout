@@ -28,7 +28,7 @@ export const member = (id: string, more = {}) => ({ id, name: `Member ${id}`, em
 export const project = (id: string, more = {}) => ({ id, name: `Project ${id}`, description: '', status: 'planned', targetDate: null, publicSince: null, createdAt: day(1), lead: null, teamIds: [], ...more })
 /** Its status is the one named like the category, unless `more` says otherwise. */
 export const issue = (id: string, more: { status?: string } & Record<string, unknown> = {}) => ({
-  id, key: `ENG-${id}`, teamId: 'eng', title: `Issue ${id}`, status: 'todo', statusId: more.status ?? 'todo', priority: 'none', assigneeId: null, projectId: null, parentId: null, deadline: null, labelIds: [], createdAt: day(1), updatedAt: day(1), ...more,
+  id, key: `ENG-${id}`, teamId: 'eng', title: `Issue ${id}`, status: 'todo', statusId: more.status ?? 'todo', priority: 'none', assigneeId: null, projectId: null, parentId: null, deadline: null, labelIds: [], blockedByIds: [], blockingIds: [], relatedIds: [], createdAt: day(1), updatedAt: day(1), ...more,
 })
 export const repository = (id: string, more = {}) => ({
   id, name: `acme/${id}`, url: null, private: false, defaultBranch: 'main', connectionId: 'connection', integration: { id: 'github', name: 'GitHub', provider: 'github' }, isRead: true, error: null, ...more,
@@ -39,7 +39,7 @@ export const pull = (id: string, more = {}) => ({
 export const news = (id: string, more = {}) => ({ id, type: 'assignment', read: false, createdAt: day(1), issueId: '1', eventId: 'event', actor: { id: 'ada', name: 'Ada' }, agentRunId: null, isReply: false, target: null, excerpt: null, ...more })
 
 const NONE = { team: [], status: ['backlog', 'todo', 'in_progress', 'done'].map((id) => status(id)), label: [], member: [], project: [], issue: [], repository: [], pull: [], notification: [] }
-export const everything = (rows: Record<string, unknown[]> = {}, { version = 10, epoch = 'first', schema = 1 } = {}) => ({ schema, epoch, version, rows: { ...NONE, ...rows } })
+export const everything = (rows: Record<string, unknown[]> = {}, { version = 10, epoch = 'first', schema = 2 } = {}) => ({ schema, epoch, version, rows: { ...NONE, ...rows } })
 
 /** Lets everything run that does not wait for time to pass. */
 export const settle = async () => {

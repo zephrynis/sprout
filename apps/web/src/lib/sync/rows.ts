@@ -4,7 +4,7 @@ import type { ChecksState, HostUser, ReviewState } from '@/lib/api/pull-requests
 import type { IssuePriority, IssueStatus, Named, PullRequestState, WorkspaceStatus } from '@/lib/types'
 
 /** The shape of the rows that this page was made for. Goes up together with the API's. */
-export const SCHEMA = 1
+export const SCHEMA = 2
 
 export type NotificationRow = { id: string; read: boolean; createdAt: string } & (
   | {
@@ -79,6 +79,9 @@ export interface Rows {
     parentId: string | null
     deadline: string | null
     labelIds: string[]
+    blockedByIds: string[]
+    blockingIds: string[]
+    relatedIds: string[]
     createdAt: string
     updatedAt: string
   }

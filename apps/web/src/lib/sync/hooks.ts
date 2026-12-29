@@ -6,7 +6,7 @@ import { type ListedPullRequest, hostAccountQuery } from '@/lib/api/pull-request
 import { issueQuery } from '@/lib/api/queries'
 import { queryClient } from '@/lib/query-client'
 import { useSession } from '@/lib/session'
-import type { Issue, WorkspaceStatus } from '@/lib/types'
+import type { Issue, RelationType, WorkspaceStatus } from '@/lib/types'
 import { sync } from './browser'
 import type { SyncChanges } from './changes'
 import { withDetail } from './detail'
@@ -48,7 +48,7 @@ export const useIssues = (filter?: IssueFilter) => useCopy(({ views }) => views.
 const useOne = <T>(read: (running: Running) => T | null) => useCopy((running) => read(running) ?? (running.engine.isBehind() ? undefined : null))
 
 /**
- * One issue, with its sub-issues and pull requests, but no description or timeline. Null if there is none, and
+ * One issue, with its sub-issues, relations and pull requests, but no description or timeline. Null if there is none, and
  * undefined until that is certain. The key of a new issue is a guess until it has been created, so a page that
  * can show one goes by its id.
  */
@@ -213,6 +213,13 @@ export const useUpdateIssue = (keyOrId: string, { isSilent = false } = {}) =>
 /** The same for lists, where any issue can be changed. */
 export const useUpdateListedIssue = ({ isSilent = false } = {}) =>
   useChange((changes, { id, patch }: { id: string; patch: IssuePatch }) => changes.updateIssue(id, patch), !isSilent && ISSUE_FAILURE)
+
+/** Says what one issue is to another, or with null that it is nothing any more. Shows on both at once. */
+export const useSetRelation = () =>
+  useChange(
+    (changes, relation: { id: string; otherId: string; type: RelationType | null }) => changes.setRelation(relation),
+    'The relation could not be saved, so it is back as it was. Try again.',
+  )
 
 /** Deletes an issue, given its id or key. Hooks that show it answer with null from then on. */
 export const useDeleteIssue = (keyOrId: string) => useChange((changes, _input: void) => changes.deleteIssue(keyOrId))

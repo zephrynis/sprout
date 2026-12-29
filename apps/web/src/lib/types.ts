@@ -35,6 +35,9 @@ export interface IssueRef {
   status: IssueStatus
 }
 
+/** What another issue is to one: it has to be finished first, waits for this one, or is only related. */
+export type RelationType = 'blocked_by' | 'blocking' | 'related'
+
 /** A sub-issue, as its parent lists it. */
 export interface SubIssue extends IssueRef {
   statusName: string
@@ -81,7 +84,7 @@ export interface Issue {
   /** Oldest first. Empty in lists, which only have the counts. */
   subIssues: SubIssue[]
   linkedPullRequests: PullRequestRef[]
-  /** Issues that must be finished before this one can be. */
+  /** Issues that must be finished before this one can be. Like the next two, empty in lists. */
   blockedBy: IssueRef[]
   /** Issues that are waiting on this one. */
   blocking: IssueRef[]
@@ -124,6 +127,7 @@ export type ActivityType =
   | 'parent_set'
   | 'parent_removed'
   | 'mentioned'
+  | `${RelationType}_${'added' | 'removed'}`
 
 /** A reply in the thread under a comment. */
 export interface Reply {
@@ -152,7 +156,7 @@ export interface ActivityEvent {
   time: string
   /** Set if merging this pull request did it. Left out on public pages. */
   mergedPullRequest?: { id: string; number: number }
-  /** What the event points at: the person assigned, the new status or label, the key of the parent issue, or who is mentioned. */
+  /** What the event points at: the person assigned, the new status or label, the key of the parent issue or of a related one, or who is mentioned. */
   target?: string
   /** Text written by the actor, for comments. */
   body?: string

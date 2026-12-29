@@ -32,7 +32,14 @@ export const issueEventType = pgEnum('issue_event_type', [
   'parent_set',
   'parent_removed',
   'mentioned',
+  'blocked_by_added',
+  'blocked_by_removed',
+  'blocking_added',
+  'blocking_removed',
+  'related_added',
+  'related_removed',
 ])
+export const issueRelationType = pgEnum('issue_relation_type', ['blocks', 'related'])
 
 export const workspaceRole = pgEnum('workspace_role', ['owner', 'member'])
 export const notificationType = pgEnum('notification_type', ['assignment', 'comment', 'status', 'pull_request', 'agent', 'mention'])
@@ -540,6 +547,31 @@ export const issueLabels = pgTable(
   (table) => [primaryKey({ columns: [table.issueId, table.labelId] })],
 )
 
+/**
+ * Issues of one workspace that have to do with each other. Two issues have at most one relation, which is stored once
+ * and shows on both. Take `lockHierarchy` before changing any.
+ */
+export const issueRelations = pgTable(
+  'issue_relations',
+  {
+    /** The one that blocks the other. If they are only related, either of the two. */
+    issueId: uuid()
+      .notNull()
+      .references(() => issues.id, { onDelete: 'cascade' }),
+    otherId: uuid()
+      .notNull()
+      .references(() => issues.id, { onDelete: 'cascade' }),
+    type: issueRelationType().notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.issueId, table.otherId] }),
+    uniqueIndex('issue_relations_pair_index').on(sql`least(${table.issueId}, ${table.otherId})`, sql`greatest(${table.issueId}, ${table.otherId})`),
+    index().on(table.otherId),
+    check('issue_relations_not_itself', sql`${table.issueId} <> ${table.otherId}`),
+  ],
+)
+
 export interface Attachment {
   /** What its file is stored under. Missing on those from before files were kept. */
   id?: string
@@ -569,7 +601,7 @@ export const issueEvents = pgTable(
     agentRequestId: uuid(),
     /** Set if merging this pull request did it. The actor is who merged it, if Sprout knows them. */
     pullRequestId: uuid().references((): AnyPgColumn => pullRequests.id, { onDelete: 'set null' }),
-    /** Display text for what the event points at: the new status, assignee or label, the key of the parent issue, or who is mentioned. */
+    /** Display text for what the event points at: the new status, assignee or label, the key of the parent issue or of a related one, or who is mentioned. */
     target: text(),
     body: text(),
     /** The files themselves are kept elsewhere; see `attachments.ts`. */

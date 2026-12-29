@@ -47,7 +47,7 @@ The token is shown once. It can do what you can do in that workspace, so treat i
 | --- | --- |
 | `get_workspace` | The workspace, who the token acts as, and its teams, members, statuses, labels and projects, and which of those are public |
 | `list_issues` | Lists issues, filtered by team, status, priority, assignee, label, project, parent or search text |
-| `get_issue` | One issue in full, with its parent or sub-issues, activity, comments and replies |
+| `get_issue` | One issue in full, with its parent or sub-issues, relations, activity, comments and replies |
 | `create_issue` | Creates an issue in a team, or a sub-issue with `parent` |
 | `update_issue` | Changes an issue's title, description, status, priority, assignee, labels, project, deadline or parent |
 | `add_comment` | Comments on an issue, or replies to a comment |

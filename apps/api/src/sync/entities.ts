@@ -16,6 +16,7 @@ import {
   integrations,
   issueEvents,
   issueLabels,
+  issueRelations,
   issueStatuses,
   issues,
   labels,
@@ -33,7 +34,7 @@ import {
 } from '../db/schema.ts'
 
 /** Raise this when rows change their shape or `show` leaves out more or less, so that copies are read anew. The web app has the same number. */
-export const SYNC_SCHEMA = 1
+export const SYNC_SCHEMA = 2
 
 export interface Person {
   userId: string
@@ -168,6 +169,13 @@ const issue = kind({
         createdAt: issues.createdAt,
         updatedAt: issues.updatedAt,
         labelIds: idsFrom(sql`select json_agg(${issueLabels.labelId} order by ${issueLabels.labelId}) from ${issueLabels} where ${issueLabels.issueId} = ${issues.id}`),
+        blockedByIds: idsFrom(sql`select json_agg(${issueRelations.issueId} order by ${issueRelations.issueId}) from ${issueRelations} where ${issueRelations.otherId} = ${issues.id} and ${issueRelations.type} = 'blocks'`),
+        blockingIds: idsFrom(sql`select json_agg(${issueRelations.otherId} order by ${issueRelations.otherId}) from ${issueRelations} where ${issueRelations.issueId} = ${issues.id} and ${issueRelations.type} = 'blocks'`),
+        relatedIds: idsFrom(sql`
+          select json_agg(found.id order by found.id) from (
+            select ${issueRelations.otherId} as id from ${issueRelations} where ${issueRelations.issueId} = ${issues.id} and ${issueRelations.type} = 'related'
+            union all select ${issueRelations.issueId} from ${issueRelations} where ${issueRelations.otherId} = ${issues.id} and ${issueRelations.type} = 'related'
+          ) found`),
       })
       .from(issues)
       .where(and(eq(issues.workspaceId, workspaceId), ids ? inArray(issues.id, ids) : undefined)),

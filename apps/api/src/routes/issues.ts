@@ -22,7 +22,19 @@ import {
   workspaceMembers,
 } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
-import { addComment, announceMentions, deleteIssue, isIssue, lockHierarchy, requireParent, requireStatus } from '../issue-changes.ts'
+import {
+  RELATION_TYPES,
+  type RelationType,
+  addComment,
+  announceMentions,
+  deleteIssue,
+  isIssue,
+  lockHierarchy,
+  relationsOf,
+  requireParent,
+  requireStatus,
+  setRelation,
+} from '../issue-changes.ts'
 import { notify } from '../notify.ts'
 import { pullRequestsOf } from '../pulls/links.ts'
 import { linkProjectToTeam } from './projects.ts'
@@ -71,6 +83,9 @@ const updateIssueBody = z
     confirmPublic: z.boolean(),
   })
   .partial()
+
+/** What the other issue is to the one in the address. */
+const relationBody = z.object({ type: z.enum(RELATION_TYPES) })
 
 const tooLarge = `A file can be at most ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB.`
 const uploadBody = z.object({
@@ -243,9 +258,14 @@ async function loadSubIssues(database: Database, workspaceId: string, parentId: 
 async function loadIssueDetail(database: Database, auth: Auth, key: string) {
   const [issue] = await loadIssues(database, isIssue(auth.workspace.id, key))
   if (!issue) throw notFound('Issue')
+  const relations = await relationsOf(database, auth.workspace.id, issue.id)
+  const related = (type: RelationType) => relations.filter((relation) => relation.type === type).map((relation) => relation.issue)
   return {
     ...issue,
     subIssues: await loadSubIssues(database, auth.workspace.id, issue.id),
+    blockedBy: related('blocked_by'),
+    blocking: related('blocking'),
+    related: related('related'),
     activity: await loadActivity(database, issue.id, issue.key),
     pullRequests: await pullRequestsOf(database, issue.id),
   }
@@ -565,6 +585,22 @@ export const issueRoutes = new Hono<AppEnv>()
     if (!attachments) throw notFound('Issue')
     await removeFiles(attachments)
     return c.body(null, 204)
+  })
+
+  /** Says what another issue is to this one. It takes the place of what it was before. Returns the updated issue. */
+  .put('/:key/relations/:other', jsonBody(relationBody), async (c) => {
+    const { workspace, user } = c.var.auth
+    const { key, other } = c.req.param()
+    const { type } = c.req.valid('json')
+    await db.transaction((tx) => setRelation(tx, workspace.id, key, other, type, { userId: user.id }))
+    return c.json(await loadIssueDetail(db, c.var.auth, key))
+  })
+
+  .delete('/:key/relations/:other', async (c) => {
+    const { workspace, user } = c.var.auth
+    const { key, other } = c.req.param()
+    await db.transaction((tx) => setRelation(tx, workspace.id, key, other, null, { userId: user.id }))
+    return c.json(await loadIssueDetail(db, c.var.auth, key))
   })
 
   /** The first step of attaching a file. Answers where to PUT it, after which a comment can name its `id`. */

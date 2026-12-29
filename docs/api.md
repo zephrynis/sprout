@@ -124,7 +124,8 @@ Wherever the API takes the key of an issue, such as `ENG-142`, it also takes its
 | --- | --- |
 | `GET /issues?teamId=&projectId=&parentKey=` | List issues, optionally for one team, one project or the sub-issues of one issue. Each has its `parent` (`id`, `key`, `title` and `status`, or null) and how many sub-issues it has (`subIssueCount`, `subIssueDoneCount`) |
 | `POST /issues` | Create an issue. With `parentKey` it becomes a [sub-issue](#sub-issues). It gets the `id` you send, if any, which has to be a new UUID. Sending the same one again, whatever else the request says, changes nothing and answers 200 instead of 201, with the issue as it is now. 409 `id_taken` if anything else has that id |
-| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue. Reading includes its linked pull requests and its `subIssues` (`id`, `key`, `title`, `status`, `statusName`, `priority` and `assignee`). Changing `parentKey` moves it under another issue, or under none with null. Moving an issue into a public project needs a browser session and `confirmPublic: true`. An entry of its `activity` that has an `agentRunId`, also a reply, was made by an agent for the `actor`, in that run |
+| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue. Reading includes its linked pull requests and its `subIssues` (`id`, `key`, `title`, `status`, `statusName`, `priority` and `assignee`), and its [relations](#relations). Changing `parentKey` moves it under another issue, or under none with null. Moving an issue into a public project needs a browser session and `confirmPublic: true`. An entry of its `activity` that has an `agentRunId`, also a reply, was made by an agent for the `actor`, in that run |
+| `PUT /issues/:key/relations/:other`, `DELETE /issues/:key/relations/:other` | Say what another issue is to this one, with `type`: `blocked_by`, `blocking` or `related`, or remove the [relation](#relations). Both answer with the issue |
 | `POST /issues/:key/comments` | Add a comment, or a reply with `parentId`. `attachmentIds` names up to 20 files that were uploaded for it; `body` can then be empty |
 | `POST /issues/:key/attachments` | Start uploading a file for a comment on this issue: `name` and `size` in bytes, at most 25 MB. Answers with its `id` and an `uploadUrl` |
 | `PUT <uploadUrl>` | Send the file itself, with the content type `application/octet-stream`. If the address starts with `/api`, it needs the session or token like any other. Otherwise it is one in a bucket that works for five minutes, and must not get them. A file that no comment names within a day is removed |
@@ -150,6 +151,14 @@ A sub-issue is an ordinary issue with a parent, which can be in another team of 
 
 Deleting a parent keeps its sub-issues, without a parent. Finishing all of them does not change the parent's status. The `activity` of a sub-issue has an entry `parent_set` when it gets a parent, and `parent_removed` when it loses it, with the key of the parent as the `target`. A sub-issue does not follow its parent into a project, or into a public one.
 
+#### Relations
+
+An issue has three lists of other issues in the same workspace, each with their `id`, `key`, `title` and `status`: `blockedBy` has to be finished first, `blocking` waits for this one, and `related` just has to do with it. They are only part of a single issue, not of lists.
+
+Two issues have at most one relation, which shows on both. Setting another one, from either side, takes its place. Setting one that is there already, or removing one that is not, changes nothing. An issue cannot have a relation with itself (400), and issues that do not exist are answered with 404. Relations are only shown: nothing keeps a blocked issue from being finished, and blockers may form a circle.
+
+The `activity` of both issues has an entry when a relation is added or removed: `blocked_by_added`, `blocking_added`, `related_added`, and the same with `_removed`, with the key of the other issue as the `target`. One that takes the place of another only has the entry for the new one. Deleting an issue removes its relations.
+
 ### Public projects
 
 Anyone can read these, without a session. They are the only thing that a visitor sees of a workspace, and an issue is there exactly as long as it is in the project. Whatever is not public answers `404`.
@@ -159,7 +168,7 @@ Anyone can read these, without a session. They are the only thing that a visitor
 | `GET /public/projects/:id` | The project with its lead, teams and progress, and up to 500 of its issues, open ones first. `truncated` says if there are more |
 | `GET /public/projects/:id/issues/:key` | One issue with its description, activity, comments and linked pull requests. Those in private repositories are left out, and so are those that only mention the issue, unless they were merged or opened with an account that is connected to the workspace. `isAgent` marks what an agent did for the `actor` |
 
-People are shown by name only. Parents and sub-issues are left out, also from the `activity`, as they can be outside the project. So are the entries about [mentions](#mentions).
+People are shown by name only. Parents, sub-issues and relations are left out, also from the `activity`, as they can be outside the project. So are the entries about [mentions](#mentions).
 
 ### Pull requests
 

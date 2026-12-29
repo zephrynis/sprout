@@ -19,7 +19,7 @@ An issue's description and timeline, and the top of a pull request's page, are r
 
 ## How a change is noticed
 
-`apps/api/drizzle/0034_sync.sql` adds two tables and the triggers that fill them. `0035_sync_access.sql` replaces some of them.
+`apps/api/drizzle/0034_sync.sql` adds two tables and the triggers that fill them. `0035_sync_access.sql` replaces some of them, and `0037_issue_relations.sql` adds one.
 
 - `sync_heads` has one row for each workspace, with its `version`. Every transaction that changes something synced raises it by one.
 - `sync_changes` has one row for each item that ever changed, with the version of its latest change. It points at the item and holds nothing of it, so it does not grow with every edit. A deleted item keeps its row for 30 days, marked as deleted. `pruned_to` in `sync_heads` is the highest version that was removed.
@@ -71,10 +71,10 @@ All of them need a browser session, and say whom the page shows: `X-Sprout-Viewe
 Everything, read at one moment.
 
 ```json
-{ "schema": 1, "epoch": "…", "version": 41, "rows": { "team": [], "label": [], "member": [], "project": [], "issue": [], "repository": [], "pull": [], "notification": [] } }
+{ "schema": 2, "epoch": "…", "version": 41, "rows": { "team": [], "label": [], "member": [], "project": [], "issue": [], "repository": [], "pull": [], "notification": [] } }
 ```
 
-### `GET /api/sync/changes?since=41&epoch=…&schema=1`
+### `GET /api/sync/changes?since=41&epoch=…&schema=2`
 
 What changed after that version.
 
@@ -84,9 +84,9 @@ What changed after that version.
 
 Entities without changes are left out. Rows are whole and as they are at version `to`, so applying an answer twice does no harm. A client applies one only if `from` is not above the version it has.
 
-It answers `{ "reset": true, "schema": 1 }` if it cannot tell: `since` is older than what was removed or newer than the workspace, too much has changed, the person may see something else than they could then, or `epoch` or `schema` is another one. The client then reads everything again.
+It answers `{ "reset": true, "schema": 2 }` if it cannot tell: `since` is older than what was removed or newer than the workspace, too much has changed, the person may see something else than they could then, or `epoch` or `schema` is another one. The client then reads everything again.
 
-### `GET /api/sync/stream?since=41&epoch=…&schema=1&viewer=…`
+### `GET /api/sync/stream?since=41&epoch=…&schema=2&viewer=…`
 
 The same as server-sent events, for as long as the page is visible.
 
@@ -112,7 +112,7 @@ interface Rows {
   label: { id; name }
   member: { id; name; email; username: string; jobTitle: string | null; avatarUrl: string | null; role: 'owner' | 'member'; joinedAt }
   project: { id; name; description; status; targetDate: string | null; publicSince: string | null; createdAt; lead: { id; name } | null; teamIds: string[] }
-  issue: { id; key; teamId; title; status; statusId; priority; assigneeId: string | null; projectId: string | null; parentId: string | null; deadline: string | null; labelIds: string[]; createdAt; updatedAt }
+  issue: { id; key; teamId; title; status; statusId; priority; assigneeId: string | null; projectId: string | null; parentId: string | null; deadline: string | null; labelIds: string[]; blockedByIds: string[]; blockingIds: string[]; relatedIds: string[]; createdAt; updatedAt }
   repository: { id; name; url: string | null; private: boolean; defaultBranch: string | null; connectionId; integration: { id; name; provider }; isRead: boolean; error: string | null }
   pull: {
     id; repositoryId; number: number; title; url: string | null; state: 'draft' | 'open' | 'merged' | 'closed'; author: { id; name } | null
