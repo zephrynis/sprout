@@ -120,6 +120,9 @@ job "sprout" {
         POSTGRES_DB   = "sprout"
         # A subdirectory, because the volume's root may contain lost+found.
         PGDATA = "/var/lib/postgresql/data/pgdata"
+        # The API connects over 127.0.0.1, which the image would otherwise trust without a password.
+        # Only read when the database is created.
+        POSTGRES_INITDB_ARGS = "--auth-host=scram-sha-256"
       }
 
       template {
