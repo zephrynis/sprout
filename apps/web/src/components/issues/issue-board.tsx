@@ -1,6 +1,6 @@
 import { PlusSignIcon } from '@hugeicons/core-free-icons'
 import { Link, useRouter } from '@tanstack/react-router'
-import { type DragEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { type DragEvent, type FocusEvent, type MouseEvent, type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { commands } from '@/components/commands/commands'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Icon } from '@/components/ui/lib/icons'
@@ -43,11 +43,14 @@ function Labels({ labels }: { labels: ListedIssue['labels'] }) {
 /** Its buttons open the same menus as those of the list's rows, through `data-field`. */
 function Card({
   issue,
+  isActive,
   isDragged,
   onDragStart,
   onDragEnd,
 }: {
   issue: Issue
+  /** Whether the keyboard is on it. The command menu gives the focus back to the card that says so. */
+  isActive: boolean
   isDragged: boolean
   onDragStart: () => void
   onDragEnd: () => void
@@ -61,6 +64,7 @@ function Card({
     <li
       className={styles.card}
       data-id={issue.id}
+      data-active={isActive ? 'keyboard' : undefined}
       data-dragging={isDragged || undefined}
       draggable
       onDragStart={(event) => {
@@ -129,6 +133,9 @@ export function IssueBoard({
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [overId, setOverId] = useState<string | null>(null)
   const dragged = issues.find((issue) => issue.id === draggedId)
+  /** The card that the keyboard is on, which shows that it has the focus. It stays the one while a menu is open for it. */
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const pointer = useRef('')
 
   const columns = useMemo(
     () =>
@@ -144,10 +151,14 @@ export function IssueBoard({
     return issues.find((issue) => issue.id === id)
   }
 
-  /** Keys are for the card with the focus, or else the one under the pointer. */
+  /**
+   * Keys are for the card that the keyboard is on, or else the one under the pointer. A card can also have the focus
+   * without showing it, after a click. That one does not count, as nobody would see what the key is about to change.
+   */
   function target() {
-    const hovered = root.current?.querySelectorAll('[data-id]:hover')[0]
-    return issueAt(root.current?.contains(document.activeElement) ? document.activeElement : null) ?? issueAt(hovered)
+    const focused = root.current?.contains(document.activeElement) ? issueAt(document.activeElement) : undefined
+    if (focused && focused.id === activeId) return focused
+    return issueAt(root.current?.querySelector('[data-id]:hover'))
   }
   useIssueShortcuts(
     () => [target() ?? []].flat(),
@@ -170,6 +181,52 @@ export function IssueBoard({
     // Only when the board appears.
     // oxlint-disable-next-line react/exhaustive-deps
   }, [])
+
+  // A card in another column is a new element, and the focus was in the old one. It goes along with the issue, whoever
+  // moved that, or to the nearest card if the issue is no longer shown.
+  const before = useRef(columns)
+  useLayoutEffect(() => {
+    const old = before.current
+    before.current = columns
+    if (old === columns || !activeId) return
+    const shown = new Set(columns.flatMap(({ cards }) => cards.map(({ id }) => id)))
+    let next: string | undefined = activeId
+    if (!shown.has(activeId)) {
+      const nearest = (cards: Issue[]) => {
+        const at = cards.findIndex(({ id }) => id === activeId)
+        return [...cards.slice(at + 1), ...cards.slice(0, Math.max(0, at)).toReversed()].find(({ id }) => shown.has(id))?.id
+      }
+      const column = old.find(({ cards }) => cards.some(({ id }) => id === activeId))
+      next = nearest(column?.cards ?? []) ?? nearest(old.flatMap(({ cards }) => cards))
+      setActiveId(next ?? null)
+    }
+    // While a menu is open the focus is in there, and comes back once that has closed.
+    if (next && document.activeElement === document.body) cardOf(next)?.querySelector('a')?.focus({ preventScroll: true })
+    // The rest is new each time it is drawn, but only the cards matter.
+    // oxlint-disable-next-line react/exhaustive-deps
+  }, [columns])
+
+  function onFocus(event: FocusEvent) {
+    if (event.target.matches(':focus-visible')) setActiveId(issueAt(event.target)?.id ?? null)
+  }
+
+  function onBlur(event: FocusEvent) {
+    // The whole window lost the focus, and will give it back to the same element.
+    if (document.activeElement === event.target) return
+    if (!event.relatedTarget?.closest('[role="dialog"]')) setActiveId(null)
+  }
+
+  /** The pointer takes over from the keyboard once it moves to another card. One that scrolls under it does not count. */
+  function onPointerMove(event: PointerEvent) {
+    const at = `${event.clientX},${event.clientY}`
+    if (event.pointerType !== 'mouse' || at === pointer.current) return
+    pointer.current = at
+    const issue = issueAt(event.target as Element)
+    const focused = document.activeElement
+    if (!issue) return
+    if (activeId && activeId !== issue.id) setActiveId(null)
+    if (root.current?.contains(focused) && issueAt(focused)?.id !== issue.id) (focused as HTMLElement).blur()
+  }
 
   function onClick(event: MouseEvent) {
     const element = event.target as Element
@@ -210,7 +267,7 @@ export function IssueBoard({
   }
 
   return (
-    <div ref={root} className={styles.board} onClickCapture={onClick}>
+    <div ref={root} className={styles.board} onFocus={onFocus} onBlur={onBlur} onPointerMove={onPointerMove} onClickCapture={onClick}>
       {columns.map(({ status: { id, name, category }, cards }) => (
         <section
           key={id}
@@ -236,6 +293,7 @@ export function IssueBoard({
               <Card
                 key={issue.id}
                 issue={issue}
+                isActive={issue.id === activeId}
                 isDragged={issue.id === draggedId}
                 onDragStart={() => setDraggedId(issue.id)}
                 onDragEnd={endDrag}
