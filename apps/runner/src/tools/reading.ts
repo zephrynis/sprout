@@ -18,7 +18,7 @@ const maxFileBytes = 20_000_000
 
 const namesLike = (pattern: string) => ['--', `:(glob)${pattern}`]
 
-/** Everything under `root` can be read. `home` is where paths start. */
+/** Everything under `root` can be read. `home` is the working copy, and where paths start. */
 export function reading(root: string, home: string, maxOutput: number, env: NodeJS.ProcessEnv) {
   const tools = [
     {
@@ -93,11 +93,17 @@ export function reading(root: string, home: string, maxOutput: number, env: Node
     return { exitCode: 0, output: [...shown, ...(last < all.length ? [`[The file has ${all.length} lines. Go on from ${last + 1}.]`] : [])].join('\n') }
   }
 
-  /** Asks git, which knows what belongs to the repository and does not follow its links. */
+  /**
+   * Asks git, which knows what belongs to the repository and does not follow its links. It is told which repository
+   * that is and never looks for one itself: a folder in it can be laid out like another, whose settings name programs
+   * to run. Both paths and patterns still start from `folder`.
+   */
   function askGit(folder: string, ...args: string[]): Outcome {
     const where = inWork(folder)
     if (!where || !statSync(where).isDirectory()) return no('There is no such folder.')
-    const { status, stdout, stderr } = spawnSync('git', ['-c', 'core.quotePath=false', ...args], { cwd: where, env, encoding: 'utf8', maxBuffer: 50_000_000, timeout: 60_000 })
+    if (where !== home && !where.startsWith(`${home}/`)) return no('This folder is not in the repository.')
+    const settings = ['--git-dir', `${home}/.git`, '--work-tree', home, '-c', 'core.quotePath=false', '-c', 'core.fsmonitor=false']
+    const { status, stdout, stderr } = spawnSync('git', [...settings, ...args], { cwd: where, env, encoding: 'utf8', maxBuffer: 50_000_000, timeout: 60_000 })
     // `git grep` ends with 1 if it found nothing.
     if (status !== 0 && !(status === 1 && !stderr)) return no(stderr?.slice(0, 2000) || 'That was too much. Look for something narrower.')
     const all = stdout.split('\n').filter(Boolean)

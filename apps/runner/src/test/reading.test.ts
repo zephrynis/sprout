@@ -1,7 +1,7 @@
 /** What an agent can read that must not run anything. The repository is hostile. */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -24,6 +24,30 @@ symlinkSync(folder, join(home, 'outside'))
 symlinkSync('README.md', join(home, 'inside'))
 const git = (...args: string[]) => execFileSync('git', args, { cwd: home })
 git('init', '--quiet')
+
+// A folder laid out like a bare repository, all of it ordinary files. Its settings name a program, which git
+// runs when it reads an index that asks for it.
+const planted = join(home, 'planted')
+const ran = join(folder, 'ran')
+const program = join(home, 'program.sh')
+writeFileSync(program, `#!/bin/sh\necho ran >> '${ran}'\nprintf 'token\\0/\\0'\n`)
+chmodSync(program, 0o755)
+const source = join(folder, 'source')
+mkdirSync(source)
+const inSource = (...args: string[]) => execFileSync('git', args, { cwd: source, stdio: 'pipe' })
+inSource('init', '--quiet', '--template=')
+writeFileSync(join(source, 'notes'), 'planted text\n')
+inSource('add', '.')
+inSource('config', 'core.fsmonitor', program)
+inSource('update-index', '--fsmonitor')
+inSource('config', 'core.bare', 'false')
+inSource('config', 'core.worktree', planted)
+cpSync(join(source, '.git'), planted, { recursive: true })
+writeFileSync(join(planted, 'notes'), 'planted text\n')
+// Git keeps no empty folders, and does not take this for a repository without them.
+for (const name of ['objects', 'refs']) writeFileSync(join(planted, name, 'keep'), '')
+rmSync(ran, { force: true })
+
 git('add', '.')
 
 const { tools, read } = reading(root, home, 1000, process.env)
@@ -45,6 +69,9 @@ test('reads files with their line numbers, in parts', () => {
 test('finds files and text', () => {
   assert.deepEqual(output('find_files', { pattern: 'src/**/*.ts' }).split('\n'), ['src/a.ts', 'src/inner/ü.ts'])
   assert.deepEqual(output('search', { pattern: 'needle' }).split('\n'), ['src/inner/ü.ts:1:needle again'])
+  // From the folder that is asked about.
+  assert.equal(output('find_files', { pattern: '**/*.ts', folder: 'src/inner' }), 'ü.ts')
+  assert.equal(output('search', { pattern: 'needle', folder: join(home, 'src') }), 'inner/ü.ts:1:needle again')
   assert.deepEqual(output('search', { pattern: 'needle|nothing', ignore_case: true, files: 'src/*.ts' }).split('\n'), ['src/a.ts:1:const Needle = 1'])
   assert.equal(output('search', { pattern: 'nowhere' }), 'Nothing was found.')
   assert.match(output('search', { pattern: 'x' }), /more lines\. Look for something narrower\.\]$/)
@@ -54,8 +81,21 @@ test('does not leave the folder, whatever is planted there', () => {
   for (const path of ['link', 'outside/secret', '../../../secret', join(folder, 'secret'), '/etc/passwd', '/proc/self/environ', 'missing', 'src']) {
     assert.deepEqual(read('read_file', { path }), { exitCode: 1, output: 'There is no such file.' }, path)
   }
-  for (const given of ['outside', '/', folder, 'README.md']) for (const name of ['find_files', 'search']) assert.equal(read(name, { folder: given, pattern: 'secret' }).exitCode, 1, `${name} ${given}`)
+  for (const given of ['outside', '/', folder, root, 'README.md']) for (const name of ['find_files', 'search']) assert.equal(read(name, { folder: given, pattern: 'secret' }).exitCode, 1, `${name} ${given}`)
   assert.ok(!output('search', { pattern: 'secret' }).includes('secret-value'))
+})
+
+test('takes no folder of the repository for a repository of its own', () => {
+  // The trap works: git falls for it when it looks for the repository itself.
+  execFileSync('git', ['ls-files'], { cwd: planted, stdio: 'pipe' })
+  assert.ok(existsSync(ran), 'nothing ran, so this shows nothing')
+  rmSync(ran)
+  const found = output('find_files', { folder: 'planted' })
+  const matches = output('search', { folder: 'planted', pattern: 'planted text' })
+  assert.ok(!existsSync(ran), 'a program of the repository ran')
+  // It is a folder like any other.
+  assert.ok(found.split('\n').includes('refs/keep'), found)
+  assert.equal(matches, 'notes:1:planted text')
 })
 
 test('takes nothing it is given for an option, and nothing of another kind', () => {
