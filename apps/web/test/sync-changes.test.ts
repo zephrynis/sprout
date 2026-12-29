@@ -374,6 +374,23 @@ describe('other changes', () => {
     assert.deepEqual(requests[0].body, { parentKey: 'elsewhere' })
   })
 
+  test('a relation shows on both issues at once, takes the place of the one before, and is taken back if it is refused', async () => {
+    const { changes, requests, show, outcome } = open({ issue: [issue('1', { relatedIds: ['2'] }), issue('2', { relatedIds: ['1'] })] })
+    const shown = (id: string) => show(id, 'blockedBy', 'blocking', 'related').map((refs: any[]) => refs.map(({ key }) => key).join())
+    const blocked = outcome(changes.setRelation({ id: '1', otherId: '2', type: 'blocked_by' }))
+    assert.deepEqual([shown('1'), shown('2')], [['ENG-2', '', ''], ['', 'ENG-1', '']])
+    const removed = outcome(changes.setRelation({ id: '2', otherId: '1', type: null }))
+    assert.deepEqual([shown('1'), shown('2')], [['', '', ''], ['', '', '']])
+    await settle()
+    // The second is about the same two, so it waits.
+    assert.deepEqual(requests.map(({ path, body }) => [path, body]), [['PUT /issues/1/relations/2', { type: 'blocked_by' }]])
+    await requests[0].answer(wire('1'))
+    assert.deepEqual([(await blocked)[0], requests[1].path], ['ok', 'DELETE /issues/2/relations/1'])
+    await requests[1].refuse()
+    assert.equal((await removed)[0], 'refused')
+    assert.deepEqual([shown('1'), shown('2')], [['ENG-2', '', ''], ['', 'ENG-1', '']])
+  })
+
   test('someone who is removed is gone at once', async () => {
     const { views, changes, requests, outcome } = open({ member: [member('ada'), member('ben')] })
     const removed = outcome(changes.removeMember('ben'))

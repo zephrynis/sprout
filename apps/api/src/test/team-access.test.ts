@@ -425,6 +425,62 @@ describe('issues', () => {
   })
 })
 
+describe('relations', () => {
+  const LISTS = ['blockedBy', 'blocking', 'related'] as const
+
+  test('only name issues that the person sees, and take seeing both to change', async () => {
+    const { olga, ina, max, gus, sec, eng, open, other, secret } = await setUp()
+    const second = await createIssue(ina, { teamId: sec.id, title: `${SECRET} second` })
+    const third = await createIssue(ina, { teamId: sec.id, title: `${SECRET} third` })
+    const visible = await createIssue(olga, { teamId: eng.id, title: 'Visible' })
+    const relate = (client: Client, key: string, to: string, type: string) => client.request('PUT', `/issues/${key}/relations/${to}`, { type })
+    for (const [{ key }, type] of [[secret, 'blocked_by'], [second, 'blocking'], [third, 'related']] as const) assert.equal((await relate(ina, open.key, key, type)).status, 200)
+    assert.equal((await relate(olga, open.key, visible.key, 'related')).status, 200)
+    // Gus does not see this one.
+    assert.equal((await relate(olga, open.key, other.key, 'blocking')).status, 200)
+
+    const shown = async (client: Client) => {
+      const { body } = await client.get(`/issues/${open.key}`)
+      const row = (await copyOf(client)).issue.find(({ id }) => id === open.id)
+      const lists = LISTS.map((list) => body[list].map(({ id }: any) => id).sort())
+      assert.deepEqual(lists, [row.blockedByIds, row.blockingIds, row.relatedIds])
+      return { lists, history: body.activity.flatMap(({ target }: any) => target ?? []).sort(), all: JSON.stringify([body, row]) }
+    }
+    const ofIna = await shown(ina)
+    assert.deepEqual(ofIna.lists, [[secret.id], [second.id, other.id].sort(), [third.id, visible.id].sort()])
+    assert.deepEqual(ofIna.history, [secret.key, second.key, third.key, visible.key, other.key].sort())
+    for (const client of [olga, max]) {
+      const { lists, history, all } = await shown(client)
+      assert.deepEqual([lists, history], [[[], [other.id], [visible.id]], [other.key, visible.key].sort()])
+      for (const { id } of [secret, second, third]) assert.ok(!all.includes(id))
+      assert.ok(!all.includes(SECRET))
+    }
+    const ofGus = await shown(gus)
+    assert.deepEqual([ofGus.lists, ofGus.history], [[[], [], [visible.id]], [visible.key]])
+
+    // From either side, a hidden issue is the same as none.
+    for (const client of [olga, max, gus]) {
+      for (const named of [secret.key, secret.id]) {
+        for (const [key, to, missing] of [[open.key, named, [open.key, 'SEC-99']], [named, open.key, ['SEC-99', open.key]]] as const) {
+          const [answer, none] = [await relate(client, key, to, 'related'), await relate(client, missing[0], missing[1], 'related')]
+          assert.deepEqual([answer.status, answer.body], [404, none.body])
+          assert.equal((await client.delete(`/issues/${key}/relations/${to}`)).status, 404)
+        }
+      }
+    }
+    assert.deepEqual((await shown(ina)).lists, ofIna.lists)
+  })
+
+  test('end when one of the issues is deleted, also for those who see only the other', async () => {
+    const { olga, ina, open, secret } = await setUp()
+    assert.equal((await ina.request('PUT', `/issues/${open.key}/relations/${secret.key}`, { type: 'blocking' })).status, 200)
+    const types = async (client: Client, key: string) => (await client.get(`/issues/${key}`)).body.activity.map(({ type }: any) => type)
+    assert.equal((await olga.delete(`/issues/${open.key}`)).status, 204)
+    assert.deepEqual((await ina.get(`/issues/${secret.key}`)).body.blockedBy, [])
+    assert.deepEqual(await types(ina, secret.key), ['created', 'blocked_by_added', 'blocked_by_removed'])
+  })
+})
+
 describe('projects of several teams', () => {
   let setup: Setup
   beforeEach(async () => void (setup = await setUp()))

@@ -673,6 +673,9 @@ export type WireIssue = Omit<Issue, 'activity' | 'subIssues' | 'linkedPullReques
   activity?: WireEvent[]
   subIssues?: SubIssue[]
   pullRequests?: PullRequestRef[]
+  blockedBy?: IssueRef[]
+  blocking?: IssueRef[]
+  related?: IssueRef[]
 }
 
 interface WirePublicIssue {
@@ -755,10 +758,9 @@ export function toIssue(issue: WireIssue): Issue {
     subIssueDoneCount: issue.subIssueDoneCount,
     subIssues: issue.subIssues ?? [],
     linkedPullRequests: issue.pullRequests ?? [],
-    // The backend does not store these relations yet.
-    blockedBy: [],
-    blocking: [],
-    related: [],
+    blockedBy: issue.blockedBy ?? [],
+    blocking: issue.blocking ?? [],
+    related: issue.related ?? [],
     activity: (issue.activity ?? []).map(toEvent),
   }
 }

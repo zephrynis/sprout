@@ -1,5 +1,5 @@
 import { todayISO } from '@/lib/dates'
-import type { IssuePriority, IssueStatus, ListedIssue, WorkspaceStatus } from '@/lib/types'
+import type { ActivityType, IssuePriority, IssueStatus, ListedIssue, RelationType, WorkspaceStatus } from '@/lib/types'
 import styles from './issue-meta.module.css'
 
 /**
@@ -31,6 +31,15 @@ export const PRIORITY_ORDER: IssuePriority[] = ['none', 'urgent', 'high', 'mediu
 /** The category of the status an issue was once moved to. Unknown if that has since been renamed or deleted. */
 export const categoryOf = (name: string | null | undefined, statuses: WorkspaceStatus[]) =>
   statuses.find((status) => status.name === name)?.category ?? ISSUE_STATUS_ORDER.find((category) => ISSUE_STATUS_LABEL[category] === name)
+
+/** What an issue is to another, as in "ENG-1 is blocked by ENG-2". */
+export const RELATION_WORDS: Record<RelationType, string> = { blocked_by: 'blocked by', blocking: 'blocking', related: 'related to' }
+
+/** What someone did when they added or removed a relation, for an issue's history. */
+export function describeRelation(event: Extract<ActivityType, `${RelationType}_${string}`>, target = 'another issue') {
+  const [, type, what] = /^(.+)_(added|removed)$/.exec(event)!
+  return `marked it as ${what === 'removed' ? 'no longer ' : ''}${RELATION_WORDS[type as RelationType]} ${target}`
+}
 
 const glyphClass = (className?: string) => [styles.glyph, className].filter(Boolean).join(' ')
 

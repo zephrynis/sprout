@@ -287,6 +287,27 @@ describe('sub-issues', () => {
   })
 })
 
+describe('relations', () => {
+  test('what a public issue has to do with others is not shown, also not in its history', async () => {
+    const { client: owner } = await signUpOwner()
+    const team = await createTeam(owner)
+    const secret = await createTeam(owner, 'Secret', 'SEC')
+    const shared = await createProject(owner, 'Shared', { isPublic: true })
+    const shown = await createIssue(owner, { teamId: team.id, title: 'Public', projectId: shared })
+    for (const type of ['blocked_by', 'blocking', 'related']) {
+      const hidden = await createIssue(owner, { teamId: secret.id, title: 'Hidden' })
+      assert.equal((await owner.request('PUT', `/issues/${shown.key}/relations/${hidden.key}`, { type })).status, 200)
+      if (type === 'related') assert.equal((await owner.delete(`/issues/${hidden.key}`)).status, 204)
+    }
+    for (const path of [shared, `${shared}/issues/${shown.key}`]) {
+      const { status, body } = await readPublic(path)
+      assert.equal(status, 200)
+      const text = JSON.stringify(body)
+      for (const hidden of ['SEC-', 'Hidden', 'block', 'related']) assert.ok(!text.includes(hidden), `${hidden} in ${text}`)
+    }
+  })
+})
+
 describe('pull requests', () => {
   let setup: Setup
 

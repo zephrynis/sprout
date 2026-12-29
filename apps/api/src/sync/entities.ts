@@ -18,6 +18,7 @@ import {
   integrations,
   issueEvents,
   issueLabels,
+  issueRelations,
   issueStatuses,
   issues,
   labels,
@@ -33,9 +34,10 @@ import {
   users,
   workspaceMembers,
 } from '../db/schema.ts'
+import type { RelationType } from '../issue-changes.ts'
 
 /** Raise this when rows change their shape or `show` leaves out more or less, so that copies are read anew. The web app has the same number. */
-export const SYNC_SCHEMA = 2
+export const SYNC_SCHEMA = 3
 
 export type { Person }
 
@@ -190,12 +192,27 @@ const issue = kind({
         createdAt: issues.createdAt,
         updatedAt: issues.updatedAt,
         labelIds: idsFrom(sql`select json_agg(${issueLabels.labelId} order by ${issueLabels.labelId}) from ${issueLabels} where ${issueLabels.issueId} = ${issues.id}`),
+        // Nor can the team of an issue it has a relation with.
+        related: sql<{ id: string; teamId: string; type: RelationType }[]>`coalesce((
+          select json_agg(json_build_object('id', other.id, 'teamId', other.team_id, 'type', case
+              when ${issueRelations.type} = 'related' then 'related' when ${issueRelations.issueId} = ${issues.id} then 'blocking' else 'blocked_by' end) order by other.id)
+            from ${issueRelations} join issues other on other.id = case when ${issueRelations.issueId} = ${issues.id} then ${issueRelations.otherId} else ${issueRelations.issueId} end
+            where ${issueRelations.issueId} = ${issues.id} or ${issueRelations.otherId} = ${issues.id}), '[]'::json)`,
       })
       .from(issues)
       .leftJoin(parents, eq(parents.id, issues.parentId))
       .where(and(eq(issues.workspaceId, workspaceId), ids ? inArray(issues.id, ids) : undefined)),
-  show: ({ parentTeamId, ...row }, { teamIds }) =>
-    teamIds.has(row.teamId) ? { ...row, parentId: parentTeamId && teamIds.has(parentTeamId) ? row.parentId : null } : null,
+  show({ parentTeamId, related, ...row }, { teamIds }) {
+    if (!teamIds.has(row.teamId)) return null
+    const seen = (type: RelationType) => related.filter((one) => one.type === type && teamIds.has(one.teamId)).map(({ id }) => id)
+    return {
+      ...row,
+      parentId: parentTeamId && teamIds.has(parentTeamId) ? row.parentId : null,
+      blockedByIds: seen('blocked_by'),
+      blockingIds: seen('blocking'),
+      relatedIds: seen('related'),
+    }
+  },
 })
 
 const repository = kind({

@@ -1,13 +1,13 @@
 /** Issues that move to Done because a pull request that closes them was merged, on every kind of host. */
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, describe, test } from 'node:test'
-import { eq } from 'drizzle-orm'
+import { eq, inArray, sql } from 'drizzle-orm'
 import { type Client, closeDatabase, createClient, createTeam, signUpOwner } from './helpers.ts'
 import { type StandInPull, newPullState, pull } from './pull-request-host.ts'
 import { type Setup, ada, addMember, ben, connectAccount, pullRow, setUp, sync } from './pull-request-setup.ts'
 
 const { db } = await import('../db/client.ts')
-const { pullRequests } = await import('../db/schema.ts')
+const { issues, pullRequests } = await import('../db/schema.ts')
 const { loadRepository, syncPullRequest } = await import('../pulls/sync.ts')
 
 let admin: Client
@@ -136,6 +136,40 @@ for (const kind of ['github', 'gitlab', 'forgejo'] as const) {
     })
 
     if (kind === 'github') {
+      test('reading pull requests waits its turn while the issues they mention are locked in order', async () => {
+        const keys = [key]
+        while (keys.length < 8) keys.push((await owner.post('/issues', { teamId, title: 'Another' })).body.key)
+        const sorted = await db.select({ id: issues.id, key: issues.key }).from(issues).where(inArray(issues.key, keys)).orderBy(issues.id)
+        /** Locks them one after the other while something is read. */
+        const during = async (read: () => Promise<unknown>) => {
+          const { reading } = await db.transaction(async (tx) => {
+            // As when an issue is deleted along with its relations.
+            const lock = (id: string) => tx.select({ id: issues.id }).from(issues).where(eq(issues.id, id)).for('update')
+            await lock(sorted[0].id)
+            const reading = read()
+            const waiting = sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`
+            while (!(await db.execute(waiting)).rowCount) await new Promise((resolve) => setTimeout(resolve, 5))
+            for (const { id } of sorted.slice(1)) await lock(id)
+            return { reading }
+          })
+          await reading
+        }
+        const repository = (await loadRepository(setup.repositoryId))!
+        const add = (number: number, given: Partial<StandInPull>) =>
+          setup.host.state.pulls.push(pull({ repoId: 1, number, author: ada, created: now(), updated: now(), ...given }))
+
+        // Merged before it was ever read, so it links and closes them in one go.
+        add(1, { body: `Closes ${keys.join(', ')}`, ...merged })
+        await during(() => syncPullRequest(repository, 1))
+        for (const one of keys) assert.equal(await status(one), 'done')
+
+        // Several that are new to the list, each about another issue.
+        sorted.forEach((one, n) => add(n + 2, { title: `About ${one.key}` }))
+        setup.host.state.pulls.reverse()
+        await during(() => sync(setup))
+        assert.equal((await owner.get(`/issues/${sorted[7].key}`)).body.pullRequests.length, 2)
+      })
+
       test('one higher up in a stack goes into the branch of the stack', async () => {
         setup.host.state.stacks = [{ number: 1, base: 'main', pulls: [1, 2] }]
         await open(1, '')

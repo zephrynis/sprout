@@ -23,7 +23,19 @@ import {
   workspaceMembers,
 } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
-import { addComment, announceMentions, deleteIssue, isIssue, lockHierarchy, requireParent, requireStatus } from '../issue-changes.ts'
+import {
+  RELATION_TYPES,
+  type RelationType,
+  addComment,
+  announceMentions,
+  deleteIssue,
+  isIssue,
+  lockHierarchy,
+  relationsOf,
+  requireParent,
+  requireStatus,
+  setRelation,
+} from '../issue-changes.ts'
 import { notify } from '../notify.ts'
 import { pullRequestsOf } from '../pulls/links.ts'
 import { linkProjectToTeam } from './projects.ts'
@@ -72,6 +84,9 @@ const updateIssueBody = z
     confirmPublic: z.boolean(),
   })
   .partial()
+
+/** What the other issue is to the one in the address. */
+const relationBody = z.object({ type: z.enum(RELATION_TYPES) })
 
 const tooLarge = `A file can be at most ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB.`
 const uploadBody = z.object({
@@ -178,7 +193,10 @@ async function loadIssues(database: Database, who: Person, matches: SQL | undefi
 
 /** An issue's timeline, oldest first and without what names an issue that the reader does not see, with replies nested under the comment they answer. */
 export async function loadActivity(database: Database, who: Reader, issueId: string, key: string) {
-  const namesNoIssue = notInArray(issueEvents.type, ['parent_set', 'parent_removed'])
+  const namesNoIssue = notInArray(issueEvents.type, [
+    ...(['parent_set', 'parent_removed'] as const),
+    ...RELATION_TYPES.flatMap((type) => [`${type}_added`, `${type}_removed`] as const),
+  ])
   const rows = await database
     .select({
       id: issueEvents.id,
@@ -248,9 +266,14 @@ async function loadIssueDetail(database: Database, auth: Auth, key: string) {
   const who = personOf(auth)
   const [issue] = await loadIssues(database, who, isIssue(who, key))
   if (!issue) throw notFound('Issue')
+  const relations = await relationsOf(database, who, issue.id)
+  const related = (type: RelationType) => relations.filter((relation) => relation.type === type).map((relation) => relation.issue)
   return {
     ...issue,
     subIssues: await loadSubIssues(database, who, issue.id),
+    blockedBy: related('blocked_by'),
+    blocking: related('blocking'),
+    related: related('related'),
     activity: await loadActivity(database, who, issue.id, issue.key),
     pullRequests: await pullRequestsOf(database, issue.id),
   }
@@ -583,6 +606,22 @@ export const issueRoutes = new Hono<AppEnv>()
     if (!attachments) throw notFound('Issue')
     await removeFiles(attachments)
     return c.body(null, 204)
+  })
+
+  /** Says what another issue is to this one. It takes the place of what it was before. Returns the updated issue. */
+  .put('/:key/relations/:other', jsonBody(relationBody), async (c) => {
+    const { user } = c.var.auth
+    const { key, other } = c.req.param()
+    const { type } = c.req.valid('json')
+    await db.transaction((tx) => setRelation(tx, personOf(c.var.auth), key, other, type, { userId: user.id }))
+    return c.json(await loadIssueDetail(db, c.var.auth, key))
+  })
+
+  .delete('/:key/relations/:other', async (c) => {
+    const { user } = c.var.auth
+    const { key, other } = c.req.param()
+    await db.transaction((tx) => setRelation(tx, personOf(c.var.auth), key, other, null, { userId: user.id }))
+    return c.json(await loadIssueDetail(db, c.var.auth, key))
   })
 
   /** The first step of attaching a file. Answers where to PUT it, after which a comment can name its `id`. */

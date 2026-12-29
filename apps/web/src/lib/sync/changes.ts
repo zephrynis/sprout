@@ -18,7 +18,7 @@ import {
   uploadFile,
 } from '@/lib/api/client'
 import { given } from '@/lib/given'
-import type { Issue, IssueStatus, Named, WorkspaceStatus } from '@/lib/types'
+import type { Issue, IssueStatus, Named, RelationType, WorkspaceStatus } from '@/lib/types'
 import type { Copy } from './copy'
 import { byPlace } from './order'
 import { type Effect, type Layer, type Names, effect, patch } from './pending'
@@ -73,6 +73,9 @@ const segment = encodeURIComponent
 const TEAM_COLORS = ['#22d3ee', '#f87171', '#a3e635', '#c084fc', '#fbbf24']
 const NOTIFICATIONS = 'notifications'
 const STATUSES = 'statuses'
+
+/** What another issue is to one, seen from the other. */
+const MIRRORED = { blocked_by: 'blocking', blocking: 'blocked_by', related: 'related' } as const satisfies Record<RelationType, RelationType>
 
 const idIn = (named: Named | null | undefined) => (named === undefined ? undefined : (named?.id ?? null))
 
@@ -175,6 +178,17 @@ export function createChanges(copy: Copy, { send, details, findIssue, me, isOnli
     })
   }
 
+  /** Two issues have one relation at most, so another one takes its place. */
+  function putRelation(id: string, otherId: string, type: RelationType | null, at: string) {
+    const put = (ids: string[], isIn: boolean) => [...ids.filter((one) => one !== otherId), ...(isIn ? [otherId] : [])]
+    return patch('issue', id, (row) => ({
+      blockedByIds: put(row.blockedByIds, type === 'blocked_by'),
+      blockingIds: put(row.blockingIds, type === 'blocking'),
+      relatedIds: put(row.relatedIds, type === 'related'),
+      ...updated(row, at),
+    }))
+  }
+
   const putInTeam = (id: string, userId: string, isMember: boolean) =>
     patch('team', id, ({ joined, memberIds }) => {
       const others = memberIds.filter((one) => one !== userId)
@@ -210,6 +224,9 @@ export function createChanges(copy: Copy, { send, details, findIssue, me, isOnli
         parentId,
         deadline: draft.deadline ?? null,
         labelIds: (draft.labels ?? []).map((label) => real(label.id)),
+        blockedByIds: [],
+        blockingIds: [],
+        relatedIds: [],
         createdAt: at,
         updatedAt: at,
       })
@@ -256,6 +273,17 @@ export function createChanges(copy: Copy, { send, details, findIssue, me, isOnli
           text: { issueId: id, description },
         },
         request: () => send<WireIssue>('PATCH', `/issues/${segment(id)}`, issueBody(input, parentId)),
+      })
+    },
+
+    /** Says what another issue is to one, or with null that it is nothing any more. Both take ids. */
+    setRelation({ id, otherId, type }: { id: string; otherId: string; type: RelationType | null }): Promise<Issue> {
+      const at = today()
+      const path = `/issues/${segment(id)}/relations/${segment(otherId)}`
+      return changeIssue({
+        about: [id, otherId],
+        shows: { effects: [putRelation(id, otherId, type, at), putRelation(otherId, id, type && MIRRORED[type], at)] },
+        request: () => (type ? send<WireIssue>('PUT', path, { type }) : send<WireIssue>('DELETE', path)),
       })
     },
 

@@ -39,6 +39,7 @@ export {
   useRepositories,
   useSetNotificationRead,
   useSetProjectPublic,
+  useSetRelation,
   useSetTeamMember,
   useSetMemberRole,
   useStatuses,
