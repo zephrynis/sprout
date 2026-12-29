@@ -81,6 +81,23 @@ async function requireTeam(auth: Auth, id: string) {
   return team
 }
 
+/**
+ * Puts someone in a team. Whether whoever does it sees the team is asked again once nobody can make it private or take
+ * them out of it. Whoever is added cannot leave the workspace meanwhile either. Doing it twice is harmless.
+ */
+async function putIn(tx: Transaction, auth: Auth, teamId: string, userId: string) {
+  await lockTeam(tx, teamId)
+  const [seen] = await tx.select({ id: teams.id }).from(teams).where(and(eq(teams.id, teamId), seesTeam(personOf(auth), teams.id)))
+  if (!seen) throw notFound('Team')
+  const [member] = await tx
+    .select({ userId: workspaceMembers.userId })
+    .from(workspaceMembers)
+    .where(and(eq(workspaceMembers.workspaceId, auth.workspace.id), eq(workspaceMembers.userId, userId)))
+    .for('share')
+  if (!member) throw notFound('Member')
+  await tx.insert(teamMembers).values({ teamId, userId }).onConflictDoNothing()
+}
+
 /** Takes someone out of a team. A private one has to keep someone who can manage it. */
 async function takeOut(tx: Transaction, teamId: string, userId: string) {
   const { isPrivate } = await lockTeam(tx, teamId)
@@ -167,13 +184,7 @@ export const teamRoutes = new Hono<AppEnv>()
 
   .post('/:id/join', async (c) => {
     const team = await requireTeam(c.var.auth, c.req.param('id'))
-    // Joining twice is harmless. Asked again once nobody can make it private.
-    await db.transaction(async (tx) => {
-      await lockTeam(tx, team.id)
-      const [seen] = await tx.select({ id: teams.id }).from(teams).where(and(eq(teams.id, team.id), seesTeam(personOf(c.var.auth), teams.id)))
-      if (!seen) throw notFound('Team')
-      await tx.insert(teamMembers).values({ teamId: team.id, userId: c.var.auth.user.id }).onConflictDoNothing()
-    })
+    await db.transaction((tx) => putIn(tx, c.var.auth, team.id, c.var.auth.user.id))
     return c.json({ ...team, joined: true })
   })
 
@@ -201,12 +212,7 @@ export const teamRoutes = new Hono<AppEnv>()
     const team = await requireTeam(c.var.auth, c.req.param('id'))
     const userId = c.req.param('userId')
     if (!z.uuid().safeParse(userId).success) throw notFound('Member')
-    const [member] = await db
-      .select({ userId: workspaceMembers.userId })
-      .from(workspaceMembers)
-      .where(and(eq(workspaceMembers.workspaceId, c.var.auth.workspace.id), eq(workspaceMembers.userId, userId)))
-    if (!member) throw notFound('Member')
-    await db.insert(teamMembers).values({ teamId: team.id, userId }).onConflictDoNothing()
+    await db.transaction((tx) => putIn(tx, c.var.auth, team.id, userId))
     return c.body(null, 204)
   })
 

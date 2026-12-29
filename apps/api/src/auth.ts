@@ -1,13 +1,13 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
-import { and, eq, gt, sql } from 'drizzle-orm'
+import { and, eq, gt, inArray, sql } from 'drizzle-orm'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import type { Context, MiddlewareHandler } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { seesTeam } from './access.ts'
 import type { Transaction } from './connections/lock.ts'
 import { type Database, db } from './db/client.ts'
-import { apiTokens, oauthGrants, sessions, teamMembers, users, workspaceInviteTeams, workspaceInvites, workspaceMembers, workspaces } from './db/schema.ts'
+import { apiTokens, oauthGrants, sessions, teamMembers, teams, users, workspaceInviteTeams, workspaceInvites, workspaceMembers, workspaces } from './db/schema.ts'
 import { ApiError } from './http.ts'
 
 const scryptAsync = promisify(scrypt)
@@ -296,6 +296,13 @@ export async function joinThrough(tx: Transaction, invite: NonNullable<Awaited<R
     return member.role
   }
   if (joined.role === 'guest' && invite.createdById) {
+    // Nobody can make these private, or take whoever wrote the invite out of them, until this is done. See `lockTeam`.
+    await tx
+      .select({ id: teams.id })
+      .from(teams)
+      .where(inArray(teams.id, tx.select({ id: workspaceInviteTeams.teamId }).from(workspaceInviteTeams).where(eq(workspaceInviteTeams.inviteId, invite.id))))
+      .orderBy(teams.id)
+      .for('no key update')
     const given = await tx
       .select({ teamId: workspaceInviteTeams.teamId })
       .from(workspaceInviteTeams)
