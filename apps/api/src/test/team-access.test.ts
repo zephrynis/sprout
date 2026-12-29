@@ -5,7 +5,7 @@ import { after, before, beforeEach, describe, test } from 'node:test'
 import { and, eq } from 'drizzle-orm'
 import { type Client, PASSWORD, closeDatabase, createClient, signUpInvited, signUpOwner, uniqueEmail } from './helpers.ts'
 
-const { db } = await import('../db/client.ts')
+const { db, pool } = await import('../db/client.ts')
 const {
   agentReviews, agentRuns, integrations, connections, issues, notifications, projectTeams, pullRequestEvents, pullRequestIssues, pullRequests, repositories,
   teamMembers, workspaceMembers,
@@ -99,6 +99,35 @@ async function addRun({ workspaceId }: Setup, starterId: string, issueKey: strin
   return run
 }
 
+/** Sends a request while these changes are made but not yet saved, and saves them once it waits for them or is through. */
+async function whileChanging<T>(changes: [string, unknown[]][], send: () => Promise<T>) {
+  const holder = await pool.connect()
+  let answer: Promise<T>
+  try {
+    await holder.query('begin')
+    for (const [query, values] of changes) await holder.query(query, values)
+    let isThrough = false
+    answer = send().finally(() => (isThrough = true))
+    const deadline = Date.now() + 10_000
+    while (!isThrough) {
+      const { rows } = await pool.query("select count(*)::int as waiting from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'")
+      if (rows[0].waiting > 0) break
+      assert.ok(Date.now() < deadline, 'The request neither waited nor ended.')
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    await holder.query('commit')
+  } catch (error) {
+    await holder.query('rollback')
+    throw error
+  } finally {
+    holder.release()
+  }
+  return answer
+}
+const lockRow = 'select 1 from teams where id = $1 for no key update'
+const makePrivate = 'update teams set is_private = true where id = $1'
+const takeOut = 'delete from team_members where team_id = $1 and user_id = $2'
+
 describe('teams', () => {
   let setup: Setup
   beforeEach(async () => void (setup = await setUp()))
@@ -144,6 +173,39 @@ describe('teams', () => {
     assert.equal((await max.get(`/issues/${other.key}`)).status, 404)
     assert.equal((await olga.patch(`/teams/${ops.id}`, { isPrivate: false })).status, 200)
     assert.equal((await max.get(`/issues/${other.key}`)).status, 200)
+  })
+
+  test('nobody gets into a team that is just becoming private, or through someone who is just taken out', async () => {
+    const { olga, ina, max, eng, ops, sec, ids } = setup
+    const people = (teamId: string) => db.$count(teamMembers, eq(teamMembers.teamId, teamId))
+    for (const [method, path] of [['PUT', `members/${ids.max}`], ['POST', 'join']]) {
+      const { status } = await whileChanging([[makePrivate, [ops.id]]], () => max.request(method, `/teams/${ops.id}/${path}`))
+      assert.equal(status, 404, path)
+      assert.equal(await people(ops.id), 1)
+      assert.equal((await olga.patch(`/teams/${ops.id}`, { isPrivate: false })).status, 200)
+    }
+
+    await ina.request('PUT', `/teams/${sec.id}/members/${ids.max}`)
+    const added = await whileChanging([[lockRow, [sec.id]], [takeOut, [sec.id, ids.max]]], () => max.request('PUT', `/teams/${sec.id}/members/${ids.olga}`))
+    assert.equal(added.status, 404)
+    assert.equal(await people(sec.id), 1)
+
+    // Nor through an invite.
+    await olga.post(`/teams/${ops.id}/leave`)
+    await ina.post(`/teams/${ops.id}/join`)
+    const { body: invite } = await olga.post('/invites', { role: 'guest', teamIds: [eng.id, ops.id] })
+    const { client: visitor } = await signUpOwner('Vic')
+    const accepted = await whileChanging([[makePrivate, [ops.id]]], () => visitor.post('/invites/accept', { token: invite.token }))
+    assert.equal(accepted.status, 200)
+    assert.deepEqual((await visitor.get('/teams')).body.map(({ key }: any) => key), ['ENG'])
+  })
+
+  test('someone who is just removed from the workspace is not left in a team', async () => {
+    const { olga, ops, ids } = setup
+    const gone = 'delete from workspace_members where user_id = $1'
+    const { status } = await whileChanging([[gone, [ids.max]]], () => olga.request('PUT', `/teams/${ops.id}/members/${ids.max}`))
+    assert.equal(status, 404)
+    assert.equal(await db.$count(teamMembers, and(eq(teamMembers.teamId, ops.id), eq(teamMembers.userId, ids.max))), 0)
   })
 
   test('its last person who is not a guest stays, whoever tries', async () => {
@@ -415,6 +477,41 @@ describe('projects of several teams', () => {
     const { status, body } = await olga.get(`/projects/${project}`)
     assert.deepEqual([status, body.issueCount], [200, 0])
     assert.equal((await ina.get(`/projects/${project}`)).body.issueCount, 1)
+  })
+
+  test('are not shown to others by an issue of another team, if all of theirs are private', async () => {
+    const { olga, ina, max, gus, eng, ops, sec, open } = setup
+    const project = await createProject(ina, `${SECRET} project`, [sec.id])
+    const created = await createIssue(ina, { teamId: eng.id, title: 'Created', projectId: project })
+    assert.equal((await ina.patch(`/issues/${open.key}`, { projectId: project })).status, 200)
+    // Another private team is not told either.
+    const own = await createTeam(ina, 'Own', 'OWN', { isPrivate: true })
+    await ina.request('PUT', `/teams/${own.id}/members/${setup.ids.max}`)
+    await createIssue(ina, { teamId: own.id, title: 'Own', projectId: project })
+    for (const client of [olga, max, gus]) {
+      assert.equal((await client.get(`/projects/${project}`)).status, 404)
+      for (const { key } of [created, open]) assert.equal((await client.get(`/issues/${key}`)).body.project, null)
+      assert.ok(!JSON.stringify(await copyOf(client)).includes(SECRET))
+    }
+    const { body } = await ina.get(`/projects/${project}`)
+    assert.deepEqual([body.teams.map(({ key }: any) => key), body.issueCount], [['SEC'], 3])
+
+    // One that others see anyway still gets the team, whether that is private or not.
+    const shared = await createProject(ina, 'Shared', [ops.id, sec.id])
+    for (const teamId of [eng.id, own.id]) await createIssue(ina, { teamId, title: 'Shared', projectId: shared })
+    assert.deepEqual((await ina.get(`/projects/${shared}`)).body.teams.map(({ key }: any) => key).sort(), ['ENG', 'OPS', 'OWN', 'SEC'])
+  })
+
+  test('do not become readable for the public again by an issue of another team', async () => {
+    const { olga, ops, eng, open } = setup
+    const project = await createProject(olga, 'Launch', [ops.id])
+    assert.equal((await olga.request('PUT', `/projects/${project}/public`, { isPublic: true })).status, 200)
+    await olga.patch(`/teams/${ops.id}`, { isPrivate: true })
+    const visit = async () => (await createClient().get(`/public/projects/${project}`)).status
+    assert.equal(await visit(), 404)
+    await createIssue(olga, { teamId: eng.id, title: 'New', projectId: project })
+    assert.equal((await olga.patch(`/issues/${open.key}`, { projectId: project, confirmPublic: true })).status, 200)
+    assert.equal(await visit(), 404)
   })
 })
 

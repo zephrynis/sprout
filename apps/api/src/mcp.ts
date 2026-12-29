@@ -459,7 +459,7 @@ function buildServer(auth: Auth, api: CallApi) {
     status: z.enum(PROJECT_STATUSES).optional().describe('Defaults to planned'),
     lead: z.string().nullable().optional().describe('Member name or email, "me", or null for no lead'),
     targetDate: z.iso.date().nullable().optional().describe('YYYY-MM-DD, or null'),
-    teams: z.array(z.string()).optional().describe('Team IDs the project belongs to, e.g. ["ENG"]'),
+    teams: z.array(z.string()).optional().describe('Team IDs the project belongs to, e.g. ["ENG"]. With none, everyone in the workspace except guests sees it, so name the team if the project is for a private one'),
   }
 
   async function projectBody(input: {

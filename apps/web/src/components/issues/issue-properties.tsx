@@ -207,11 +207,12 @@ export function IssueProperties({
                 onChange({ project: project ? { id: project.id, name: project.name } : null })
               }}
               footer={
-                <MenuCreateField
+                !isGuest && <MenuCreateField
                   placeholder="New project"
                   pending={createProject.isPending}
                   error={createProject.error}
-                  onCreate={(name) => void putOn(createProject.mutateAsync({ name }), 'project', (_now, project) => ({ project }))}
+                  // With no team, everyone would see it, also if the issue's team is private.
+                  onCreate={(name) => void putOn(createProject.mutateAsync({ name, teamIds: [issue.teamId] }), 'project', (_now, project) => ({ project }))}
                 />
               }
               trigger={

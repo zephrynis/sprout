@@ -121,13 +121,17 @@ async function requireTeams(auth: Auth, teamIds: string[] | undefined) {
 
 /**
  * Records that a project belongs to a team, because one of the team's issues is in it now. Does nothing if it
- * already does. A project of no team is for everyone, and a private team must not take it away from them this way.
+ * already does. Nor in two cases where nobody asked to change who sees the project: a private team must not take a
+ * project of no team away from everyone, and no team may show others a project whose teams are all private.
  */
 export async function linkProjectToTeam(database: Transaction, projectId: string, teamId: string) {
   await database.execute(sql`
     insert into ${projectTeams} (project_id, team_id)
     select ${projectId}::uuid, id from ${teams}
-      where id = ${teamId} and (not is_private or exists (select 1 from ${projectTeams} where ${projectTeams.projectId} = ${projectId}))
+      where id = ${teamId} and (
+        exists (select 1 from ${projectTeams} linked join ${teams} present on present.id = linked.team_id where linked.project_id = ${projectId} and not present.is_private)
+        or (not is_private and not exists (select 1 from ${projectTeams} linked where linked.project_id = ${projectId}))
+      )
     on conflict do nothing
   `)
 }
