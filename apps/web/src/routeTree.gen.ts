@@ -33,6 +33,7 @@ import { Route as AppAdminPeopleRouteImport } from './routes/_app/admin.people'
 import { Route as AppAdminPublicProjectsRouteImport } from './routes/_app/admin.public-projects'
 import { Route as AppAdminSignInRouteImport } from './routes/_app/admin.sign-in'
 import { Route as AppAdminSingleSignOnRouteImport } from './routes/_app/admin.single-sign-on'
+import { Route as AppDocsDocIdRouteImport } from './routes/_app/docs.$docId'
 import { Route as AppIssuesIndexRouteImport } from './routes/_app/issues.index'
 import { Route as AppIssuesIssueKeyRouteImport } from './routes/_app/issues.$issueKey'
 import { Route as AppProjectsIndexRouteImport } from './routes/_app/projects.index'
@@ -176,6 +177,11 @@ const AppAdminSingleSignOnRoute = AppAdminSingleSignOnRouteImport.update({
   path: '/single-sign-on',
   getParentRoute: () => AppAdminRoute,
 } as any)
+const AppDocsDocIdRoute = AppDocsDocIdRouteImport.update({
+  id: '/docs/$docId',
+  path: '/docs/$docId',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppIssuesIndexRoute = AppIssuesIndexRouteImport.update({
   id: '/issues/',
   path: '/issues/',
@@ -310,6 +316,7 @@ export interface FileRoutesByFullPath {
   '/admin/public-projects': typeof AppAdminPublicProjectsRoute
   '/admin/sign-in': typeof AppAdminSignInRoute
   '/admin/single-sign-on': typeof AppAdminSingleSignOnRoute
+  '/docs/$docId': typeof AppDocsDocIdRoute
   '/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/projects/$projectId': typeof AppProjectsProjectIdRoute
   '/pull-requests/$pullRequestId': typeof AppPullRequestsPullRequestIdRoute
@@ -354,6 +361,7 @@ export interface FileRoutesByTo {
   '/admin/public-projects': typeof AppAdminPublicProjectsRoute
   '/admin/sign-in': typeof AppAdminSignInRoute
   '/admin/single-sign-on': typeof AppAdminSingleSignOnRoute
+  '/docs/$docId': typeof AppDocsDocIdRoute
   '/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/projects/$projectId': typeof AppProjectsProjectIdRoute
   '/pull-requests/$pullRequestId': typeof AppPullRequestsPullRequestIdRoute
@@ -402,6 +410,7 @@ export interface FileRoutesById {
   '/_app/admin/public-projects': typeof AppAdminPublicProjectsRoute
   '/_app/admin/sign-in': typeof AppAdminSignInRoute
   '/_app/admin/single-sign-on': typeof AppAdminSingleSignOnRoute
+  '/_app/docs/$docId': typeof AppDocsDocIdRoute
   '/_app/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/_app/projects/$projectId': typeof AppProjectsProjectIdRoute
   '/_app/pull-requests/$pullRequestId': typeof AppPullRequestsPullRequestIdRoute
@@ -451,6 +460,7 @@ export interface FileRouteTypes {
     | '/admin/public-projects'
     | '/admin/sign-in'
     | '/admin/single-sign-on'
+    | '/docs/$docId'
     | '/issues/$issueKey'
     | '/projects/$projectId'
     | '/pull-requests/$pullRequestId'
@@ -495,6 +505,7 @@ export interface FileRouteTypes {
     | '/admin/public-projects'
     | '/admin/sign-in'
     | '/admin/single-sign-on'
+    | '/docs/$docId'
     | '/issues/$issueKey'
     | '/projects/$projectId'
     | '/pull-requests/$pullRequestId'
@@ -542,6 +553,7 @@ export interface FileRouteTypes {
     | '/_app/admin/public-projects'
     | '/_app/admin/sign-in'
     | '/_app/admin/single-sign-on'
+    | '/_app/docs/$docId'
     | '/_app/issues/$issueKey'
     | '/_app/projects/$projectId'
     | '/_app/pull-requests/$pullRequestId'
@@ -747,6 +759,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/admin/single-sign-on'
       preLoaderRoute: typeof AppAdminSingleSignOnRouteImport
       parentRoute: typeof AppAdminRoute
+    }
+    '/_app/docs/$docId': {
+      id: '/_app/docs/$docId'
+      path: '/docs/$docId'
+      fullPath: '/docs/$docId'
+      preLoaderRoute: typeof AppDocsDocIdRouteImport
+      parentRoute: typeof AppRoute
     }
     '/_app/issues/': {
       id: '/_app/issues/'
@@ -1003,6 +1022,7 @@ interface AppRouteChildren {
   AppInboxRoute: typeof AppInboxRoute
   AppSettingsRoute: typeof AppSettingsRouteWithChildren
   AppIndexRoute: typeof AppIndexRoute
+  AppDocsDocIdRoute: typeof AppDocsDocIdRoute
   AppIssuesIssueKeyRoute: typeof AppIssuesIssueKeyRoute
   AppProjectsProjectIdRoute: typeof AppProjectsProjectIdRoute
   AppPullRequestsPullRequestIdRoute: typeof AppPullRequestsPullRequestIdRoute
@@ -1019,6 +1039,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppInboxRoute: AppInboxRoute,
   AppSettingsRoute: AppSettingsRouteWithChildren,
   AppIndexRoute: AppIndexRoute,
+  AppDocsDocIdRoute: AppDocsDocIdRoute,
   AppIssuesIssueKeyRoute: AppIssuesIssueKeyRoute,
   AppProjectsProjectIdRoute: AppProjectsProjectIdRoute,
   AppPullRequestsPullRequestIdRoute: AppPullRequestsPullRequestIdRoute,

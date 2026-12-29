@@ -14,7 +14,7 @@ after(closeDatabase)
 type Message = { event: string; data: any }
 
 /** Opens a stream as a browser would. `next` waits for the next message that is not a ping, and null is the end. */
-async function openStream(client: Client, viewer: string, { epoch, version }: { epoch: string; version: number }, schema = 1) {
+async function openStream(client: Client, viewer: string, { epoch, version }: { epoch: string; version: number }, schema = 2) {
   const response = await app.request(`/api/sync/stream?since=${version}&epoch=${epoch}&schema=${schema}&viewer=${viewer}`, { headers: { Cookie: client.cookie() } })
   assert.equal(response.status, 200)
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
@@ -139,7 +139,7 @@ describe('a stream', () => {
     await Promise.all([forOwner.next(), forMember.next()])
     await db.update(workspaceMembers).set({ role: 'owner' }).where(eq(workspaceMembers.userId, memberId))
     assert.deepEqual((await forOwner.next())?.data.rows.member.map(({ id, role }: any) => [id, role]), [[memberId, 'owner']])
-    assert.deepEqual(await forMember.next(), { event: 'reset', data: { reset: true, schema: 1 } })
+    assert.deepEqual(await forMember.next(), { event: 'reset', data: { reset: true, schema: 2 } })
     assert.equal(await forMember.next(), null)
     const again = await openStream(member, asMember, await start(member, asMember))
     assert.equal((await again.next())?.event, 'change')
@@ -149,9 +149,9 @@ describe('a stream', () => {
   test('sends whoever it cannot tell to begin anew', async () => {
     const { owner, asOwner, start, workspaceId } = await setUp()
     const point = await start(owner, asOwner)
-    for (const [from, schema] of [[{ ...point, epoch: randomUUID() }, 1], [{ ...point, version: point.version + 9 }, 1], [point, 2]] as const) {
+    for (const [from, schema] of [[{ ...point, epoch: randomUUID() }, 2], [{ ...point, version: point.version + 9 }, 2], [point, 3]] as const) {
       const { next } = await openStream(owner, asOwner, from, schema)
-      assert.deepEqual(await next(), { event: 'reset', data: { reset: true, schema: 1 } })
+      assert.deepEqual(await next(), { event: 'reset', data: { reset: true, schema: 2 } })
       assert.equal(await next(), null)
     }
     // A backup is restored while it is open.
@@ -177,7 +177,7 @@ describe('a stream', () => {
     const point = await start(owner, asOwner)
     const streams = await Promise.all(Array.from({ length: 30 }, () => openStream(owner, asOwner, point)))
     await Promise.all(streams.map(({ next }) => next()))
-    const { status, body } = await owner.get(`/sync/stream?since=0&epoch=${point.epoch}&schema=1&viewer=${asOwner}`)
+    const { status, body } = await owner.get(`/sync/stream?since=0&epoch=${point.epoch}&schema=2&viewer=${asOwner}`)
     assert.deepEqual([status, body.error.code], [429, 'rate_limited'])
     await Promise.all(streams.map(({ close }) => close()))
     const again = await openStream(owner, asOwner, point)
@@ -196,5 +196,5 @@ test('stopping ends every stream, also those that are still catching up', async 
   await stopStreams()
   assert.equal(await open.next(), null)
   assert.equal(await catchingUp.next(), null)
-  assert.equal((await owner.get(`/sync/stream?since=0&epoch=${point.epoch}&schema=1&viewer=${asOwner}`)).status, 503)
+  assert.equal((await owner.get(`/sync/stream?since=0&epoch=${point.epoch}&schema=2&viewer=${asOwner}`)).status, 503)
 })

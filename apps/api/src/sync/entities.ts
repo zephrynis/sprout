@@ -13,6 +13,7 @@ import {
   agentRunPushes,
   agentRunRepositories,
   agentRuns,
+  documents,
   integrations,
   issueEvents,
   issueLabels,
@@ -33,7 +34,7 @@ import {
 } from '../db/schema.ts'
 
 /** Raise this when rows change their shape or `show` leaves out more or less, so that copies are read anew. The web app has the same number. */
-export const SYNC_SCHEMA = 1
+export const SYNC_SCHEMA = 2
 
 export interface Person {
   userId: string
@@ -148,6 +149,23 @@ const project = kind({
       .leftJoin(users, eq(users.id, projects.leadId))
       .where(and(eq(projects.workspaceId, workspaceId), ids ? inArray(projects.id, ids) : undefined)),
   show: ({ leadId, leadName, ...row }) => ({ ...row, lead: leadId && leadName ? { id: leadId, name: leadName } : null }),
+})
+
+const doc = kind({
+  load: (database, workspaceId, ids) =>
+    database
+      .select({
+        id: documents.id,
+        teamId: documents.teamId,
+        title: documents.title,
+        createdById: documents.createdById,
+        updatedById: documents.updatedById,
+        createdAt: documents.createdAt,
+        updatedAt: documents.updatedAt,
+      })
+      .from(documents)
+      .where(and(eq(documents.workspaceId, workspaceId), ids ? inArray(documents.id, ids) : undefined)),
+  show: (row) => row,
 })
 
 const issue = kind({
@@ -393,6 +411,6 @@ export async function inTurn<T extends readonly (() => PromiseLike<unknown>)[] |
 }
 
 /** Entities with rows, in the order they are read. */
-export const KINDS = { team, status, label, member, project, issue, repository, pull, notification }
+export const KINDS = { team, status, label, member, project, doc, issue, repository, pull, notification }
 export type Entity = keyof typeof KINDS
 export const ENTITIES = Object.keys(KINDS) as Entity[]

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { after, describe, test } from 'node:test'
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
-import { createRandom, day, everything, issue, label, member, news, openModules, project, pull, repository, status, team } from './sync-helpers.ts'
+import { createRandom, day, doc, everything, issue, label, member, news, openModules, project, pull, repository, status, team } from './sync-helpers.ts'
 
 const modules = await openModules()
 after(() => modules.close())
@@ -230,7 +230,7 @@ describe('what pages are shown', () => {
 describe('what is read again', () => {
   const stale = (applied: any, keyOf = (id: string) => `ENG-${id}`) => {
     const isStale = staleAfter(applied, 'ada.team', keyOf)
-    const keys = [['issues', 'detail', 'ENG-1'], ['issues', 'detail', 'ENG-2'], ['issues', 'list'], ['pull-requests', 'detail', 'a'], ['pull-requests', 'files', 'a'], ['agents', 'ada.team', 'run', 'x'], ['agents', 'ben.team', 'run', 'x'], ['teams']]
+    const keys = [['issues', 'detail', 'ENG-1'], ['issues', 'detail', 'ENG-2'], ['issues', 'list'], ['docs', 'detail', 'd'], ['docs', 'detail', 'e'], ['pull-requests', 'detail', 'a'], ['pull-requests', 'files', 'a'], ['agents', 'ada.team', 'run', 'x'], ['agents', 'ben.team', 'run', 'x'], ['teams']]
     return keys.filter((key) => isStale(key)).map((key) => key.join(' '))
   }
   const rows = { issue: [issue('1'), issue('2')], repository: [repository('web')], pull: [pull('a', { issueIds: ['1'] })] }
@@ -238,6 +238,9 @@ describe('what is read again', () => {
   test('a changed issue, also one that is gone, and one that looks the same', () => {
     assert.deepEqual(stale(open(rows).copy.apply({ from: 10, to: 11, rows: { issue: [issue('1')] } })), ['issues detail ENG-1'])
     assert.deepEqual(stale(open(rows).copy.apply({ from: 10, to: 11, deleted: { issue: ['2'] } })), ['issues detail ENG-2'])
+  })
+  test('the text of a changed document', () => {
+    assert.deepEqual(stale(open(rows).copy.apply({ from: 10, to: 11, rows: { doc: [doc('d')] } })), ['docs detail d'])
   })
   test('a changed pull request, with the issues it was and is about, and agents', () => {
     const applied = open(rows).copy.apply({ from: 10, to: 11, rows: { pull: [pull('a', { issueIds: ['2'] })] } })
@@ -294,6 +297,7 @@ test('after any changes in any order, the copy is what the API has, and pages se
       label: (id) => label(id, { name: `${random.below(5)}` }),
       member: (id) => member(id, { name: `${random.below(5)}` }),
       project: (id) => project(id, { name: `${random.below(5)}`, teamIds: several('team') }),
+      doc: (id) => doc(id, { teamId: random.one([...known('team'), 'eng']), title: `${random.below(5)}`, updatedById: some('member'), updatedAt: day(1 + random.below(20)) }),
       issue: (id) => issue(id, {
         teamId: random.one([...known('team'), 'eng']), title: `${random.below(3)}`, status: random.one(['todo', 'done']), statusId: some('status') ?? 'none', assigneeId: some('member'), projectId: some('project'), parentId: some('issue'),
         labelIds: several('label'), createdAt: tables.issue.get(id)?.createdAt ?? day(1 + random.below(20)),
@@ -333,7 +337,7 @@ test('after any changes in any order, the copy is what the API has, and pages se
     const show = (from: any) => {
       const teams = ['team1', 'team2']
       return [
-        from.issues(), ...teams.map((teamId) => from.issues({ teamId })), from.issues({ projectId: 'project1' }), from.projects(), ...teams.map((teamId) => from.projects(teamId)),
+        from.issues(), ...teams.map((teamId) => from.issues({ teamId })), from.issues({ projectId: 'project1' }), from.projects(), ...teams.map((teamId) => from.projects(teamId)), ...teams.map((teamId) => from.docs(teamId)), from.doc('doc1'),
         from.teams(), from.members(), from.labels(), from.repositories(), from.pullRequests({ view: 'all', states: ['open'] }, []), from.notifications(now), ...['issue1', 'issue2', 'ENG-issue3'].map((id) => from.issue(id)),
       ]
     }

@@ -55,7 +55,7 @@
   container-type: inline-size;
 }
 
-/* Stand-in pages (docs, triage): as wide as the page, with narrow, centred copy. */
+/* Stand-in pages (triage): as wide as the page, with narrow, centred copy. */
 .state { padding: 24px calc(var(--page-inset) + 24px); }
 
 @media (prefers-reduced-motion: reduce) {

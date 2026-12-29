@@ -67,6 +67,9 @@ export const publicIssueQuery = (projectId: string, key: string) =>
 export const issueQuery = (key: string) =>
   queryOptions({ queryKey: ['issues', 'detail', key], queryFn: () => api.getIssue(key) })
 
+/** Only for the text of a document. Whatever else there is to know about it is in the copy of the workspace. */
+export const docQuery = (id: string) => queryOptions({ queryKey: ['docs', 'detail', id], queryFn: () => api.getDoc(id) })
+
 export const inviteQuery = (token: string) =>
   queryOptions({ queryKey: ['invite', token], queryFn: () => api.getInvite(token) })
 

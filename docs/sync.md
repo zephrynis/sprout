@@ -8,18 +8,18 @@ An open tab can be read without a connection. Changing something needs one: with
 
 | Entity | Who gets it | Notes |
 | --- | --- | --- |
-| `team`, `status`, `label`, `member`, `project`, `issue` | Everyone in the workspace | Issues come without their description |
+| `team`, `status`, `label`, `member`, `project`, `doc`, `issue` | Everyone in the workspace | Issues come without their description, and documents (`doc`) without their text |
 | `repository`, `pull` | Everyone in the workspace | What lists show. Every open pull request, the 500 finished ones that changed last, and those your inbox is about |
 | `notification` | Only the person it is for | The latest 1000 |
 | `run` | Everyone in the workspace | Only that it changed. Pages about agents read it again from its own endpoint |
 
-An issue's description and timeline, and the top of a pull request's page, are read when someone opens them, and again when their row changes. The rest of that page, such as the conversation, the changes and the checks, and agents' logs are never synced: whether someone may read those is asked at the code host each time. Settings, apart from the list of members, and [public pages](api.md) do not use any of this.
+An issue's description and timeline, the text of a document, and the top of a pull request's page, are read when someone opens them, and again when their row changes. The rest of that page, such as the conversation, the changes and the checks, and agents' logs are never synced: whether someone may read those is asked at the code host each time. Settings, apart from the list of members, and [public pages](api.md) do not use any of this.
 
 **A row holds its own data and the ids of others, never their names.** Issues name their assignee by id, and notifications their issue. So a change to one item is one row, and the triggers of its own table are enough to notice it. The few exceptions, such as the name of a project's lead, have a trigger of their own.
 
 ## How a change is noticed
 
-`apps/api/drizzle/0034_sync.sql` adds two tables and the triggers that fill them. `0035_sync_access.sql` replaces some of them.
+`apps/api/drizzle/0034_sync.sql` adds two tables and the triggers that fill them. `0035_sync_access.sql` replaces some of them. `0037_documents.sql` adds the one for documents.
 
 - `sync_heads` has one row for each workspace, with its `version`. Every transaction that changes something synced raises it by one.
 - `sync_changes` has one row for each item that ever changed, with the version of its latest change. It points at the item and holds nothing of it, so it does not grow with every edit. A deleted item keeps its row for 30 days, marked as deleted. `pruned_to` in `sync_heads` is the highest version that was removed.
@@ -71,10 +71,10 @@ All of them need a browser session, and say whom the page shows: `X-Sprout-Viewe
 Everything, read at one moment.
 
 ```json
-{ "schema": 1, "epoch": "…", "version": 41, "rows": { "team": [], "label": [], "member": [], "project": [], "issue": [], "repository": [], "pull": [], "notification": [] } }
+{ "schema": 2, "epoch": "…", "version": 41, "rows": { "team": [], "label": [], "member": [], "project": [], "doc": [], "issue": [], "repository": [], "pull": [], "notification": [] } }
 ```
 
-### `GET /api/sync/changes?since=41&epoch=…&schema=1`
+### `GET /api/sync/changes?since=41&epoch=…&schema=2`
 
 What changed after that version.
 
@@ -84,9 +84,9 @@ What changed after that version.
 
 Entities without changes are left out. Rows are whole and as they are at version `to`, so applying an answer twice does no harm. A client applies one only if `from` is not above the version it has.
 
-It answers `{ "reset": true, "schema": 1 }` if it cannot tell: `since` is older than what was removed or newer than the workspace, too much has changed, the person may see something else than they could then, or `epoch` or `schema` is another one. The client then reads everything again.
+It answers `{ "reset": true, "schema": 2 }` if it cannot tell: `since` is older than what was removed or newer than the workspace, too much has changed, the person may see something else than they could then, or `epoch` or `schema` is another one. The client then reads everything again.
 
-### `GET /api/sync/stream?since=41&epoch=…&schema=1&viewer=…`
+### `GET /api/sync/stream?since=41&epoch=…&schema=2&viewer=…`
 
 The same as server-sent events, for as long as the page is visible.
 
@@ -112,6 +112,7 @@ interface Rows {
   label: { id; name }
   member: { id; name; email; username: string; jobTitle: string | null; avatarUrl: string | null; role: 'owner' | 'member'; joinedAt }
   project: { id; name; description; status; targetDate: string | null; publicSince: string | null; createdAt; lead: { id; name } | null; teamIds: string[] }
+  doc: { id; teamId; title; createdById: string | null; updatedById: string | null; createdAt; updatedAt }
   issue: { id; key; teamId; title; status; statusId; priority; assigneeId: string | null; projectId: string | null; parentId: string | null; deadline: string | null; labelIds: string[]; createdAt; updatedAt }
   repository: { id; name; url: string | null; private: boolean; defaultBranch: string | null; connectionId; integration: { id; name; provider }; isRead: boolean; error: string | null }
   pull: {

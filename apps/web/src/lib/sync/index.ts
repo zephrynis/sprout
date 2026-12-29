@@ -6,19 +6,24 @@
  */
 export type { SyncStatus } from './engine'
 export {
+  type DocDetail,
   type IssueDetail,
   type PullRequests,
   readIssue,
   useAddComment,
+  useCreateDoc,
   useCreateIssue,
   useCreateLabel,
   useCreateProject,
   useCreateStatus,
   useCreateTeam,
+  useDeleteDoc,
   useDeleteIssue,
   useDeleteNotification,
   useDeleteNotifications,
   useDeleteStatus,
+  useDocDetail,
+  useDocs,
   useIssue,
   useIssueDetail,
   useIssues,
@@ -44,12 +49,13 @@ export {
   useTeam,
   useTeamMembers,
   useTeams,
+  useUpdateDoc,
   useUpdateIssue,
   useUpdateListedIssue,
   useUpdateProject,
   useUpdateTeam,
 } from './hooks'
 export type { Rows } from './rows'
-export type { IssueFilter, PullFilter, SyncedIssue, SyncedNotification } from './views'
+export type { IssueFilter, PullFilter, SyncedDoc, SyncedIssue, SyncedNotification } from './views'
 /** An id for a new issue, to open it before it is saved. */
 export { randomId as newIssueId } from '@/lib/random-id'

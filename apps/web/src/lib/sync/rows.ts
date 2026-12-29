@@ -4,7 +4,7 @@ import type { ChecksState, HostUser, ReviewState } from '@/lib/api/pull-requests
 import type { IssuePriority, IssueStatus, Named, PullRequestState, WorkspaceStatus } from '@/lib/types'
 
 /** The shape of the rows that this page was made for. Goes up together with the API's. */
-export const SCHEMA = 1
+export const SCHEMA = 2
 
 export type NotificationRow = { id: string; read: boolean; createdAt: string } & (
   | {
@@ -65,6 +65,15 @@ export interface Rows {
     lead: Named | null
     teamIds: string[]
   }
+  doc: {
+    id: string
+    teamId: string
+    title: string
+    createdById: string | null
+    updatedById: string | null
+    createdAt: string
+    updatedAt: string
+  }
   issue: {
     id: string
     key: string
@@ -121,7 +130,7 @@ export interface Rows {
 export type Entity = keyof Rows
 export type AnyRow = Rows[Entity]
 
-export const ENTITIES = ['team', 'status', 'label', 'member', 'project', 'issue', 'repository', 'pull', 'notification'] as const satisfies Entity[]
+export const ENTITIES = ['team', 'status', 'label', 'member', 'project', 'doc', 'issue', 'repository', 'pull', 'notification'] as const satisfies Entity[]
 
 export type AllRows = { [E in Entity]: Rows[E][] }
 

@@ -492,6 +492,30 @@ export const projectTeams = pgTable(
   (table) => [primaryKey({ columns: [table.projectId, table.teamId] })],
 )
 
+/** What a team has written down, in Markdown. */
+export const documents = pgTable(
+  'documents',
+  {
+    id: id(),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    teamId: uuid()
+      .notNull()
+      .references(() => teams.id, { onDelete: 'cascade' }),
+    title: text().notNull(),
+    content: text().notNull().default(''),
+    /** Goes up whenever the content changes, so that nobody replaces a version they have not seen. */
+    revision: integer().notNull().default(1),
+    createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    /** Who last changed the title or the content. */
+    updatedById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index().on(table.workspaceId), index().on(table.teamId)],
+)
+
 export const issues = pgTable(
   'issues',
   {

@@ -1,15 +1,16 @@
-import { Book02Icon } from '@hugeicons/core-free-icons'
 import { createFileRoute } from '@tanstack/react-router'
-import { TeamPlaceholder } from '@/components/teams/team-placeholder'
+import { DocsPage } from '@/components/docs/docs-page'
+import { useTeam } from '@/lib/sync'
 
+/** What this team has written down. */
 export const Route = createFileRoute('/_app/teams/$teamKey/docs')({
-  component: () => (
-    <TeamPlaceholder
-      title="Docs"
-      icon={Book02Icon}
-      state="No team docs yet"
-      detail="For now, project descriptions are the place for longer notes."
-      link={{ to: '/teams/$teamKey/projects', label: 'View projects' }}
-    />
-  ),
+  component: TeamDocsPage,
 })
+
+function TeamDocsPage() {
+  const { teamKey } = Route.useParams()
+  // The layout route only renders this page once the team is known to exist.
+  const team = useTeam(teamKey)
+  if (!team) return null
+  return <DocsPage key={team.id} team={team} />
+}

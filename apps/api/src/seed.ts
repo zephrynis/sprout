@@ -8,6 +8,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { hashPassword } from './auth.ts'
 import { db, pool } from './db/client.ts'
 import {
+  documents,
   issueEvents,
   issueLabels,
   issues,
@@ -118,6 +119,26 @@ if (existing) {
       )
       .returning({ id: projects.id, name: projects.name })
     const projectId = (name: string) => projectRows.find((project) => project.name === name)!.id
+
+    await tx.insert(documents).values([
+      {
+        workspaceId: workspace.id,
+        teamId: teamId('ENG'),
+        title: 'How we review pull requests',
+        content:
+          '# Before you ask for a review\n\n- [ ] The checks pass\n- [ ] The description says **why**, not only what\n- [ ] It is small enough to read in one sitting\n\n# As a reviewer\n\nAnswer within a day. If you cannot, say so, and someone else takes over.',
+        createdById: userId('Priya Nair'),
+        updatedById: userId('Jonas Weber'),
+      },
+      {
+        workspaceId: workspace.id,
+        teamId: teamId('ENG'),
+        title: 'Rotating the signing keys',
+        content: '1. Create the new key\n2. Deploy with both keys\n3. Wait a day, then remove the old one',
+        createdById: userId('Alex Rivera'),
+        updatedById: userId('Alex Rivera'),
+      },
+    ])
 
     type Status = (typeof issues.$inferInsert)['status']
     type Priority = (typeof issues.$inferInsert)['priority']
