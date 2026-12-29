@@ -6,6 +6,7 @@ import { Avatar } from '@/components/ui/avatar/avatar'
 import { Icon } from '@/components/ui/lib/icons'
 import { Tooltip } from '@/components/ui/tooltip/tooltip'
 import { formatDeadline } from '@/lib/dates'
+import { useShortcut } from '@/lib/shortcuts'
 import { useStatuses } from '@/lib/sync'
 import type { Issue, ListedIssue } from '@/lib/types'
 import { useChangeIssues } from './change-issues'
@@ -17,6 +18,9 @@ import pickerStyles from './issue-pickers.module.css'
 import { endTrail, startTrail } from './issue-trail'
 import { useIssueAddress } from './new-issues'
 import { useIssueShortcuts } from './use-issue-shortcuts'
+
+/** Marks what is dragged as a card. Files, text and links that are dragged over the board do not have it. */
+const CARD_TYPE = 'application/x-sprout-issue'
 
 /** The first two labels, and a count of the rest. */
 function Labels({ labels }: { labels: ListedIssue['labels'] }) {
@@ -70,6 +74,7 @@ function Card({
       onDragStart={(event) => {
         event.dataTransfer.effectAllowed = 'move'
         event.dataTransfer.setData('text/plain', issue.key)
+        event.dataTransfer.setData(CARD_TYPE, issue.id)
         onDragStart()
       }}
       onDragEnd={onDragEnd}
@@ -160,6 +165,32 @@ export function IssueBoard({
     if (focused && focused.id === activeId) return focused
     return issueAt(root.current?.querySelector('[data-id]:hover'))
   }
+
+  /** Goes through the cards column by column, from the one with the focus, or else from the first or last. */
+  function move(step: 1 | -1) {
+    const order = columns.flatMap(({ cards }) => cards)
+    if (order.length === 0) return false
+    const from = activeId ?? (root.current?.contains(document.activeElement) ? issueAt(document.activeElement)?.id : undefined)
+    const at = order.findIndex(({ id }) => id === from)
+    const next = at === -1 ? (step > 0 ? 0 : order.length - 1) : Math.min(order.length - 1, Math.max(0, at + step))
+    const card = cardOf(order[next].id)
+    card?.querySelector('a')?.focus({ preventScroll: true })
+    card?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    setActiveId(order[next].id)
+  }
+
+  useShortcut('next', () => move(1))
+  useShortcut('previous', () => move(-1))
+  useShortcut('open', () => {
+    const issue = target()
+    if (!issue) return false
+    cardOf(issue.id)?.querySelector('a')?.click()
+  })
+  useShortcut('back', () => {
+    if (!activeId) return false
+    setActiveId(null)
+    if (root.current?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur()
+  })
   useIssueShortcuts(
     () => [target() ?? []].flat(),
     (field) => {
@@ -245,11 +276,27 @@ export function IssueBoard({
     setOverId(null)
   }
 
+  // A card that changes column while it is dragged is a new element, and the browser tells the old one that the drag has
+  // ended. During a drag there are no pointer events, so the next one without a button held, or a new press, says so too.
+  useEffect(() => {
+    if (!draggedId) return
+    const onPointer = (event: globalThis.PointerEvent) => {
+      if (event.type === 'pointerdown' || event.buttons === 0) endDrag()
+    }
+    window.addEventListener('pointermove', onPointer)
+    window.addEventListener('pointerdown', onPointer)
+    return () => {
+      window.removeEventListener('pointermove', onPointer)
+      window.removeEventListener('pointerdown', onPointer)
+    }
+  }, [draggedId])
+
   /** Anything else that is dragged over the page, such as a file, is left to the browser. */
   function dropTarget(statusId: string) {
     if (!dragged) return {}
     return {
       onDragOver: (event: DragEvent) => {
+        if (!event.dataTransfer.types.includes(CARD_TYPE)) return
         event.preventDefault()
         event.dataTransfer.dropEffect = 'move'
         setOverId(statusId)
@@ -259,8 +306,10 @@ export function IssueBoard({
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOverId(null)
       },
       onDrop: (event: DragEvent) => {
+        if (!event.dataTransfer.types.includes(CARD_TYPE)) return
         event.preventDefault()
-        if (dragged.statusId !== statusId) change([{ issue: dragged, patch: { statusId } }], `status of ${dragged.key}`)
+        // It can also be a card of a board in another window.
+        if (event.dataTransfer.getData(CARD_TYPE) === dragged.id && dragged.statusId !== statusId) change([{ issue: dragged, patch: { statusId } }], `status of ${dragged.key}`)
         endDrag()
       },
     }
