@@ -61,9 +61,9 @@ function safeAddress(address: string | undefined, base: string | null) {
 
 const InsideLink = createContext(false)
 
-function componentsFor(base: string | null): Components {
+function componentsFor(base: string | null, links: boolean): Components {
   const link = (address: string | undefined, content: React.ReactNode) => {
-    const href = safeAddress(address, base)
+    const href = links ? safeAddress(address, base) : null
     return href ? (
       <a href={href} target="_blank" rel="noopener noreferrer nofollow">
         {content}
@@ -114,6 +114,7 @@ export const Markdown = memo(function Markdown({
   children,
   base = null,
   breaks = false,
+  links = true,
   members,
   className,
 }: {
@@ -122,6 +123,8 @@ export const Markdown = memo(function Markdown({
   base?: string | null
   /** Keeps single line breaks, for text that was written in Sprout or by an agent. */
   breaks?: boolean
+  /** Off for text that nobody answers for: what would be a link is only its words. */
+  links?: boolean
   /** Marks where these are mentioned. */
   members?: Member[]
   className?: string
@@ -132,10 +135,10 @@ export const Markdown = memo(function Markdown({
     try {
       // Called rather than rendered, so that text it fails on does not take the page down with it.
       // Addresses are checked above, where each is used.
-      return ReactMarkdown({ children: text, remarkPlugins: [remarkGfm, ...(breaks ? [remarkLineBreaks] : []), ...(members ? [() => remarkMentions(members)] : [])], skipHtml: true, components: componentsFor(base), urlTransform: (url) => url })
+      return ReactMarkdown({ children: text, remarkPlugins: [remarkGfm, ...(breaks ? [remarkLineBreaks] : []), ...(members ? [() => remarkMentions(members)] : [])], skipHtml: true, components: componentsFor(base, links), urlTransform: (url) => url })
     } catch {
       return null
     }
-  }, [children, base, breaks, members])
+  }, [children, base, breaks, links, members])
   return <div className={[styles.markdown, className].filter(Boolean).join(' ')}>{content ?? <p className={styles.asWritten}>{children}</p>}</div>
 })

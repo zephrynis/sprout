@@ -1,4 +1,4 @@
-import { BotIcon, Link01Icon, Mail01Icon, Task01Icon, UserIcon } from '@hugeicons/core-free-icons'
+import { AiMagicIcon, BotIcon, Link01Icon, Mail01Icon, Task01Icon, UserIcon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { SettingsLayout, type SettingsNavItem } from '@/components/settings/settings-layout'
@@ -11,6 +11,7 @@ const pages: SettingsNavItem[] = [
   { title: 'Invites', to: '/settings/invites', icon: Mail01Icon },
   { title: 'Statuses', to: '/settings/statuses', icon: Task01Icon },
   { title: 'Integrations', to: '/settings/integrations', icon: Link01Icon },
+  { title: 'AI', to: '/settings/ai', icon: AiMagicIcon },
 ]
 /** Only for owners, and only where someone has installed agents. */
 const pagesWithAgents: SettingsNavItem[] = [...pages, { title: 'Agents', to: '/settings/agents', icon: BotIcon }]

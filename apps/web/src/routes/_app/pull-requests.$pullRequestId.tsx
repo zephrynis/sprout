@@ -5,7 +5,7 @@ import { preloadPullRequest } from '@/lib/api/pull-requests'
 
 export const Route = createFileRoute('/_app/pull-requests/$pullRequestId')({
   validateSearch: (search): { tab?: PullTab; file?: string } => ({
-    ...(search.tab === 'diff' ? { tab: 'diff' as const } : {}),
+    ...(search.tab === 'diff' || search.tab === 'guide' ? { tab: search.tab } : {}),
     ...(typeof search.file === 'string' ? { file: search.file } : {}),
   }),
   // Only starts the reading: the page shows at once, and waits for its parts itself. Not for a link that

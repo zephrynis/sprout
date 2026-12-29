@@ -34,6 +34,7 @@ import { NotFoundError, messageOf } from '@/lib/api/client'
 import { type PullRequest, type PullRequestSummary, preloadFiles, pullRequestQuery, useRefreshPullRequest } from '@/lib/api/pull-requests'
 import { usePullRequest, useSyncStatus } from '@/lib/sync'
 import { AccountChanged, ActingAs } from './acting-as'
+import { GuideTab } from './guide-tab'
 import { loadDiffTab } from './load-diff-tab'
 import { MergeDialog, type MergeKind } from './merge-dialog'
 import { Overview, PullFacts } from './overview'
@@ -49,7 +50,7 @@ const PRELOAD_FILES = 300
 /** For people who asked their browser to be careful with data. */
 const savesData = () => (navigator as { connection?: { saveData?: boolean } }).connection?.saveData === true
 
-export type PullTab = 'overview' | 'diff'
+export type PullTab = 'overview' | 'guide' | 'diff'
 
 /** `pull` is undefined while nothing is known about it. */
 function Crumbs({ pull }: { pull?: PullRequestSummary }) {
@@ -127,7 +128,7 @@ function Loaded({ pull, tab, file }: { pull: PullRequest; tab: PullTab; file?: s
     void navigate({
       to: '/pull-requests/$pullRequestId',
       params: { pullRequestId: pull.id },
-      search: next === 'diff' ? { tab: 'diff' } : {},
+      search: next === 'overview' ? {} : { tab: next as PullTab },
       replace: true,
     })
 
@@ -163,6 +164,7 @@ function Loaded({ pull, tab, file }: { pull: PullRequest; tab: PullTab; file?: s
           onValueChange={setTab}
           options={[
             { value: 'overview', label: 'Overview' },
+            { value: 'guide', label: 'Guide' },
             {
               value: 'diff',
               label: 'Diff',
@@ -223,6 +225,8 @@ function Loaded({ pull, tab, file }: { pull: PullRequest; tab: PullTab; file?: s
 
       {tab === 'overview' ? (
         <Overview pull={pull} actions={actions} onMerge={setMerging} />
+      ) : tab === 'guide' ? (
+        <GuideTab pull={pull} />
       ) : (
         <Suspense fallback={<p className={styles.loadingTab}>Loading…</p>}>
           <DiffTab pull={pull} actions={actions} review={review} openFile={file} />
@@ -251,7 +255,7 @@ function Loaded({ pull, tab, file }: { pull: PullRequest; tab: PullTab; file?: s
   )
 }
 
-/** One pull request: its conversation and state, or its changes. */
+/** One pull request: its conversation and state, a guide to it, or its changes. */
 export function PullRequestPage({
   pullRequestId,
   tab,
