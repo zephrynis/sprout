@@ -24,7 +24,7 @@
 </p>
 
 > [!NOTE]
-> Sprout is in early development. Accounts, workspaces, teams, issues, projects and notifications work end to end and are saved in Postgres. Some pages, such as docs and triage, are still placeholders, and the app is dark-only for now. See the [roadmap](https://plan.zephrynis.me/public/58c08d56-24b4-4ac3-a0b1-2013168c5c01) for what's done and what's planned.
+> Sprout is in early development. Accounts, workspaces, teams, issues, projects and notifications work end to end and are saved in Postgres. Some pages, such as triage, are still placeholders, and the app is dark-only for now. See the [roadmap](https://plan.zephrynis.me/public/58c08d56-24b4-4ac3-a0b1-2013168c5c01) for what's done and what's planned.
 
 ## Features
 
@@ -47,7 +47,7 @@
 
 **Planned**
 
-Docs, triage, a light theme and more. The [roadmap](https://plan.zephrynis.me/public/58c08d56-24b4-4ac3-a0b1-2013168c5c01) tracks all of it.
+Triage, a light theme and more. The [roadmap](https://plan.zephrynis.me/public/58c08d56-24b4-4ac3-a0b1-2013168c5c01) tracks all of it.
 
 ## Quick start
 

@@ -116,6 +116,18 @@ A token acts as its owner in the workspace it was created in. Requests made with
 | `GET /projects/:id`, `PATCH /projects/:id` | Read and change one project. `status` is `planned`, `in_progress`, `completed` or `cancelled`. `publicSince` is null unless the project is public |
 | `PUT /projects/:id/public` | Make a project public or private (`isPublic`). Owners only, from a browser session, and only while an administrator allows public projects |
 
+### Documents
+
+What a team has written down, in Markdown. Anyone in the workspace can read and change the documents of every team.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /docs?teamId=` | List documents, optionally for one team, the one that changed last first. Without their `content` |
+| `POST /docs` | Create a document: `teamId`, `title`, and optionally `content` |
+| `GET /docs/:id`, `PATCH /docs/:id`, `DELETE /docs/:id` | Read, change (`title`, `content`) and delete one document |
+
+A document has a `revision`, which goes up whenever its `content` changes. Send the one you read as `baseRevision` along with new `content`: if someone else has changed it since, the answer is `409 doc_changed` and nothing is saved. Without `baseRevision`, the content is replaced whatever it is.
+
 ### Issues
 
 Wherever the API takes the key of an issue, such as `ENG-142`, it also takes its `id`. Only [public projects](#public-projects) take nothing but keys.

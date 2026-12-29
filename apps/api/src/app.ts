@@ -15,6 +15,7 @@ import { agentRoutes } from './routes/agents.ts'
 import { authRoutes } from './routes/auth.ts'
 import { authorizeRoutes, connectRoutes } from './routes/connect.ts'
 import { connectionRoutes } from './routes/connections.ts'
+import { docRoutes } from './routes/docs.ts'
 import { createAppRoutes, installationRoutes } from './routes/github-app.ts'
 import { identityRoutes } from './routes/identities.ts'
 import { integrationRoutes } from './routes/integrations.ts'
@@ -43,6 +44,7 @@ const signedIn = new Hono<AppEnv>()
   .route('/issues', issueRoutes)
   .route('/notifications', notificationRoutes)
   .route('/projects', projectRoutes)
+  .route('/docs', docRoutes)
   .route('/statuses', statusRoutes)
   .route('/tokens', tokenRoutes)
   .route('/account/identities', identityRoutes)
