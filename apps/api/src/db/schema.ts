@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import {
+  bigint,
   boolean,
   type AnyPgColumn,
   check,
@@ -30,10 +31,11 @@ export const issueEventType = pgEnum('issue_event_type', [
   'commented',
   'parent_set',
   'parent_removed',
+  'mentioned',
 ])
 
 export const workspaceRole = pgEnum('workspace_role', ['owner', 'member'])
-export const notificationType = pgEnum('notification_type', ['assignment', 'comment', 'status', 'pull_request', 'agent'])
+export const notificationType = pgEnum('notification_type', ['assignment', 'comment', 'status', 'pull_request', 'agent', 'mention'])
 
 export const users = pgTable('users', {
   id: id(),
@@ -44,8 +46,8 @@ export const users = pgTable('users', {
   passwordHash: text(),
   /** Administrators manage the whole Sprout instance: sign-in settings and who else is one. */
   isAdmin: boolean().notNull().default(false),
-  /** A short handle chosen by the user, unique on the instance. Stored lower-cased. */
-  username: text().unique(),
+  /** A short handle, unique on the instance. Made from the name at first, and changed by the user. Stored lower-cased. */
+  username: text().notNull().unique(),
   jobTitle: text(),
   /** When the profile picture last changed; null when there is none. Also keeps its address fresh. */
   avatarUpdatedAt: timestamp({ withTimezone: true }),
@@ -395,10 +397,13 @@ export const teams = pgTable(
      * the workspace. It prefixes issue keys (`ENG` in `ENG-142`) and appears in URLs.
      */
     key: text().notNull(),
+    /** The name of a built-in icon, an emoji, or a small image as a `data:` URL. */
     icon: text().notNull().default('flag'),
     color: text().notNull().default('#22d3ee'),
     /** The number the team's next issue will get. */
     nextIssueNumber: integer().notNull().default(1),
+    /** Whether merging a pull request that says it closes an issue moves that to Done. */
+    closeOnMerge: boolean().notNull().default(false),
     createdAt: createdAt(),
   },
   (table) => [unique().on(table.workspaceId, table.key)],
@@ -426,6 +431,24 @@ export const labels = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
     name: text().notNull(),
+  },
+  (table) => [unique().on(table.workspaceId, table.name)],
+)
+
+/**
+ * The statuses a workspace's issues can have, in order of `position` within their category. Every category has at
+ * least one, and its first is the default. A trigger gives new workspaces theirs (see migration 0032).
+ */
+export const issueStatuses = pgTable(
+  'issue_statuses',
+  {
+    id: id(),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    category: issueStatus().notNull(),
+    name: text().notNull(),
+    position: integer().notNull(),
   },
   (table) => [unique().on(table.workspaceId, table.name)],
 )
@@ -483,7 +506,10 @@ export const issues = pgTable(
     key: text().notNull(),
     title: text().notNull(),
     description: text().notNull().default(''),
+    /** The category of its status. */
     status: issueStatus().notNull().default('todo'),
+    /** Never null: a trigger picks the default of the category if this is left out or belongs to another one. */
+    statusId: uuid().references(() => issueStatuses.id),
     priority: issuePriority().notNull().default('none'),
     assigneeId: uuid().references(() => users.id, { onDelete: 'set null' }),
     projectId: uuid().references(() => projects.id, { onDelete: 'set null' }),
@@ -515,6 +541,8 @@ export const issueLabels = pgTable(
 )
 
 export interface Attachment {
+  /** What its file is stored under. Missing on those from before files were kept. */
+  id?: string
   name: string
   /** Size in bytes. */
   size: number
@@ -539,15 +567,28 @@ export const issueEvents = pgTable(
     agentRunId: uuid().references((): AnyPgColumn => agentRuns.id, { onDelete: 'set null' }),
     /** The runner's id for what the agent asked for, so that it is done once. */
     agentRequestId: uuid(),
-    /** Display text for what the event points at: the new status, assignee or label, or the key of the parent issue. */
+    /** Set if merging this pull request did it. The actor is who merged it, if Sprout knows them. */
+    pullRequestId: uuid().references((): AnyPgColumn => pullRequests.id, { onDelete: 'set null' }),
+    /** Display text for what the event points at: the new status, assignee or label, the key of the parent issue, or who is mentioned. */
     target: text(),
     body: text(),
-    /** File details only; nothing is uploaded yet. */
+    /** The files themselves are kept elsewhere; see `attachments.ts`. */
     attachments: jsonb().$type<Attachment[]>().notNull().default(sql`'[]'::jsonb`),
     createdAt: createdAt(),
   },
-  (table) => [index().on(table.issueId), unique().on(table.agentRunId, table.agentRequestId)],
+  (table) => [index().on(table.issueId), index().on(table.pullRequestId), unique().on(table.agentRunId, table.agentRequestId)],
 )
+
+/** Files on their way to a comment that has not been sent yet. If it never is, they are removed after a day. */
+export const uploads = pgTable('uploads', {
+  id: id(),
+  /** Not a reference: if the issue is deleted first, the file still has to be removed. */
+  issueId: uuid().notNull(),
+  name: text().notNull(),
+  /** In bytes. */
+  size: integer().notNull(),
+  createdAt: createdAt(),
+})
 
 /** One entry in a person's inbox, pointing at what caused it: an issue's timeline event, a pull request's, or a run that ended. */
 export const notifications = pgTable(
@@ -572,6 +613,8 @@ export const notifications = pgTable(
   },
   (table) => [
     index().on(table.userId, table.createdAt),
+    index().on(table.eventId),
+    index().on(table.agentRunId),
     check(
       'notifications_subject_check',
       sql`case when ${table.pullRequestEventId} is null and ${table.agentRunId} is null
@@ -699,6 +742,8 @@ export const pullRequestIssues = pgTable(
     source: text().notNull(),
     /** Someone removed it, so mentioning it again does not bring it back. */
     removed: boolean().notNull().default(false),
+    /** Its description says that it closes the issue, and it goes into the default branch. */
+    closes: boolean().notNull().default(false),
   },
   (table) => [primaryKey({ columns: [table.pullRequestId, table.issueId] }), index().on(table.issueId)],
 )
@@ -1148,4 +1193,38 @@ export const agentRunEvents = pgTable(
   },
   // By time, to delete old entries.
   (table) => [primaryKey({ columns: [table.runId, table.sequence] }), index().on(table.createdAt)],
+)
+
+// ---------------------------------------------------------------------------
+// What changed, for the copies of a workspace that web apps keep. Triggers write both tables: see docs/sync.md.
+
+export const syncHeads = pgTable('sync_heads', {
+  workspaceId: uuid()
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  /** Raised once by every transaction that changes something synced, right before it commits. */
+  version: bigint({ mode: 'number' }).notNull().default(0),
+  /** The highest version of a deleted item that is no longer in `syncChanges`. */
+  prunedTo: bigint({ mode: 'number' }).notNull().default(0),
+  /** Another one after a backup was restored, because versions then start again from an earlier one. */
+  epoch: uuid().notNull().defaultRandom(),
+})
+
+/** One row for each item that ever changed, which says when it last did and holds nothing of it. */
+export const syncChanges = pgTable(
+  'sync_changes',
+  {
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    /** The kind of item, such as `issue`. See `sync/entities.ts`. */
+    entity: text().notNull(),
+    entityId: uuid().notNull(),
+    /** Set if only this person may hear of it. Not a reference: checking that would lock their account after `syncHeads`. */
+    userId: uuid(),
+    version: bigint({ mode: 'number' }).notNull(),
+    deleted: boolean().notNull(),
+    changedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.entity, table.entityId] }), index().on(table.workspaceId, table.version)],
 )

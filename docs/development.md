@@ -41,7 +41,9 @@ The API tests run against a separate `<database>_test` database, which they crea
 docker compose exec api pnpm test
 ```
 
-The web app only has a few tests, in `apps/web/test`, for the order and address of issue lists, for what happens when a code host refuses something, for when an old answer arrives after a change to an agent account, and for the log of an agent's run. The [CI workflow](../.github/workflows/ci.yaml) runs the typecheck, lint and all three sets of tests on every pull request.
+Those for attachments use a temporary folder. With `SPROUT_S3_URL` and [the settings beside it](deployment.md#attachments) they use that bucket instead.
+
+The API tests also check [sync](sync.md): after each request, the copy that a web app would have by then is compared with a new one. The web app only has a few tests, in `apps/web/test`, for sync, for the order and address of issue lists, for what happens when a code host refuses something, for when an old answer arrives after a change to an agent account, and for the log of an agent's run. The [CI workflow](../.github/workflows/ci.yaml) runs the typecheck, lint and all three sets of tests on every pull request.
 
 Some runner tests start real containers, with stand-ins for Claude Code and the code host. Those in `claude.test.ts` and `stages.test.ts` install the real Claude Code and give it dummy credentials and a stand-in for Anthropic's API. The latter also fetch from a server of their own and push to it, with real git. They all need Docker Engine 28 or newer, take a few minutes and remove what they started. Without Docker they are skipped, except in CI, where they fail.
 
@@ -95,8 +97,9 @@ apps/web                 React single-page app
   src/components         App components, one folder per feature; ui/ holds the shared ones (see its README)
   src/index.css          Theme: Tailwind setup and Sprout's changes to ui/foundation.css
   src/lib/api            client.ts calls the API; queries.ts wraps it in query hooks
+  src/lib/shortcuts.ts   Every keyboard shortcut. The hints in menus and the list behind "?" come from here too
 apps/api                 HTTP API
-  src/routes             Endpoints: auth, teams, issues, reference lists, API tokens
+  src/routes             Endpoints: auth, teams, issues, statuses, labels, API tokens
   src/mcp.ts             MCP server at /api/mcp, built on those endpoints
   src/routes/oauth.ts    OAuth sign-in for apps that connect to the MCP server
   src/routes/oidc.ts     Single sign-on through OpenID Connect providers
@@ -104,7 +107,9 @@ apps/api                 HTTP API
   src/secrets.ts         Encrypts secrets before they are stored
   src/outbound.ts        Guarded client for calling servers whose address someone entered
   src/connections/       Connections to outside services: registry.ts lists the providers, one file each
-  src/issue-changes.ts   Comments and changes of status, by people and by agents, and the rules for sub-issues
+  src/attachments.ts     Files attached to comments, on disk or in an S3-compatible bucket
+  src/issue-changes.ts   Comments and changes of status, by people, agents and merged pull requests, and the rules for sub-issues
+  src/mentions.ts        Finds who is mentioned in a text
   src/agents/            Starts runs, sees them through, publishes, handles what agents do on their issue, and calls the runner
   src/pulls/             Pull requests: sync, links, notifications, and acting.ts, which every action passes through
   src/test/code-host.ts  Stand-in GitHub, GitLab and Forgejo for the tests; pull-request-host.ts is its larger half

@@ -121,7 +121,7 @@ beforeEach(async () => {
   log = ''
   limitsForTests.clear()
   world.repositories.set(cleanUrl, new Map([['main', start]]))
-  Object.assign(setup.host.state, { heads: { main: start }, branches: ['main'], pulls: [], writes: [], outsiders: [], logStore: null, hideCheckRuns: false })
+  Object.assign(setup.host.state, { heads: { main: start }, branches: ['main'], pulls: [], writes: [], outsiders: [], logStore: null, hideCheckRuns: false, protectedBranches: [], isFork: false, forksCount: 0 })
   await db.delete(agentRuns)
 })
 after(async () => {
@@ -281,6 +281,52 @@ describe('going on with a pull request', () => {
     assert.deepEqual(startedFrom, [{ repository: 'acme/website', branch: first.branches[0], commit: first.commits[0], at: null }])
     assert.deepEqual(branches.map(({ name }: { name: string }) => name), first.branches)
     assert.equal((await adaClient.get(`/agents/runs/follow-up?pullRequestId=${first.pullIds[0]}`)).body.run.id, id)
+  })
+
+  test('works on an original with forks, also for more than one push', async () => {
+    const first = await firstRun()
+    setup.host.state.forksCount = 2
+    const { status, body } = await sendBack(adaClient, first.pullIds[0], { note: 'More.' })
+    assert.equal(status, 201, JSON.stringify(body))
+    const commits = [newSha(), newSha()]
+    await willPublish(body.id, ...commits.map((commit) => () => [{ name: first.branches[0], commit }]))
+    await becomes(body.id, 'done')
+    assert.deepEqual(pushes.map(({ branches }) => branches.map(({ name, expected, commit, mayRewrite }) => [name, expected, commit, mayRewrite])), [
+      [[first.branches[0], first.commits[0], commits[0], false]],
+      [[first.branches[0], commits[0], commits[1], false]],
+    ])
+    assert.deepEqual((await row(body.id)).warnings, [])
+    assert.deepEqual([setup.host.state.pulls.length, first.pulls[0].title, first.pulls[0].draft], [1, 'Add work', true])
+  })
+
+  test('does not start on a fork, or on a branch that is protected', async () => {
+    const first = await firstRun()
+    const { state } = setup.host
+    first.pulls[0].draft = false
+    const reasonNow = async () => {
+      const answer = await preview(adaClient, first.pullIds[0])
+      refusedWith(answer, 'cannot_publish')
+      return answer.body.error.message as string
+    }
+    state.isFork = true
+    assert.match(await reasonNow(), /is a fork/)
+    Object.assign(state, { isFork: false, forksCount: 2, protectedBranches: [first.branches[0]] })
+    assert.match(await reasonNow(), /is protected.+never push to a protected branch/)
+    // Nor is it made a draft for nothing.
+    assert.deepEqual([state.writes, first.pulls[0].draft, await db.$count(agentRuns)], [[], false, 1])
+    state.protectedBranches = ['main']
+    assert.equal((await preview(adaClient, first.pullIds[0])).status, 200)
+  })
+
+  test('stops adding once the branch is protected while the agent works', async () => {
+    const first = await firstRun()
+    setup.host.state.forksCount = 2
+    const { body } = await sendBack(adaClient, first.pullIds[0], { note: 'More.' })
+    await willPublish(body.id, () => [{ name: first.branches[0], commit: newSha() }])
+    setup.host.state.protectedBranches = [first.branches[0]]
+    await becomes(body.id, 'done')
+    assert.equal(pushes.length, 0)
+    assert.match((await reasons(body.id))[0], /refused: .+ is protected/)
   })
 
   test('can be done again and again, also by someone else', async () => {

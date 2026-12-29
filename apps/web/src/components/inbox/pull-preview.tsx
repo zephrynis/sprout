@@ -1,13 +1,15 @@
-import { AlertCircleIcon, ArrowUpRight01Icon, Delete02Icon, Mail01Icon, Search01Icon } from '@hugeicons/core-free-icons'
+import { ArrowUpRight01Icon, Delete02Icon, Mail01Icon, Search01Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Markdown } from '@/components/markdown/markdown'
 import { reviewSummary } from '@/components/pull-requests/merge-box'
 import { CHECKS_LABEL, CheckGlyph, LineCount, PULL_STATE_LABEL, PullStateIcon } from '@/components/pull-requests/pull-meta'
-import { Button } from '@/components/ui/button/button'
+import { asCopied } from '@/components/pull-requests/pull-search'
+import { InlineError } from '@/components/ui/error-state'
 import { Icon } from '@/components/ui/lib/icons'
 import { NotFoundError, type PullRequestNotification } from '@/lib/api/client'
 import { conversationQuery, pullRequestQuery } from '@/lib/api/pull-requests'
+import { useIssues, useSyncStatus } from '@/lib/sync'
 import { BarButton, EventHeader, PreviewBar } from './preview-parts'
 import styles from './issue-preview.module.css'
 import { describePullEvent } from './notifications'
@@ -25,7 +27,8 @@ export function PullPreview({
   onDelete: () => void
 }) {
   const { id, number, title, state, repository } = notification.pullRequest
-  const pull = useQuery(pullRequestQuery(id))
+  const pull = useQuery(pullRequestQuery(id, useSyncStatus().isLive))
+  const issues = asCopied(pull.data?.issues ?? [], useIssues())
   const conversation = useQuery(conversationQuery(id))
   const { actor, verb } = describePullEvent(notification)
   const missing = pull.error instanceof NotFoundError
@@ -54,8 +57,8 @@ export function PullPreview({
         onBack={onBack}
         actions={
           <>
-            <BarButton label="Mark as unread" icon={Mail01Icon} onClick={onMarkUnread} />
-            <BarButton label="Delete notification" icon={Delete02Icon} onClick={onDelete} />
+            <BarButton label="Mark as unread" icon={Mail01Icon} shortcut="toggleRead" onClick={onMarkUnread} />
+            <BarButton label="Delete notification" icon={Delete02Icon} shortcut="remove" onClick={onDelete} />
             {!missing && openPull}
           </>
         }
@@ -80,13 +83,7 @@ export function PullPreview({
               <p>This pull request is no longer shown in this workspace.</p>
             </div>
           ) : pull.isError ? (
-            <div className={styles.previewNote} role="alert">
-              <Icon icon={AlertCircleIcon} size={16} />
-              <p>The pull request could not be loaded.</p>
-              <Button size="sm" variant="secondary" onClick={() => void pull.refetch()}>
-                Try again
-              </Button>
-            </div>
+            <InlineError onRetry={() => void pull.refetch()}>The pull request could not be loaded.</InlineError>
           ) : (
             <section className={styles.issue} aria-label="Pull request">
               <h2 className={styles.issueTitle}>{pull.data?.title ?? title}</h2>
@@ -121,11 +118,11 @@ export function PullPreview({
                         </dd>
                       </div>
                     )}
-                    {pull.data.issues.length > 0 && (
+                    {issues.length > 0 && (
                       <div className={styles.metaItem}>
                         <dt>Issues</dt>
                         <dd className={styles.metaLinks}>
-                          {pull.data.issues.map((issue) => (
+                          {issues.map((issue) => (
                             <Link key={issue.key} to="/issues/$issueKey" params={{ issueKey: issue.key }} className={styles.metaLink} title={issue.title}>
                               {issue.key}
                             </Link>

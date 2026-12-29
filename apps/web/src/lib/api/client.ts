@@ -41,15 +41,33 @@ export class NotFoundError extends ApiError {}
 /** The session is missing or has expired. */
 export class UnauthorizedError extends ApiError {}
 
-/** Calls one endpoint. Also used by `pull-requests.ts`, which holds that feature's endpoints. */
-export async function request<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+/** There is no connection to Sprout. */
+export class ConnectionError extends Error {}
+
+/** The server's message when it is one meant for the user, otherwise a generic one. */
+export const messageOf = (error: unknown, fallback: string) =>
+  error instanceof ConnectionError || (error instanceof ApiError && error.status < 500 && error.status !== 401) ? error.message : fallback
+
+/**
+ * Calls one endpoint. Also used by `pull-requests.ts`, which holds that feature's endpoints, and by `lib/sync`.
+ * `onHeaders` gets the headers of an answer that is a success.
+ */
+export async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+  { signal, onHeaders }: { signal?: AbortSignal; onHeaders?: (headers: Headers) => void } = {},
+): Promise<T> {
   const response = await fetch(`/api${path}`, {
     method,
     headers: body === undefined ? headers : { 'Content-Type': 'application/json', ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
   })
 
   if (response.ok) {
+    onHeaders?.(response.headers)
     return response.status === 204 ? (undefined as T) : ((await response.json()) as T)
   }
 
@@ -65,6 +83,22 @@ export async function request<T>(method: string, path: string, body?: unknown, h
 }
 
 const segment = encodeURIComponent
+
+const UPLOAD_PATIENCE = 600_000
+
+/** Sends a file to wherever the API says, which can be a bucket. */
+export async function uploadFile(uploadUrl: string, file: File) {
+  const failure = `${file.name} could not be uploaded.`
+  const response = await fetch(uploadUrl, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: file,
+    signal: AbortSignal.timeout(UPLOAD_PATIENCE),
+  }).catch((cause: unknown) => {
+    throw new ConnectionError(failure, { cause })
+  })
+  if (!response.ok) throw new ApiError(response.status, 'upload_failed', failure)
+}
 
 // ---------------------------------------------------------------------------
 // Shapes
@@ -138,7 +172,7 @@ export interface WorkspaceSummary {
 
 export interface Member extends Named {
   email: string
-  username: string | null
+  username: string
   jobTitle: string | null
   /** Address of their profile picture, or null if they have none. */
   avatarUrl: string | null
@@ -149,7 +183,7 @@ export interface Member extends Named {
 export interface Profile {
   name: string
   email: string
-  username: string | null
+  username: string
   jobTitle: string | null
   avatarUrl: string | null
 }
@@ -355,15 +389,6 @@ export interface CreatedApiToken extends ApiToken {
   token: string
 }
 
-export type TeamIconName =
-  | 'terminal'
-  | 'palette'
-  | 'flame'
-  | 'lifebuoy'
-  | 'coin'
-  | 'settings'
-  | 'flag'
-
 export interface Team {
   id: string
   name: string
@@ -372,9 +397,12 @@ export interface Team {
    * It prefixes issue keys (`ENG` in `ENG-142`) and appears in the team's URLs.
    */
   key: string
-  icon: TeamIconName
-  /** Any CSS colour. */
+  /** The name of a built-in icon, an emoji, or an image as a `data:` URL. */
+  icon: string
+  /** What a built-in icon is drawn in: a hex colour, such as `#22d3ee`. */
   color: string
+  /** Whether merging a pull request that says it closes an issue moves that to Done. */
+  closeOnMerge: boolean
   /** Whether the signed-in user is a member. */
   joined: boolean
 }
@@ -384,9 +412,11 @@ export interface IssueDraft {
   teamId: string
   title: string
   description?: string
-  status?: IssueStatus
+  /** Without one it gets the workspace's default. */
+  statusId?: string
   priority?: IssuePriority
   assignee?: Named | null
+  deadline?: string | null
   project?: Named | null
   labels?: Named[]
   /** Makes it a sub-issue of this one. */
@@ -417,7 +447,8 @@ export interface Project extends ProjectOverview {
   teams: (Named & { key: string })[]
 }
 
-export type PublicTeam = Omit<Team, 'joined'>
+export type PublicTeam = Omit<Team, 'joined' | 'closeOnMerge'>
+export type TeamChanges = Partial<Pick<Team, 'name' | 'icon' | 'color' | 'closeOnMerge'>>
 
 /** A public project, as anyone sees it without signing in. */
 export interface PublicProject {
@@ -448,7 +479,7 @@ export interface ProjectInput {
   teamIds?: string[]
 }
 
-const toProjectBody = ({ lead, ...rest }: Partial<ProjectInput>) => ({
+export const toProjectBody = ({ lead, ...rest }: Partial<ProjectInput>) => ({
   ...rest,
   ...(lead === undefined ? {} : { leadId: lead?.id ?? null }),
 })
@@ -457,16 +488,28 @@ const toProjectBody = ({ lead, ...rest }: Partial<ProjectInput>) => ({
 export type IssuePatch = Partial<
   Pick<
     Issue,
-    'title' | 'description' | 'status' | 'priority' | 'assignee' | 'deadline' | 'project' | 'labels' | 'parent'
+    | 'title'
+    | 'description'
+    | 'statusId'
+    | 'priority'
+    | 'assignee'
+    | 'deadline'
+    | 'project'
+    | 'labels'
+    | 'parent'
   >
 > & {
   /** Moving an issue into a public project is refused without this. */
   confirmPublic?: boolean
 }
 
+/** The API accepts no more than this. */
+export const MAX_ATTACHMENTS = 20
+export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+
 export interface CommentBody {
   body: string
-  attachments: Attachment[]
+  files: File[]
   /** Set to reply to a comment instead of adding a new one. */
   parentId?: string
 }
@@ -570,7 +613,7 @@ export interface AgentAccounts {
 /** One entry in the inbox about an issue. */
 export interface IssueNotification {
   id: string
-  type: 'assignment' | 'comment' | 'status'
+  type: 'assignment' | 'mention' | 'comment' | 'status'
   read: boolean
   /** Short relative time, e.g. "12m". */
   time: string
@@ -578,6 +621,8 @@ export interface IssueNotification {
   actor: string
   /** Set if an agent did it for someone: its run. */
   agentRunId: string | null
+  /** The entry in the issue's activity that it is about. */
+  eventId: string
   /** For comments: whether it was a reply to a comment. */
   isReply: boolean
   /** For status changes: the new status's name. */
@@ -602,11 +647,13 @@ interface WireReply extends WireAuthor {
 
 interface WireEvent extends WireReply {
   type: ActivityType
+  /** Set if merging this pull request did it. Left out on public pages. */
+  mergedPullRequest?: { id: string; number: number } | null
   target: string | null
   replies: WireReply[]
 }
 
-type WireIssue = Omit<Issue, 'activity' | 'subIssues' | 'linkedPullRequests' | 'blockedBy' | 'blocking' | 'related'> & {
+export type WireIssue = Omit<Issue, 'activity' | 'subIssues' | 'linkedPullRequests' | 'blockedBy' | 'blocking' | 'related'> & {
   /** These are present on a single issue; omitted from lists. */
   activity?: WireEvent[]
   subIssues?: SubIssue[]
@@ -619,18 +666,6 @@ interface WirePublicIssue {
   issue: Omit<PublicIssue, 'activity'> & { activity: WireEvent[] }
 }
 
-type WirePullRequestNotification = Omit<PullRequestNotification, 'time' | 'actor'> & {
-  createdAt: string
-  actor: { name: string } | null
-}
-
-type WireNotification = Omit<IssueNotification, 'time' | 'actor'> & {
-  createdAt: string
-  actor: Named | null
-}
-
-type WireAgentNotification = Omit<AgentNotification, 'time'> & { createdAt: string }
-
 // ---------------------------------------------------------------------------
 // Converting between API and UI shapes
 
@@ -640,9 +675,9 @@ const DAY = 24 * HOUR
 const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
 
 /** "now", "12m", "3h", "5d", then a date once it is more than a month old. */
-export function relativeTime(iso: string) {
+export function relativeTime(iso: string, now = Date.now()) {
   const then = new Date(iso)
-  const elapsed = Date.now() - then.getTime()
+  const elapsed = now - then.getTime()
   if (elapsed < MINUTE) return 'now'
   if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)}m`
   if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)}h`
@@ -650,9 +685,15 @@ export function relativeTime(iso: string) {
   return shortDate.format(then)
 }
 
+/** What `relativeTime` gave, for use in a sentence: "just now", "5d ago", or the date as it is. */
+export function timeInWords(time: string) {
+  if (time === 'now') return 'just now'
+  return /^\d+[mhd]$/.test(time) ? `${time} ago` : time
+}
+
 /** An agent acts for the person who started it, and is never shown as them. */
-function toAuthor({ actor, agentRunId, isAgent = Boolean(agentRunId) }: WireAuthor) {
-  const name = actor?.name ?? 'Deleted user'
+export function toAuthor({ actor, agentRunId, isAgent = Boolean(agentRunId) }: WireAuthor) {
+  const name = actor?.name ?? 'Someone'
   return { actor: isAgent ? `Agent for ${name}` : name, isAgent, agentRunId: agentRunId ?? undefined }
 }
 
@@ -661,6 +702,7 @@ function toEvent(event: WireEvent): ActivityEvent {
     id: event.id,
     type: event.type,
     ...toAuthor(event),
+    mergedPullRequest: event.mergedPullRequest ?? undefined,
     time: relativeTime(event.createdAt),
     target: event.target ?? undefined,
     body: event.body ?? undefined,
@@ -675,13 +717,17 @@ function toEvent(event: WireEvent): ActivityEvent {
   }
 }
 
-function toIssue(issue: WireIssue): Issue {
+export function toIssue(issue: WireIssue): Issue {
   return {
+    id: issue.id,
     key: issue.key,
     teamId: issue.teamId,
     title: issue.title,
     description: issue.description,
     status: issue.status,
+    statusId: issue.statusId,
+    statusName: issue.statusName,
+    statusPosition: issue.statusPosition,
     priority: issue.priority,
     assignee: issue.assignee,
     deadline: issue.deadline,
@@ -703,7 +749,7 @@ function toIssue(issue: WireIssue): Issue {
 }
 
 /** The API takes ids where the UI holds `{ id, name }` objects, and the key of the parent. */
-function toIssueBody({ assignee, project, labels, parent, ...rest }: IssuePatch & Partial<IssueDraft>) {
+export function toIssueBody({ assignee, project, labels, parent, ...rest }: IssuePatch & Partial<IssueDraft>) {
   return {
     ...rest,
     ...(assignee === undefined ? {} : { assigneeId: assignee?.id ?? null }),
@@ -761,7 +807,7 @@ export const api = {
   removeAvatar: () => request<Profile>('DELETE', '/account/avatar'),
   updateAccount: (input: {
     name?: string
-    username?: string | null
+    username?: string
     jobTitle?: string | null
     email?: string
     currentPassword?: string
@@ -864,26 +910,6 @@ export const api = {
   createToken: (name: string) => request<CreatedApiToken>('POST', '/tokens', { name }),
   revokeToken: (id: string) => request<void>('DELETE', `/tokens/${segment(id)}`),
 
-  listMembers: () => request<Member[]>('GET', '/members'),
-  removeMember: (userId: string) => request<void>('DELETE', `/members/${segment(userId)}`),
-
-  listTeams: () => request<Team[]>('GET', '/teams'),
-  joinTeam: (id: string) => request<Team>('POST', `/teams/${segment(id)}/join`),
-  createTeam: (team: { name: string; key: string }) => request<Team>('POST', '/teams', team),
-
-  listLabels: () => request<Named[]>('GET', '/labels'),
-  createLabel: (name: string) => request<Named>('POST', '/labels', { name }),
-  /** All projects, or with `teamId` those the team has issues in, counting only its issues. */
-  listProjects: (teamId?: string) =>
-    request<Project[]>('GET', `/projects${teamId ? `?teamId=${segment(teamId)}` : ''}`),
-  getProject: (id: string) => request<Project>('GET', `/projects/${segment(id)}`),
-  createProject: (input: ProjectInput) => request<Project>('POST', '/projects', toProjectBody(input)),
-  updateProject: (id: string, changes: Partial<ProjectInput>) =>
-    request<Project>('PATCH', `/projects/${segment(id)}`, toProjectBody(changes)),
-
-  setProjectPublic: (id: string, isPublic: boolean) =>
-    request<Project>('PUT', `/projects/${segment(id)}/public`, { isPublic }),
-
   /** These two work without being signed in. */
   getPublicProject: (id: string) => request<PublicProject>('GET', `/public/projects/${segment(id)}`),
   getPublicIssue: async (projectId: string, key: string) => {
@@ -894,49 +920,9 @@ export const api = {
     return { ...rest, issue: { ...issue, activity: issue.activity.map(toEvent) } }
   },
 
-  /** All issues, or only one team's or one project's. List items have no activity. */
-  listIssues: async (filter: { teamId?: string; projectId?: string } = {}) => {
-    const params = new URLSearchParams()
-    if (filter.teamId) params.set('teamId', filter.teamId)
-    if (filter.projectId) params.set('projectId', filter.projectId)
-    const query = params.size ? `?${params}` : ''
-    return (await request<WireIssue[]>('GET', `/issues${query}`)).map(toIssue)
-  },
-
   getIssue: async (key: string) => toIssue(await request<WireIssue>('GET', `/issues/${segment(key)}`)),
 
-  createIssue: async (draft: IssueDraft) =>
-    toIssue(await request<WireIssue>('POST', '/issues', toIssueBody(draft))),
-
-  updateIssue: async (key: string, patch: IssuePatch) =>
-    toIssue(await request<WireIssue>('PATCH', `/issues/${segment(key)}`, toIssueBody(patch))),
-
-  deleteIssue: (key: string) => request<void>('DELETE', `/issues/${segment(key)}`),
-
-  /** Adds a comment or reply and returns the issue with its updated timeline. */
-  addComment: async (key: string, body: CommentBody) =>
-    toIssue(await request<WireIssue>('POST', `/issues/${segment(key)}/comments`, body)),
-
-  listNotifications: async (): Promise<InboxNotification[]> =>
-    (
-      await request<(WireNotification | WirePullRequestNotification | WireAgentNotification)[]>('GET', '/notifications?include=pull_requests,agents')
-    ).map(
-      (wire): InboxNotification => {
-        const time = relativeTime(wire.createdAt)
-        if (wire.type === 'agent') return { ...wire, time }
-        if (wire.type === 'pull_request') return { ...wire, time, actor: wire.actor?.name ?? null }
-        return { ...wire, time, actor: toAuthor(wire).actor }
-      },
-    ),
   getNotificationSettings: () => request<NotificationSettings>('GET', '/account/notifications'),
   updateNotificationSettings: (changes: Partial<NotificationSettings>) =>
     request<NotificationSettings>('PATCH', '/account/notifications', changes),
-
-  setNotificationRead: (id: string, read: boolean) =>
-    request<void>('PATCH', `/notifications/${segment(id)}`, { read }),
-  markAllNotificationsRead: () => request<void>('POST', '/notifications/read-all'),
-  deleteNotification: (id: string) => request<void>('DELETE', `/notifications/${segment(id)}`),
-  /** Deletes every notification, or only the ones already read. */
-  deleteNotifications: (scope: 'all' | 'read') =>
-    request<void>('DELETE', `/notifications?scope=${scope}`),
 }

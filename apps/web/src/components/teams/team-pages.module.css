@@ -1,33 +1,32 @@
-/* Team pages. 24px page gutters like the other screens. Motion is a short fade and rise on entry,
-   switched off under prefers-reduced-motion. */
+/* Team pages. 24px page gutters like the other screens. */
 
 /* These sit outside any one page's container, so the inset is measured from the element around them. */
-.tabs, .identity, .loading, .header, .state { --page-inset: max(0px, (100% - var(--page-wide)) / 2); }
+.bar, .loading, .state { --page-inset: max(0px, (100% - var(--page-wide)) / 2); }
 
-/* Team tab bar (rendered by the team layout route) */
-.tabs {
+/* The team's name and its pages, in one bar (rendered by the team layout route). */
+.bar {
   display: flex;
-  flex-shrink: 0;
-  gap: 4px;
-  overflow-x: auto;
+  flex: none;
+  gap: 16px;
   padding: 0 calc(var(--page-inset) + 24px);
-  border-bottom: 1px solid var(--border);
-  scrollbar-width: none;
+  border-bottom: 1px solid var(--border-subtle);
 }
-.tabs::-webkit-scrollbar { display: none; }
+.identity { display: flex; min-width: 0; min-height: 44px; align-items: center; gap: 8px; font-size: var(--text-base); font-weight: 550; }
+.tabs { display: flex; flex: none; gap: 4px; }
+.join { align-self: center; margin-left: auto; }
 .tab {
   --focus-outline-offset: -3px;
   position: relative;
   display: inline-flex;
   align-items: center;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 10px;
   color: var(--text-muted);
   font-size: var(--text-sm);
   font-weight: 500;
   white-space: nowrap;
   text-decoration: none;
-  border-radius: 10px 10px 0 0;
+  border-radius: var(--radius) var(--radius) 0 0;
   transition: color 160ms ease, background-color 160ms ease;
 }
 .tab:hover { color: var(--foreground); background: color-mix(in oklab, var(--foreground) 5%, transparent); }
@@ -39,10 +38,10 @@
   position: absolute;
   left: 10px;
   right: 10px;
-  bottom: -1px;
+  bottom: 0;
   height: 2px;
   border-radius: 2px;
-  background: var(--link-accent, var(--accent));
+  background: var(--foreground);
   transform: scaleX(0);
   transition: transform 220ms cubic-bezier(.2, .7, .2, 1);
 }
@@ -56,60 +55,18 @@
   container-type: inline-size;
 }
 
-/* Stand-in pages (home, docs, triage) */
-.page {
-  display: flex;
-  height: 100%;
-  min-height: 0;
-  flex-direction: column;
-  animation: rise 360ms cubic-bezier(.2, .7, .2, 1) both;
-}
-.header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 20px calc(var(--page-inset) + 24px) 4px;
-  min-height: 56px;
-}
-.title {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--text-xl);
-  font-weight: 500;
-  letter-spacing: -.02em;
-  line-height: 1.3;
-}
-/* Directly under the heading and as wide as the page; its copy stays narrow and centred. */
-.state { padding: 12px calc(var(--page-inset) + 24px) 24px; }
-
-@keyframes rise {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: none; }
-}
+/* Stand-in pages (docs, triage): as wide as the page, with narrow, centred copy. */
+.state { padding: 24px calc(var(--page-inset) + 24px); }
 
 @media (prefers-reduced-motion: reduce) {
-  .page, .tab, .tab::after { animation: none; transition: none; }
+  .tab, .tab::after { transition: none; }
 }
 
-@container (max-width: 560px) {
-  .header { padding: 8px 16px 4px; }
-  .state { padding: 8px 16px 24px; }
-  /* Reserve the height of Projects' compact view switcher across team tabs. */
-  .outlet > * > header { min-height: 60px; }
-}
-
-.identity {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 16px calc(var(--page-inset) + 24px) 4px;
-  font-size: var(--text-lg);
-  font-weight: 500;
-}
 @media (max-width: 767px) {
-  .tabs { padding: 0 16px; }
-  .identity { padding: 8px 16px 4px; }
-  .tab { padding: 0 7px; }
+  .bar { flex-wrap: wrap; align-items: center; gap: 0 8px; padding: 0 16px; }
+  .identity { flex: 1; }
+  .tabs { width: 100%; order: 1; overflow-x: auto; scrollbar-width: none; }
+  .tab { min-height: 40px; padding: 0 7px; }
 }
 
 .loading { padding: 24px calc(var(--page-inset) + 24px); }

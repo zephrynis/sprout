@@ -27,6 +27,7 @@ export const client = { id: 'Iv1.sprout', secret: 'client-secret' }
 const newState = () => ({
   repo: { id: 1, full_name: 'acme/website', private: false, visibility: 'public' as string | undefined, archived: false, push: true, fork: false as boolean | undefined, forks_count: 0 as number | undefined, default_branch: 'main' as string | null | undefined },
   branches: new Map<string, string>([['main', 'a'.repeat(40)]]),
+  protectedBranches: [] as string[],
   /** Another public repository: acme/api, the one with number 2. */
   api: { branches: new Map<string, string>([['main', 'a'.repeat(40)]]), pulls: [] as HostPull[] },
   pulls: [] as HostPull[],
@@ -125,6 +126,10 @@ export async function startPublishingHost() {
       const name = path.slice(`${root}/git/ref/heads/`.length)
       const sha = branches.get(name)
       return sha ? json({ ref: `refs/heads/${name}`, object: { type: 'commit', sha } }) : refuse(404)
+    }
+    if (method === 'GET' && path.startsWith(`${root}/branches/`)) {
+      const name = path.slice(`${root}/branches/`.length)
+      return branches.has(name) ? json({ name, protected: state.protectedBranches.includes(name) }) : refuse(404)
     }
     if (method === 'POST' && path === `${root}/pulls`) {
       if (state.openingFails) return json(state.openingFails.body, state.openingFails.status)

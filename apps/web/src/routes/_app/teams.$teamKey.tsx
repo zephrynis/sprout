@@ -1,38 +1,36 @@
 import { Search01Icon } from '@hugeicons/core-free-icons'
-import { useQuery } from '@tanstack/react-query'
 import { useLocation, Link, Outlet, createFileRoute } from '@tanstack/react-router'
-import { NavigationButton } from '@/components/shell/app-shell'
+import { NavigationButton } from '@/components/shell/navigation'
 import { ErrorState } from '@/components/ui/error-state'
 import { EmptyState } from '@/components/ui/empty-state/empty-state'
 import styles from '@/components/teams/team-pages.module.css'
 import { Icon } from '@/components/ui/lib/icons'
 import { TeamIcon } from '@/components/teams/team-icon'
+import { Button } from '@/components/ui/button/button'
 import { ButtonLink } from '@/components/ui/button-link'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
-import type { Team } from '@/lib/api/client'
-import { teamsQuery } from '@/lib/api/queries'
+import { usePageTitle } from '@/hooks/use-page-title'
+import { useJoinTeam, useSyncStatus, useTeam } from '@/lib/sync'
 
 /** Wraps every page under `/teams/$teamKey`, so each can assume the team exists. */
 export const Route = createFileRoute('/_app/teams/$teamKey')({
   component: TeamLayout,
 })
 
-/** Finds a team by the ID in its URL. IDs are upper-case, but a hand-typed lower-case URL still works. */
-export function findTeam(teams: Team[] | undefined, teamKey: string) {
-  return teams?.find((team) => team.key === teamKey.toUpperCase())
-}
-
 function TeamLayout() {
   const { teamKey } = Route.useParams()
   const path = useLocation({ select: location => location.pathname })
-  const teams = useQuery(teamsQuery)
+  const team = useTeam(teamKey)
+  const { error, retry } = useSyncStatus()
+  const join = useJoinTeam()
+  usePageTitle(team === null ? 'Team not found' : undefined)
 
-  if (!teams.data) {
+  if (team === undefined) {
     return (
       <>
         <div className="pl-4 md:hidden"><NavigationButton /></div>
-        {teams.isError ? (
-          <div className="m-auto w-full"><ErrorState onRetry={() => teams.refetch()} /></div>
+        {error ? (
+          <div className="m-auto w-full"><ErrorState title="This team could not be loaded" onRetry={retry} /></div>
         ) : (
           <div className={styles.loading}>
             <SkeletonBlock label="Loading team" className="h-4 w-40" />
@@ -41,8 +39,7 @@ function TeamLayout() {
       </>
     )
   }
-  const team = findTeam(teams.data, teamKey)
-  if (!team) {
+  if (team === null) {
     return (
       <>
         <div className="pl-4 md:hidden"><NavigationButton /></div>
@@ -62,18 +59,30 @@ function TeamLayout() {
   }
   return (
     <>
-      <div className={styles.identity}><NavigationButton /><TeamIcon team={team} /><span className="truncate">{team.name}</span></div>
-      <nav aria-label="Team" className={styles.tabs}>
-        {([
-          ['Home', '/teams/$teamKey'],
-          ['Triage', '/teams/$teamKey/triage'],
-          ['Issues', '/teams/$teamKey/issues'],
-          ['Projects', '/teams/$teamKey/projects'],
-          ['Docs', '/teams/$teamKey/docs'],
-        ] as const).map(([label, to]) => (
-          <Link key={to} to={to} params={{ teamKey }} activeOptions={{ exact: true }} className={styles.tab}>{label}</Link>
-        ))}
-      </nav>
+      <header className={styles.bar}>
+        <NavigationButton />
+        <div className={styles.identity}><TeamIcon team={team} /><span className="truncate">{team.name}</span></div>
+        <nav aria-label="Team" className={styles.tabs}>
+          {([
+            ['Issues', '/teams/$teamKey/issues'],
+            ['Projects', '/teams/$teamKey/projects'],
+            ['Triage', '/teams/$teamKey/triage'],
+            ['Docs', '/teams/$teamKey/docs'],
+            ['Settings', '/teams/$teamKey/settings'],
+          ] as const).map(([label, to]) => (
+            <Link key={to} to={to} params={{ teamKey }} activeOptions={{ exact: true }} className={styles.tab}>{label}</Link>
+          ))}
+        </nav>
+        {!team.joined && (
+          <Button size="sm" variant="secondary" className={styles.join} disabled={join.isPending} onClick={(event) => {
+            // This button is gone then, so the focus moves to the page that is open.
+            event.currentTarget.parentElement?.querySelector<HTMLElement>('[aria-current="page"]')?.focus()
+            join.mutate(team.id)
+          }}>
+            Join team
+          </Button>
+        )}
+      </header>
       <div key={path} className={styles.outlet}><Outlet /></div>
     </>
   )

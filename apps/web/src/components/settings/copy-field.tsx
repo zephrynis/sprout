@@ -1,25 +1,10 @@
 import { IconCheck, IconCopy } from '@tabler/icons-react'
-import { useEffect, useState } from 'react'
+import { useCopy } from '@/hooks/use-copy'
 import { SettingsButton } from './settings-button'
 
 /** A read-only value with a button that copies it. */
 export function CopyField({ label, value }: { label: string; value: string }) {
-  const [copied, setCopied] = useState(false)
-
-  useEffect(() => {
-    if (!copied) return
-    const timeout = setTimeout(() => setCopied(false), 1500)
-    return () => clearTimeout(timeout)
-  }, [copied])
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopied(true)
-    } catch {
-      // Clipboard access can be denied; the value is selectable, so it can be copied by hand.
-    }
-  }
+  const { copied, copy } = useCopy()
 
   return (
     <div className="flex items-center gap-2">
@@ -30,7 +15,7 @@ export function CopyField({ label, value }: { label: string; value: string }) {
         onFocus={(event) => event.currentTarget.select()}
         className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 font-mono text-xs outline-none focus:border-ring"
       />
-      <SettingsButton onClick={copy}>
+      <SettingsButton onClick={() => void copy(value)}>
         {copied ? <IconCheck /> : <IconCopy />}
         {copied ? 'Copied' : 'Copy'}
       </SettingsButton>

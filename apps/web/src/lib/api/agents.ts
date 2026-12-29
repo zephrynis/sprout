@@ -1,5 +1,5 @@
 /** Agents: working on issues, their runs and logs, and a workspace's settings for them. */
-import { type QueryClient, queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
+import { type QueryClient, type QueryState, queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { PullRequestRef, PullRequestState } from '@/lib/types'
 import { useViewer, viewerIn } from '@/lib/session'
 import { ApiError, request } from './client'
@@ -304,41 +304,43 @@ const LOOK_AGAIN = 2_000
 /** After an answer that did not come, so that a code host that is away is not asked all the time. */
 const TRY_AGAIN = 10_000
 
-export const issueAgentsQuery = (issueKey: string, viewer: string) =>
+/**
+ * How soon to ask about a run again. While the copy of the workspace is live, `lib/sync/stale.ts` does that
+ * whenever the run changes.
+ */
+export const askAgainIn = (run: AgentRun | null | undefined, { status }: Pick<QueryState, 'status'>, isLive: boolean) =>
+  run && (status === 'error' || (!isLive && isActive(run))) ? TRY_AGAIN : false
+
+export const issueAgentsQuery = (issueKey: string, viewer: string, isLive = true) =>
   queryOptions({
     queryKey: keyFor(viewer, 'issue', issueKey),
     queryFn: () => agentsApi.forIssue(issueKey, viewer),
     enabled: viewer !== '',
-    refetchInterval: ({ state }) => {
-      const run = state.data?.run
-      if (!run || !isActive(run)) return false
-      // More often until it works, because that is what someone who has just started it waits for.
-      return run.state === 'working' || state.status === 'error' ? 5_000 : LOOK_AGAIN
-    },
+    refetchInterval: ({ state }) => askAgainIn(state.data?.run, state, isLive),
   })
 
-export const pullAgentsQuery = (pullRequestId: string, viewer: string) =>
+export const pullAgentsQuery = (pullRequestId: string, viewer: string, isLive = true) =>
   queryOptions({
     queryKey: keyFor(viewer, 'pull', pullRequestId),
     queryFn: () => agentsApi.forPull(pullRequestId, viewer),
     enabled: viewer !== '',
-    refetchInterval: ({ state }) => (state.data?.run && isActive(state.data.run) ? 5_000 : false),
+    refetchInterval: ({ state }) => askAgainIn(state.data?.run, state, isLive),
   })
 
-export const pullReviewsQuery = (pullRequestId: string, viewer: string) =>
+export const pullReviewsQuery = (pullRequestId: string, viewer: string, isLive = true) =>
   queryOptions({
     queryKey: keyFor(viewer, 'reviews', pullRequestId),
     queryFn: () => agentsApi.reviewsOf(pullRequestId, viewer),
     enabled: viewer !== '',
-    refetchInterval: ({ state }) => (state.data?.run && isActive(state.data.run) ? (state.status === 'error' ? TRY_AGAIN : 5_000) : false),
+    refetchInterval: ({ state }) => askAgainIn(state.data?.run, state, isLive),
   })
 
-export const agentRunQuery = (id: string, viewer: string) =>
+export const agentRunQuery = (id: string, viewer: string, isLive = true) =>
   queryOptions({
     queryKey: keyFor(viewer, 'run', id),
     queryFn: () => agentsApi.run(id, viewer),
     enabled: viewer !== '',
-    refetchInterval: ({ state }) => (!state.data || !isActive(state.data) ? false : state.status === 'error' ? TRY_AGAIN : LOOK_AGAIN),
+    refetchInterval: ({ state }) => askAgainIn(state.data, state, isLive),
   })
 
 /**
@@ -401,8 +403,8 @@ export function withRun(shown: IssueAgents | undefined, run: AgentRun): IssueAge
 }
 
 /**
- * A run on an issue's page and on its own are the same one, and starting one moves the issue. `viewer` is who
- * changed it: an answer that comes once someone else is signed in is not kept.
+ * A run on an issue's page and on its own are the same one. `viewer` is who changed it: an answer that comes
+ * once someone else is signed in is not kept.
  */
 export const showRunChange = (queryClient: QueryClient, run: AgentRun, viewer: string) => {
   if (viewerIn(queryClient) !== viewer) return
@@ -415,8 +417,6 @@ export const showRunChange = (queryClient: QueryClient, run: AgentRun, viewer: s
   queryClient.setQueryData(queryKey, (shown) => withRun(shown, run))
   void queryClient.invalidateQueries({ queryKey })
   void queryClient.invalidateQueries({ queryKey: keyFor(viewer, 'pull') })
-  void queryClient.invalidateQueries({ queryKey: ['issues', 'detail', run.issueKey] })
-  void queryClient.invalidateQueries({ queryKey: ['issues', 'list'] })
 }
 
 export function useStartRun() {

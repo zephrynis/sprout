@@ -1,6 +1,7 @@
 /* The viewer draws inside a Shadow DOM. These variables are its way in, and tie it to Arc's colours and type. */
 .code {
   display: block;
+  user-select: text;
   --diffs-dark-bg: var(--surface);
   --diffs-font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --diffs-header-font-family: var(--font-body);

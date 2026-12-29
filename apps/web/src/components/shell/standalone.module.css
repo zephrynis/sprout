@@ -17,7 +17,7 @@
   flex: 1;
   padding: 24px;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius);
   background: var(--surface);
 }
 :root .page.page.page :is(a, button) {

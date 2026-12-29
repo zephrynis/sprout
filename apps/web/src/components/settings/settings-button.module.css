@@ -10,7 +10,6 @@
   width: 14px;
   height: 14px;
 }
-:root .button.button:not([data-primary]) { border-radius: 9px; }
 
 :root .button.button[data-variant="secondary"]:not([data-primary], :disabled) {
   border-color: var(--border-strong);

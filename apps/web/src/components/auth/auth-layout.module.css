@@ -21,7 +21,7 @@
   max-width: 380px;
   padding: 32px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: var(--surface);
 }
 
@@ -39,7 +39,7 @@
   justify-content: center;
   width: 40px;
   height: 40px;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--accent-subtle);
   color: var(--link-accent);
 }
@@ -128,7 +128,7 @@
   width: 100%;
   min-height: 38px;
   border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--surface-raised);
   color: var(--foreground);
   font-size: var(--text-field);

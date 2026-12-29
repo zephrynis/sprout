@@ -193,7 +193,7 @@ export const allowedPushSchema = z
   })
 export type AllowedPush = z.infer<typeof allowedPushSchema>
 
-export const answerSchema = z.strictObject({ ok: z.boolean(), message: z.string().max(10_000) })
+export const answerSchema = z.strictObject({ ok: z.boolean(), message: z.string().max(10_000), freshBranchesOnly: z.literal(true).optional() })
 /** The reply to an agent's request, passed on to it as text. */
 export type Answer = z.infer<typeof answerSchema>
 

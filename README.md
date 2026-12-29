@@ -30,11 +30,12 @@
 
 **Working today**
 
-- **Issues** — create, edit, filter and delete issues with status, priority, assignee, deadline, labels and project, as a list or on a board with a column per status, and split them into sub-issues.
+- **Issues** — create, edit, filter and delete issues with status, priority, assignee, deadline, labels and project, as a list or on a board with a column per status, and split them into sub-issues. Each workspace decides which statuses there are.
 - **Teams** — organise work by team, each with its own issue list and issue keys such as `ENG-142`.
 - **Projects** — group issues into projects with a status, lead and target date, and follow their progress across teams. Share one with a link that anyone can read, if your administrator allows it.
-- **Activity and discussion** — every issue has a timeline of changes, with comments and threaded replies.
-- **Inbox** — notifications when you are assigned an issue, when someone comments or replies, and when an issue you are involved in changes status.
+- **Activity and discussion** — every issue has a timeline of changes, with comments, threaded replies, @mentions and file attachments.
+- **Keyboard and command menu** — work through lists, issues and the inbox without the mouse, change several issues at once, and undo it. Press `?` for the shortcuts, or `Ctrl`/`⌘` `K` to search and run commands.
+- **Inbox** — notifications when you are assigned an issue, when someone mentions you, comments or replies, and when an issue you are involved in changes status.
 - **Workspaces and invites** — invite people with a link, manage members, and switch between the workspaces you belong to.
 - **Single sign-on** — sign in through any OpenID Connect provider, set up from the admin settings, with controls for open sign-up and password sign-in.
 - **MCP server** — connect AI assistants such as Claude to your workspace to work with your issues and projects, signing in through the browser or with an API token.
@@ -46,7 +47,7 @@
 
 **Planned**
 
-Docs, triage, search, a light theme and more. The [roadmap](https://plan.zephrynis.me/public/58c08d56-24b4-4ac3-a0b1-2013168c5c01) tracks all of it.
+Docs, triage, a light theme and more. The [roadmap](https://plan.zephrynis.me/public/58c08d56-24b4-4ac3-a0b1-2013168c5c01) tracks all of it.
 
 ## Quick start
 
@@ -89,6 +90,7 @@ Serve Sprout over HTTPS: sign-in does not work over plain HTTP anywhere except l
 | [Agents on Kubernetes](docs/agents-kubernetes.md) | Adding agents to that, off by default |
 | [Reviews by agents](docs/agents-reviews.md) | What an agent that reviews a pull request does, and what it cannot |
 | [API](docs/api.md) | Endpoint reference |
+| [Sync](docs/sync.md) | How the web app keeps a copy of the workspace, and hears of changes |
 | [Admin settings](docs/admin.md) | Administrators, sign-in rules and single sign-on (OpenID Connect) |
 | [Integrations](docs/integrations.md) | Connecting GitHub, GitLab and Forgejo |
 | [Pull requests](docs/pull-requests.md) | Reading, reviewing and merging them from Sprout |

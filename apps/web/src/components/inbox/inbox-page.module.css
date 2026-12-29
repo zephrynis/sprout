@@ -1,76 +1,12 @@
-/* Inbox. Same page frame as Projects and Issues (24px gutters, 10px corners, the navy selection family).
-   Below the header and toolbar the panel splits into two hairline frames: the notification list and a reading pane.
+/* Below the header and toolbar the panel splits into two hairline frames: the notification list and a reading pane.
    Layout follows the panel's own width (container queries): split from 760px, one column below it, where the list
    and the pane take turns. */
 
-:root:has(.page) {
-  --radius-control: 10px;
-  --radius-panel: 10px;
-}
-
 .page {
-  display: flex;
-  height: 100%;
-  min-height: 0;
-  flex-direction: column;
-  container-type: inline-size;
-  --gutter: 24px;
-  --page-inset: max(0px, (100cqw - var(--page-wide)) / 2);
-  --row-hover: color-mix(
-    in oklab,
-    var(--border-strong) 35%,
-    var(--surface-raised)
-  );
-  --row-selected: color-mix(
-    in oklab,
-    var(--control-on) 14%,
-    var(--surface-raised)
-  );
-}
-
-/* Header (same as Projects and Issues) */
-.header {
-  display: flex;
-  min-height: 40px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 20px calc(var(--page-inset) + var(--gutter)) 4px;
-}
-.titleRow {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-}
-.title {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--text-xl);
-  font-weight: 500;
-  letter-spacing: -0.02em;
-  line-height: 1.3;
-}
-.titleCount {
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-}
-.menuButton {
-  display: none !important;
-  margin-left: -6px;
-  border-radius: 10px !important;
-}
-.markAll {
-  margin-right: 4px;
-  border-radius: 10px !important;
+  /* The two frames scroll, and not the page. */
+  --list-scrollbar-gutter: auto;
+  --row-hover: color-mix(in oklab, var(--surface-raised) 97%, var(--foreground));
+  --row-selected: color-mix(in oklab, var(--surface-raised) 93%, var(--foreground));
 }
 
 .headerIcon {
@@ -81,7 +17,7 @@
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
@@ -101,27 +37,15 @@
 }
 
 /* Toolbar */
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 12px calc(var(--page-inset) + var(--gutter)) 16px;
-}
 .segments {
   flex: none;
 }
-/* The kit insets its segments to 8px; this page keeps every control at 10px. */
-.segments button {
-  border-radius: 10px !important;
-}
-/* The selected segment is the page's navy pill, as on Projects. */
 .segments button > span[aria-hidden="true"] {
   border-color: transparent;
-  background: color-mix(in oklab, var(--control-on) 14%, var(--surface));
+  background: color-mix(in oklab, var(--surface-raised) 89%, var(--foreground));
 }
 @media (pointer: fine) {
-  .toolbar .segments button {
+  .segments.segments button {
     min-height: 28px;
     padding: 0 10px;
   }
@@ -143,7 +67,7 @@
   align-items: center;
   padding: 0 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
@@ -161,32 +85,7 @@
   }
 }
 
-.alert {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 calc(var(--page-inset) + var(--gutter)) 12px;
-  padding: 8px 8px 8px 12px;
-  border: 1px solid color-mix(in oklab, var(--danger) 30%, var(--border));
-  border-radius: 10px;
-  background: color-mix(in oklab, var(--danger) 7%, var(--surface));
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-}
-.alert > span {
-  flex: 1;
-}
-.alertAction {
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: 10px;
-  background: transparent;
-  color: var(--foreground);
-  font: inherit;
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
+.alert { margin: 0 calc(var(--page-inset) + var(--gutter)) 12px; }
 
 /* Split: list frame, resize handle in the gap, reading pane. The pane never gets narrower than 400px. */
 .split {
@@ -211,7 +110,7 @@
   min-width: 0;
   min-height: 0;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--surface-raised);
 }
 .listFrame {
@@ -265,6 +164,14 @@
   justify-content: center;
   padding: 32px 20px;
 }
+.more {
+  margin: 0;
+  padding: 16px 20px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  text-align: center;
+}
 
 .previewEmpty {
   display: flex;
@@ -283,7 +190,7 @@
   margin-bottom: 6px;
   place-items: center;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius);
   color: var(--text-muted);
 }
 .previewEmptyTitle {
@@ -298,21 +205,6 @@
   color: var(--text-muted);
   font-size: var(--text-sm);
   line-height: 1.5;
-}
-
-.confirm {
-  width: min(calc(100vw - 32px), 400px);
-  border-radius: 10px;
-  font-family: var(--font-body);
-}
-.confirm button {
-  border-radius: 10px !important;
-}
-.confirmActions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 8px;
 }
 
 /* One column: the list fills the panel; opening a notification swaps it for the reading pane, with a way back. */
@@ -335,49 +227,21 @@
 }
 
 @container (max-width: 560px) {
-  .header,
-  .toolbar,
   .split,
   .alert {
     --gutter: 16px;
   }
-  .header {
-    padding-top: 8px;
-  }
-  .toolbar {
-    padding-block: 12px;
-  }
   /* Every toolbar control is a 40px target here, as on Issues. */
-  .toolbar .segments button {
+  .segments.segments button {
     min-height: 40px;
     padding: 0 12px;
-  }
-  .toolbar :global(button[aria-haspopup="menu"]) {
-    height: 40px;
-  }
-  .menuButton {
-    width: 40px !important;
-    min-width: 40px;
-    height: 40px !important;
-    min-height: 40px;
-    margin-left: -8px;
   }
   .headerIcon {
     width: 40px;
     height: 40px;
   }
-  /* Icon-only here, so it matches its neighbours: no outline until hovered or pressed. */
-  .markAll {
-    width: 40px;
-    min-width: 40px;
-    height: 40px !important;
-    min-height: 40px;
-    margin-right: 0;
-    padding: 0 !important;
-    border-color: transparent !important;
-    background: transparent !important;
-  }
-  .markAllText {
+  /* The menu beside it does the same. */
+  .markAll.markAll {
     display: none;
   }
   .clearFilters {
@@ -386,7 +250,8 @@
     justify-content: center;
     padding: 0;
   }
-  .clearText {
+  .clearText,
+  .segmentCount {
     display: none;
   }
   .clearIcon {
@@ -396,15 +261,3 @@
     padding-bottom: 16px;
   }
 }
-
-/* Phones: the sidebar is in a drawer, so the header carries its menu button. */
-@media (max-width: 767px) {
-  .menuButton {
-    display: inline-flex !important;
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .listFrame { animation: reveal var(--duration-standard) var(--ease-standard); }
-}
-@keyframes reveal { from { translate: 0 5px; opacity: .75; } }

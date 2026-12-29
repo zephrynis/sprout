@@ -46,6 +46,7 @@ const detail = summary.extend({
   requested_teams: z.array(z.object({ id: z.number(), name: z.string() })).nullish(),
   auto_merge: z.unknown().optional(),
   merged_by: user,
+  stack: z.object({ base: z.object({ ref: z.string() }) }).nullish(),
 })
 const review = z.object({
   id: z.number(),
@@ -275,6 +276,7 @@ export const githubPulls: ReadingHost = {
       reviews,
       ...reviewersOf(requested, reviews, base.author),
       autoMerge: Boolean(row.auto_merge),
+      stackBase: row.stack?.base.ref,
       endedBy: base.state === 'merged' ? toUser(row.merged_by) : base.state === 'closed' ? await closedBy(client, repo, number) : null,
     }
   },

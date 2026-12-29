@@ -1,143 +1,215 @@
-import {
-  AlertCircleIcon,
-  ArrowLeft01Icon,
-  Delete02Icon,
-  Menu01Icon,
-  MoreHorizontalIcon,
-  Search01Icon,
-} from '@hugeicons/core-free-icons'
-import * as Menu from '@radix-ui/react-dropdown-menu'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate } from '@tanstack/react-router'
-import { useRef, useState } from 'react'
+import { ArrowDown01Icon, ArrowLeft01Icon, ArrowUp01Icon, Copy01Icon, Delete02Icon, Link01Icon, Search01Icon } from '@hugeicons/core-free-icons'
+import { useQueryClient } from '@tanstack/react-query'
+import { Link, useNavigate, useRouter } from '@tanstack/react-router'
+import { type ComponentProps, type MouseEvent, useEffect, useState } from 'react'
 import { EditableMarkdown } from '@/components/markdown/editable-markdown'
+import {
+  CrumbSeparator,
+  CurrentCrumb,
+  DetailHeader,
+  DetailLayout,
+  DetailLoading,
+  DetailPage,
+  DetailSection,
+  HeaderMenuButton,
+  Placeholder,
+  detailState,
+  detailTitle,
+} from '@/components/page/detail-page'
 import { PublicBadge } from '@/components/projects/public-badge'
-import { TeamMark } from '@/components/teams/team-mark'
+import { TeamIcon } from '@/components/teams/team-icon'
+import { ActionItem, ActionMenu } from '@/components/ui/action-menu'
 import { Button } from '@/components/ui/button/button'
-import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
-import menuStyles from '@/components/ui/dropdown-menu/dropdown-menu.module.css'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { EditableText } from '@/components/ui/editable-text'
 import { EmptyState } from '@/components/ui/empty-state/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
+import { KeyHint } from '@/components/ui/keys'
 import { Icon } from '@/components/ui/lib/icons'
-import optionStyles from '@/components/ui/option-menu.module.css'
 import { Tooltip } from '@/components/ui/tooltip/tooltip'
-import { ApiError, NotFoundError, type IssuePatch } from '@/lib/api/client'
-import { issueQuery, teamsQuery, useAddComment, useDeleteIssue, usePublicProjectIds, useUpdateIssue } from '@/lib/api/queries'
-import type { Issue, Named } from '@/lib/types'
+import { useIsPublic } from '@/hooks/use-is-public'
+import type { IssuePatch } from '@/lib/api/client'
+import { issueQuery } from '@/lib/api/queries'
+import { hasDraft } from '@/lib/has-draft'
+import { SHORTCUTS, type ShortcutId, useShortcut } from '@/lib/shortcuts'
+import { useAddComment, useDeleteIssue, useIssue, useIssueDetail, useMembers, useStatuses, useTeams } from '@/lib/sync'
+import { showNote } from '@/lib/toasts'
+import type { Issue } from '@/lib/types'
+import { useChangeIssues } from './change-issues'
 import { CommentComposer } from './comment-composer'
 import { IssueActivity } from './issue-activity'
-import { LoadingIssue } from './issue-loading'
 import styles from './issue-page.module.css'
 import { IssueProperties } from './issue-properties'
-import { MoveToPublicDialog } from './move-to-public-dialog'
+import { followTrail, stepWith } from './issue-trail'
+import { newIssues, useIsBeingCreated } from './new-issues'
+import { type Opened, type ShownIssue, isIssueId, showIssue } from './opened-issue'
 import { SubIssues } from './sub-issues'
+import { copyIssueKeys, copyIssueLinks, useIssueShortcuts } from './use-issue-shortcuts'
 
-function LoadedIssue({ issue }: { issue: Issue }) {
-  const updateIssue = useUpdateIssue(issue.key)
-  const addComment = useAddComment(issue.key)
-  const publicProjects = usePublicProjectIds()
-  const isPublic = issue.project !== null && publicProjects.has(issue.project.id)
-  const [movingTo, setMovingTo] = useState<Named | null>(null)
-  // The project may have become public after this page loaded, in which case the server asks.
-  const isUnconfirmed = updateIssue.error instanceof ApiError && updateIssue.error.code === 'confirm_public'
-  const publicTarget = movingTo ?? (isUnconfirmed ? updateIssue.variables?.project : null) ?? null
-
-  function change(patch: IssuePatch) {
-    if (patch.project && publicProjects.has(patch.project.id)) setMovingTo(patch.project)
-    else updateIssue.mutate(patch)
-  }
-  const comments = issue.activity.filter((event) => event.body).length
-
+function HeaderButton({ id, label = SHORTCUTS[id].label, icon, ...props }: { id: ShortcutId; label?: string; icon: typeof Copy01Icon } & ComponentProps<typeof Button>) {
   return (
-    <div className={styles.scroll}>
-      {((updateIssue.isError && !isUnconfirmed) || addComment.isError) && (
-        <p role="alert" className={styles.alert}>
-          <Icon icon={AlertCircleIcon} size={16} />
-          Your last change could not be saved. Check your connection and try again.
-        </p>
-      )}
-      <div className={styles.layout}>
-        <section className={styles.head} aria-label="Issue">
-          <EditableText
-            value={issue.title}
-            onCommit={(title) => change({ title })}
-            label="Title"
-            required
-            className={styles.title}
-          />
-          <EditableMarkdown value={issue.description} onSave={(description) => updateIssue.mutateAsync({ description })} maxLength={20_000} />
-          {/* There is only one level. */}
-          {!issue.parent && <SubIssues issue={issue} />}
-        </section>
+    <Tooltip content={<KeyHint id={id}>{label}</KeyHint>}>
+      <Button {...props} variant="ghost" size="sm" iconOnly aria-label={label}>
+        <Icon icon={icon} size={16} />
+      </Button>
+    </Tooltip>
+  )
+}
 
-        <aside className={styles.side} aria-label="Issue properties">
-          <div className={styles.sideInner}>
-            <IssueProperties issue={issue} listClassName={styles.properties} onChange={change} />
-          </div>
-        </aside>
-
-        <section className={styles.activity} aria-labelledby="issue-activity">
-          <div className={styles.activityHead}>
-            <h2 id="issue-activity" className={styles.sectionTitle}>
-              Activity
-            </h2>
-            {comments > 0 && (
-              <span className={styles.sectionCount}>
-                {comments} {comments === 1 ? 'comment' : 'comments'}
-              </span>
-            )}
-          </div>
-          <IssueActivity
-            events={issue.activity}
-            isPublic={isPublic}
-            onReply={(parentId, body, attachments) => addComment.mutate({ body, attachments, parentId })}
-          />
-          <div className={styles.newComment}>
-            <CommentComposer isPublic={isPublic} onSubmit={(body, attachments) => addComment.mutate({ body, attachments })} />
-          </div>
-        </section>
-      </div>
-
-      <MoveToPublicDialog
-        issueKey={issue.key}
-        project={publicTarget}
-        onCancel={() => {
-          setMovingTo(null)
-          if (isUnconfirmed) updateIssue.reset()
-        }}
-        onConfirm={(project) => {
-          setMovingTo(null)
-          updateIssue.mutate({ project, confirmPublic: true })
-        }}
-      />
+/** Stands in for the text of an issue whose properties are there already. */
+function LoadingText({ label, widths }: { label: string; widths: string[] }) {
+  return (
+    <div className={styles.loadingText} aria-busy="true" aria-label={label}>
+      {widths.map((width) => (
+        <Placeholder key={width} width={width} />
+      ))}
     </div>
   )
 }
 
-/** An issue's page: title, description and activity beside its properties. */
-export function IssuePage({ issueKey, onOpenNavigation }: { issueKey: string; onOpenNavigation: () => void }) {
+function LoadedIssue({
+  shown: { issue, isRead, isNew },
+  error,
+  onRetry,
+}: {
+  shown: ShownIssue
+  /** Why its description and timeline are not there. */
+  error: Error | null
+  onRetry: () => void
+}) {
+  const { change: changeIssues, save } = useChangeIssues()
+  const addComment = useAddComment(issue.id)
+  const members = useMembers()
+  const statuses = useStatuses()
+  const isPublic = useIsPublic()(issue.project)
+
+  function change(patch: IssuePatch) {
+    const [field] = Object.keys(patch)
+    changeIssues([{ issue, patch }], `${field === 'statusId' ? 'status' : field} of ${issue.key}`)
+  }
+
+  useIssueShortcuts(
+    () => [issue],
+    (field) => {
+      const button = document.querySelector(`[data-field="${field}"] button`)
+      button?.scrollIntoView({ block: 'nearest' })
+      return button
+    },
+  )
+  const comments = issue.activity.filter((event) => event.body).length
+
+  return (
+    <DetailLayout
+      label="Issue"
+      head={
+        <>
+          <EditableText value={issue.title} onCommit={(title) => save({ issue, patch: { title } }, `title of ${issue.key}`)} label="Title" required className={detailTitle} />
+          {isRead ? (
+            <EditableMarkdown
+              value={issue.description}
+              onSave={(description) => save({ issue, patch: { description } }, `description of ${issue.key}`)}
+              maxLength={20_000}
+              members={members}
+            />
+          ) : (
+            !error && <LoadingText label="Loading description" widths={['92%', '78%']} />
+          )}
+          {/* There is only one level. */}
+          {!issue.parent && <SubIssues issue={issue} />}
+        </>
+      }
+      side={<IssueProperties issue={issue} isNew={isNew} listClassName={styles.properties} onChange={change} />}
+    >
+      <DetailSection id="issue-activity" title="Activity" note={comments > 0 && `${comments} ${comments === 1 ? 'comment' : 'comments'}`}>
+        {isRead ? (
+          <IssueActivity
+            statuses={statuses}
+            events={issue.activity}
+            isPublic={isPublic}
+            members={members}
+            onReply={(parentId, body, files) => addComment.mutateAsync({ body, files, parentId })}
+          />
+        ) : error ? (
+          <ErrorState title="Description and activity could not be loaded" onRetry={onRetry} />
+        ) : (
+          <LoadingText label="Loading activity" widths={['46%']} />
+        )}
+        <div className={styles.newComment}>
+          <CommentComposer about={issue.id} isPublic={isPublic} members={members} onSubmit={(body, files) => addComment.mutateAsync({ body, files })} />
+        </div>
+      </DetailSection>
+    </DetailLayout>
+  )
+}
+
+/** An issue's page: title, description and activity beside its properties. Draw another one for each issue. */
+export function IssuePage({ address, id = address }: Pick<Opened, 'address' | 'id'>) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
-  const deleteIssue = useDeleteIssue(issueKey)
+  const router = useRouter()
+  const deleteIssue = useDeleteIssue(id)
+  const { rememberFinal } = useChangeIssues()
   const [confirmingDelete, setConfirmingDelete] = useState(false)
-  // While a delete is in flight (and once it has succeeded) this page must not fetch the issue again: the delete
-  // removes the cached issue, and a mounted query would refetch it straight away and get a 404.
+  // While this is under way the issue is already gone from the copy.
   const [deleting, setDeleting] = useState(false)
-  const issue = useQuery({ ...issueQuery(issueKey), enabled: !deleting })
-  // The page keeps showing the issue it had until it navigates away.
-  const shown = useRef<Issue | undefined>(undefined)
-  if (issue.data) shown.current = issue.data
-  const current = issue.data ?? (deleting ? shown.current : undefined)
-  const teamId = current?.teamId
-  const team = useQuery(teamsQuery).data?.find((candidate) => candidate.id === teamId)
-  const publicProjects = usePublicProjectIds()
+  const detail = useIssueDetail(id)
+  const isNew = useIsBeingCreated(id)
+  const [before, setBefore] = useState<ShownIssue | null>(null)
+  const shown = showIssue(before, detail, { isNew, isDeleting: deleting })
+  if (shown !== before) setBefore(shown)
+  const current = shown?.issue
+  const missing = !shown && detail.issue === null
+  const name = current?.key ?? (isIssueId(address) ? '' : address)
+  const team = useTeams()?.find((candidate) => candidate.id === current?.teamId)
+  const isPublic = useIsPublic()
+  const opened = deleting ? undefined : current
+
+  const trail = followTrail(id, router.history.location.state.__TSR_index)
+  const previous = useIssue(trail?.previous ?? '')
+  const next = useIssue(trail?.next ?? '')
+
+  const { isRead } = detail
+  useEffect(() => {
+    if (!isRead) return
+    for (const one of [next, previous]) if (one && !newIssues.isBeingCreated(one.id)) void queryClient.prefetchQuery(issueQuery(one.key))
+  }, [isRead, next, previous, queryClient])
+
+  /** Says why the page stays, where leaving it would lose what was written. */
+  function isHeld() {
+    if (!hasDraft()) return false
+    showNote('What you wrote is not saved yet. Submit or discard it first.')
+    return true
+  }
+
+  function step(to: Issue | null | undefined, button?: 'previous' | 'next') {
+    if (!to) return false
+    if (isHeld()) return
+    stepWith(button)
+    // A reset would scroll it as far down as this one is.
+    void navigate({ to: '/issues/$issueKey', params: { issueKey: newIssues.addressOf(to) }, replace: true, resetScroll: false })
+  }
+
+  /** A click that a key makes counts no presses. */
+  const byKey = (event: MouseEvent) => event.detail === 0
+
+  /** To wherever it was opened from, such as the inbox, which is then as it was left. */
+  function leave() {
+    if (isHeld()) return
+    if (router.history.location.state.__TSR_index > 0) router.history.back()
+    else void navigate({ to: '/issues' })
+  }
+
+  // Arrow keys are for reading on here.
+  const isArrow = (event?: KeyboardEvent) => event?.key.startsWith('Arrow')
+  useShortcut('previous', (event) => !isArrow(event) && step(previous))
+  useShortcut('next', (event) => !isArrow(event) && step(next))
+  useShortcut('back', leave)
 
   function confirmDelete() {
     setDeleting(true)
-    // Stop any fetch of this issue that is already running, so it cannot land after the delete.
-    void queryClient.cancelQueries({ queryKey: issueQuery(issueKey).queryKey })
     deleteIssue.mutate(undefined, {
       onSuccess: () => {
+        rememberFinal(`${name} was deleted, which cannot be undone.`)
         setConfirmingDelete(false)
         void navigate({ to: '/issues' })
       },
@@ -146,145 +218,95 @@ export function IssuePage({ issueKey, onOpenNavigation }: { issueKey: string; on
   }
 
   let body
-  if (deleting && shown.current) {
-    body = <LoadedIssue key={shown.current.key} issue={shown.current} />
-  } else if (issue.isPending) {
-    body = <LoadingIssue />
-  } else if (issue.isError) {
-    const missing = issue.error instanceof NotFoundError
-    body = (
+  if (shown) {
+    body = <LoadedIssue shown={shown} error={detail.error} onRetry={detail.retry} />
+  } else if (detail.issue === undefined && !detail.error) {
+    body = <DetailLoading label="Loading issue" />
+  } else {
+    body = missing ? (
       <EmptyState
-        className={styles.state}
-        icon={<Icon icon={missing ? Search01Icon : AlertCircleIcon} size={20} />}
-        title={missing ? 'Issue not found' : 'This issue could not be loaded'}
-        description={
-          missing
-            ? `There is no issue called ${issueKey}. It may have been deleted, or the link may be wrong.`
-            : 'Check your connection, then try again.'
-        }
+        className={detailState}
+        icon={<Icon icon={Search01Icon} size={20} />}
+        title="Issue not found"
+        description={`There is no issue ${name ? `called ${name}` : 'at this address'}. It may have been deleted, or the link may be wrong.`}
         action={
-          missing ? (
-            <Button size="sm" variant="secondary" onClick={() => void navigate({ to: '/issues' })}>
-              Back to issues
-            </Button>
-          ) : (
-            <Button size="sm" variant="secondary" onClick={() => void issue.refetch()}>
-              Try again
-            </Button>
-          )
+          <Button size="sm" variant="secondary" onClick={() => void navigate({ to: '/issues' })}>
+            Back to issues
+          </Button>
         }
       />
+    ) : (
+      <ErrorState className={detailState} title="This issue could not be loaded" onRetry={detail.retry} />
     )
-  } else {
-    // Keyed so a half-typed edit never carries over to another issue.
-    body = <LoadedIssue key={issue.data.key} issue={issue.data} />
   }
 
   return (
-    <div className={styles.page}>
-      <header className={styles.header}>
-        <Button
-          variant="ghost"
-          size="sm"
-          iconOnly
-          className={styles.menuButton}
-          aria-label="Open navigation"
-          onClick={onOpenNavigation}
-        >
-          <Icon icon={Menu01Icon} size={18} />
-        </Button>
-        <nav aria-label="Breadcrumb" className={styles.crumbs}>
-          <Link to="/issues" className={styles.back}>
-            <Icon icon={ArrowLeft01Icon} size={16} />
-            <span>Issues</span>
-          </Link>
-          <span className={styles.crumbSep} aria-hidden="true">
-            /
-          </span>
-          {team && (
-            <>
-              <span className={styles.crumbTeam}>
-                <TeamMark team={team} />
-                <span className={styles.crumbTeamName}>{team.name}</span>
+    <DetailPage title={missing ? 'Issue not found' : current ? `${name} ${current.title}` : name}>
+      <DetailHeader
+        crumbs={
+          <>
+            <HeaderButton id="back" label="Back" icon={ArrowLeft01Icon} onClick={leave} />
+            {team && (
+              <>
+                <Link to="/teams/$teamKey/issues" params={{ teamKey: team.key }} className={styles.crumbTeam}>
+                  <TeamIcon team={team} />
+                  <span className={styles.crumbTeamName}>{team.name}</span>
+                </Link>
+                <CrumbSeparator className={styles.crumbTeamSeparator} />
+              </>
+            )}
+            <CurrentCrumb>{name}</CurrentCrumb>
+            {opened && !isNew && (
+              <span className={styles.copy}>
+                <HeaderButton id="copyKey" icon={Copy01Icon} onClick={() => void copyIssueKeys([opened])} />
               </span>
-              <span className={`${styles.crumbSep} ${styles.crumbTeamSep}`} aria-hidden="true">
-                /
-              </span>
-            </>
-          )}
-          <span className={styles.crumbKey} aria-current="page">
-            {issueKey}
-          </span>
-        </nav>
-        {current?.project && publicProjects.has(current.project.id) && <PublicBadge />}
-        {issue.isSuccess && !deleting && (
-          <Menu.Root>
-            <Tooltip content="Issue actions">
-              <Menu.Trigger asChild>
-                <button type="button" className={styles.iconButton} aria-label="Issue actions">
-                  <Icon icon={MoreHorizontalIcon} size={18} />
-                </button>
-              </Menu.Trigger>
-            </Tooltip>
-            <Menu.Portal>
-              <Menu.Content
-                className={`${menuStyles.menu} ${optionStyles.menu}`}
-                align="end"
-                sideOffset={6}
-                collisionPadding={12}
-              >
-                <Menu.Item
-                  className={`${menuStyles.item} ${optionStyles.item} ${styles.dangerItem}`}
-                  onSelect={() => setConfirmingDelete(true)}
-                >
-                  <span className={`${menuStyles.icon} ${optionStyles.icon}`} aria-hidden="true">
-                    <Icon icon={Delete02Icon} size={16} />
-                  </span>
-                  <span className={optionStyles.label}>Delete issue</span>
-                </Menu.Item>
-              </Menu.Content>
-            </Menu.Portal>
-          </Menu.Root>
+            )}
+          </>
+        }
+      >
+        {isPublic(current?.project) && <PublicBadge />}
+        {trail && (
+          <div className={styles.steps}>
+            <span className={styles.position}>
+              {trail.position} / {trail.total}
+            </span>
+            <HeaderButton id="previous" label="Previous issue" icon={ArrowUp01Icon} autoFocus={trail.button === 'previous'} aria-disabled={!previous} onClick={(event) => step(previous, byKey(event) ? 'previous' : undefined)} />
+            <HeaderButton id="next" label="Next issue" icon={ArrowDown01Icon} autoFocus={trail.button === 'next'} aria-disabled={!next} onClick={(event) => step(next, byKey(event) ? 'next' : undefined)} />
+          </div>
         )}
-      </header>
+        {opened && (
+          <>
+            {!isNew && (
+              <span className={styles.copy}>
+                <HeaderButton id="copyLink" icon={Link01Icon} onClick={() => void copyIssueLinks([opened])} />
+              </span>
+            )}
+            <ActionMenu label="Issue actions" trigger={<HeaderMenuButton label="Issue actions" />}>
+              <ActionItem icon={<Icon icon={Delete02Icon} size={16} />} onSelect={() => setConfirmingDelete(true)} danger>
+                Delete issue
+              </ActionItem>
+            </ActionMenu>
+          </>
+        )}
+      </DetailHeader>
 
       {body}
 
-      <Dialog
+      <ConfirmDialog
         open={confirmingDelete}
-        onOpenChange={(open) => {
-          setConfirmingDelete(open)
-          if (!open) deleteIssue.reset()
+        onClose={() => {
+          setConfirmingDelete(false)
+          deleteIssue.reset()
         }}
-      >
-        <DialogContent
-          title={`Delete ${issueKey}?`}
-          description={`This permanently deletes the issue with its comments and activity. It cannot be undone.${
-            issue.data?.subIssueCount ? ' Its sub-issues are kept, without a parent.' : ''
-          }`}
-          className={styles.confirm}
-        >
-          {deleteIssue.isError && (
-            <p role="alert" className={styles.confirmError}>
-              The issue could not be deleted. Try again.
-            </p>
-          )}
-          <div className={styles.confirmActions}>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmingDelete(false)}>
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="danger"
-              size="sm"
-              loading={deleteIssue.isPending}
-              onClick={confirmDelete}
-            >
-              Delete issue
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-    </div>
+        title={`Delete ${name}?`}
+        description={`This permanently deletes the issue with its comments and activity. It cannot be undone.${
+          current?.subIssueCount ? ' Its sub-issues are kept, without a parent.' : ''
+        }`}
+        error={deleteIssue.isError && 'The issue could not be deleted. Try again.'}
+        confirmLabel="Delete issue"
+        isPending={deleteIssue.isPending}
+        onConfirm={confirmDelete}
+      />
+    </DetailPage>
   )
 }

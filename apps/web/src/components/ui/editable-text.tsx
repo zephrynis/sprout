@@ -12,7 +12,8 @@ export function EditableText({
   className,
 }: {
   value: string
-  onCommit: (value: string) => void
+  /** May answer with a promise. If that is broken, the text goes back to the saved value. */
+  onCommit: (value: string) => unknown
   label: string
   /** An emptied required field goes back to its saved value instead of saving. */
   required?: boolean
@@ -23,10 +24,10 @@ export function EditableText({
   const [committed, setCommitted] = useState(value)
   const element = useRef<HTMLTextAreaElement>(null)
 
-  // A new value from outside (a server response, a failed save rolling back) replaces the draft.
+  // A new value from outside replaces the draft, unless someone is typing another one.
   if (value !== committed) {
     setCommitted(value)
-    setDraft(value)
+    if (draft === committed) setDraft(value)
   }
 
   useAutoHeight(element, draft)
@@ -34,7 +35,9 @@ export function EditableText({
   function commit() {
     const next = draft.trim()
     if (required && !next) return setDraft(value)
-    if (next !== value) onCommit(next)
+    setDraft(next)
+    if (next === value) return
+    Promise.resolve(onCommit(next)).catch(() => setDraft((current) => (current === next ? value : current)))
   }
 
   return (

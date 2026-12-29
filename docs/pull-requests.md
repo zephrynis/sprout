@@ -24,7 +24,7 @@ Comment, review with comments on lines, approve, ask for changes, reply, resolve
 - **Only what you have seen.** Reviews and merges are about the commit on your screen. If someone has pushed since, nothing is sent until you have looked.
 - **The whole stack.** On GitHub, merging a pull request that is part of a [stack](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests) also merges every open one below it, and so does merging when ready. Sprout lists them all with their commits before you agree, and reads them again just before sending. If one was added, removed or pushed to, nothing is sent. This is not an exact snapshot: GitHub only checks the commit of the pull request you merge, so a push to one below it between that last check and the merge is merged too. If that matters, merge one at a time, starting from the bottom. If Sprout cannot tell what belongs to the stack, it does not merge. When GitHub's list of stacks cannot be read, only pull requests that could have others below them have to wait. Commit messages are left to GitHub.
 - **Once.** Pressing twice acts once. If the host does not answer, Sprout says that the outcome is uncertain and shows what is there now, or says that it could not read that either. A pull request that turns out to be merged is not counted as your doing unless the host confirms it. It never tries again by itself.
-- Merging does not change the status of linked issues.
+- Merging can move [the issues it closes](#closing-issues) to Done.
 
 What was done from Sprout is kept for 90 days, without the text: yours under **Connected accounts**, and everyone's for owners under the workspace's **Integrations**.
 
@@ -44,6 +44,15 @@ Administrators can turn actions off for a service in **Admin settings → Integr
 ## Issues
 
 A pull request is linked to an issue when its title or branch names the issue's key (`ENG-142`, in any case), or its description does in capitals and outside code. You can also link and unlink by hand, on either page. A link you remove stays removed.
+
+### Closing issues
+
+A pull request whose description says that it closes an issue moves that issue to Done when it is merged. If your workspace has several statuses in that group, it gets the first. This is off until someone turns it on for the issue's team, under **Pull requests** in the team's settings.
+
+- Write `Closes ENG-142`, or several as in `Fixes ENG-1, ENG-2 and ENG-3`. `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves` and `resolved` all work. Issues that are only mentioned, or that you unlinked, stay as they are.
+- Only pull requests that go into the repository's default branch count, directly or as part of a stack.
+- If other open pull requests close the same issue, it moves when the last of them is merged. If that one is closed or unlinked instead, move the issue yourself.
+- The issue's activity names whoever merged it, if they have connected their account, and the pull request.
 
 ## Reading changes
 

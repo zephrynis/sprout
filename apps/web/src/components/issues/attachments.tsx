@@ -11,7 +11,7 @@ function formatSize(bytes: number) {
 }
 
 /** A file's name and size. `children` is for a trailing control, such as a remove button. */
-export function AttachmentChip({ attachment, children }: { attachment: Attachment; children?: ReactNode }) {
+export function AttachmentChip({ attachment, children }: { attachment: Pick<Attachment, 'name' | 'size'>; children?: ReactNode }) {
   return (
     <span className={styles.chip}>
       <Icon icon={File01Icon} size={14} className={styles.icon} />
@@ -28,7 +28,13 @@ export function AttachmentList({ attachments, className }: { attachments: Attach
     <ul className={[styles.list, className].filter(Boolean).join(' ')} aria-label="Attachments">
       {attachments.map((attachment, index) => (
         <li key={`${attachment.name}-${index}`}>
-          <AttachmentChip attachment={attachment} />
+          {attachment.url ? (
+            <a href={attachment.url} target="_blank" rel="noopener" className={styles.link}>
+              <AttachmentChip attachment={attachment} />
+            </a>
+          ) : (
+            <AttachmentChip attachment={attachment} />
+          )}
         </li>
       ))}
     </ul>

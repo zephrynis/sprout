@@ -1,22 +1,30 @@
-import { Folder01Icon, Search01Icon, Task01Icon } from '@hugeicons/core-free-icons'
+import { Search01Icon, Task01Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import toolbarStyles from '@/components/issues/issue-filters.module.css'
-import { useIssueFilters } from '@/components/issues/issue-filters'
-import { IssueList, IssueRowLayout } from '@/components/issues/issue-list'
+import { ResultCount, useIssueFilters } from '@/components/issues/issue-filters'
+import { IssueList, IssueRowLayout, groupIssues, useFoldedGroups } from '@/components/issues/issue-list'
 import listStyles from '@/components/issues/issue-list.module.css'
-import { ISSUE_STATUS_LABEL, PRIORITY_LABEL, PriorityGlyph, StatusGlyph } from '@/components/issues/issue-meta'
+import { PRIORITY_LABEL, PriorityGlyph, StatusGlyph } from '@/components/issues/issue-meta'
 import { UnassignedMark } from '@/components/issues/issue-pickers'
 import pickerStyles from '@/components/issues/issue-pickers.module.css'
 import { Markdown } from '@/components/markdown/markdown'
+import {
+  CrumbSeparator,
+  CurrentCrumb,
+  DetailHeader,
+  DetailLayout,
+  DetailPage,
+  detailState,
+  detailTitle,
+} from '@/components/page/detail-page'
 import issuesStyles from '@/components/projects/project-issues.module.css'
 import { LoadingProject } from '@/components/projects/project-loading'
 import { STATUS, isProjectOverdue } from '@/components/projects/project-meta'
 import styles from '@/components/projects/project-page.module.css'
 import { ProjectProgress } from '@/components/projects/project-properties'
 import propertiesStyles from '@/components/projects/project-properties.module.css'
-import { ProjectSummary } from '@/components/projects/project-summary'
-import { TeamMark } from '@/components/teams/team-mark'
+import { TeamIcon } from '@/components/teams/team-icon'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Button } from '@/components/ui/button/button'
 import { ButtonLink } from '@/components/ui/button-link'
@@ -24,6 +32,7 @@ import { EmptyState } from '@/components/ui/empty-state/empty-state'
 import { Icon } from '@/components/ui/lib/icons'
 import { Property, PropertyList, PropertySection } from '@/components/ui/property'
 import propertyStyles from '@/components/ui/property.module.css'
+import { ReadMore } from '@/components/ui/read-more'
 import { SearchField } from '@/components/ui/search-field/search-field'
 import type { PublicProject } from '@/lib/api/client'
 import { publicProjectQuery } from '@/lib/api/queries'
@@ -42,7 +51,7 @@ function PublicIssueRow({ issue }: { issue: ListedIssue }) {
         </span>
       }
       status={
-        <span role="img" aria-label={`Status: ${ISSUE_STATUS_LABEL[issue.status]}`}>
+        <span role="img" aria-label={`Status: ${issue.statusName}`}>
           <StatusGlyph status={issue.status} />
         </span>
       }
@@ -69,6 +78,7 @@ function PublicIssueRow({ issue }: { issue: ListedIssue }) {
 
 function PublicIssues({ project, issues, truncated }: Pick<PublicProject, 'project' | 'issues' | 'truncated'>) {
   const search = useIssueFilters(issues)
+  const { folded, toggle } = useFoldedGroups()
 
   let body
   if (issues.length === 0) {
@@ -95,19 +105,12 @@ function PublicIssues({ project, issues, truncated }: Pick<PublicProject, 'proje
       />
     )
   } else {
-    body = <IssueList issues={search.visible} heading="h3" Row={PublicIssueRow} />
+    body = <IssueList groups={groupIssues(search.visible, 'priority')} heading="h3" Row={PublicIssueRow} folded={folded} onToggle={toggle} />
   }
 
   return (
-    <section className={issuesStyles.issues} aria-labelledby="project-issues">
-      <div className={issuesStyles.issuesHead}>
-        <h2 id="project-issues" className={issuesStyles.sectionTitle}>
-          Issues
-        </h2>
-        <span className={issuesStyles.sectionCount} aria-live="polite">
-          {search.narrowed ? `${search.visible.length} of ${issues.length}` : project.issueCount}
-        </span>
-      </div>
+    <section aria-labelledby="project-issues" className={issuesStyles.issues}>
+      <h2 id="project-issues" className="sr-only">Issues</h2>
       {issues.length > 0 && (
         <div className={`${toolbarStyles.toolbar} ${issuesStyles.toolbar}`}>
           <div className={toolbarStyles.search}>
@@ -118,6 +121,7 @@ function PublicIssues({ project, issues, truncated }: Pick<PublicProject, 'proje
               onValueChange={search.setQuery}
             />
           </div>
+          <ResultCount shown={search.visible.length} total={issues.length} />
         </div>
       )}
       {body}
@@ -132,53 +136,50 @@ function PublicIssues({ project, issues, truncated }: Pick<PublicProject, 'proje
 
 function LoadedProject({ project, issues, truncated }: PublicProject) {
   return (
-    <div className={styles.scroll}>
-      <div className={styles.layout}>
-        <section className={styles.head} aria-label="Project">
-          <span className={styles.eyebrow}>
-            <Icon icon={Folder01Icon} size={14} />
-            Project
-          </span>
-          <h1 className={styles.title}>{project.name}</h1>
-          <ProjectSummary project={project} />
-          {project.description.trim() && <Markdown breaks>{project.description}</Markdown>}
-        </section>
-
-        <aside className={styles.side} aria-label="Project properties">
-          <div className={styles.sideInner}>
-            <PropertySection id="project-properties" title="Properties">
-              <PropertyList>
-                <PublicProperty
-                  label="Status"
-                  icon={<span className={propertiesStyles.statusDot} data-status={project.status} aria-hidden="true" />}
-                >
-                  {STATUS[project.status].label}
-                </PublicProperty>
-                <PublicPerson label="Lead" person={project.lead} nobody="No lead" />
-                <PublicDate label="Target" date={project.targetDate} isOverdue={isProjectOverdue(project)} none="No target date" />
-                {project.teams.length > 0 && (
-                  <Property label="Teams" align="top">
-                    <span className={`${propertyStyles.static} ${propertiesStyles.teamsButton}`}>
-                      {project.teams.map((team) => (
-                        <span key={team.id} className={propertiesStyles.teamPill}>
-                          <TeamMark team={team} className={propertiesStyles.pillMark} />
-                          {team.name}
-                        </span>
-                      ))}
-                    </span>
-                  </Property>
-                )}
-              </PropertyList>
-            </PropertySection>
-            <ProjectProgress project={project} />
-          </div>
-        </aside>
-
-        <div className={styles.issuesArea}>
-          <PublicIssues project={project} issues={issues} truncated={truncated} />
+    <DetailLayout
+      label="Project"
+      head={
+        <>
+          <h1 className={detailTitle}>{project.name}</h1>
+          {project.description.trim() && (
+            <ReadMore>
+              <Markdown breaks>{project.description}</Markdown>
+            </ReadMore>
+          )}
+        </>
+      }
+      side={
+        <div className={styles.side}>
+          <PropertySection id="project-properties" title="Properties">
+            <PropertyList>
+              <PublicProperty
+                label="Status"
+                icon={<span className={propertiesStyles.statusDot} data-status={project.status} aria-hidden="true" />}
+              >
+                {STATUS[project.status].label}
+              </PublicProperty>
+              <PublicPerson label="Lead" person={project.lead} nobody="No lead" />
+              <PublicDate label="Target" date={project.targetDate} isOverdue={isProjectOverdue(project)} none="No target date" />
+              {project.teams.length > 0 && (
+                <Property label="Teams" align="top">
+                  <span className={`${propertyStyles.static} ${propertiesStyles.teamsButton}`}>
+                    {project.teams.map((team) => (
+                      <span key={team.id} className={propertiesStyles.teamPill}>
+                        <TeamIcon team={team} />
+                        {team.name}
+                      </span>
+                    ))}
+                  </span>
+                </Property>
+              )}
+            </PropertyList>
+          </PropertySection>
+          <ProjectProgress project={project} />
         </div>
-      </div>
-    </div>
+      }
+    >
+      <PublicIssues project={project} issues={issues} truncated={truncated} />
+    </DetailLayout>
   )
 }
 
@@ -187,33 +188,30 @@ export function PublicProjectPage({ projectId }: { projectId: string }) {
   const page = useQuery(publicProjectQuery(projectId))
   return (
     <PublicShell>
-      <div className={styles.page}>
-        <header className={styles.header}>
-          <nav aria-label="Breadcrumb" className={styles.crumbs}>
-            {page.isSuccess && (
+      <DetailPage title={page.data?.project.name ?? 'Project'} isWide>
+        <DetailHeader
+          crumbs={
+            page.isSuccess && (
               <>
                 <span className={shellStyles.workspace}>{page.data.workspace.name}</span>
-                <span className={styles.crumbSep} aria-hidden="true">
-                  /
-                </span>
-                <span className={styles.crumbName} aria-current="page">
-                  {page.data.project.name}
-                </span>
+                <CrumbSeparator />
+                <CurrentCrumb canShrink>{page.data.project.name}</CurrentCrumb>
               </>
-            )}
-          </nav>
+            )
+          }
+        >
           <ButtonLink to="/projects/$projectId" params={{ projectId }}>
             Open in Sprout
           </ButtonLink>
-        </header>
+        </DetailHeader>
         {page.isPending ? (
           <LoadingProject />
         ) : page.isError ? (
-          <PublicProblem error={page.error} onRetry={() => void page.refetch()} className={styles.state} />
+          <PublicProblem error={page.error} onRetry={() => void page.refetch()} className={detailState} />
         ) : (
           <LoadedProject {...page.data} />
         )}
-      </div>
+      </DetailPage>
     </PublicShell>
   )
 }

@@ -1,19 +1,25 @@
-import type { AgentNotification, InboxNotification, IssueNotification, PullRequestEvent, PullRequestNotification } from '@/lib/api/client'
+import type { AgentNotification, IssueNotification, PullRequestEvent, PullRequestNotification } from '@/lib/api/client'
+import { plainText } from '@/lib/plain-text'
+import type { SyncedNotification } from '@/lib/sync'
 import type { Issue, IssueStatus, PullRequestState } from '@/lib/types'
 import { AGENT_VERDICT, reasonText } from '@/components/agents/runs'
 
-export const NOTIFICATION_TYPES: { value: InboxNotification['type']; label: string }[] = [
+/** News about an issue, with how the comment starts if it is about one. */
+export type IssueNews = Extract<SyncedNotification, IssueNotification>
+
+export const NOTIFICATION_TYPES: { value: SyncedNotification['type']; label: string }[] = [
   { value: 'assignment', label: 'Assignments' },
+  { value: 'mention', label: 'Mentions' },
   { value: 'comment', label: 'Comments' },
   { value: 'status', label: 'Status changes' },
   { value: 'pull_request', label: 'Pull requests' },
   { value: 'agent', label: 'Agents' },
 ]
 
-/** One row in the list: a notification from the API, shaped for display. */
+/** One row in the list: a notification, shaped for display. */
 export interface InboxItem {
   id: string
-  type: InboxNotification['type']
+  type: SyncedNotification['type']
   actor: string
   /** What happened, phrased to follow the actor's name ("commented", "moved to Done"). */
   verb: string
@@ -72,29 +78,48 @@ export const runTitle = ({ run }: Pick<AgentNotification, 'run'>) => (run.kind =
 
 export function verbFor(notification: IssueNotification) {
   if (notification.type === 'assignment') return 'assigned you'
+  if (notification.type === 'mention') return 'mentioned you'
   if (notification.type === 'status') return `moved it to ${notification.target ?? 'a new status'}`
   return notification.isReply ? 'replied' : 'commented'
 }
 
-/**
- * The comment a notification points at. Notifications carry no event id on the client, so this is the latest comment
- * (or reply, for replies) by the same person on the issue: the one that most likely triggered it.
- */
-export function findComment(issue: Issue | undefined, notification: Pick<IssueNotification, 'actor' | 'isReply'>) {
-  if (!issue) return undefined
-  if (notification.isReply) {
-    for (let index = issue.activity.length - 1; index >= 0; index--) {
-      const parent = issue.activity[index]
-      const replies = parent.replies ?? []
-      for (let r = replies.length - 1; r >= 0; r--) {
-        if (replies[r].actor === notification.actor) return { body: replies[r].body, parent }
-      }
+export function toItem(notification: SyncedNotification): InboxItem {
+  const common = { id: notification.id, type: notification.type, time: notification.time, unread: !notification.read }
+  if (notification.type === 'agent') {
+    const { run, issue } = notification
+    return {
+      ...common,
+      actor: 'Your agent',
+      verb: describeRun(notification),
+      ref: run.issueKey,
+      title: issue?.title ?? (run.kind === 'review' ? runTitle(notification) : 'Deleted issue'),
+      status: issue?.status,
+      runId: run.id,
+      excerpt: describeRunEnd(notification) ?? (run.pullRequest && run.kind === 'work' ? `Opened draft pull request #${run.pullRequest.number}.` : undefined),
     }
-    return undefined
   }
-  for (let index = issue.activity.length - 1; index >= 0; index--) {
-    const event = issue.activity[index]
-    if (event.type === 'commented' && event.actor === notification.actor && event.body) return { body: event.body }
+  if (notification.type === 'pull_request') {
+    const { id, state, number, title } = notification.pullRequest
+    return { ...common, ...describePullEvent(notification), ref: `#${number}`, title, pull: { id, state } }
+  }
+  const { actor, issue, excerpt } = notification
+  return {
+    ...common,
+    actor,
+    verb: verbFor(notification),
+    ref: issue.key,
+    title: issue.title,
+    status: issue.status,
+    excerpt: notification.type === 'comment' || notification.type === 'mention' ? plainText(excerpt ?? '') : undefined,
+  }
+}
+
+/** The comment or reply that a notification is about, if it is about one that has text. */
+export function findComment(issue: Pick<Issue, 'activity'> | null | undefined, { eventId }: Pick<IssueNotification, 'eventId'>) {
+  for (const event of issue?.activity ?? []) {
+    if (event.id === eventId) return event.body ? { body: event.body } : undefined
+    const reply = event.replies?.find(({ id }) => id === eventId)
+    if (reply) return reply.body ? { body: reply.body, parent: event } : undefined
   }
   return undefined
 }

@@ -165,6 +165,9 @@ export interface PullState {
   branchRules: string[] | null
   /** Branches with the older kind of protection. */
   protectedBranches: string[]
+  /** What GitHub says of every repository. */
+  isFork: boolean
+  forksCount: number
   reruns: number[]
   version: string
   /** GitHub's stacks, each from the bottom up. Null: a server that has none yet. */
@@ -174,7 +177,7 @@ export const newPullState = (): PullState => ({
   pulls: [], writes: [], loseAnswers: false, refuseWrites: null, pendingMerge: null, holdMerges: false,
   mergeMethods: ['merge', 'squash'], autoMergeAllowed: true, blocked: false, branches: ['main', 'feature'],
   labels: ['bug', 'docs'], hideCheckRuns: false, beforeWrite: null, heads: {}, reruns: [], version: '17.0.0', stacks: [],
-  branchRules: [], protectedBranches: [], outsiders: [], logStore: null,
+  branchRules: [], protectedBranches: [], isFork: false, forksCount: 0, outsiders: [], logStore: null,
 })
 
 interface Repo {
@@ -319,7 +322,7 @@ export function answerPulls(state: PullState, call: Call): boolean {
       kind === 'gitlab'
         ? { id: repo!.id, path_with_namespace: repo!.name, web_url: `${call.baseUrl}/${repo!.name}`, visibility: 'private', default_branch: 'main', permissions: { project_access: { access_level: mayWrite ? 40 : 20 } }, merge_method: 'merge', squash_option: 'default_off' }
         : {
-            id: repo!.id, full_name: repo!.name, html_url: `${call.baseUrl}/${repo!.name}`, private: repo!.private, visibility: repo!.private ? 'private' : 'public', default_branch: 'main', fork: false, forks_count: 0,
+            id: repo!.id, full_name: repo!.name, html_url: `${call.baseUrl}/${repo!.name}`, private: repo!.private, visibility: repo!.private ? 'private' : 'public', default_branch: 'main', fork: state.isFork, forks_count: state.forksCount,
             permissions: { admin: false, push: mayWrite, pull: true, triage: mayWrite }, allow_merge_commits: state.mergeMethods.includes('merge'), allow_squash_merge: state.mergeMethods.includes('squash'),
             allow_rebase: state.mergeMethods.includes('rebase'), allow_rebase_explicit: false, allow_fast_forward_only_merge: false, default_merge_style: 'merge',
           },
@@ -333,7 +336,7 @@ export function answerPulls(state: PullState, call: Call): boolean {
   const [, oneBranch] = (method === 'GET' && kind === 'github' && /^\/branches\/(.+)$/.exec(rest)) || []
   if (oneBranch) {
     const sha = state.heads[decodeURIComponent(oneBranch)]
-    if (sha) json({ name: oneBranch, commit: { sha }, protected: state.protectedBranches.includes(decodeURIComponent(oneBranch)) })
+    if (sha) json({ name: decodeURIComponent(oneBranch), commit: { sha }, protected: state.protectedBranches.includes(decodeURIComponent(oneBranch)) })
     else refuse(404)
     return true
   }

@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { db } from '../db/client.ts'
-import { instanceSettings, issueLabels, issues, labels, projectTeams, projects, teams, users, workspaces } from '../db/schema.ts'
+import { instanceSettings, issueLabels, issueStatuses, issues, labels, projectTeams, projects, teams, users, workspaces } from '../db/schema.ts'
 import { notFound } from '../http.ts'
 import { pullRequestsOf } from '../pulls/links.ts'
 import { LIMITS, addressOf, countAttempt } from '../rate-limit.ts'
@@ -16,6 +16,9 @@ const issueColumns = {
   key: issues.key,
   title: issues.title,
   status: issues.status,
+  statusId: issueStatuses.id,
+  statusName: issueStatuses.name,
+  statusPosition: issueStatuses.position,
   priority: issues.priority,
   deadline: issues.deadline,
   createdAt: issues.createdAt,
@@ -65,7 +68,7 @@ async function withLabels<T extends { id: string }>(rows: T[]) {
 
 type Entry = Awaited<ReturnType<typeof loadActivity>>[number]
 
-const publicEntry = ({ id, actor, agentRunId, body, attachments, createdAt }: Omit<Entry, 'type' | 'target' | 'replies'>) => ({
+const publicEntry = ({ id, actor, agentRunId, body, attachments, createdAt }: Omit<Entry, 'type' | 'target' | 'mergedPullRequest' | 'replies'>) => ({
   id,
   actor: actor && { name: actor.name },
   isAgent: agentRunId !== null,
@@ -74,12 +77,12 @@ const publicEntry = ({ id, actor, agentRunId, body, attachments, createdAt }: Om
   createdAt,
 })
 
-/** These name another issue, which can be outside the project. */
-const isAboutParent = ({ type }: Entry) => type === 'parent_set' || type === 'parent_removed'
+/** These name another issue, which can be outside the project, or people by their username. */
+const isPrivate = ({ type }: Entry) => type === 'parent_set' || type === 'parent_removed' || type === 'mentioned'
 
 const publicActivity = (events: Entry[]) =>
   events
-    .filter((event) => !isAboutParent(event))
+    .filter((event) => !isPrivate(event))
     .map((event) => ({
       ...publicEntry(event),
       type: event.type,
@@ -120,6 +123,7 @@ export const publicRoutes = new Hono()
       db
         .select(issueColumns)
         .from(issues)
+        .innerJoin(issueStatuses, eq(issueStatuses.id, issues.statusId))
         .leftJoin(users, eq(users.id, issues.assigneeId))
         .where(eq(issues.projectId, project.id))
         .orderBy(sql`${issues.status} = 'done'`, desc(issues.updatedAt))
@@ -138,11 +142,12 @@ export const publicRoutes = new Hono()
     const [row] = await db
       .select({ ...issueColumns, description: issues.description, team: teamColumns })
       .from(issues)
+      .innerJoin(issueStatuses, eq(issueStatuses.id, issues.statusId))
       .innerJoin(teams, eq(teams.id, issues.teamId))
       .leftJoin(users, eq(users.id, issues.assigneeId))
       .where(and(eq(issues.projectId, project.id), eq(issues.key, c.req.param('key'))))
     if (!row) throw notFound('Issue')
-    const [[issue], activity, pullRequests] = await Promise.all([withLabels([row]), loadActivity(db, row.id), publicPullRequests(row.id)])
+    const [[issue], activity, pullRequests] = await Promise.all([withLabels([row]), loadActivity(db, row.id, row.key), publicPullRequests(row.id)])
     return c.json({
       workspace: { name: project.workspaceName },
       project: { id: project.id, name: project.name },

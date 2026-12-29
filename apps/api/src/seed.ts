@@ -46,7 +46,7 @@ if (existing) {
           ['Jonas Weber', 'jonas@example.com'],
           ['Mei Tanaka', 'mei@example.com'],
         // The first demo account administers the instance, unless a real account already does.
-        ].map(([name, email], index) => ({ name, email, passwordHash, isAdmin: index === 0 && makeAdmin })),
+        ].map(([name, email], index) => ({ name, username: name.toLowerCase().replace(' ', '.'), email, passwordHash, isAdmin: index === 0 && makeAdmin })),
       )
       .returning({ id: users.id, name: users.name })
     const userId = (name: string) => people.find((person) => person.name === name)!.id

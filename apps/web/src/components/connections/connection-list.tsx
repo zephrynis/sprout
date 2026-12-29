@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { messageOf } from '@/components/settings/form-footer'
 import { SettingsButton } from '@/components/settings/settings-button'
 import { Section, row } from '@/components/settings/settings-layout'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ErrorState } from '@/components/ui/error-state'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
-import type { AvailableIntegration, Connection, ConnectionOwner, ConnectionSummary } from '@/lib/api/client'
+import { type AvailableIntegration, type Connection, type ConnectionOwner, type ConnectionSummary, messageOf } from '@/lib/api/client'
 import { availableIntegrationsQuery, connectionsQuery, useDisconnect, useTestConnection } from '@/lib/api/queries'
 import { ago, fullDate } from '@/lib/dates'
 import { ConnectDialog } from './connect-dialog'
@@ -132,9 +132,7 @@ function ConnectionRow({
 }) {
   const test = useTestConnection()
   const disconnect = useDisconnect()
-  const [dialog, setDialog] = useState<'edit' | 'repositories' | 'pulls' | null>(null)
-  /** Disconnect was pressed once and is waiting for confirmation. */
-  const [confirming, setConfirming] = useState(false)
+  const [dialog, setDialog] = useState<'edit' | 'repositories' | 'pulls' | 'disconnect' | null>(null)
 
   const facts = [
     connection.integration.name !== connection.name && connection.integration.name,
@@ -161,72 +159,65 @@ function ConnectionRow({
             {connection.lastCheckedAt && ` Checked ${ago(connection.lastCheckedAt)}.`}
           </p>
         )}
-        {(test.isError || disconnect.isError) && (
+        {test.isError && (
           <p role="alert" className="text-xs text-destructive">
-            {messageOf(test.error ?? disconnect.error, 'That did not work. Try again.')}
+            {messageOf(test.error, 'That did not work. Try again.')}
           </p>
         )}
       </div>
       {canManage && (
         <div className={styles.actions}>
-          {confirming ? (
-            <>
-              <SettingsButton
-                variant="danger"
-                compact
-                disabled={disconnect.isPending}
-                onClick={() =>
-                  // A promise rather than mutate's callbacks, which are dropped once this row has gone from the list.
-                  disconnect.mutateAsync(connection.id).then(
-                    (result) => onRemoved(result.manageUrl),
-                    () => setConfirming(false),
-                  )
-                }
-              >
-                {disconnect.isPending ? 'Disconnecting…' : 'Confirm disconnect'}
+          {integration &&
+            (connection.status === 'expired' ? (
+              <SettingsButton data-primary compact onClick={() => setDialog('edit')}>
+                Reconnect
               </SettingsButton>
-              <SettingsButton variant="ghost" compact disabled={disconnect.isPending} onClick={() => setConfirming(false)}>
-                Cancel
-              </SettingsButton>
-            </>
-          ) : (
-            <>
-              {integration &&
-                (connection.status === 'expired' ? (
-                  <SettingsButton data-primary compact onClick={() => setDialog('edit')}>
-                    Reconnect
+            ) : (
+              <>
+                {owner === 'workspace' && (
+                  <SettingsButton compact onClick={() => setDialog('pulls')}>
+                    Pull requests
                   </SettingsButton>
-                ) : (
-                  <>
-                    {owner === 'workspace' && (
-                      <SettingsButton compact onClick={() => setDialog('pulls')}>
-                        Pull requests
-                      </SettingsButton>
-                    )}
-                    <SettingsButton compact onClick={() => setDialog('repositories')}>
-                      Repositories
-                    </SettingsButton>
-                  </>
-                ))}
-              {integration && (
-                <SettingsButton compact disabled={test.isPending} onClick={() => test.mutate(connection.id)}>
-                  {test.isPending ? 'Testing…' : 'Test'}
+                )}
+                <SettingsButton compact onClick={() => setDialog('repositories')}>
+                  Repositories
                 </SettingsButton>
-              )}
-              {integration && connection.status !== 'expired' && (
-                <SettingsButton compact onClick={() => setDialog('edit')}>
-                  Edit
-                </SettingsButton>
-              )}
-              <SettingsButton compact onClick={() => setConfirming(true)}>
-                Disconnect
-              </SettingsButton>
-            </>
+              </>
+            ))}
+          {integration && (
+            <SettingsButton compact disabled={test.isPending} onClick={() => test.mutate(connection.id)}>
+              {test.isPending ? 'Testing…' : 'Test'}
+            </SettingsButton>
           )}
+          {integration && connection.status !== 'expired' && (
+            <SettingsButton compact onClick={() => setDialog('edit')}>
+              Edit
+            </SettingsButton>
+          )}
+          <SettingsButton compact onClick={() => setDialog('disconnect')}>
+            Disconnect
+          </SettingsButton>
         </div>
       )}
-      {confirming && owner === 'workspace' && (
-        <p className={`w-full text-xs ${styles.problem}`}>The pull requests shown through it are removed from this workspace too.</p>
+      {dialog === 'disconnect' && (
+        <ConfirmDialog
+          title={`Disconnect ${connection.name}?`}
+          description={`Its credentials are deleted here.${owner === 'workspace' ? ' The pull requests shown through it are removed from this workspace too.' : ''}`}
+          error={disconnect.isError && messageOf(disconnect.error, 'It could not be disconnected. Try again.')}
+          confirmLabel="Disconnect"
+          isPending={disconnect.isPending}
+          onConfirm={() =>
+            // A promise rather than mutate's callbacks, which are dropped once this row has gone from the list.
+            disconnect.mutateAsync(connection.id).then(
+              (result) => onRemoved(result.manageUrl),
+              () => {},
+            )
+          }
+          onClose={() => {
+            setDialog(null)
+            disconnect.reset()
+          }}
+        />
       )}
       {dialog === 'pulls' && <ShowPullRequestsDialog connection={connection} onClose={() => setDialog(null)} />}
       {dialog === 'repositories' && <RepositoriesDialog connection={connection} onClose={() => setDialog(null)} />}

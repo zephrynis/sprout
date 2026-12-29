@@ -13,6 +13,12 @@ export interface HostUser {
   name: string
 }
 
+/** Someone's own account at a code host, by which their pull requests are recognised. */
+export interface HostAccount {
+  integrationId: string
+  accountId: string
+}
+
 export interface ShownRepository {
   id: string
   name: string
@@ -65,7 +71,8 @@ export interface PullRequest extends PullRequestSummary {
   closedAt: string | null
   syncedAt: string | null
   isMerging: boolean
-  issues: IssueRef[]
+  /** `closes`: whether merging it moves the issue to Done. */
+  issues: (IssueRef & { closes: boolean })[]
 }
 
 export interface PullComment {
@@ -282,12 +289,7 @@ export const pullApi = {
   saveWebhook: (id: string, secret?: string) => request<WebhookSetup>('PUT', `/repositories/${encodeURIComponent(id)}/webhook`, { secret }),
   branches: (id: string) =>
     request<{ branches: string[]; defaultBranch: string | null; truncated: boolean; account: ActingAccount }>('GET', `/repositories/${encodeURIComponent(id)}/branches`),
-  list: (view: PullView, states: PullRequestState[]) =>
-    request<{ hasAccount: boolean; truncated: boolean; pullRequests: ListedPullRequest[] }>(
-      'GET',
-      `/pull-requests?view=${view}&state=${states.join(',')}`,
-    ),
-  account: () => request<{ hasAccount: boolean }>('GET', '/pull-requests/account'),
+  account: () => request<{ hasAccount: boolean; accounts: HostAccount[] }>('GET', '/pull-requests/account'),
   find: (url: string) => request<{ id: string }>('GET', `/pull-requests/find?url=${encodeURIComponent(url)}`),
   get: (id: string) => request<PullRequest>('GET', path(id)),
   sync: (id: string) => request<PullRequest>('POST', path(id, '/sync'), {}),
@@ -297,8 +299,8 @@ export const pullApi = {
   fileContents: (id: string, file: string, sha: string) =>
     request<{ contents: string }>('GET', path(id, `/files/contents?path=${encodeURIComponent(file)}&sha=${sha}`)),
   setReviewed: (id: string, mark: { path: string; hash: string; reviewed: boolean }) => request<void>('PUT', path(id, '/reviewed'), mark),
-  link: (id: string, key: string) => request<PullRequest>('PUT', path(id, `/issues/${encodeURIComponent(key)}`)),
-  unlink: (id: string, key: string) => request<PullRequest>('DELETE', path(id, `/issues/${encodeURIComponent(key)}`)),
+  link: (id: string, issueId: string) => request<PullRequest>('PUT', path(id, `/issues/${encodeURIComponent(issueId)}`)),
+  unlink: (id: string, issueId: string) => request<PullRequest>('DELETE', path(id, `/issues/${encodeURIComponent(issueId)}`)),
   abilities: (id: string) => request<Acting>('GET', path(id, '/abilities')),
   choices: (id: string) => request<{ reviewers: HostUser[]; labels: string[] }>('GET', path(id, '/choices')),
   chooseAccount: (id: string, connectionId: string) => request<void>('PUT', path(id, '/account'), { connectionId }),
@@ -361,19 +363,18 @@ async function readGuarded<T>(client: QueryClient, queryKey: QueryKey, id: strin
 
 export const shownRepositoriesQuery = queryOptions({ queryKey: ['repositories-shown'], queryFn: pullApi.repositories })
 /** Whether Sprout knows an account at a code host as theirs. */
-export const hostAccountQuery = queryOptions({ queryKey: ['pull-requests', 'account'], queryFn: pullApi.account })
-export const pullRequestsQuery = (view: PullView, states: PullRequestState[]) =>
-  queryOptions({
-    queryKey: ['pull-requests', 'list', view, [...states].sort().join()],
-    queryFn: () => pullApi.list(view, states),
-    refetchInterval: MINUTE,
-  })
-export const pullRequestQuery = (id: string) =>
+export const hostAccountQuery = queryOptions({
+  queryKey: ['pull-requests', 'account'],
+  queryFn: pullApi.account,
+  // Kept, so that the list still knows what is someone's own when it is opened again, also offline.
+  gcTime: Infinity,
+})
+export const pullRequestQuery = (id: string, isLive = true) =>
   queryOptions({
     queryKey: ['pull-requests', 'detail', id],
     queryFn: () => pullApi.get(id),
-    // Answered from Sprout's own copy, which is kept up to date in the background.
-    refetchInterval: (query) => (query.state.data?.isMerging ? 3000 : 30_000),
+    // As long as the copy of the workspace is live, `lib/sync/stale.ts` has it read again when it changes.
+    refetchInterval: ({ state }) => (state.data?.isMerging ? 3000 : isLive && state.status !== 'error' ? false : 30_000),
   })
 export const conversationQuery = (id: string) =>
   queryOptions({
@@ -405,16 +406,7 @@ export const webhookQuery = (repositoryId: string) =>
 export const recordedActionsQuery = (scope: 'mine' | 'workspace') =>
   queryOptions({ queryKey: ['pull-requests', 'actions', scope], queryFn: () => pullApi.actions(scope) })
 
-const OPEN: PullRequestState[] = ['draft', 'open']
-
-/** Starts reading what the list needs, while its code is still on its way. */
-export function preloadPullRequests(queryClient: QueryClient, view: PullView = 'review') {
-  void queryClient.prefetchQuery(shownRepositoriesQuery)
-  void queryClient.prefetchQuery(hostAccountQuery)
-  void queryClient.prefetchQuery(pullRequestsQuery(view, OPEN))
-}
-
-/** The same for one pull request. */
+/** Starts reading what the page of a pull request needs, while its code is still on its way. */
 export function preloadPullRequest(queryClient: QueryClient, id: string, { files = false }: { files?: boolean } = {}) {
   void queryClient.prefetchQuery(pullRequestQuery(id))
   if (!wasRefused(queryClient, conversationQuery(id).queryKey)) void queryClient.prefetchQuery(conversationQuery(id))
@@ -438,10 +430,7 @@ export function refreshPullRequest(queryClient: QueryClient, id: string, { files
     for (const query of queryClient.getQueryCache().findAll({ queryKey, type: 'inactive', predicate: unlessRefused })) query.reset()
   }
   const parts = ['detail', 'conversation', 'checks', 'abilities', ...(files ? ['files'] : [])]
-  return Promise.all([
-    ...parts.map((part) => queryClient.invalidateQueries({ queryKey: ['pull-requests', part, id] })),
-    queryClient.invalidateQueries({ queryKey: ['pull-requests', 'list'] }),
-  ])
+  return Promise.all(parts.map((part) => queryClient.invalidateQueries({ queryKey: ['pull-requests', part, id] })))
 }
 
 /** Asks the host for the present state, then shows it. */
@@ -490,36 +479,25 @@ export function useAct(id: string) {
       return follow(id, outcome)
     },
     onSuccess: ({ pullRequest }) => queryClient.setQueryData(pullRequestQuery(id).queryKey, pullRequest),
-    onSettled: (_outcome, _error, { action }) => {
-      void queryClient.invalidateQueries({ queryKey: ['issues', 'detail'] })
-      // What is on screen in the diff stays put unless the code itself may have changed.
-      void refreshPullRequest(queryClient, id, { files: action.kind === 'update_branch' })
-    },
+    // What is on screen in the diff stays put unless the code itself may have changed.
+    onSettled: (_outcome, _error, { action }) => void refreshPullRequest(queryClient, id, { files: action.kind === 'update_branch' }),
   })
 }
 const unanswered = new Map<string, string>()
 
-export function useOpenPullRequest() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: pullApi.open,
-    onSettled: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['pull-requests', 'list'] }),
-        queryClient.invalidateQueries({ queryKey: ['issues', 'detail'] }),
-      ]),
-  })
-}
+export const useOpenPullRequest = () => useMutation({ mutationFn: pullApi.open })
 
-export function useLinkIssue(id: string) {
+/**
+ * Links a pull request to an issue, or stops that. Lists and the issue's page show it once the copy of the
+ * workspace has it. `failure` is for where nothing else would say that it did not work.
+ */
+export function useLinkIssue(failure?: string) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ key, linked }: { key: string; linked: boolean }) => (linked ? pullApi.link(id, key) : pullApi.unlink(id, key)),
-    onSuccess: (pullRequest) => {
-      queryClient.setQueryData(pullRequestQuery(id).queryKey, pullRequest)
-      void queryClient.invalidateQueries({ queryKey: ['issues', 'detail'] })
-      void queryClient.invalidateQueries({ queryKey: ['pull-requests', 'list'] })
-    },
+    meta: { failure },
+    mutationFn: ({ pullRequestId, issueId, linked }: { pullRequestId: string; issueId: string; linked: boolean }) =>
+      linked ? pullApi.link(pullRequestId, issueId) : pullApi.unlink(pullRequestId, issueId),
+    onSuccess: (pullRequest) => queryClient.setQueryData(pullRequestQuery(pullRequest.id).queryKey, pullRequest),
   })
 }
 
@@ -566,11 +544,7 @@ export function useSyncRepository() {
   return useMutation({
     mutationFn: pullApi.syncRepository,
     // It is read in the background, which takes a few seconds.
-    onSuccess: () =>
-      void setTimeout(() => {
-        void queryClient.invalidateQueries({ queryKey: shownRepositoriesQuery.queryKey })
-        void queryClient.invalidateQueries({ queryKey: ['pull-requests', 'list'] })
-      }, 5000),
+    onSuccess: () => void setTimeout(() => void queryClient.invalidateQueries({ queryKey: shownRepositoriesQuery.queryKey }), 5000),
   })
 }
 

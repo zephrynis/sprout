@@ -73,7 +73,7 @@ describe('the address', () => {
     assert.deepEqual(readIssueSearch(defaultParseSearch('?q=42&status=todo,done')), { q: '42', status: 'todo,done' })
   })
   test('drops what is unknown, repeated, empty or the default', () => {
-    assert.deepEqual(readIssueSearch({ q: '  ', status: 'nope,todo,,todo', assignee: ',', label: ['x'], sort: 'random', other: 1 }), { status: 'todo' })
+    assert.deepEqual(readIssueSearch({ q: '  ', status: 'todo,,todo', assignee: ',', label: ['x'], sort: 'random', other: 1 }), { status: 'todo' })
     assert.deepEqual(readIssueSearch({ sort: 'priority' }), {})
     assert.equal(sortFrom({}), 'priority')
   })

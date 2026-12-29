@@ -1,7 +1,6 @@
-import { Folder01Icon, Globe02Icon, Tag01Icon } from '@hugeicons/core-free-icons'
-import { useQuery } from '@tanstack/react-query'
+import { Folder01Icon, Tag01Icon } from '@hugeicons/core-free-icons'
 import { Link } from '@tanstack/react-router'
-import { TeamMark } from '@/components/teams/team-mark'
+import { TeamIcon } from '@/components/teams/team-icon'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { DateProperty } from '@/components/ui/date-property'
 import { Icon } from '@/components/ui/lib/icons'
@@ -9,12 +8,15 @@ import { MenuCreateField, MultiMenu, NONE, PickMenu } from '@/components/ui/opti
 import { Property, PropertyList, PropertySection } from '@/components/ui/property'
 import propertyStyles from '@/components/ui/property.module.css'
 import type { IssuePatch } from '@/lib/api/client'
-import { labelsQuery, membersQuery, projectsQuery, teamsQuery, useCreateLabel, useCreateProject } from '@/lib/api/queries'
-import type { Issue, IssueRef, IssueStatus, Named } from '@/lib/types'
+import { SHORTCUTS } from '@/lib/shortcuts'
+import { readIssue, useCreateLabel, useCreateProject, useLabels, useProjects, useStatuses, useTeams } from '@/lib/sync'
+import type { Issue, IssueRef, Named } from '@/lib/types'
 import { AgentSection } from '@/components/agents/agent-section'
 import { IssuePullRequests } from '@/components/pull-requests/issue-pull-requests'
-import { ISSUE_STATUS_LABEL, PRIORITY_LABEL, PriorityGlyph, StatusGlyph, isOverdue } from './issue-meta'
-import { UnassignedMark, peopleOptions, priorityOptions, statusOptions } from './issue-pickers'
+import { useChangeIssues } from './change-issues'
+import { PRIORITY_LABEL, PriorityGlyph, StatusGlyph, isOverdue } from './issue-meta'
+import { UnassignedMark, peopleOptions, priorityOptions, projectOptions, statusOptions } from './issue-pickers'
+import { usePeople } from './issue-fields'
 import styles from './issue-properties.module.css'
 import { ParentProperty } from './parent-property'
 
@@ -41,53 +43,61 @@ function IssueRefs({ title, issues }: { title: string; issues: IssueRef[] }) {
 /** The issue's properties, each saved as soon as it is changed, and what it is related to. */
 export function IssueProperties({
   issue,
+  isNew,
   listClassName,
   onChange,
 }: {
   issue: Issue
+  /** Not saved yet, so its key is a guess. */
+  isNew: boolean
   /** Lets the page lay the list out in columns. */
   listClassName?: string
   onChange: (patch: IssuePatch) => void
 }) {
-  const team = useQuery(teamsQuery).data?.find((candidate) => candidate.id === issue.teamId)
-  const members = useQuery(membersQuery).data ?? []
-  const knownLabels = useQuery(labelsQuery).data ?? []
-  const knownProjects = useQuery(projectsQuery).data ?? []
+  const team = useTeams()?.find((candidate) => candidate.id === issue.teamId)
+  const people = usePeople()
+  const statuses = useStatuses() ?? []
+  const labels = useLabels() ?? []
+  const projects = useProjects() ?? []
   const createLabel = useCreateLabel()
   const createProject = useCreateProject()
-
-  // Values on the issue that the lists do not have (yet) are still offered, ticked.
-  const people =
-    issue.assignee && !members.some((member) => member.id === issue.assignee?.id) ? [issue.assignee, ...members] : members
-  const labels = [...knownLabels, ...issue.labels.filter((label) => !knownLabels.some((known) => known.id === label.id))]
-  const projects: (Named & { publicSince?: string | null })[] =
-    issue.project && !knownProjects.some((project) => project.id === issue.project?.id)
-      ? [issue.project, ...knownProjects]
-      : knownProjects
+  const { change } = useChangeIssues()
   const overdue = isOverdue(issue)
   const hasRelations = issue.blockedBy.length + issue.blocking.length + issue.related.length > 0
+
+  /** Puts something new on the issue once it exists. By then the issue may have been changed, or its page left. */
+  async function putOn(creating: Promise<Named>, field: string, patchOf: (now: Issue, made: Named) => IssuePatch) {
+    // The menu says so if it could not be created.
+    const made = await creating.catch(() => null)
+    const now = made && (await readIssue(issue.id))
+    if (now) change([{ issue: now, patch: patchOf(now, { id: made.id, name: made.name }) }], `${field} of ${now.key}`)
+  }
 
   return (
     <>
       <PropertySection id="issue-properties" title="Properties">
         <PropertyList className={listClassName}>
-          <Property label="Status">
+          <Property label="Status" data-field="status">
             <PickMenu
-              label="Status"
-              options={statusOptions()}
-              value={issue.status}
-              onChange={(status) => status !== issue.status && onChange({ status: status as IssueStatus })}
+              label={SHORTCUTS.status.label}
+              shortcut="status"
+              numbersFrom={1}
+              options={statusOptions(statuses)}
+              value={issue.statusId}
+              onChange={(statusId) => statusId !== issue.statusId && onChange({ statusId })}
               trigger={
-                <button type="button" className={propertyStyles.button} aria-label={`Status: ${ISSUE_STATUS_LABEL[issue.status]}`}>
+                <button type="button" className={propertyStyles.button} aria-label={`Status: ${issue.statusName}`}>
                   <StatusGlyph status={issue.status} />
-                  <span className={propertyStyles.text}>{ISSUE_STATUS_LABEL[issue.status]}</span>
+                  <span className={propertyStyles.text}>{issue.statusName}</span>
                 </button>
               }
             />
           </Property>
-          <Property label="Priority">
+          <Property label="Priority" data-field="priority">
             <PickMenu
-              label="Priority"
+              label={SHORTCUTS.priority.label}
+              shortcut="priority"
+              numbersFrom={0}
               options={priorityOptions()}
               value={issue.priority}
               onChange={(priority) =>
@@ -103,9 +113,11 @@ export function IssueProperties({
               }
             />
           </Property>
-          <Property label="Assignee">
+          <Property label="Assignee" data-field="assignee">
             <PickMenu
-              label="Assignee"
+              label={SHORTCUTS.assignee.label}
+              shortcut="assignee"
+              numbersFrom={0}
               options={peopleOptions(people)}
               value={issue.assignee?.id ?? NONE}
               onChange={(id) => {
@@ -127,7 +139,7 @@ export function IssueProperties({
               }
             />
           </Property>
-          <Property label="Deadline">
+          <Property label="Deadline" data-field="deadline">
             <DateProperty
               label="Deadline"
               placeholder="No deadline"
@@ -137,9 +149,10 @@ export function IssueProperties({
               onChange={(deadline) => onChange({ deadline })}
             />
           </Property>
-          <Property label="Labels" align="top">
+          <Property label="Labels" data-field="labels" align="top">
             <MultiMenu
-              label="Labels"
+              label={SHORTCUTS.labels.label}
+              shortcut="labels"
               options={labels.map((label) => ({ value: label.id, label: label.name }))}
               value={issue.labels.map((label) => label.id)}
               onChange={(ids) => onChange({ labels: labels.filter((label) => ids.includes(label.id)) })}
@@ -149,10 +162,7 @@ export function IssueProperties({
                   placeholder="New label"
                   pending={createLabel.isPending}
                   error={createLabel.error}
-                  // A new label goes onto the issue straight away.
-                  onCreate={(name) =>
-                    createLabel.mutate(name, { onSuccess: (label) => onChange({ labels: [...issue.labels, label] }) })
-                  }
+                  onCreate={(name) => void putOn(createLabel.mutateAsync(name), 'labels', ({ labels }, label) => ({ labels: [...labels, label] }))}
                 />
               }
               trigger={
@@ -183,18 +193,11 @@ export function IssueProperties({
               }
             />
           </Property>
-          <Property label="Project">
+          <Property label="Project" data-field="project">
             <PickMenu
-              label="Project"
-              options={[
-                { value: NONE, label: 'No project' },
-                ...projects.map((project) => ({
-                  value: project.id,
-                  label: project.name,
-                  icon: <Icon icon={project.publicSince ? Globe02Icon : Folder01Icon} size={16} />,
-                  note: project.publicSince ? 'Public' : undefined,
-                })),
-              ]}
+              label={SHORTCUTS.project.label}
+              shortcut="project"
+              options={projectOptions(projects, team, issue.project?.id)}
               value={issue.project?.id ?? NONE}
               onChange={(id) => {
                 if (id === (issue.project?.id ?? NONE)) return
@@ -206,13 +209,7 @@ export function IssueProperties({
                   placeholder="New project"
                   pending={createProject.isPending}
                   error={createProject.error}
-                  // A new project is chosen straight away.
-                  onCreate={(name) =>
-                    createProject.mutate(
-                      { name },
-                      { onSuccess: (project) => onChange({ project: { id: project.id, name: project.name } }) },
-                    )
-                  }
+                  onCreate={(name) => void putOn(createProject.mutateAsync({ name }), 'project', (_now, project) => ({ project }))}
                 />
               }
               trigger={
@@ -230,14 +227,14 @@ export function IssueProperties({
           {/* Moving an issue to another team would change its key, so the team is shown, not edited. */}
           <Property label="Team">
             <span className={propertyStyles.static} title="The team is fixed once an issue is filed">
-              {team ? <TeamMark team={team} /> : null}
+              {team ? <TeamIcon team={team} /> : null}
               <span className={propertyStyles.text}>{team?.name ?? issue.teamId}</span>
             </span>
           </Property>
         </PropertyList>
       </PropertySection>
 
-      <AgentSection key={issue.key} issueKey={issue.key} />
+      {!isNew && <AgentSection key={issue.id} issueKey={issue.key} />}
 
       <IssuePullRequests issue={issue} />
 

@@ -1,0 +1,63 @@
+/* Above dialogs, whose layer makes the rest of the page ignore the pointer. */
+.toasts {
+  position: fixed;
+  right: 20px;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  z-index: 80;
+  display: grid;
+  max-width: min(calc(100vw - 32px), 380px);
+  justify-items: end;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  pointer-events: none;
+}
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 8px 10px 14px;
+  border: 1px solid var(--overlay-border);
+  border-radius: var(--radius-panel);
+  background: var(--overlay);
+  box-shadow: var(--shadow-floating);
+  color: var(--foreground);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  line-height: 20px;
+  pointer-events: auto;
+}
+.toast[data-failure] {
+  border-color: color-mix(in oklab, var(--danger) 36%, var(--overlay-border));
+  background: color-mix(in oklab, var(--danger) 8%, var(--overlay));
+}
+.action {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: var(--link-accent);
+  font-weight: 500;
+  cursor: pointer;
+}
+.icon { flex: none; margin-top: 2px; color: var(--danger); }
+.text { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.close {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  margin-block: -4px;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .close:hover { background: color-mix(in oklab, currentColor 10%, transparent); color: var(--foreground); }
+}
+/* Clear of the bar with a pull request's main actions. */
+@media (max-width: 767px) {
+  .toasts { right: 16px; bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
+  .close { width: 40px; height: 40px; margin-block: -10px; }
+}

@@ -1,0 +1,25 @@
+.notice {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 6px 12px 6px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: color-mix(in oklab, var(--link-accent) 8%, var(--surface));
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+.notice > svg { flex: none; }
+.notice > span { min-width: 0; flex: 1 1 12rem; padding-block: 5px; overflow-wrap: anywhere; }
+.notice[data-tone="error"] { background: color-mix(in oklab, var(--danger) 9%, var(--surface)); color: color-mix(in oklab, var(--danger) 70%, var(--foreground)); }
+.action,
+.dismiss { min-height: var(--hit); border-radius: var(--radius-control); cursor: pointer; }
+.action { min-width: 0; max-width: 100%; padding: 0 10px; color: var(--foreground); font-weight: 500; overflow-wrap: anywhere; }
+.dismiss { display: grid; width: var(--hit); flex: none; place-items: center; }
+@media (hover: hover) and (pointer: fine) {
+  :is(.action, .dismiss):hover { background: color-mix(in oklab, currentColor 10%, transparent); }
+}
+@container (max-width: 560px) { .notice { --hit: 40px; } }

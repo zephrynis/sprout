@@ -1,91 +1,84 @@
 import { IconUserPlus } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ErrorState } from '@/components/ui/error-state'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
-import type { CreatedInvite } from '@/lib/api/client'
-import {
-  invitesQuery,
-  membersQuery,
-  useCreateInvite,
-  useRemoveMember,
-  useRevokeInvite,
-} from '@/lib/api/queries'
+import { type CreatedInvite, type Member, messageOf } from '@/lib/api/client'
+import { invitesQuery, useCreateInvite, useRevokeInvite } from '@/lib/api/queries'
 import { useSession } from '@/lib/session'
+import { useMembers, useRemoveMember, useSyncStatus } from '@/lib/sync'
 import { CopyField } from './copy-field'
 import { PersonAvatar } from './person-avatar'
 import { SettingsButton } from './settings-button'
 import { Section, row } from './settings-layout'
 
+/** Someone in a list of members. `children` go at the end of the row. */
+export function MemberRow({ member, children }: { member: Member; children?: ReactNode }) {
+  const currentUserId = useSession()?.user.id
+  return (
+    <li className={row}>
+      <PersonAvatar name={member.name} src={member.avatarUrl} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-medium">
+          {member.name}
+          {member.id === currentUserId && <span className="font-normal text-muted-foreground"> (you)</span>}
+        </p>
+        <p className="truncate text-xs text-muted-foreground select-text">
+          {member.jobTitle ? `${member.jobTitle} · ` : ''}
+          {member.email}
+        </p>
+      </div>
+      {children}
+    </li>
+  )
+}
+
 export function Members() {
-  const session = useSession()
-  const isOwner = session?.role === 'owner'
-  const currentUserId = session?.user.id
-  const members = useQuery(membersQuery)
+  const isOwner = useSession()?.role === 'owner'
+  const members = useMembers()
+  const { state, retry } = useSyncStatus()
   const removeMember = useRemoveMember()
-  /** The member whose Remove button was pressed once and is waiting for confirmation. */
-  const [confirming, setConfirming] = useState<string | null>(null)
+  const [removing, setRemoving] = useState<Member | null>(null)
 
   return (
     <Section title="Members" description="Everyone who can see and work on this workspace.">
-      {members.isPending ? (
+      {!members && state !== 'failed' ? (
         <div className="flex flex-col gap-2">
           <SkeletonBlock label="Loading members" className="h-12" />
           <SkeletonBlock label="Loading members" className="h-12" />
         </div>
-      ) : members.isError ? (
-        <ErrorState title="Members could not be loaded" onRetry={() => members.refetch()} />
+      ) : !members ? (
+        <ErrorState title="Members could not be loaded" onRetry={retry} />
       ) : (
         <ul className="rounded-lg border">
-          {members.data.map((member) => (
-            <li key={member.id} className={row}>
-              <PersonAvatar name={member.name} src={member.avatarUrl} />
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-medium">
-                  {member.name}
-                  {member.id === currentUserId && (
-                    <span className="font-normal text-muted-foreground"> (you)</span>
-                  )}
-                </p>
-                <p className="truncate text-xs text-muted-foreground">
-                  {member.jobTitle ? `${member.jobTitle} · ` : ''}
-                  {member.email}
-                </p>
-              </div>
+          {members.map((member) => (
+            <MemberRow key={member.id} member={member}>
               <span className="text-xs text-muted-foreground">
                 {member.role === 'owner' ? 'Owner' : 'Member'}
               </span>
-              {isOwner &&
-                member.role === 'member' &&
-                (confirming === member.id ? (
-                  <>
-                    <SettingsButton
-                      variant="danger"
-                      compact
-                      disabled={removeMember.isPending}
-                      onClick={() =>
-                        removeMember.mutate(member.id, { onSettled: () => setConfirming(null) })
-                      }
-                    >
-                      Confirm remove
-                    </SettingsButton>
-                    <SettingsButton variant="ghost" compact onClick={() => setConfirming(null)}>
-                      Cancel
-                    </SettingsButton>
-                  </>
-                ) : (
-                  <SettingsButton compact onClick={() => setConfirming(member.id)}>
-                    Remove
-                  </SettingsButton>
-                ))}
-            </li>
+              {isOwner && member.role === 'member' && (
+                <SettingsButton compact onClick={() => setRemoving(member)}>
+                  Remove
+                </SettingsButton>
+              )}
+            </MemberRow>
           ))}
         </ul>
       )}
-      {removeMember.isError && (
-        <p role="alert" className="text-sm text-destructive">
-          That person could not be removed. Try again.
-        </p>
+      {removing && (
+        <ConfirmDialog
+          title={`Remove ${removing.name}?`}
+          description="They can no longer open this workspace, and leave its teams. Issues assigned to them become unassigned."
+          error={removeMember.isError && messageOf(removeMember.error, 'That person could not be removed. Try again.')}
+          confirmLabel="Remove"
+          isPending={removeMember.isPending}
+          onConfirm={() => removeMember.mutate(removing.id, { onSuccess: () => setRemoving(null) })}
+          onClose={() => {
+            setRemoving(null)
+            removeMember.reset()
+          }}
+        />
       )}
     </Section>
   )

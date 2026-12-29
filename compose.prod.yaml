@@ -10,6 +10,9 @@ services:
       target: web-prod
     ports:
       - "8080:80"
+    environment:
+      # Lets browsers send attachments to the bucket, if there is one.
+      SPROUT_S3_URL: ${SPROUT_S3_URL:-}
     depends_on:
       - api
     restart: unless-stopped
@@ -30,6 +33,14 @@ services:
       SPROUT_SECRET_KEY: ${SPROUT_SECRET_KEY:-}
       # Only while changing the key: the old one.
       SPROUT_SECRET_KEY_PREVIOUS: ${SPROUT_SECRET_KEY_PREVIOUS:-}
+      # Keeps attachments in an S3-compatible bucket instead of the volume below. See docs/deployment.md.
+      SPROUT_S3_URL: ${SPROUT_S3_URL:-}
+      SPROUT_S3_REGION: ${SPROUT_S3_REGION:-}
+      SPROUT_S3_ACCESS_KEY_ID: ${SPROUT_S3_ACCESS_KEY_ID:-}
+      SPROUT_S3_SECRET_ACCESS_KEY: ${SPROUT_S3_SECRET_ACCESS_KEY:-}
+      SPROUT_S3_DIRECT: ${SPROUT_S3_DIRECT:-}
+    volumes:
+      - attachments:/data
     depends_on:
       - db
     restart: unless-stopped
@@ -45,4 +56,5 @@ services:
     restart: unless-stopped
 
 volumes:
+  attachments:
   db-data:

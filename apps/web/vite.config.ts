@@ -27,7 +27,7 @@ export default defineConfig({
             { name: 'vendor', test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler|@tanstack|@radix-ui|@floating-ui|motion|motion-dom|motion-utils|framer-motion)[\\/]/, minShareCount: 4, priority: 1 },
             // Buttons, menus, icons and the like, which most pages share. Left alone they become dozens of
             // files of a few hundred bytes, each a request of its own.
-            { name: 'ui', test: /[\\/]src[\\/](?:components[\\/](?:ui|shell|settings)|hooks|lib)[\\/]|[\\/]core-free-icons[\\/]/, minShareCount: 4 },
+            { name: 'ui', test: /[\\/]src[\\/](?:components[\\/](?:ui|shell|settings|page)|hooks|lib)[\\/]|[\\/]core-free-icons[\\/]/, minShareCount: 4 },
             // What every route says about itself, without the pages, which are marked with a query.
             { name: 'routes', test: /[\\/]src[\\/]routes[\\/][^?]*$/ },
           ],

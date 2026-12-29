@@ -1,6 +1,7 @@
 import { Outlet, useLocation, createFileRoute, redirect } from '@tanstack/react-router'
 import { AppShell } from '@/components/shell/app-shell'
 import { sessionQuery } from '@/lib/api/queries'
+import { sync } from '@/lib/sync/browser'
 
 /** Layout for every signed-in page: the persistent shell. */
 export const Route = createFileRoute('/_app')({
@@ -9,6 +10,7 @@ export const Route = createFileRoute('/_app')({
       // Remember where the visitor was heading, so signing in can take them there.
       throw redirect({ to: '/sign-in', search: { redirect: location.href } })
     }
+    sync.start()
   },
   component: AppLayout,
 })

@@ -211,6 +211,55 @@
       "when": 1798418388236,
       "tag": "0029_sub_issues",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798435848765,
+      "tag": "0030_uploads",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798481743867,
+      "tag": "0031_mentions",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798488053403,
+      "tag": "0032_issue_statuses",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798489314967,
+      "tag": "0033_close_on_merge",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798494884754,
+      "tag": "0034_sync",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798494885733,
+      "tag": "0035_sync_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798502086063,
+      "tag": "0036_required_usernames",
+      "breakpoints": true
     }
   ]
 }

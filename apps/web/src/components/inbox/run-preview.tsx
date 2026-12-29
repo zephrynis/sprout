@@ -6,7 +6,7 @@ import { StatusGlyph } from '@/components/issues/issue-meta'
 import { PullStateIcon } from '@/components/pull-requests/pull-meta'
 import { Badge } from '@/components/ui/badge/badge'
 import { Icon } from '@/components/ui/lib/icons'
-import type { AgentNotification } from '@/lib/api/client'
+import { type AgentNotification, timeInWords } from '@/lib/api/client'
 import { BarButton, PreviewBar } from './preview-parts'
 import styles from './issue-preview.module.css'
 import { describeRun, describeRunEnd, runTitle } from './notifications'
@@ -39,8 +39,8 @@ export function RunPreview({
         onBack={onBack}
         actions={
           <>
-            <BarButton label="Mark as unread" icon={Mail01Icon} onClick={onMarkUnread} />
-            <BarButton label="Delete notification" icon={Delete02Icon} onClick={onDelete} />
+            <BarButton label="Mark as unread" icon={Mail01Icon} shortcut="toggleRead" onClick={onMarkUnread} />
+            <BarButton label="Delete notification" icon={Delete02Icon} shortcut="remove" onClick={onDelete} />
             {openRun}
           </>
         }
@@ -57,7 +57,7 @@ export function RunPreview({
               </span>
               <p className={styles.eventText}>
                 <span className={styles.eventActor}>Your agent</span> {describeRun(notification)}
-                <span className={styles.eventTime}> · {time === 'now' ? 'just now' : `${time} ago`}</span>
+                <span className={styles.eventTime}> · {timeInWords(time)}</span>
               </p>
             </div>
             {reason && <p className={styles.quote}>{reason}</p>}

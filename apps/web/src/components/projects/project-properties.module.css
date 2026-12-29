@@ -6,7 +6,7 @@
   box-sizing: border-box;
   align-items: center;
   gap: 6px;
-  padding: 0 8px 0 3px;
+  padding: 0 8px 0 5px;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 99px;
@@ -16,13 +16,11 @@
   white-space: nowrap;
 }
 
-.teamPill .pillMark { border-radius: 99px; }
-
 /* Project status as a small dot, in the same tones as its badge. */
 .statusDot { display: block; width: 8px; height: 8px; flex: none; margin-inline: 4px; border-radius: 50%; background: var(--text-muted); }
-.statusDot[data-status="in_progress"] { background: color-mix(in oklab, var(--link-accent) 85%, var(--text-secondary)); }
+.statusDot[data-status="in_progress"] { background: var(--status-started); }
 .statusDot[data-status="planned"] { box-sizing: border-box; border: 1.5px solid var(--text-secondary); background: transparent; }
-.statusDot[data-status="completed"] { background: color-mix(in oklab, var(--success) 85%, var(--text-secondary)); }
+.statusDot[data-status="completed"] { background: var(--status-done); }
 
 /* Progress block in the column */
 .progressHead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }

@@ -70,7 +70,7 @@ describe('account settings', () => {
     assert.equal((await client.get('/auth/session')).status, 200)
   })
 
-  test('username and job title can be set and cleared; usernames are unique whatever their case', async () => {
+  test('username and job title can be set; usernames are required, and unique whatever their case', async () => {
     const { client } = await signUpOwner('Sam')
     await client.patch('/account', { username: 'Sam.Smith', jobTitle: '  Designer ' })
     const profile = (await client.get('/account/profile')).body
@@ -85,11 +85,29 @@ describe('account settings', () => {
     assert.equal((await other.patch('/account', { username: 'a' })).status, 400)
     assert.equal((await other.patch('/account', { username: 'has space' })).status, 400)
 
-    await client.patch('/account', { username: null, jobTitle: '' })
+    for (const username of [null, '']) assert.equal((await client.patch('/account', { username })).status, 400)
+    await client.patch('/account', { jobTitle: '' })
     const cleared = (await client.get('/account/profile')).body
-    assert.equal(cleared.username, null)
+    assert.equal(cleared.username, 'sam.smith')
     assert.equal(cleared.jobTitle, null)
-    assert.equal((await other.patch('/account', { username: 'sam.smith' })).status, 200)
+  })
+
+  test('a new account gets a username made from its name', async () => {
+    for (const [name, username] of [
+      ['José  Núñez', 'jose.nunez'],
+      ["J. R. O'Brien-Smith", 'j.r.obrien-smith'],
+      ['Jose Nunez', 'jose.nunez2'],
+      ['Bo', 'bo.user'],
+      ['田中', 'user'],
+      ['Maximiliana Featherstonehaugh-Cholmondeley', 'maximiliana.featherstoneha'],
+    ]) {
+      const { client } = await signUpOwner(name)
+      assert.equal((await client.get('/account/profile')).body.username, username)
+    }
+
+    const twins = await Promise.all([signUpOwner('Twin One'), signUpOwner('Twin One')])
+    const usernames = await Promise.all(twins.map(async ({ client }) => (await client.get('/account/profile')).body.username))
+    assert.deepEqual(usernames.sort(), ['twin.one', 'twin.one2'])
   })
 
   test('a profile picture can be uploaded, is served to signed-in people, and can be removed', async () => {

@@ -269,6 +269,18 @@ describe('starting', () => {
     assert.equal((await adaClient.get(`/issues/${key}`)).body.status, 'todo')
   })
 
+  test('an issue can be named by its id, and the run still has its key', async () => {
+    const key = await createIssue()
+    const { id: issueId } = (await adaClient.get(`/issues/${key}`)).body
+    assert.equal((await preview(adaClient, issueId)).body.input, (await preview(adaClient, key)).body.input)
+    const { body } = await start(adaClient, issueId)
+    const { issueKey, branchPrefix } = await row(body.id)
+    assert.deepEqual([body.issueKey, issueKey], [key, key])
+    assert.ok(branchPrefix.includes(`/${key.toLowerCase()}-`), branchPrefix)
+    assert.equal((await adaClient.get(`/agents/runs?issueKey=${issueId}`)).body.run.id, body.id)
+    await becomes(body.id, 'done')
+  })
+
   test('pressing twice starts one run', async () => {
     const key = await createIssue()
     const requestId = randomUUID()

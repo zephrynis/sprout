@@ -1,15 +1,7 @@
-import { Home01Icon } from '@hugeicons/core-free-icons'
-import { createFileRoute } from '@tanstack/react-router'
-import { TeamPlaceholder } from '@/components/teams/team-placeholder'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 
 export const Route = createFileRoute('/_app/teams/$teamKey/')({
-  component: () => (
-    <TeamPlaceholder
-      title="Team home"
-      icon={Home01Icon}
-      state="No team overview yet"
-      detail="This team's work is in its issues and projects."
-      link={{ to: '/teams/$teamKey/issues', label: 'View issues' }}
-    />
-  ),
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: '/teams/$teamKey/issues', params })
+  },
 })

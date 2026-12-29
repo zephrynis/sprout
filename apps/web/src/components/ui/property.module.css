@@ -21,7 +21,7 @@
   margin-left: -8px;
   padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--foreground);
   font: inherit;
@@ -39,6 +39,6 @@
 .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .text[data-muted] { color: var(--text-muted); }
 .icon { flex: none; color: var(--text-muted); }
-/* 28px like the list's avatars; the negative inline margins keep the name in line with the text of the other rows. */
-.avatar { flex: none; width: 28px; height: 28px; margin-inline: -6px; font-size: 11px; }
-.unassigned { flex: none; width: 28px; height: 28px; margin-inline: -6px; }
+/* As large as in the menu it opens. The margins centre it on the 16px icons of the other rows, and keep the names in line. */
+.value :is(.avatar, .unassigned) { flex: none; width: 20px; height: 20px; margin-inline: -2px; font-size: 9px; }
+.value .unassigned svg { width: 11px; height: 11px; }

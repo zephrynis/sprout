@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { eq, like, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import {
@@ -10,6 +10,7 @@ import {
   readAuth,
   verifyPasswordOrDummy,
 } from '../auth.ts'
+import type { Transaction } from '../connections/lock.ts'
 import { type Database, db } from '../db/client.ts'
 import { labels, oidcProviders, users, workspaceMembers, workspaces } from '../db/schema.ts'
 import { getSettings } from '../settings.ts'
@@ -63,6 +64,26 @@ export function slugify(name: string) {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '') || 'workspace'
   )
+}
+
+/** A free username made from someone's name: sam.smith, or sam.smith2 if that is taken. */
+export async function generateUsername(tx: Transaction, name: string) {
+  const plain = name
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s._-]/g, '')
+    .replace(/[\s.]+/g, '.')
+    .replace(/^[._-]+/, '')
+    .slice(0, 26)
+    .replace(/[._-]+$/, '')
+  const base = plain.length >= 3 ? plain : plain ? `${plain}.user` : 'user'
+  // Held until the account is saved, so two people with the same name do not get the same one.
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext('sprout.users.username'))`)
+  const rows = await tx.select({ username: users.username }).from(users).where(like(users.username, `${base}%`))
+  const taken = new Set(rows.map(({ username }) => username))
+  let username = base
+  for (let number = 2; taken.has(username); number++) username = `${base}${number}`
+  return username
 }
 
 /**
@@ -198,9 +219,10 @@ export const authRoutes = new Hono()
     try {
       const created = await db.transaction(async (tx) => {
         const isAdmin = await noAdminYet(tx)
+        const username = await generateUsername(tx, input.name)
         const [user] = await tx
           .insert(users)
-          .values({ name: input.name, email: input.email, passwordHash, isAdmin })
+          .values({ name: input.name, username, email: input.email, passwordHash, isAdmin })
           .returning({ id: users.id, name: users.name, email: users.email })
         const account = { user, isAdmin, hasPassword: true }
 

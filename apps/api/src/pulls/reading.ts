@@ -156,7 +156,7 @@ export async function showPull(found: FoundPull) {
     syncedAt: pull.syncedAt,
     /** Someone here has asked for it to be merged, and the host has not finished yet. */
     isMerging: merging > 0 && (pull.state === 'open' || pull.state === 'draft'),
-    issues: links.map(({ key, title, status }) => ({ key, title, status })),
+    issues: links.map(({ id, key, title, status, closes }) => ({ id, key, title, status, closes })),
   }
 }
 

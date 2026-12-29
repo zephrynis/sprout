@@ -1,7 +1,7 @@
 import { ArrowDown01Icon, ArrowRight01Icon, ArrowUpRight01Icon, Comment01Icon, Copy01Icon, MoreHorizontalIcon } from '@hugeicons/core-free-icons'
 import { useQueryClient } from '@tanstack/react-query'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ActionItem, ActionMenu } from '@/components/inbox/action-menu'
+import { ActionItem, ActionMenu } from '@/components/ui/action-menu'
 import { Markdown } from '@/components/markdown/markdown'
 import { TextComposer } from '@/components/markdown/text-composer'
 import { Checkbox } from '@/components/ui/checkbox/checkbox'

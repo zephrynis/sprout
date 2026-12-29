@@ -4,3 +4,4 @@
 .github
 charts
 **/.env
+apps/api/data

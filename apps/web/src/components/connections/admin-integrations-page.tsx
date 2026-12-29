@@ -1,12 +1,12 @@
 import { IconPlus } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { messageOf } from '@/components/settings/form-footer'
 import { SettingsButton } from '@/components/settings/settings-button'
 import { Section, row } from '@/components/settings/settings-layout'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ErrorState } from '@/components/ui/error-state'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
-import type { Integration, IntegrationSettings } from '@/lib/api/client'
+import { type Integration, type IntegrationSettings, messageOf } from '@/lib/api/client'
 import { integrationSettingsQuery, useDeleteIntegration, useTestIntegration } from '@/lib/api/queries'
 import { AppStatus } from './app-status'
 import styles from './connections.module.css'
@@ -117,8 +117,8 @@ function IntegrationRow({
 }) {
   const test = useTestIntegration()
   const remove = useDeleteIntegration()
-  /** Remove was pressed once and is waiting for confirmation. */
-  const [confirming, setConfirming] = useState(false)
+  const [isRemoving, setIsRemoving] = useState(false)
+  const connections = total(integration)
   const signIn = hasApp
     ? integration.app
       ? `GitHub App ${integration.app.name}`
@@ -138,11 +138,6 @@ function IntegrationRow({
         <p className="text-xs text-muted-foreground">
           {[integration.baseUrl.replace(/^https:\/\//, ''), signIn, usage(integration)].join(' · ')}
         </p>
-        {confirming && total(integration) > 0 && (
-          <p className={`text-xs ${styles.problem}`}>
-            {total(integration) === 1 ? 'The connection to it is' : `All ${total(integration)} connections to it are`} removed too.
-          </p>
-        )}
         {test.data && (
           <p role="status" className={`text-xs ${test.data.ok ? 'text-muted-foreground' : 'text-destructive'}`}>
             {test.data.message}
@@ -153,52 +148,46 @@ function IntegrationRow({
             Pull requests can only be read{integration.actionsProven ? '' : ': changing them has not been tested with a real server yet'}.
           </p>
         )}
-        {(test.isError || remove.isError) && (
+        {test.isError && (
           <p role="alert" className="text-xs text-destructive">
-            {messageOf(test.error ?? remove.error, 'That did not work. Try again.')}
+            {messageOf(test.error, 'That did not work. Try again.')}
           </p>
         )}
       </div>
       <div className={styles.actions}>
-        {confirming ? (
-          <>
-            <SettingsButton
-              variant="danger"
-              compact
-              disabled={remove.isPending}
-              onClick={() => remove.mutate(integration.id, { onSettled: () => setConfirming(false) })}
-            >
-              Confirm remove
-            </SettingsButton>
-            <SettingsButton variant="ghost" compact onClick={() => setConfirming(false)}>
-              Cancel
-            </SettingsButton>
-          </>
-        ) : (
-          <>
-            {hasApp && canCreateApp && !integration.app && (
-              <SettingsButton data-primary compact onClick={() => onOpen('app')}>
-                Create GitHub App
-              </SettingsButton>
-            )}
-            <SettingsButton compact disabled={test.isPending} onClick={() => test.mutate(integration.id)}>
-              {test.isPending ? 'Testing…' : 'Test'}
-            </SettingsButton>
-            <SettingsButton compact onClick={() => onOpen('edit')}>
-              Edit
-            </SettingsButton>
-            <SettingsButton
-              compact
-              onClick={() => {
-                test.reset()
-                setConfirming(true)
-              }}
-            >
-              Remove
-            </SettingsButton>
-          </>
+        {hasApp && canCreateApp && !integration.app && (
+          <SettingsButton data-primary compact onClick={() => onOpen('app')}>
+            Create GitHub App
+          </SettingsButton>
         )}
+        <SettingsButton compact disabled={test.isPending} onClick={() => test.mutate(integration.id)}>
+          {test.isPending ? 'Testing…' : 'Test'}
+        </SettingsButton>
+        <SettingsButton compact onClick={() => onOpen('edit')}>
+          Edit
+        </SettingsButton>
+        <SettingsButton compact onClick={() => setIsRemoving(true)}>
+          Remove
+        </SettingsButton>
       </div>
+      {isRemoving && (
+        <ConfirmDialog
+          title={`Remove ${integration.name}?`}
+          description={
+            connections === 0
+              ? 'Nobody is connected to it.'
+              : `${connections === 1 ? 'The connection to it is' : `All ${connections} connections to it are`} removed too.`
+          }
+          error={remove.isError && messageOf(remove.error, 'It could not be removed. Try again.')}
+          confirmLabel="Remove"
+          isPending={remove.isPending}
+          onConfirm={() => remove.mutate(integration.id, { onSuccess: () => setIsRemoving(false) })}
+          onClose={() => {
+            setIsRemoving(false)
+            remove.reset()
+          }}
+        />
+      )}
       {integration.app && integration.enabled && <AppStatus integration={integration} />}
     </li>
   )

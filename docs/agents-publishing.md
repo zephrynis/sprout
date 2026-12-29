@@ -44,7 +44,7 @@ If a branch has moved since it was shown, nothing is saved and they have to look
 
 ## Going on with a pull request
 
-A [follow-up run](agents-design.md#what-step-13-settled) has the prefix, the starting commit and the branches of the run before, marked as `taken_over`. Their commits are written down when they are fetched, whoever made them. From then on the same rules hold as for every run, and three more: it can publish only to the branch of its pull request, only while that is open, and it never rewrites a branch it took over. It changes nothing about the pull request itself.
+A [follow-up run](agents-design.md#what-step-13-settled) has the prefix, the starting commit and the branches of the run before, marked as `taken_over`. Their commits are written down when they are fetched, whoever made them. From then on the same rules hold as for every run, and three more: it can publish only to the branch of its pull request, only while that is open, and it never rewrites a branch it took over. It changes nothing about the pull request itself. Nor does it push to a branch that is protected, also where GitHub would let the starter past the rules. Unlike a first run, it can add to its branch [where the repository has forks](#pull-requests-in-other-repositories).
 
 ## Which part refuses what
 
@@ -54,11 +54,12 @@ A [follow-up run](agents-design.md#what-step-13-settled) has the prefix, the sta
 | A repository that is not public, or where GitHub does not clearly say so | Decision, before a token is made and again right before the push, and again before a pull request is opened or edited |
 | A repository that the run has not opened | Decision: the address of the push comes from Sprout's own record and GitHub's answer about that repository, never from the agent. The push goes to that address only |
 | Everything, in all its repositories, while it is not known how an earlier push ended | Decision |
-| A repository that is a fork or has forks | Decision, also when no commit is new, and again before a pull request is opened or edited |
+| A fork, missing fork metadata, or an existing branch on an original with forks, unless it is the one a follow-up goes on with | Decision, also when no commit is new, and again before a pull request is opened or edited |
 | A run that ended, a starter who lost access, a repository that is excluded, not opened or read only | Decision |
 | A public repository, once the run has opened a private one and no owner has allowed that | Decision, before the push and again before a pull request is opened or edited |
 | A branch outside the prefix | Decision, input check of the runner, check and push |
 | The branch that is the default one now, also if a person made one of the run's branches that, or where GitHub does not say which it is | Decision, right before the push is allowed, then push: a look at `HEAD` before anything is sent |
+| A protected branch, for a follow-up, or where GitHub does not say whether it is | Before the start, and decision, right before the push is allowed |
 | A tag, or deleting a branch | Input check of the runner, check and push. Only full `refs/heads/` names and commits are ever pushed |
 | A branch that exists already, or moved | Decision, then push: a look at the branches and a lease on each |
 | Rewriting a branch that others changed, or that an earlier run made | Check and push |
@@ -91,7 +92,7 @@ The app that Sprout creates has all of this. An app from an older version may no
 - **Repository permissions of the app:** *Contents* and *Pull requests: read and write*, *Metadata: read-only*. The owner of each account it is installed on has to have approved them.
 - **The app is installed** on the account that has the repository, with the repository among the chosen ones, and the workspace shows it through that installation.
 - **The starter has signed in to GitHub through the app**, to act and not only to say who they are. An access token will not do. They need write access to the repository.
-- **The repository** is public, not archived, no fork, and has no forks.
+- **The repository** is public, not archived and not a fork. If it has forks, all requested branches must be new, except in a follow-up.
 - *Workflows: read and write* only where a workspace [lets agents change workflow files](agents-design.md). With that switch on and without the permission, GitHub makes no token and every push is refused.
 
 ## When something is refused
@@ -119,7 +120,13 @@ The price is that a lost answer stops a run although the push most likely arrive
 
 ## Pull requests in other repositories
 
-A frozen pull request has to be found wherever it is. One from the run's branch can also go into another repository, but only within the same family of forks. GitHub documents no reliable way to find those from the branch, and private forks can be invisible to the starter. **So agents cannot publish to a repository that is a fork or has any fork**, or where GitHub does not say. That is read again each time. This is a look and not a lock: a fork made after the last look, such as during the check and the push, is only noticed at the next one. It shuts out many public repositories. To lift it, someone has to show that GitHub lists such pull requests completely.
+GitHub does not reliably list pull requests from a branch into other repositories in the same fork network. **Agents cannot publish to a fork, or when GitHub omits the fork flag or count.** On a public original with forks, a first run uses a fresh name under its prefix for every branch in each publish. A new stack is fine. Even a branch this run just pushed cannot be included again, not even unchanged. This also rules out edits to existing drafts.
+
+**A follow-up is the exception.** It adds commits to the branch of the one pull request that a person chose, if that branch is in the original itself. The owner of Sprout decided this, because otherwise nobody could send an agent back in a repository that has ever been forked. **Sprout still cannot see whether a pull request into a fork uses the same branch.** If there is one, it gets the commits too, even if it is ready for review or set to merge by itself. The dialog says so each time, also where there are no forks yet. Everything Sprout can see is checked as before: every pull request in the repository itself, whether it is a draft, and whether the branch was moved. The push only adds, with a lease on where the branch was.
+
+After a successful publish reports this restriction, the runner sends later unpublished tips separately at the end of the run, using fresh names instead of updating published branches. These drafts target the starting branch, so their diffs may include earlier work. Resuming an interrupted publish can recognise unchanged drafts and open missing ones without pushing again.
+
+For a first run where there are forks, Sprout checks that each branch is unrecorded and absent, still checks local pull requests, and requires an empty Git lease for each creation. That way the push cannot move the head of an existing cross-repository pull request. Sprout can open local drafts for the newly created branches. With zero forks, the usual update rules apply. The fork count is checked again before handing off the push, not locked: a first fork created afterwards may only be noticed after the push, when Sprout warns about updates it cannot check.
 
 ## Limits
 
@@ -166,7 +173,7 @@ What rests on [GitHub's documentation](https://docs.github.com/en/rest) alone, a
 | [`DELETE /applications/{client_id}/token`](https://docs.github.com/en/rest/apps/oauth-applications#delete-an-app-token) ends that one token. The person's own sign-in is ended by another address, `/grant` | If it ended more, the person would have to connect GitHub again after a push. If it fails, the log says so and the token works until GitHub ends it. User tokens last 8 hours unless the app turned that off; that this holds for narrowed ones is not documented |
 | [`POST /repos/{owner}/{repo}/pulls`](https://docs.github.com/en/rest/pulls/pulls#create-a-pull-request) with `draft`. Public repositories have drafts on every plan | No pull request, and the starter is told. Never an ordinary one instead |
 | A push without the *Workflows* permission is taken if it only brings in workflow files that are on the main branch already | GitHub turns the push down, and its reason is shown |
-| [All forks of a public repository are public](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/about-permissions-and-visibility-of-forks), so `forks_count` has none that the starter cannot see | A frozen pull request in such a fork could be missed. This is why private repositories, where that is not so, are left out |
+| [All forks of a public repository are public](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/about-permissions-and-visibility-of-forks), so `forks_count` has none that the starter cannot see | A frozen pull request in such a fork could be missed, as it can be [in a follow-up](#pull-requests-in-other-repositories) anyway. This is why private repositories, where that is not so, are left out |
 
 These were checked against the real GitHub on that day, by reading only and with an ordinary token: the shape of a repository, a branch and the answer to the question about pull requests, and what git says when a token is not accepted.
 
@@ -185,6 +192,7 @@ These were checked against the real GitHub on that day, by reading only and with
 - **That a token is always cancelled.** Sprout asks once. If that fails, or Sprout is ended before, the token works until GitHub ends it.
 - **A repository that is made private during the check or the push.** Whether it is public is a look and not a lock, as with forks. What was pushed by then stays, and no pull request is opened.
 - **A branch that is made the default one in the moment between the push's own look and git's push.** Git has no lease on that, so it is not noticed.
+- **A branch that is protected in the moment between the decision and the push of a follow-up.** GitHub then decides whether the starter may push all the same.
 - Large repositories, and pushes near the size limit.
 - **How well Claude uses the tool**, and how good the titles are that the command server makes for what the agent left unpublished. It takes them from the last commit.
 - A push that ends the whole time of a run: if the run is over before its drafts were opened, the branch is there without one.

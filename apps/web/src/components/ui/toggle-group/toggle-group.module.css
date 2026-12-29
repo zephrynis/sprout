@@ -2,7 +2,6 @@
 .sm { --tg-h: 28px; }
 .md { --tg-h: 36px; }
 .group[aria-disabled="true"] { opacity: .52; }
-:global(:root[data-theme="dark"]) .group { --tg-fill: color-mix(in oklab, var(--control-on) 14%, var(--surface)); }
 
 .item { position: relative; display: inline-flex; min-width: var(--tg-h); height: var(--tg-h); flex: 0 0 auto; align-items: center; justify-content: center; border: 0; border-radius: var(--tg-radius); padding: 0 10px; background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--text-sm); font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard); }
 .sm .item { padding: 0 8px; font-size: var(--text-xs); }
@@ -34,7 +33,7 @@
   .group[data-type="multiple"] .fill, .item:active:not(:disabled) .content { transform: none; }
 }
 
-:root .group { --tg-radius: max(8px, calc(var(--radius-control) - var(--tg-pad) - 1px)); --tg-fill: var(--accent-soft); }
-:root .item[data-state="on"] { color: var(--link-accent); }
+:root .group { --tg-radius: max(8px, calc(var(--radius-control) - var(--tg-pad) - 1px)); --tg-fill: var(--overlay-hover); }
+:root .item[data-state="on"] { color: var(--foreground); }
 :root .content svg { stroke-width: 1.6; }
 @media (pointer: coarse) { :root .group { --tg-h: 44px; flex-wrap: wrap; } }

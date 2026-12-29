@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { messageOf } from '@/components/settings/form-footer'
 import { SettingsButton } from '@/components/settings/settings-button'
-import type { Integration } from '@/lib/api/client'
+import { type Integration, messageOf } from '@/lib/api/client'
 import { appStatusQuery } from '@/lib/api/queries'
 import styles from './connections.module.css'
 

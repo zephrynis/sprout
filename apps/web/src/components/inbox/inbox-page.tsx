@@ -1,43 +1,45 @@
 import {
-  AlertCircleIcon,
   Cancel01Icon,
   Delete02Icon,
   InboxCheckIcon,
   InboxIcon,
   MailOpen01Icon,
-  Menu01Icon,
   MoreHorizontalIcon,
   PlusSignIcon,
   Search01Icon,
 } from '@hugeicons/core-free-icons'
-import { useQueries, useQuery } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
-import { Suspense, lazy, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { useRouter } from '@tanstack/react-router'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 
+import { useChangeIssues } from '@/components/issues/change-issues'
 import { CreateIssueDialog } from '@/components/issues/create-issue-dialog'
+import { useIssueShortcuts } from '@/components/issues/use-issue-shortcuts'
+import { ListPage, listToolbar } from '@/components/page/list-page'
+import { ActionItem, ActionMenu, ActionSeparator } from '@/components/ui/action-menu'
 import { Button } from '@/components/ui/button/button'
-import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { EmptyState } from '@/components/ui/empty-state/empty-state'
+import { ErrorState, InlineError } from '@/components/ui/error-state'
 import { FilterButton } from '@/components/ui/filter-button'
 import { Icon } from '@/components/ui/lib/icons'
 import { MultiMenu } from '@/components/ui/option-menu'
 import SegmentedControl from '@/components/ui/segmented-control/segmented-control'
 import { Tooltip } from '@/components/ui/tooltip/tooltip'
 import { useResizableWidth } from '@/hooks/use-resizable-width'
+import { useShortcut } from '@/lib/shortcuts'
 import {
-  issueQuery,
-  notificationsQuery,
   useDeleteNotification,
   useDeleteNotifications,
+  useIssue,
   useMarkAllNotificationsRead,
+  useNotifications,
   useSetNotificationRead,
-} from '@/lib/api/queries'
-import { plainText } from '@/lib/plain-text'
-import type { Issue } from '@/lib/types'
-import { ActionItem, ActionMenu, ActionSeparator } from './action-menu'
+  useSyncStatus,
+} from '@/lib/sync'
 import styles from './inbox-page.module.css'
 import { NotificationList, NotificationListLoading } from './notification-list'
-import { NOTIFICATION_TYPES, describePullEvent, describeRun, describeRunEnd, findComment, runTitle, verbFor, type InboxItem } from './notifications'
+import { NOTIFICATION_TYPES, toItem, type InboxItem } from './notifications'
 import { RunPreview } from './run-preview'
 
 // These bring what is needed to show Markdown, which is a third of this page and not needed for the list.
@@ -50,25 +52,39 @@ type Show = 'all' | 'unread'
 const PHONE_QUERY = '(max-width: 767px)'
 const isPhone = () => typeof window !== 'undefined' && window.matchMedia(PHONE_QUERY).matches
 
-/** Issues fetched to show comment text in the list; the rest show it once opened. */
-const EXCERPT_FETCH_LIMIT = 24
+/** More rows than this would slow the page down. */
+const LISTED = 200
+
+/** How long a notification that was moved onto has to be open to count as read, in milliseconds. */
+const READ_AFTER = 300
+
+/** What was open, and where in the browser's history that was, for whoever comes back from the full page. */
+let lastOpen: { id: string | null; index: number } | null = null
 
 /** The inbox: notifications on the left, the selected one previewed on the right. */
-export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }) {
-  const navigate = useNavigate()
-  // The list is exactly what the API returns: the same query (and so the same unread count) as the sidebar and drawer.
-  const notifications = useQuery(notificationsQuery)
+export function InboxPage() {
+  const { navigate, history } = useRouter()
+  const sync = useSyncStatus()
+  const notifications = useNotifications()
   const setRead = useSetNotificationRead()
+  // Not worth a word if it fails: nobody asked for it.
+  const markRead = useSetNotificationRead({ isSilent: true })
   const markAllIssuesRead = useMarkAllNotificationsRead()
   const deleteNotification = useDeleteNotification()
   const deleteNotifications = useDeleteNotifications()
+  const { rememberFinal } = useChangeIssues()
 
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState(() =>
+    lastOpen?.index === history.location.state.__TSR_index ? lastOpen.id : null,
+  )
   const [show, setShow] = useState<Show>('all')
   /** Types to keep; empty means every type. */
   const [types, setTypes] = useState<string[]>([])
   const [creating, setCreating] = useState(false)
   const [confirmingDeleteAll, setConfirmingDeleteAll] = useState(false)
+  const listFrame = useRef<HTMLDivElement>(null)
+  const previewFrame = useRef<HTMLElement>(null)
+  const readTimer = useRef(0)
 
   const listPanel = useResizableWidth({
     storageKey: 'sprout.inbox.width',
@@ -77,76 +93,63 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
     max: 720,
   })
 
-  const all = useMemo(() => notifications.data ?? [], [notifications.data])
-  const issueNotifications = useMemo(() => all.filter((item) => item.type !== 'pull_request' && item.type !== 'agent'), [all])
+  const items = useMemo(() => (notifications ?? []).map(toItem), [notifications])
+  const selected = notifications?.find((item) => item.id === selectedId)
 
-  // Comment text for the list's preview lines comes from each issue's activity. Shares the cache with the preview pane
-  // and the issue page, so opening one of these is instant.
-  const commentKeys = useMemo(
-    () =>
-      Array.from(new Set(issueNotifications.filter((n) => n.type === 'comment').map((n) => n.issue.key))).slice(
-        0,
-        EXCERPT_FETCH_LIMIT,
-      ),
-    [issueNotifications],
-  )
-  const commentIssues = useQueries({
-    queries: commentKeys.map((key) => ({
-      ...issueQuery(key),
-      staleTime: 60_000,
-      retry: false,
-    })),
-  })
-  const issuesByKey = new Map<string, Issue>()
-  commentIssues.forEach((query) => query.data && issuesByKey.set(query.data.key, query.data))
-
-  // The API's own order (newest first).
-  const items: InboxItem[] = all.map((notification) => {
-    const common = { id: notification.id, type: notification.type, time: notification.time, unread: !notification.read }
-    if (notification.type === 'agent') {
-      const { run, issue } = notification
-      return {
-        ...common,
-        actor: 'Your agent',
-        verb: describeRun(notification),
-        ref: run.issueKey,
-        title: issue?.title ?? (run.kind === 'review' ? runTitle(notification) : 'Deleted issue'),
-        status: issue?.status,
-        runId: run.id,
-        excerpt: describeRunEnd(notification) ?? (run.pullRequest && run.kind === 'work' ? `Opened draft pull request #${run.pullRequest.number}.` : undefined),
-      }
-    }
-    if (notification.type === 'pull_request') {
-      const { id, state, number, title } = notification.pullRequest
-      return { ...common, ...describePullEvent(notification), ref: `#${number}`, title, pull: { id, state } }
-    }
-    return {
-      ...common,
-      actor: notification.actor,
-      verb: verbFor(notification),
-      ref: notification.issue.key,
-      title: notification.issue.title,
-      status: notification.issue.status,
-      excerpt:
-        notification.type === 'comment'
-          ? plainText(findComment(issuesByKey.get(notification.issue.key), notification)?.body ?? '')
-          : undefined,
-    }
-  })
-
-  const selected = all.find((item) => item.id === selectedId)
+  const typeFilter = types.length > 0
+  const isVisible = (item: InboxItem) =>
+    (!typeFilter || types.includes(item.type)) &&
+    // Keep the open notification in the list even though opening it marked it read.
+    (show === 'all' || item.unread || item.id === selectedId)
+  const visible = items.filter(isVisible)
+  /** What the keys go through: also the open one where a filter hides it, as that is where they go on from. */
+  const order = items.filter((item) => item.id === selectedId || isVisible(item)).slice(0, LISTED)
+  const at = order.findIndex((item) => item.id === selectedId)
+  const current = at === -1 ? undefined : order[at]
 
   function setUnread(id: string, unread: boolean) {
+    if (id === selectedId) clearTimeout(readTimer.current)
     setRead.mutate({ id, read: !unread })
   }
 
+  function markOpened(item: InboxItem) {
+    if (item.unread) markRead.mutate({ id: item.id, read: true })
+  }
+
+  function select(id: string | null) {
+    clearTimeout(readTimer.current)
+    setSelectedId(id)
+    lastOpen = { id, index: history.location.state.__TSR_index }
+  }
+
+  function focusRow(id: string) {
+    const row = listFrame.current?.querySelector(`[data-id="${CSS.escape(id)}"]`)
+    row?.querySelector('button')?.focus({ preventScroll: true })
+    row?.scrollIntoView({ block: 'nearest' })
+  }
+
+  /** Opens another notification, or none, and puts the focus on its row, or on the row of the one that was open. */
+  function moveTo(item?: InboxItem) {
+    flushSync(() => select(item?.id ?? null))
+    const id = item?.id ?? selectedId
+    if (id) focusRow(id)
+    if (item) readTimer.current = window.setTimeout(() => markOpened(item), READ_AFTER)
+  }
+
+  function move(step: 1 | -1) {
+    // Phones have no preview to move.
+    if (order.length === 0 || isPhone()) return false
+    const next = current ? order[at + step] : order.at(step > 0 ? 0 : -1)
+    if (next) moveTo(next)
+  }
+
   function remove(id: string) {
-    deleteNotification.mutate(id)
-    if (id === selectedId) setSelectedId(null)
+    if (id === selectedId) moveTo(order[at + 1] ?? order[at - 1])
+    deleteNotification.mutateAsync(id).catch(rememberFinal('A deleted notification cannot be brought back.'))
   }
 
   function openIssue(item: InboxItem) {
-    if (item.unread) setUnread(item.id, false)
+    markOpened(item)
     if (item.runId) return void navigate({ to: '/runs/$runId', params: { runId: item.runId } })
     if (item.pull) return void navigate({ to: '/pull-requests/$pullRequestId', params: { pullRequestId: item.pull.id } })
     void navigate({
@@ -158,33 +161,64 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
   function open(item: InboxItem) {
     // Phones have no room for a preview: an issue opens on its own page.
     if (isPhone()) return openIssue(item)
-    setSelectedId(item.id)
-    if (item.unread) setUnread(item.id, false)
+    select(item.id)
+    markOpened(item)
   }
 
   function markAllRead() {
-    markAllIssuesRead.mutate(undefined)
+    markAllIssuesRead.mutateAsync().catch(rememberFinal('Marking everything as read cannot be undone.'))
   }
 
   function deleteAllRead() {
-    deleteNotifications.mutate('read')
-    // Opening a notification marks it read, so the open one is always among those removed.
-    setSelectedId(null)
+    deleteNotifications.mutateAsync('read').catch(rememberFinal('Deleted notifications cannot be brought back.'))
+    if (selected?.read) select(null)
   }
 
   function deleteAll() {
-    deleteNotifications.mutate('all')
-    setSelectedId(null)
+    deleteNotifications.mutateAsync('all').catch(rememberFinal('Deleted notifications cannot be brought back.'))
+    select(null)
     setConfirmingDeleteAll(false)
   }
 
-  const typeFilter = types.length > 0
-  const visible = items.filter(
-    (item) =>
-      (!typeFilter || types.includes(item.type)) &&
-      // Keep the open notification in the list even though opening it marked it read.
-      (show === 'all' || item.unread || item.id === selectedId),
+  /** In an open preview the arrow keys are for reading on. */
+  const isReading = (event?: KeyboardEvent) =>
+    current && event?.key.startsWith('Arrow') && !listFrame.current?.contains(document.activeElement)
+  useShortcut('next', (event) => !isReading(event) && move(1))
+  useShortcut('previous', (event) => !isReading(event) && move(-1))
+  useShortcut('open', () => (current ? openIssue(current) : false))
+  /** The row someone moved to with Tab, or else the open one. */
+  function focused() {
+    const id = document.activeElement?.closest<HTMLElement>('[data-id]')?.dataset.id
+    return order.find((item) => item.id === id) ?? current
+  }
+  useShortcut('toggleRead', () => {
+    const item = focused()
+    if (!item) return false
+    setUnread(item.id, !item.unread)
+  })
+  useShortcut('remove', () => {
+    const item = focused()
+    if (!item) return false
+    const index = order.indexOf(item)
+    const neighbour = order[index + 1] ?? order[index - 1]
+    if (item !== current && neighbour) focusRow(neighbour.id)
+    remove(item.id)
+  })
+  useShortcut('back', () => (current ? moveTo() : false))
+
+  const openedIssue = useIssue(selected && selected.type !== 'pull_request' && selected.type !== 'agent' ? selected.issue.key : '')
+  useIssueShortcuts(
+    () => (openedIssue ? [openedIssue] : []),
+    (field) => previewFrame.current?.querySelector(`[data-field="${field}"]`) ?? previewFrame.current?.querySelector('dl > div'),
   )
+
+  useEffect(() => {
+    if (selectedId) focusRow(selectedId)
+    return () => clearTimeout(readTimer.current)
+    // Only when the page appears, with what was open when it was left.
+    // oxlint-disable-next-line react/exhaustive-deps
+  }, [])
+
   const unreadCount = items.filter((item) => item.unread).length
   const hasRead = items.some((item) => !item.unread)
   const typeCounts = useMemo(() => {
@@ -193,35 +227,23 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
     return counts
   }, [items])
 
-  const loading = notifications.isPending
-  const failed = notifications.isError && !notifications.data
-  /** Counts and bulk actions only mean something once the API has answered with a list. */
-  const ready = !loading && !failed
+  /** Counts and bulk actions only mean something once there is a list. */
+  const ready = notifications !== undefined
+  const failed = !ready && sync.state === 'failed'
+  const loading = !ready && !failed
 
   let list: ReactNode
   if (loading) {
     list = <NotificationListLoading />
   } else if (failed) {
-    list = (
-      <EmptyState
-        className={styles.state}
-        icon={<Icon icon={AlertCircleIcon} size={20} />}
-        title="Notifications could not be loaded"
-        description="Check your connection, then try again."
-        action={
-          <Button size="sm" variant="secondary" onClick={() => void notifications.refetch()}>
-            Try again
-          </Button>
-        }
-      />
-    )
+    list = <ErrorState className={styles.state} title="Notifications could not be loaded" onRetry={sync.retry} />
   } else if (items.length === 0) {
     list = (
       <EmptyState
         className={styles.state}
         icon={<Icon icon={InboxCheckIcon} size={20} />}
         title="You're all caught up"
-        description="Assignments, comments and changes on your issues and pull requests show up here."
+        description="Assignments, mentions, comments and changes on your issues and pull requests show up here."
       />
     )
   } else if (visible.length === 0) {
@@ -254,14 +276,17 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
     )
   } else {
     list = (
-      <NotificationList
-        items={visible}
-        selectedId={selectedId}
-        onOpen={open}
-        onOpenIssue={openIssue}
-        onSetUnread={setUnread}
-        onDelete={remove}
-      />
+      <>
+        <NotificationList
+          items={visible.slice(0, LISTED)}
+          selectedId={selectedId}
+          onOpen={open}
+          onOpenIssue={openIssue}
+          onSetUnread={setUnread}
+          onDelete={remove}
+        />
+        {visible.length > LISTED && <p className={styles.more}>Only the {LISTED} newest are listed. Narrow the filters to see others.</p>}
+      </>
     )
   }
 
@@ -271,14 +296,14 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
       <RunPreview
         key={selected.id}
         notification={selected}
-        onBack={() => setSelectedId(null)}
+        onBack={() => moveTo()}
         onMarkUnread={() => setUnread(selected.id, true)}
         onDelete={() => remove(selected.id)}
       />
     )
   } else if (selected) {
     const actions = {
-      onBack: () => setSelectedId(null),
+      onBack: () => moveTo(),
       onMarkUnread: () => setUnread(selected.id, true),
       onDelete: () => remove(selected.id),
     }
@@ -320,37 +345,21 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
   }
 
   return (
-    <div className={styles.page} data-selected={selected ? '' : undefined}>
-      <header className={styles.header}>
-        <div className={styles.titleRow}>
-          <Button
-            variant="ghost"
-            size="sm"
-            iconOnly
-            className={styles.menuButton}
-            aria-label="Open navigation"
-            onClick={onOpenNavigation}
-          >
-            <Icon icon={Menu01Icon} size={18} />
-          </Button>
-          <h1 className={styles.title}>Inbox</h1>
-          {ready && (
-            <span className={styles.titleCount} aria-live="polite">
-              {unreadCount > 0 ? `${unreadCount} unread` : 'All read'}
-            </span>
-          )}
-        </div>
-        <div className={styles.actions}>
+    <ListPage
+      title="Inbox"
+      className={styles.page}
+      data-selected={selected ? '' : undefined}
+      actions={
+        <>
           <Button
             size="sm"
             variant="secondary"
             className={styles.markAll}
-            aria-label="Mark all read"
             disabled={!ready || unreadCount === 0}
             onClick={markAllRead}
           >
             <Icon icon={MailOpen01Icon} size={16} />
-            <span className={styles.markAllText}>Mark all read</span>
+            Mark all read
           </Button>
           <ActionMenu
             label="Inbox actions"
@@ -394,67 +403,64 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
               <Icon icon={PlusSignIcon} size={18} />
             </button>
           </Tooltip>
-        </div>
-      </header>
-
-      <div className={styles.toolbar}>
-        <SegmentedControl
-          label="Show"
-          className={styles.segments}
-          value={show}
-          onValueChange={(value) => setShow(value as Show)}
-          options={[
-            {
-              value: 'all',
-              label: 'All',
-              accessory: ready ? <span className={styles.segmentCount}>{items.length}</span> : undefined,
-            },
-            {
-              value: 'unread',
-              label: 'Unread',
-              accessory: ready ? <span className={styles.segmentCount}>{unreadCount}</span> : undefined,
-            },
-          ]}
-        />
-        <div className={styles.filters}>
-          <MultiMenu
-            label="Type"
-            options={NOTIFICATION_TYPES.map((type) => ({
-              value: type.value,
-              label: type.label,
-              count: ready ? (typeCounts[type.value] ?? 0) : undefined,
-            }))}
-            value={types}
-            onChange={setTypes}
-            trigger={<FilterButton label="Type" active={types.length} />}
+        </>
+      }
+      toolbar={
+        <div className={listToolbar}>
+          <SegmentedControl
+            label="Show"
+            className={styles.segments}
+            value={show}
+            onValueChange={(value) => setShow(value as Show)}
+            options={[
+              {
+                value: 'all',
+                label: 'All',
+                accessory: ready ? <span className={styles.segmentCount}>{items.length}</span> : undefined,
+              },
+              {
+                value: 'unread',
+                label: 'Unread',
+                accessory: ready ? <span className={styles.segmentCount}>{unreadCount}</span> : undefined,
+              },
+            ]}
           />
-          {typeFilter && (
-            <button
-              type="button"
-              className={styles.clearFilters}
-              aria-label="Clear filters"
-              onClick={() => setTypes([])}
-            >
-              <span className={styles.clearText}>Clear</span>
-              <Icon icon={Cancel01Icon} size={16} className={styles.clearIcon} />
-            </button>
-          )}
+          <div className={styles.filters}>
+            <MultiMenu
+              label="Type"
+              options={NOTIFICATION_TYPES.map((type) => ({
+                value: type.value,
+                label: type.label,
+                count: ready ? (typeCounts[type.value] ?? 0) : undefined,
+              }))}
+              value={types}
+              onChange={setTypes}
+              trigger={<FilterButton label="Type" active={types.length} />}
+            />
+            {typeFilter && (
+              <button
+                type="button"
+                className={styles.clearFilters}
+                aria-label="Clear filters"
+                onClick={() => setTypes([])}
+              >
+                <span className={styles.clearText}>Clear</span>
+                <Icon icon={Cancel01Icon} size={16} className={styles.clearIcon} />
+              </button>
+            )}
+          </div>
         </div>
-      </div>
-
-      {notifications.isError && notifications.data && (
-        <p role="alert" className={styles.alert}>
-          <Icon icon={AlertCircleIcon} size={16} />
-          <span>Your inbox could not be refreshed.</span>
-          <button type="button" className={styles.alertAction} onClick={() => void notifications.refetch()}>
-            Try again
-          </button>
-        </p>
+      }
+    >
+      {ready && sync.error && (
+        <InlineError className={styles.alert} onRetry={sync.retry}>
+          Your inbox could not be refreshed.
+        </InlineError>
       )}
 
       <div className={styles.split} style={{ '--list-width': `${listPanel.width}px` } as CSSProperties}>
         <section className={styles.listColumn} aria-label="Notifications">
-          <div key={show} className={styles.listFrame}>{list}</div>
+          <div key={show} ref={listFrame} className={styles.listFrame}>{list}</div>
           <div
             {...listPanel.handleProps}
             aria-label="Resize notification list"
@@ -462,29 +468,21 @@ export function InboxPage({ onOpenNavigation }: { onOpenNavigation: () => void }
             data-dragging={listPanel.dragging || undefined}
           />
         </section>
-        <section className={styles.previewFrame} aria-label="Notification preview">
+        <section ref={previewFrame} className={styles.previewFrame} aria-label="Notification preview">
           {preview}
         </section>
       </div>
 
       <CreateIssueDialog open={creating} onOpenChange={setCreating} />
 
-      <Dialog open={confirmingDeleteAll} onOpenChange={setConfirmingDeleteAll}>
-        <DialogContent
-          title="Delete all notifications?"
-          description="This removes every notification in your inbox, read or not. What they are about is not changed."
-          className={styles.confirm}
-        >
-          <div className={styles.confirmActions}>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmingDeleteAll(false)}>
-              Cancel
-            </Button>
-            <Button type="button" variant="danger" size="sm" onClick={deleteAll}>
-              Delete all
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-    </div>
+      <ConfirmDialog
+        open={confirmingDeleteAll}
+        onClose={() => setConfirmingDeleteAll(false)}
+        title="Delete all notifications?"
+        description="This removes every notification in your inbox, read or not. What they are about is not changed."
+        confirmLabel="Delete all"
+        onConfirm={deleteAll}
+      />
+    </ListPage>
   )
 }

@@ -1,9 +1,7 @@
 import { useState } from 'react'
-import pageStyles from '@/components/pull-requests/pull-request-page.module.css'
-import { messageOf } from '@/components/settings/form-footer'
-import { Button } from '@/components/ui/button/button'
-import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { type AgentRun, useStopRun } from '@/lib/api/agents'
+import { messageOf } from '@/lib/api/client'
 import { useViewer } from '@/lib/session'
 import { type StopTarget, isStillAbout } from './runs'
 import styles from './runs.module.css'
@@ -38,41 +36,26 @@ export function StopDialog({ target, onClose }: { target: StopTarget | null; onC
     if (isAboutThis) stop.reset()
   }
   return (
-    <Dialog open={target !== null} onOpenChange={(next) => !next && close()}>
-      <DialogContent
-        title={target?.isReview ? 'Stop this review?' : 'Stop this run?'}
-        description={
-          target?.isReview
-            ? 'Nothing is posted, unless that is already under way.'
-            : 'The agent can’t start another push. Stopping can’t interrupt a push that is already under way, so that one may still arrive.'
-        }
-        className={pageStyles.confirm}
-      >
-        <p className={styles.may}>
-          {target?.isReview
-            ? 'It can’t be resumed, but you can ask for another one.'
-            : 'What it has pushed stays, for you to use or close. Work it has not pushed is deleted, and a run can’t be resumed.'}
-        </p>
-        {isAboutThis && stop.isError && (
-          <p role="alert" className={styles.reason}>
-            {messageOf(stop.error, 'It could not be stopped. Try again.')}
-          </p>
-        )}
-        <div className={`${pageStyles.confirmActions} ${styles.stopActions}`}>
-          <Button type="button" variant="ghost" size="sm" onClick={close}>
-            Let it work
-          </Button>
-          <Button
-            type="button"
-            variant="danger"
-            size="sm"
-            disabled={isAboutThis && stop.isPending}
-            onClick={() => target && stop.mutate(target, { onSuccess: () => onClose(target) })}
-          >
-            {isAboutThis && stop.isPending ? 'Stopping…' : 'Stop'}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      open={target !== null}
+      onClose={close}
+      title={target?.isReview ? 'Stop this review?' : 'Stop this run?'}
+      description={
+        target?.isReview
+          ? 'Nothing is posted, unless that is already under way.'
+          : 'The agent can’t start another push. Stopping can’t interrupt a push that is already under way, so that one may still arrive.'
+      }
+      error={isAboutThis && stop.isError && messageOf(stop.error, 'It could not be stopped. Try again.')}
+      confirmLabel="Stop"
+      cancelLabel="Let it work"
+      isPending={isAboutThis && stop.isPending}
+      onConfirm={() => target && stop.mutate(target, { onSuccess: () => onClose(target) })}
+    >
+      <p className={styles.may}>
+        {target?.isReview
+          ? 'It can’t be resumed, but you can ask for another one.'
+          : 'What it has pushed stays, for you to use or close. Work it has not pushed is deleted, and a run can’t be resumed.'}
+      </p>
+    </ConfirmDialog>
   )
 }

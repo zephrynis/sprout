@@ -1,0 +1,7 @@
+.wide { display: inline-flex; flex: none; }
+.compact { display: none; flex: none; }
+@container (max-width: 560px) {
+  .wide { display: none; }
+  .compact { display: inline-flex; }
+  :root .compact > button[data-primary] { --button-size: 40px; }
+}

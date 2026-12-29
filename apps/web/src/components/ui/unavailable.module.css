@@ -1,6 +1,6 @@
 .panel {
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: var(--surface-raised);
 }
 .panel > section { padding: 28px 20px; }

@@ -1,7 +1,8 @@
 import {
+  ArrowRight02Icon,
   ArrowTurnBackwardIcon,
+  AtIcon,
   BotIcon,
-  CheckmarkCircle02Icon,
   Comment01Icon,
   HierarchyIcon,
   PlusSignCircleIcon,
@@ -13,15 +14,13 @@ import { useState } from 'react'
 import { Markdown } from '@/components/markdown/markdown'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Icon } from '@/components/ui/lib/icons'
-import type { ActivityEvent, ActivityType, Attachment, IssueStatus } from '@/lib/types'
+import type { Member } from '@/lib/api/client'
+import type { ActivityEvent, ActivityType, WorkspaceStatus } from '@/lib/types'
 import { AttachmentList } from './attachments'
 import { CommentComposer } from './comment-composer'
 import styles from './issue-activity.module.css'
-import { ISSUE_STATUS_LABEL, StatusGlyph } from './issue-meta'
-
-const STATUS_BY_LABEL = Object.fromEntries(
-  Object.entries(ISSUE_STATUS_LABEL).map(([status, label]) => [label.toLowerCase(), status as IssueStatus]),
-)
+import { StatusGlyph, categoryOf } from './issue-meta'
+import { useUnsent } from './unsent-comments'
 
 const EVENT: Record<ActivityType, { icon: typeof UserIcon; describe: (event: ActivityEvent) => string }> = {
   created: { icon: PlusSignCircleIcon, describe: () => 'created the issue' },
@@ -30,17 +29,18 @@ const EVENT: Record<ActivityType, { icon: typeof UserIcon; describe: (event: Act
     describe: (event) =>
       event.target === event.actor ? 'self-assigned the issue' : `assigned the issue to ${event.target ?? 'someone'}`,
   },
-  status_changed: { icon: CheckmarkCircle02Icon, describe: (event) => `moved it to ${event.target ?? 'a new status'}` },
+  status_changed: { icon: ArrowRight02Icon, describe: (event) => `moved it to ${event.target ?? 'a new status'}` },
   labeled: { icon: Tag01Icon, describe: (event) => `added the label ${event.target ?? ''}`.trimEnd() },
   parent_set: { icon: HierarchyIcon, describe: (event) => `made it a sub-issue of ${event.target ?? 'another issue'}` },
   parent_removed: { icon: HierarchyIcon, describe: (event) => `removed it from ${event.target ?? 'its parent issue'}` },
+  mentioned: { icon: AtIcon, describe: (event) => `mentioned ${event.target ?? 'someone'} in the description` },
   commented: { icon: Comment01Icon, describe: () => 'commented' },
 }
 
-type Written = Pick<ActivityEvent, 'actor' | 'isAgent' | 'agentRunId'>
+type Author = Pick<ActivityEvent, 'actor' | 'isAgent' | 'agentRunId'>
 
 /** An agent has a sign of its own, so that nobody takes it for the person it works for. */
-function Face({ by, className }: { by: Written; className: string }) {
+function Face({ by, className }: { by: Author; className: string }) {
   if (!by.isAgent) return <Avatar name={by.actor} size="sm" className={className} />
   return (
     <span className={`${styles.agentFace} ${className}`} aria-hidden="true">
@@ -50,7 +50,7 @@ function Face({ by, className }: { by: Written; className: string }) {
 }
 
 /** For an agent, this leads to its run if that is known. */
-function Actor({ by }: { by: Written }) {
+function Actor({ by }: { by: Author }) {
   if (!by.agentRunId) return <span className={styles.actor}>{by.actor}</span>
   return (
     <Link to="/runs/$runId" params={{ runId: by.agentRunId }} className={`${styles.actor} ${styles.agentLink}`} title="Open its run">
@@ -62,13 +62,16 @@ function Actor({ by }: { by: Written }) {
 function Comment({
   event,
   isPublic,
+  members,
   onReply,
 }: {
   event: ActivityEvent
   isPublic?: boolean
-  onReply?: (body: string, attachments: Attachment[]) => void
+  members?: Member[]
+  onReply?: (body: string, files: File[]) => Promise<unknown>
 }) {
   const [replying, setReplying] = useState(false)
+  if (useUnsent(event.id) && !replying) setReplying(true)
   const replies = event.replies ?? []
 
   return (
@@ -77,7 +80,7 @@ function Comment({
         <Actor by={event} />
         <span className={styles.time}>{event.time}</span>
       </header>
-      {event.body && <Markdown breaks className={styles.commentBody}>{event.body}</Markdown>}
+      {event.body && <Markdown breaks members={members} className={styles.commentBody}>{event.body}</Markdown>}
       <AttachmentList attachments={event.attachments} className={styles.files} />
 
       {replies.length > 0 && (
@@ -90,7 +93,7 @@ function Comment({
                   <Actor by={reply} />
                   <span className={styles.time}>{reply.time}</span>
                 </div>
-                {reply.body && <Markdown breaks className={styles.commentBody}>{reply.body}</Markdown>}
+                {reply.body && <Markdown breaks members={members} className={styles.commentBody}>{reply.body}</Markdown>}
                 <AttachmentList attachments={reply.attachments} className={styles.files} />
               </div>
             </li>
@@ -102,14 +105,16 @@ function Comment({
         <div className={styles.replyArea}>
           {replying ? (
             <CommentComposer
+              about={event.id}
               autoFocus
               isPublic={isPublic}
+              members={members}
               placeholder={`Reply to ${event.actor}`}
               submitLabel="Reply"
               onCancel={() => setReplying(false)}
-              onSubmit={(body, attachments) => {
-                onReply(body, attachments)
+              onSubmit={(body, files) => {
                 setReplying(false)
+                return onReply(body, files)
               }}
             />
           ) : (
@@ -127,14 +132,20 @@ function Comment({
 /** The issue's history, oldest first: changes as quiet one-line events, comments as cards. */
 export function IssueActivity({
   events,
+  statuses = [],
   isPublic,
+  members,
   onReply,
 }: {
   events: ActivityEvent[]
+  /** The workspace's own, where they are known. */
+  statuses?: WorkspaceStatus[]
   /** Says at the reply field who can read it. */
   isPublic?: boolean
+  /** Who can be mentioned. */
+  members?: Member[]
   /** Comments can only be replied to with this. */
-  onReply?: (eventId: string, body: string, attachments: Attachment[]) => void
+  onReply?: (eventId: string, body: string, files: File[]) => Promise<unknown>
 }) {
   if (events.length === 0) return <p className={styles.muted}>No activity yet.</p>
   return (
@@ -151,12 +162,13 @@ export function IssueActivity({
               <Comment
                 event={event}
                 isPublic={isPublic}
-                onReply={onReply && ((body, attachments) => onReply(event.id, body, attachments))}
+                members={members}
+                onReply={onReply && !event.isUnsaved ? (body, files) => onReply(event.id, body, files) : undefined}
               />
             </li>
           )
         }
-        const status = event.type === 'status_changed' ? STATUS_BY_LABEL[event.target?.toLowerCase() ?? ''] : undefined
+        const status = event.type === 'status_changed' ? categoryOf(event.target, statuses) : undefined
         return (
           <li key={event.id} className={styles.entry}>
             <span className={styles.entryMark}>
@@ -171,6 +183,14 @@ export function IssueActivity({
             <div className={styles.eventMain}>
               <p className={styles.eventLine}>
                 <Actor by={event} /> <span className={styles.eventText}>{meta.describe(event)}</span>
+                {event.mergedPullRequest && (
+                  <span className={styles.eventText}>
+                    {' by merging '}
+                    <Link to="/pull-requests/$pullRequestId" params={{ pullRequestId: event.mergedPullRequest.id }} className={`${styles.actor} ${styles.agentLink}`}>
+                      #{event.mergedPullRequest.number}
+                    </Link>
+                  </span>
+                )}
                 <span className={styles.time}>{event.time}</span>
               </p>
               <AttachmentList attachments={event.attachments} />

@@ -26,9 +26,12 @@
   transition: none;
 }
 
+/* Centres the capitals themselves. A line of text also has room below for letters like g, which leaves them too high. */
+.avatar > span { line-height: 1; text-box: trim-both cap alphabetic; }
+
 .fallback { animation: avatar-fallback-in var(--duration-standard) var(--ease-enter) both; }
 
-.sm { width: 28px; height: 28px; font-size: 10px; }
+.sm { width: 28px; height: 28px; font-size: 11px; }
 .md { width: 36px; height: 36px; }
 .lg { width: 48px; height: 48px; font-size: var(--text-sm); }
 .xl { width: 88px; height: 88px; font-size: var(--text-xl); }

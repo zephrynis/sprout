@@ -54,6 +54,8 @@ ingress:
 
 All traffic goes to the web pods, which forward `/api` to the API, so the browser sees a single origin.
 
+An attachment can be 25 MB, but the nginx ingress controller refuses requests over 1 MB by default. Raise that with the annotation `nginx.ingress.kubernetes.io/proxy-body-size: 30m`.
+
 ## Database
 
 **Bundled (default).** One PostgreSQL pod with a persistent volume. The password is generated on first install, stored in the release's Secret and reused on upgrades. Uninstalling keeps the volume and that Secret, so that installing again finds its data; delete the `data-<release>-postgresql-0` claim and the Secret to remove both. There are no backups or replication: use it for small installs and trials.
@@ -69,6 +71,27 @@ externalDatabase:
 ```
 
 The API creates and updates its tables itself when it starts, so the database only needs to exist and be empty.
+
+## Attachments
+
+**On a volume (default).** The API gets a claim of its own, `<release>-attachments`, sized by `api.persistence.size`. It is mounted by one node at a time, so an upgrade stops the old API pod before the new one starts, and `api.replicaCount` has to stay at 1. Uninstalling keeps the claim; delete it to remove the files. Back it up together with the database.
+
+**In a bucket.** Any S3-compatible service works; the [deployment guide](../../docs/deployment.md#attachments) explains the settings. Put the keys in a Secret and turn the volume off:
+
+```yaml
+api:
+  persistence:
+    enabled: false
+  extraEnv:
+    - name: SPROUT_S3_URL
+      value: https://s3.eu-central-1.amazonaws.com/my-bucket/
+    - name: SPROUT_S3_ACCESS_KEY_ID
+      valueFrom: { secretKeyRef: { name: sprout-s3, key: access-key-id } }
+    - name: SPROUT_S3_SECRET_ACCESS_KEY
+      valueFrom: { secretKeyRef: { name: sprout-s3, key: secret-access-key } }
+```
+
+To let browsers exchange files with the bucket themselves, also add `SPROUT_S3_DIRECT` with the value `"true"` there, and set `web.bucketUrl` to the same address as `SPROUT_S3_URL`.
 
 ## Encryption key
 
@@ -130,7 +153,9 @@ kubectl delete namespace <release namespace>-agents
 | `imageTag` | chart `appVersion` | Tag of all of Sprout's own images that have none of their own |
 | `imagePullSecrets` | `[]` | Secrets for a private registry. With agents, they have to exist in both namespaces |
 | `web.replicaCount` | `1` | Web pods; safe to raise |
-| `api.replicaCount` | `1` | API pods; safe to raise |
+| `api.replicaCount` | `1` | API pods; can only be raised with [attachments in a bucket](#attachments) |
+| `api.persistence.enabled`, `api.persistence.size`, `api.persistence.storageClass` | `true`, `8Gi`, cluster default | The volume for attachments |
+| `web.bucketUrl` | `""` | The bucket browsers may send attachments to |
 | `api.extraEnv` | `[]` | Extra environment variables for the API |
 | `web.resources`, `api.resources`, `postgresql.resources` | `{}` | CPU and memory requests and limits |
 | `web.service.type`, `web.service.port` | `ClusterIP`, `80` | How the web service is exposed |

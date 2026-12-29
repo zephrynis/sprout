@@ -1,14 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
-import { useRef, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { ErrorState } from '@/components/ui/error-state'
 import { Field } from '@/components/ui/field'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
-import { ApiError, type Profile as ProfileData } from '@/lib/api/client'
+import { ApiError, type Profile as ProfileData, messageOf } from '@/lib/api/client'
 import { profileQuery, useSetAvatar, useUpdateAccount } from '@/lib/api/queries'
-import { squareImage } from '@/lib/image'
 import { useSession, type Session } from '@/lib/session'
 import { validateEmail } from '@/lib/validate-email'
-import { FormFooter, messageOf, wrongPassword } from './form-footer'
+import { FormFooter, wrongPassword } from './form-footer'
+import { ImageButton } from './image-button'
 import { PersonAvatar } from './person-avatar'
 import { SettingsButton } from './settings-button'
 import { Section } from './settings-layout'
@@ -48,20 +48,8 @@ function Profile({ user }: { user: Session['user'] }) {
 
 function ProfilePicture({ name, avatarUrl }: { name: string; avatarUrl: string | null }) {
   const setAvatar = useSetAvatar()
-  const input = useRef<HTMLInputElement>(null)
   /** Set when the chosen file could not be read as an image. */
   const [unreadable, setUnreadable] = useState(false)
-
-  async function choose(file: File | undefined) {
-    if (!file) return
-    setUnreadable(false)
-    setAvatar.reset()
-    try {
-      setAvatar.mutate(await squareImage(file))
-    } catch {
-      setUnreadable(true)
-    }
-  }
 
   return (
     <div className="flex items-center gap-4">
@@ -69,22 +57,17 @@ function ProfilePicture({ name, avatarUrl }: { name: string; avatarUrl: string |
       <div className="flex flex-col gap-2">
         <p className="text-sm font-medium">Profile picture</p>
         <div className="flex items-center gap-2">
-          <input
-            ref={input}
-            type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif"
-            className="sr-only"
-            aria-label="Choose a profile picture"
-            tabIndex={-1}
-            onChange={(event) => {
-              void choose(event.target.files?.[0])
-              // So choosing the same file again still counts as a change.
-              event.target.value = ''
+          <ImageButton
+            label="Choose a profile picture"
+            size={256}
+            disabled={setAvatar.isPending}
+            onImage={(image) => {
+              setUnreadable(!image)
+              if (image) setAvatar.mutate(image)
             }}
-          />
-          <SettingsButton disabled={setAvatar.isPending} onClick={() => input.current?.click()}>
+          >
             {setAvatar.isPending ? 'Saving…' : avatarUrl ? 'Change picture' : 'Upload picture'}
-          </SettingsButton>
+          </ImageButton>
           {avatarUrl && (
             <SettingsButton variant="ghost" disabled={setAvatar.isPending} onClick={() => setAvatar.mutate(null)}>
               Remove
@@ -108,19 +91,18 @@ function ProfilePicture({ name, avatarUrl }: { name: string; avatarUrl: string |
 function ProfileForm({ profile }: { profile: ProfileData }) {
   const update = useUpdateAccount()
   const [name, setName] = useState(profile.name)
-  const [username, setUsername] = useState(profile.username ?? '')
+  const [username, setUsername] = useState(profile.username)
   const [jobTitle, setJobTitle] = useState(profile.jobTitle ?? '')
   const [submitted, setSubmitted] = useState(false)
 
-  const next = { name: name.trim(), username: username.trim().toLowerCase() || null, jobTitle: jobTitle.trim() || null }
+  const next = { name: name.trim(), username: username.trim().toLowerCase(), jobTitle: jobTitle.trim() || null }
   const changed =
     next.name !== profile.name || next.username !== profile.username || next.jobTitle !== profile.jobTitle
   const errors = {
     name: next.name ? undefined : 'Enter your name.',
-    username:
-      next.username === null || USERNAME_PATTERN.test(next.username)
-        ? undefined
-        : 'Use 3 to 30 letters, digits, dots, dashes or underscores, starting with a letter or digit.',
+    username: USERNAME_PATTERN.test(next.username)
+      ? undefined
+      : 'Use 3 to 30 letters, digits, dots, dashes or underscores, starting with a letter or digit.',
   }
   const usernameTaken = update.isError && update.error instanceof ApiError && update.error.code === 'username_taken'
 
@@ -155,7 +137,7 @@ function ProfileForm({ profile }: { profile: ProfileData }) {
         autoCapitalize="none"
         spellCheck={false}
         placeholder="e.g. sam.smith"
-        hint="A short handle that is yours alone. Optional."
+        hint="People mention you with it, as in @sam.smith."
         error={usernameTaken ? update.error.message : submitted ? errors.username : undefined}
       />
       <Field

@@ -9,7 +9,7 @@
   margin-left: -8px;
   padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--foreground);
   font: inherit;
@@ -37,10 +37,10 @@
    A page whose properties sit on the left sets --calendar-left and --calendar-right instead. */
 .date [role="dialog"] { right: var(--calendar-right, -8px); left: var(--calendar-left, auto); z-index: 30; translate: none; }
 
-/* The calendar's month arrows, Today and Clear are controls, so 10px corners like every other one. The
+/* The calendar's month arrows, Today and Clear are controls, so they get the same corners as every other one. The
    placement (flip above, or shift and scroll when neither side has room) is set from the component; see
    use-calendar-fit.ts. */
-.date [role="dialog"] button:not([data-date]) { border-radius: 10px; }
+.date [role="dialog"] button:not([data-date]) { border-radius: var(--radius); }
 /* The chosen day is a deep navy disc (the primary button's family) rather than the full accent blue, which reads
    as the brightest thing on the page. White numbers on it stay above 7:1. */
 .date [role="dialog"] {

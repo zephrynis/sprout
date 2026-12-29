@@ -23,7 +23,7 @@
   border-radius: max(8px, var(--radius-control) - 4px);
   --focus-outline-offset: -2px;
 }
-:root .button[aria-pressed="true"] { color: var(--link-accent); }
+:root .button[aria-pressed="true"] { color: var(--foreground); }
 :root .selection { background: var(--surface); border-color: var(--border); box-shadow: none; }
 @media (pointer: coarse) {
   /* Keep the touch floor even when fullWidth distributes the track among short labels. */

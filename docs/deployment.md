@@ -16,7 +16,38 @@ POSTGRES_PASSWORD=<choose one> docker compose -f compose.prod.yaml up --build -d
 
 If a proxy in front of Sprout terminates TLS, also set `PUBLIC_URL` to the address people open Sprout at, for example `PUBLIC_URL=https://sprout.example.com`. Apps connecting to the [MCP server](mcp.md) are sent there to sign in, and signing in to [GitHub, GitLab or Forgejo](integrations.md) needs it in every production setup.
 
-This serves Sprout on port 8080. Put a reverse proxy that terminates TLS in front of it.
+This serves Sprout on port 8080. Put a reverse proxy that terminates TLS in front of it. It should not buffer `/api/sync/stream`, which tells open pages what changed; nginx needs no setting for that.
+
+After restoring a backup of the database, run `docker compose -f compose.prod.yaml exec api node src/db/restored.ts` once, so that browsers read [their copy](sync.md#running-it) anew.
+
+## Attachments
+
+Files attached to comments are kept outside the database, in one of two places. Each can be at most 25 MB, so a proxy in front of Sprout has to let requests of that size through.
+
+**On disk (default).** The API writes them to `/data` in its container, which `compose.prod.yaml` puts on the volume `attachments`. If you use the published images with a Compose file of your own, mount a volume there. A folder of the host has to be writable by user 1000. Back it up together with the database.
+
+**In an S3-compatible bucket**, such as on AWS, Cloudflare R2 or MinIO. Set these for the API, for example in the `.env` file next to `compose.prod.yaml`:
+
+| Variable | Value |
+| --- | --- |
+| `SPROUT_S3_URL` | The address of the bucket itself, ending in a slash, e.g. `https://s3.eu-central-1.amazonaws.com/my-bucket/` or `http://minio:9000/my-bucket/` |
+| `SPROUT_S3_ACCESS_KEY_ID`, `SPROUT_S3_SECRET_ACCESS_KEY` | A key that may read, write and delete objects in it |
+| `SPROUT_S3_REGION` | Only if the service needs one that cannot be told from the address of AWS or R2. Otherwise `us-east-1` |
+| `SPROUT_S3_DIRECT` | `true` lets browsers exchange files with the bucket themselves; see below |
+
+Keep the bucket private. Switching from one place to the other does not move files that are already there. Each file is named by its ID, without folders, so they can be copied over as they are.
+
+### Without the detour through Sprout
+
+By default files pass through the API on their way to and from the bucket, so browsers never need to reach it. With `SPROUT_S3_DIRECT=true` the API still checks who may do what, but then hands the browser a signed address in the bucket that works for five minutes. Until then, whoever uploaded a file can still replace it with another of the same size. That saves the traffic, and needs three things:
+
+- Browsers have to reach `SPROUT_S3_URL`, over HTTPS.
+- The web container needs `SPROUT_S3_URL` too, or its Content Security Policy blocks uploads. `compose.prod.yaml` passes it on.
+- The bucket has to accept uploads from the address people open Sprout at. On AWS and R2 that is a CORS rule:
+
+```json
+[{ "AllowedOrigins": ["https://sprout.example.com"], "AllowedMethods": ["PUT"], "AllowedHeaders": ["content-type"] }]
+```
 
 ## Encryption key
 
@@ -48,6 +79,8 @@ Keep the old key for as long as you keep database backups made with it.
 ## Upgrading
 
 Run the new version. The API applies any database migrations as it starts, before it accepts requests, and several API instances starting together take turns. Migrations only ever add to the database, so the previous version keeps working while the new one rolls out. There is nothing to run by hand.
+
+> **This release needs every account to have a username**, and the API does not start while one has none. Before upgrading, find them with `select email from users where username is null` and give each one, in their profile or in the database. The previous version cannot create accounts once the new one has started.
 
 Take a database backup before upgrading: a migration cannot be undone by starting the old version again.
 

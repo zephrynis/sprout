@@ -17,7 +17,7 @@
   .tooltip, .tooltip[data-state="closed"], .tooltip[data-instant][data-state$="-open"] { transform: none; transition: opacity var(--duration-instant) var(--ease-standard); }
 }
 
-:root .tooltip { padding: var(--space-2) var(--space-3); font-size: var(--v2-text-caption); line-height: 16px; overflow-wrap: anywhere; }
+:root .tooltip { padding: 5px 8px; border-color: var(--overlay-border); border-radius: 7px; background: var(--overlay); color: var(--foreground); font-size: var(--v2-text-caption); line-height: 16px; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { :root .tooltip[data-state] { transition: none; animation: none; } }
 
 @media (pointer: coarse) {

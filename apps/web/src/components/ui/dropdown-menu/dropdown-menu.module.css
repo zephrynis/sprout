@@ -55,6 +55,9 @@
   :root :is(.trigger, .item) { min-height: 44px; }
 }
 
+/* What floats is lighter than the page. The names its rows know are pointed at the same steps up. */
+:root .menu { --surface-muted: var(--overlay-hover); --border-subtle: var(--overlay-line); border-color: var(--overlay-border); background: var(--overlay); }
+
 /* Button's slot may shrink on narrow toolbars, but the content it measures keeps its natural width:
    capping that too would freeze the slot at its first width, so a longer label (an assignee name) stayed cut to one letter. */
 .trigger > span { min-width: 0; max-width: 100%; }

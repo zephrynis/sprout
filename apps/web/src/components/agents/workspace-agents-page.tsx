@@ -2,7 +2,6 @@ import { BotIcon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import styles from '@/components/connections/connections.module.css'
 import { ProviderMark } from '@/components/connections/provider-mark'
-import { messageOf } from '@/components/settings/form-footer'
 import { SettingsButton } from '@/components/settings/settings-button'
 import { Section, SettingsPlaceholder, row } from '@/components/settings/settings-layout'
 import { Toggle } from '@/components/settings/toggle'
@@ -17,6 +16,7 @@ import {
   useLetAgentsIn,
   useUpdateAgentSettings,
 } from '@/lib/api/agents'
+import { messageOf } from '@/lib/api/client'
 import { useSession, useViewer } from '@/lib/session'
 
 const ADVICE = [

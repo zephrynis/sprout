@@ -1,9 +1,9 @@
 import { todayISO } from '@/lib/dates'
-import type { IssuePriority, IssueStatus, ListedIssue } from '@/lib/types'
+import type { IssuePriority, IssueStatus, ListedIssue, WorkspaceStatus } from '@/lib/types'
 import styles from './issue-meta.module.css'
 
 /**
- * How issue statuses and priorities read: a label and a small 16px glyph. Colour comes from the glyph's `data-*`
+ * How issue priorities and the categories of statuses read: a label and a small 16px glyph. Colour comes from the glyph's `data-*`
  * attribute in issue-meta.module.css, so every place that shows one stays in step.
  */
 export const ISSUE_STATUS_LABEL: Record<IssueStatus, string> = {
@@ -27,6 +27,10 @@ export const ISSUE_STATUS_ORDER: IssueStatus[] = ['backlog', 'todo', 'in_progres
 export const ISSUE_GROUP_ORDER: IssueStatus[] = ['in_progress', 'todo', 'backlog', 'done']
 /** Menu order: no priority first, then most to least urgent. */
 export const PRIORITY_ORDER: IssuePriority[] = ['none', 'urgent', 'high', 'medium', 'low']
+
+/** The category of the status an issue was once moved to. Unknown if that has since been renamed or deleted. */
+export const categoryOf = (name: string | null | undefined, statuses: WorkspaceStatus[]) =>
+  statuses.find((status) => status.name === name)?.category ?? ISSUE_STATUS_ORDER.find((category) => ISSUE_STATUS_LABEL[category] === name)
 
 const glyphClass = (className?: string) => [styles.glyph, className].filter(Boolean).join(' ')
 
@@ -138,7 +142,7 @@ export const ISSUE_SORT_LABEL: Record<IssueSort, string> = {
 const newestFirst = (a: string, b: string) => Date.parse(b) - Date.parse(a)
 
 /** Most urgent, soonest due, or most recent first. Issues without a deadline come last; ties go by priority. */
-export function sortIssues(issues: ListedIssue[], sort: IssueSort) {
+export function sortIssues<T extends ListedIssue>(issues: T[], sort: IssueSort) {
   return [...issues].sort((a, b) => {
     let order = 0
     if (sort === 'deadline' && a.deadline !== b.deadline) {

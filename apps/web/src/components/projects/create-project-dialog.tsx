@@ -1,5 +1,4 @@
 import { ArrowDown01Icon } from '@hugeicons/core-free-icons'
-import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Button } from '@/components/ui/button/button'
@@ -12,8 +11,8 @@ import { Select } from '@/components/ui/select/select'
 import selectStyles from '@/components/ui/select/select.module.css'
 import { Textarea } from '@/components/ui/textarea/textarea'
 import { ApiError, type ProjectStatus } from '@/lib/api/client'
-import { membersQuery, teamsQuery, useCreateProject } from '@/lib/api/queries'
 import { toISODate } from '@/lib/dates'
+import { useCreateProject, useMembers, useTeams } from '@/lib/sync'
 import { STATUS, STATUS_ORDER } from './project-meta'
 import styles from '@/components/ui/form-dialog.module.css'
 
@@ -40,8 +39,8 @@ export function CreateProjectDialog({ open, onOpenChange, initialTeamId }: { ini
 function CreateProjectForm({ initialTeamId, onDone }: { initialTeamId?: string; onDone: () => void }) {
   const createProject = useCreateProject()
   const navigate = useNavigate()
-  const members = useQuery(membersQuery).data ?? []
-  const teams = useQuery(teamsQuery).data ?? []
+  const members = useMembers() ?? []
+  const teams = useTeams() ?? []
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [status, setStatus] = useState<ProjectStatus>('planned')

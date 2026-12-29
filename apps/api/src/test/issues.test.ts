@@ -44,6 +44,58 @@ describe('teams', () => {
     assert.equal((await member.post(`/teams/${team.id}/join`)).status, 200)
     assert.equal((await member.get('/teams')).body[0].joined, true)
   })
+
+  test('leaving a team only ends your own membership, and keeps its issues, projects and assignments', async () => {
+    const { client: owner } = await signUpOwner()
+    const team = await createTeam(owner)
+    const { client: member, session } = await signUpInvited(owner)
+    await member.post(`/teams/${team.id}/join`)
+    const project = await member.post('/projects', { name: 'Launch', leadId: session.user.id, teamIds: [team.id] })
+    assert.equal(project.status, 201)
+    const issue = await member.post('/issues', {
+      teamId: team.id,
+      title: 'Mine',
+      assigneeId: session.user.id,
+      projectId: project.body.id,
+    })
+    assert.equal(issue.status, 201)
+    const [issueBefore, projectBefore] = [await member.get('/issues/ENG-1'), await member.get(`/projects/${project.body.id}`)]
+    assert.equal(issueBefore.body.assignee.id, session.user.id)
+
+    const left = await member.post(`/teams/${team.id}/leave`)
+    assert.equal(left.status, 200)
+    assert.deepEqual(left.body, { ...team, joined: false })
+
+    assert.equal((await member.get('/teams')).body[0].joined, false)
+    assert.equal((await owner.get('/teams')).body[0].joined, true)
+    assert.deepEqual((await member.get('/issues/ENG-1')).body, issueBefore.body)
+    assert.deepEqual((await member.get(`/projects/${project.body.id}`)).body, projectBefore.body)
+  })
+
+  test('leaving one team leaves you in the others, and leaving twice is harmless', async () => {
+    const { client } = await signUpOwner()
+    const team = await createTeam(client)
+    await createTeam(client, 'Design', 'DES')
+
+    for (let time = 0; time < 2; time++) {
+      assert.equal((await client.post(`/teams/${team.id}/leave`)).status, 200)
+      const teams = await client.get('/teams')
+      assert.deepEqual(teams.body.map((entry: { key: string; joined: boolean }) => [entry.key, entry.joined]), [['ENG', false], ['DES', true]])
+    }
+  })
+
+  test('a team stays when its last member leaves, and can be joined again', async () => {
+    const { client: owner } = await signUpOwner()
+    const team = await createTeam(owner)
+    const { client: member } = await signUpInvited(owner)
+    await owner.post('/issues', { teamId: team.id, title: 'Still here' })
+    assert.equal((await owner.post(`/teams/${team.id}/leave`)).status, 200)
+
+    assert.equal((await member.get('/issues/ENG-1')).status, 200)
+    assert.equal((await member.post(`/teams/${team.id}/join`)).status, 200)
+    assert.equal((await owner.post(`/teams/${team.id}/join`)).status, 200)
+    assert.equal((await owner.get('/teams')).body[0].joined, true)
+  })
 })
 
 describe('issues', () => {
@@ -150,15 +202,11 @@ describe('issues', () => {
     const team = await createTeam(client)
     await client.post('/issues', { teamId: team.id, title: 'Discuss' })
 
-    const commented = await client.post('/issues/ENG-1/comments', {
-      body: 'First',
-      attachments: [{ name: 'notes.txt', size: 12 }],
-    })
+    const commented = await client.post('/issues/ENG-1/comments', { body: 'First' })
     assert.equal(commented.status, 201)
     const comment = commented.body.activity.at(-1)
     assert.equal(comment.type, 'commented')
     assert.equal(comment.body, 'First')
-    assert.deepEqual(comment.attachments, [{ name: 'notes.txt', size: 12 }])
 
     const replied = await client.post('/issues/ENG-1/comments', { body: 'Reply', parentId: comment.id })
     const reply = replied.body.activity.at(-1).replies[0]
@@ -196,6 +244,7 @@ describe('workspace isolation', () => {
     assert.equal((await bob.delete('/issues/ENG-1')).status, 404)
     assert.equal((await bob.post('/issues/ENG-1/comments', { body: 'hi' })).status, 404)
     assert.equal((await bob.post(`/teams/${team.id}/join`)).status, 404)
+    assert.equal((await bob.post(`/teams/${team.id}/leave`)).status, 404)
     assert.equal((await bob.post('/issues', { teamId: team.id, title: 'x' })).status, 400)
 
     // Bob cannot attach Alice's people or labels to his own issues either.

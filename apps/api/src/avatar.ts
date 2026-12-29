@@ -1,4 +1,4 @@
-/** Profile pictures: what an upload may be, and where a user's picture is served from. */
+/** Uploaded pictures: what they may be, and where a user's profile picture is served from. */
 
 /** The decoded image may be at most this big. The web app shrinks pictures well below it. */
 export const MAX_AVATAR_BYTES = 256 * 1024
@@ -17,7 +17,7 @@ const SIGNATURES: { contentType: string; matches: (bytes: Buffer) => boolean }[]
  * Reads an uploaded picture from a `data:` URL. The type is decided by the file's own first
  * bytes, not by what the upload claims. Returns null if it is not a PNG, JPEG or WebP.
  */
-export function readAvatarUpload(dataUrl: string) {
+export function readImageUpload(dataUrl: string) {
   const match = /^data:image\/[a-z+.-]+;base64,([A-Za-z0-9+/]+=*)$/.exec(dataUrl)
   if (!match) return null
   const bytes = Buffer.from(match[1], 'base64')

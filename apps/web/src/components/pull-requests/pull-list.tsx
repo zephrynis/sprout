@@ -1,6 +1,4 @@
 import { Link } from '@tanstack/react-router'
-import { AnimatePresence, motion } from 'motion/react'
-import { rowMotion } from '@/components/ui/row-motion'
 import type { ListedPullRequest } from '@/lib/api/pull-requests'
 import { ago } from '@/lib/dates'
 import { relativeTime } from '@/lib/api/client'
@@ -11,7 +9,7 @@ function Row({ pull }: { pull: ListedPullRequest }) {
   const isOpen = pull.state === 'open' || pull.state === 'draft'
   const review = pull.reviewState === 'none' ? null : REVIEW_LABEL[pull.reviewState]
   return (
-    <motion.li {...rowMotion} className={styles.row}>
+    <li className={styles.row}>
       <PullStateIcon state={pull.state} />
       <span className={styles.main}>
         {/* The link's ::after covers the whole row; the issue keys sit above it. */}
@@ -54,18 +52,16 @@ function Row({ pull }: { pull: ListedPullRequest }) {
       <span className={styles.time} title={`Changed ${ago(pull.updatedAt)}`}>
         {relativeTime(pull.updatedAt)}
       </span>
-    </motion.li>
+    </li>
   )
 }
 
 export function PullList({ pulls }: { pulls: ListedPullRequest[] }) {
   return (
     <ul className={styles.rows}>
-      <AnimatePresence initial={false} mode="popLayout">
-        {pulls.map((pull) => (
-          <Row key={pull.id} pull={pull} />
-        ))}
-      </AnimatePresence>
+      {pulls.map((pull) => (
+        <Row key={pull.id} pull={pull} />
+      ))}
     </ul>
   )
 }

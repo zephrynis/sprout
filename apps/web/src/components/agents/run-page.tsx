@@ -1,4 +1,4 @@
-import { Alert02Icon, AlertCircleIcon, ArrowLeft01Icon, CheckmarkCircle02Icon, Clock01Icon, Comment01Icon, GitBranchIcon, Menu01Icon, PlayIcon, Search01Icon } from '@hugeicons/core-free-icons'
+import { Alert02Icon, CheckmarkCircle02Icon, Clock01Icon, Comment01Icon, GitBranchIcon, PlayIcon, Search01Icon } from '@hugeicons/core-free-icons'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { type ReactNode, useState } from 'react'
@@ -8,18 +8,34 @@ import { Markdown } from '@/components/markdown/markdown'
 import boxStyles from '@/components/pull-requests/merge-box.module.css'
 import { CHECKS_LABEL, CheckGlyph, PULL_STATE_LABEL, PullStateIcon } from '@/components/pull-requests/pull-meta'
 import pullStyles from '@/components/pull-requests/pull-properties.module.css'
-import page from '@/components/pull-requests/pull-request-page.module.css'
-import { messageOf } from '@/components/settings/form-footer'
+import {
+  BackLink,
+  BottomActions,
+  CrumbSeparator,
+  CurrentCrumb,
+  DetailFacts,
+  DetailHeader,
+  DetailLayout,
+  DetailLoading,
+  DetailPage,
+  DetailSection,
+  HeaderActions,
+  detailState,
+  detailTitle,
+} from '@/components/page/detail-page'
+import { PageNotice } from '@/components/page/page-notice'
 import { Badge } from '@/components/ui/badge/badge'
 import { Button } from '@/components/ui/button/button'
 import { ButtonLink } from '@/components/ui/button-link'
 import { EmptyState } from '@/components/ui/empty-state/empty-state'
+import { ErrorState, InlineError } from '@/components/ui/error-state'
 import { Icon, StopGlyph } from '@/components/ui/lib/icons'
 import { Property, PropertyList, PropertySection } from '@/components/ui/property'
-import { type AgentRun, type RunLog as Log, type RunPull, type RunReview, agentRunQuery, isActive, issueAgentsQuery, runLogQuery, runProtectionQuery } from '@/lib/api/agents'
-import { NotFoundError } from '@/lib/api/client'
+import { type AgentRun, type RunLog as Log, type RunPull, type RunReview, isActive, runLogQuery, runProtectionQuery } from '@/lib/api/agents'
+import { NotFoundError, messageOf } from '@/lib/api/client'
 import { ago } from '@/lib/dates'
 import { useSession, useViewer } from '@/lib/session'
+import { useIssue } from '@/lib/sync'
 import { ConnectClaude, useNeedsSignIn } from './connect-claude'
 import { HowToProtect, isWarned } from './protection-note'
 import { RunLog } from './run-log'
@@ -30,103 +46,83 @@ import { SendBack } from './send-back'
 import { StartDialog } from './start-dialog'
 import { StopDialog, useStopQuestion } from './stop-dialog'
 import { UnclearPush } from './unclear-push'
+import { useAgentRun, useIssueAgents } from './use-agents'
 
 /** One run of an agent: its state and what to do about it, then everything it said and did. */
-export function RunPage({ runId, onOpenNavigation }: { runId: string; onOpenNavigation: () => void }) {
-  const query = useQuery(agentRunQuery(runId, useViewer()))
+export function RunPage({ runId }: { runId: string }) {
+  const query = useAgentRun(runId)
   // Asked for together with the run, which it would otherwise wait for. `Run` is what shows it.
   useQuery({ ...runLogQuery(runId, useViewer()), notifyOnChangeProps: [] })
   const run = query.data
   const stopping = useStopQuestion(run)
+  const kind = run?.review ? 'Agent review' : 'Agent run'
   const canStop = run !== undefined && isActive(run) && run.canManage
   const stop = canStop && (
-    <Button size="sm" variant="secondary" className={page.button} disabled={run.isStopping} onClick={stopping.ask}>
+    <Button size="sm" variant="secondary" disabled={run.isStopping} onClick={stopping.ask}>
       <Icon icon={StopGlyph} size={16} />
       {run.isStopping ? 'Stopping…' : 'Stop'}
     </Button>
   )
   return (
-    <div className={page.page}>
-      <header className={page.header}>
-        <Button variant="ghost" size="sm" iconOnly className={page.menuButton} aria-label="Open navigation" onClick={onOpenNavigation}>
-          <Icon icon={Menu01Icon} size={18} />
-        </Button>
-        <nav aria-label="Breadcrumb" className={page.crumbs}>
-          {run?.review?.pullRequest && (
-            <>
-              <Link to="/pull-requests/$pullRequestId" params={{ pullRequestId: run.review.pullRequest.id }} className={page.back} aria-label={`Back to pull request #${run.review.number}`}>
-                <Icon icon={ArrowLeft01Icon} size={16} />
-                <span>#{run.review.number}</span>
-              </Link>
-              <span className={page.crumbSep} aria-hidden="true">
-                /
-              </span>
-            </>
-          )}
-          {run?.issue && (
-            <>
-              <Link to="/issues/$issueKey" params={{ issueKey: run.issue.key }} className={page.back} aria-label={`Back to ${run.issue.key}`}>
-                <Icon icon={ArrowLeft01Icon} size={16} />
-                <span>{run.issue.key}</span>
-              </Link>
-              <span className={page.crumbSep} aria-hidden="true">
-                /
-              </span>
-            </>
-          )}
-          <span className={page.crumbNumber} aria-current="page">
-            {run?.review ? 'Agent review' : 'Agent run'}
-          </span>
-        </nav>
-        <div className={page.headerActions}>{stop && <span className={page.wide}>{stop}</span>}</div>
-      </header>
-      {run && query.isError && (
-        <p role="alert" className={page.notice} data-tone="error">
-          <Icon icon={AlertCircleIcon} size={16} />
-          <span>This page could not be brought up to date. Sprout keeps trying.</span>
-        </p>
-      )}
+    <DetailPage title={run ? `${kind} · ${run.review ? `#${run.review.number}` : run.issueKey}` : kind}>
+      <DetailHeader
+        crumbs={
+          <>
+            {run?.review?.pullRequest && (
+              <>
+                <BackLink to="/pull-requests/$pullRequestId" params={{ pullRequestId: run.review.pullRequest.id }} aria-label={`Back to pull request #${run.review.number}`}>
+                  #{run.review.number}
+                </BackLink>
+                <CrumbSeparator />
+              </>
+            )}
+            {run?.issue && (
+              <>
+                <BackLink to="/issues/$issueKey" params={{ issueKey: run.issue.key }} aria-label={`Back to ${run.issue.key}`}>
+                  {run.issue.key}
+                </BackLink>
+                <CrumbSeparator />
+              </>
+            )}
+            <CurrentCrumb canShrink>{kind}</CurrentCrumb>
+          </>
+        }
+      >
+        {stop && <HeaderActions>{stop}</HeaderActions>}
+      </DetailHeader>
+      {run && query.isError && <PageNotice tone="error">This page could not be brought up to date. Sprout keeps trying.</PageNotice>}
       {run ? (
         <Run key={run.id} run={run} />
       ) : query.isPending ? (
-        <p className={page.loadingTab} aria-busy="true">
-          Loading…
-        </p>
+        <DetailLoading label="Loading run" />
       ) : query.error instanceof NotFoundError ? (
-        <EmptyState className={page.state} icon={<Icon icon={Search01Icon} size={20} />} title="Run not found" description="It does not exist, or it belongs to another workspace." />
+        <EmptyState className={detailState} icon={<Icon icon={Search01Icon} size={20} />} title="Run not found" description="It does not exist, or it belongs to another workspace." />
       ) : (
-        <EmptyState
-          className={page.state}
-          icon={<Icon icon={AlertCircleIcon} size={20} />}
-          title="The run could not be loaded"
-          description="Check your connection, then try again."
-          action={
-            <Button size="sm" variant="secondary" onClick={() => void query.refetch()}>
-              Try again
-            </Button>
-          }
-        />
+        <ErrorState className={detailState} title="This run could not be loaded" onRetry={() => void query.refetch()} />
       )}
-      {stop && <div className={page.bottomBar}>{stop}</div>}
+      {stop && <BottomActions>{stop}</BottomActions>}
       <StopDialog {...stopping.dialog} />
-    </div>
+    </DetailPage>
   )
 }
 
 function Run({ run }: { run: AgentRun }) {
   const log = useQuery(runLogQuery(run.id, useViewer()))
   const session = useSession()
+  const issue = useIssue(run.issue?.key ?? '') ?? run.issue
   const { label, tone } = stateOf(run)
   const summary = log.data && !log.data.hidden ? summaryOf(run, log.data) : null
   const isStarter = run.starter !== null && run.starter.id === session?.user.id
   // The box about the unclear push says this one, and what to do about it.
   const warnings = run.warnings.filter((warning) => !run.hasUnclearPush || !warning.startsWith('It is not known whether'))
   return (
-    <div className={page.scroll}>
-      <div className={page.layout}>
-        <section className={page.head} aria-label="Run">
-          <h1 className={`${page.title} ${page.fixedTitle}`}>{run.review ? `Review of ${run.review.pullRequest?.title ?? `pull request #${run.review.number}`}` : (run.issue?.title ?? `Work on ${run.issueKey}`)}</h1>
-          <p className={page.facts}>
+    <DetailLayout
+      label="Run"
+      side={<Side run={run} log={log.data} />}
+      head={
+        <>
+          <h1 className={detailTitle}>{run.review ? `Review of ${run.review.pullRequest?.title ?? `pull request #${run.review.number}`}` : (issue?.title ?? `Work on ${run.issueKey}`)}</h1>
+          <DetailFacts>
             <Badge tone={tone} dot pill>
               {label}
             </Badge>
@@ -136,7 +132,7 @@ function Run({ run }: { run: AgentRun }) {
                 : `${run.starter?.name ?? 'Someone who has left'} ${run.review ? 'asked for it' : 'started it'}`}{' '}
               {ago(run.createdAt)}
             </span>
-          </p>
+          </DetailFacts>
           {run.review ? <ReviewOutcome run={run} review={run.review} /> : <Outcome run={run} log={log.data} />}
           {warnings.map((warning) => (
             <p key={warning} className={`${noteStyles.note} ${styles.anywhere}`} data-tone="warning">
@@ -150,35 +146,25 @@ function Run({ run }: { run: AgentRun }) {
               <Markdown breaks>{summary.text}</Markdown>
             </div>
           )}
-        </section>
-        <aside className={page.side} aria-label="Run properties">
-          <div className={`${page.sideInner} ${styles.side}`}>
-            <Side run={run} log={log.data} />
-          </div>
-        </aside>
-        <section className={page.activity} aria-labelledby="run-activity">
-          <div className={`${page.activityHead} ${styles.logHead}`}>
-            <h2 id="run-activity" className={page.sectionTitle}>
-              Activity
-            </h2>
-            {log.data && !log.data.hidden && (
-              <span className={styles.quiet}>
-                {isStarter ? 'You' : (run.starter?.name ?? 'Whoever started it')} and workspace owners who can read {hasSeveral(run) ? 'every repository it opened' : 'the repository'} · kept for 30 days
-              </span>
-            )}
-          </div>
-          {log.isError && (
-            <div className={`${page.failed} ${styles.logProblem}`} role="alert">
-              <span>{messageOf(log.error, 'The log could not be loaded.')}</span>
-              <Button size="sm" variant="secondary" className={page.button} onClick={() => void log.refetch()}>
-                Try again
-              </Button>
-            </div>
-          )}
-          {log.data ? <RunLog run={run} log={log.data} /> : log.isPending && <p className={issueStyles.muted} aria-busy="true">Loading…</p>}
-        </section>
-      </div>
-    </div>
+        </>
+      }
+    >
+      <DetailSection
+        id="run-activity"
+        title="Activity"
+        note={
+          log.data &&
+          !log.data.hidden && (
+            <span className={styles.quiet}>
+              {isStarter ? 'You' : (run.starter?.name ?? 'Whoever started it')} and workspace owners who can read {hasSeveral(run) ? 'every repository it opened' : 'the repository'} · kept for 30 days
+            </span>
+          )
+        }
+      >
+        {log.isError && <InlineError className="mb-4" onRetry={() => void log.refetch()}>{messageOf(log.error, 'The log could not be loaded.')}</InlineError>}
+        {log.data ? <RunLog run={run} log={log.data} /> : log.isPending && <p className={issueStyles.muted} aria-busy="true">Loading…</p>}
+      </DetailSection>
+    </DetailLayout>
   )
 }
 
@@ -376,7 +362,7 @@ function SendBackTo({ pulls }: { pulls: RunPull[] }) {
 /** Another run on the same issue, for whoever presses it and with their own accounts. */
 function StartAgain({ issueKey }: { issueKey: string }) {
   const navigate = useNavigate()
-  const agents = useQuery(issueAgentsQuery(issueKey, useViewer())).data
+  const agents = useIssueAgents(issueKey).data
   const [isStarting, setIsStarting] = useState(false)
   // While another one is at it, that is the one to look at.
   if (!agents?.isOn || agents.repositories.length === 0 || (agents.run && isActive(agents.run))) return null

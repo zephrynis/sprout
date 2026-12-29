@@ -41,7 +41,7 @@
 
 /* v2 (scoped, see registry/foundation-v2.css): tighter padding and gap, no hover shadow; colour carries the hover. */
 :root .button { gap: 8px; padding: 0 var(--space-4); letter-spacing: 0; }
-:root .sm { padding-inline: 12px; border-radius: calc(var(--radius-control) - 1px); }
+:root .sm { padding-inline: 12px; border-radius: var(--radius-control); }
 :root .lg { padding-inline: 18px; border-radius: var(--radius-control); }
 :root .labelPhase { gap: 8px; }
 /* v2 edges are a hairline: the border sits closer to the surface so it never reads thick, especially in dark mode. */

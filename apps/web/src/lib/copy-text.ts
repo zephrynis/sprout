@@ -1,4 +1,6 @@
-/** Copies text. The clipboard API is missing on plain http, where the older way still works. False if neither does. */
+import { showFailure } from '@/lib/toasts'
+
+/** Copies text, or says that it could not. The clipboard API is missing on plain http, where the older way still works. */
 export async function copyText(text: string) {
   try {
     await navigator.clipboard.writeText(text)
@@ -13,6 +15,7 @@ export async function copyText(text: string) {
     field.select()
     const copied = document.execCommand('copy')
     field.remove()
+    if (!copied) showFailure('Your browser did not allow copying. Select the text and copy it by hand.')
     return copied
   }
 }

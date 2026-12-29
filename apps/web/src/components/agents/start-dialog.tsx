@@ -3,7 +3,6 @@ import { useQuery } from '@tanstack/react-query'
 import type { LinkProps } from '@tanstack/react-router'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import noteStyles from '@/components/connections/connections.module.css'
-import { messageOf } from '@/components/settings/form-footer'
 import { Button } from '@/components/ui/button/button'
 import { ButtonLink } from '@/components/ui/button-link'
 import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
@@ -11,8 +10,9 @@ import formStyles from '@/components/ui/form-dialog.module.css'
 import { Icon } from '@/components/ui/lib/icons'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
 import { Textarea } from '@/components/ui/textarea/textarea'
+import { useDefaultStatus } from '@/hooks/use-default-status'
 import { type AgentRun, type IssueAgents, type RunPreview, agentsApi, useStartRun } from '@/lib/api/agents'
-import { ApiError } from '@/lib/api/client'
+import { ApiError, messageOf } from '@/lib/api/client'
 import { randomId } from '@/lib/random-id'
 import { useSession, useViewer } from '@/lib/session'
 import { ProtectionNote } from './protection-note'
@@ -169,10 +169,12 @@ export function Blocked({
 
 /** What an agent may do with its issue. Also for one that is sent back to a pull request. */
 export function IssueNote() {
+  const todo = useDefaultStatus('todo')
+  const inProgress = useDefaultStatus('in_progress')
   return (
     <p className={styles.may}>
-      It can read new comments and move the issue between Todo and In progress. Everyone in the workspace can read comments.
-      The agent can post only after opening a repository, and only if every repository offered or opened in this run
+      It can read new comments and move the issue between {todo} and {inProgress}. Everyone in the
+      workspace can read comments. The agent can post only after opening a repository, and only if every repository offered or opened in this run
       and any run it follows is known to be public.
     </p>
   )

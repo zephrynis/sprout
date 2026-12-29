@@ -1,24 +1,17 @@
+import { AppCommands } from '@/components/commands/app-commands'
+import { issueAddressIn } from '@/components/issues/opened-issue'
+import { RefusedIssueDialog } from '@/components/issues/refused-issue'
+import { useKeyAsAddress, useOpenedIssue } from '@/components/issues/use-opened-issue'
 import { CreateTeamDialog } from '@/components/teams/create-team-dialog'
 import { MotionConfig } from 'motion/react'
-import { Menu01Icon } from '@hugeicons/core-free-icons'
-import { Icon } from '@/components/ui/lib/icons'
-import { useLocation } from '@tanstack/react-router'
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { useLocation, useMatches } from '@tanstack/react-router'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Drawer, DrawerContent } from '@/components/ui/drawer/drawer'
+import { Toasts } from '@/components/ui/toasts'
+import { useShortcut } from '@/lib/shortcuts'
+import { NavigationProvider } from './navigation'
 import { Sidebar, type NavKey } from './sidebar'
 import styles from './app-shell.module.css'
-
-const Navigation = createContext<() => void>(() => {})
-export const useOpenNavigation = () => useContext(Navigation)
-
-export function NavigationButton() {
-  const open = useOpenNavigation()
-  return (
-    <button aria-label="Open navigation" className="-ml-2 grid size-10 shrink-0 place-items-center md:hidden" onClick={open}>
-      <Icon icon={Menu01Icon} size={18} />
-    </button>
-  )
-}
 
 const COLLAPSED_KEY = 'sprout.sidebar.collapsed'
 
@@ -45,18 +38,19 @@ export function AppShell({
   }, [collapsed])
 
   const path = useLocation({ select: location => location.pathname })
+  // The page on the screen, which stays until the next one can be shown.
+  const shownPath = useMatches({ select: matches => matches.at(-1)?.pathname ?? '' })
+  const issue = useOpenedIssue(issueAddressIn(shownPath))
+  useKeyAsAddress(issue, path)
   useEffect(() => setNavOpen(false), [path])
-  useEffect(() => {
-    function toggle(event: KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key === 'b') {
-        event.preventDefault()
-        if (matchMedia('(max-width: 767px)').matches) setNavOpen(value => !value)
-        else setCollapsed(value => !value)
-      }
-    }
-    window.addEventListener('keydown', toggle)
-    return () => window.removeEventListener('keydown', toggle)
-  }, [])
+  useShortcut(
+    'sidebar',
+    () => {
+      if (matchMedia('(max-width: 767px)').matches) setNavOpen((value) => !value)
+      else setCollapsed((value) => !value)
+    },
+    { isGlobal: true },
+  )
 
   return (
     <div className={styles.shell} data-collapsed={collapsed || undefined}>
@@ -64,11 +58,11 @@ export function AppShell({
         <Sidebar onCreateTeam={createTeam} active={active} collapsed={collapsed} onToggleCollapsed={() => setCollapsed((value) => !value)} />
       </aside>
       <main className={styles.panel}>
-        <Navigation.Provider value={() => setNavOpen(true)}>
+        <NavigationProvider value={() => setNavOpen(true)}>
           <MotionConfig reducedMotion="user">
-            <div className={styles.screen} key={active ? path : path.split('/')[1]}>{children}</div>
+            <div className={styles.screen} key={issue.address ? issue.screen : active ? shownPath : shownPath.split('/')[1]}>{children}</div>
           </MotionConfig>
-        </Navigation.Provider>
+        </NavigationProvider>
       </main>
 
       <Drawer open={navOpen} onOpenChange={setNavOpen}>
@@ -76,7 +70,12 @@ export function AppShell({
           <Sidebar onCreateTeam={createTeam} active={active} onNavigate={() => setNavOpen(false)} />
         </DrawerContent>
       </Drawer>
+      <AppCommands />
       <CreateTeamDialog open={creating} onOpenChange={setCreating} />
+      <RefusedIssueDialog openedId={issue.id} />
+      <MotionConfig reducedMotion="user">
+        <Toasts />
+      </MotionConfig>
     </div>
   )
 }

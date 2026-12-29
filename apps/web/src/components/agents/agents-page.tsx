@@ -3,16 +3,16 @@ import { useQuery } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import styles from '@/components/connections/connections.module.css'
 import { Notice } from '@/components/connections/notice'
-import { messageOf } from '@/components/settings/form-footer'
 import { SettingsButton } from '@/components/settings/settings-button'
 import { Section, SettingsPlaceholder, row } from '@/components/settings/settings-layout'
 import { Badge } from '@/components/ui/badge/badge'
 import { ButtonAnchor } from '@/components/ui/button-link'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ErrorState } from '@/components/ui/error-state'
 import { Field } from '@/components/ui/field'
 import { Icon } from '@/components/ui/lib/icons'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
-import type { ClaudeAccount, ClaudeSignIn } from '@/lib/api/client'
+import { type ClaudeAccount, type ClaudeSignIn, messageOf } from '@/lib/api/client'
 import {
   agentAccountsQuery,
   useCancelClaudeSignIn,
@@ -101,7 +101,7 @@ function ClaudeCode({ account, isChecking, onCheck }: { account: ClaudeAccount; 
           {disconnect.data.output && (
             <>
               {' '}
-              It said: <span className="wrap-anywhere">{disconnect.data.output}</span>
+              It said: <span className="wrap-anywhere select-text">{disconnect.data.output}</span>
             </>
           )}
         </Notice>
@@ -126,16 +126,7 @@ function ClaudeCode({ account, isChecking, onCheck }: { account: ClaudeAccount; 
             <p className="text-xs text-muted-foreground">{facts}</p>
           </div>
           <div className={styles.actions}>
-            {confirming !== null && confirming === revision ? (
-              <>
-                <SettingsButton variant="danger" compact disabled={disconnect.isPending} onClick={() => remove(confirming)}>
-                  {disconnect.isPending ? 'Disconnecting…' : 'Confirm disconnect'}
-                </SettingsButton>
-                <SettingsButton variant="ghost" compact disabled={disconnect.isPending} onClick={() => setConfirming(null)}>
-                  Cancel
-                </SettingsButton>
-              </>
-            ) : isConnected ? (
+            {isConnected ? (
               <SettingsButton compact disabled={disconnect.isPending} onClick={() => setConfirming(revision)}>
                 Disconnect
               </SettingsButton>
@@ -154,6 +145,16 @@ function ClaudeCode({ account, isChecking, onCheck }: { account: ClaudeAccount; 
           </div>
         </li>
       </ul>
+      {confirming !== null && confirming === revision && (
+        <ConfirmDialog
+          title="Disconnect Claude Code?"
+          description="Its sign-in is deleted here. Agents can’t work for you until you connect it again."
+          confirmLabel="Disconnect"
+          isPending={disconnect.isPending}
+          onConfirm={() => remove(confirming)}
+          onClose={() => setConfirming(null)}
+        />
+      )}
       {(start.isError || disconnect.isError) && (
         <p role="alert" className="text-sm text-destructive">
           {start.isError

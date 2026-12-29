@@ -1,12 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { messageOf } from '@/components/settings/form-footer'
 import { SettingsButton } from '@/components/settings/settings-button'
 import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
 import formStyles from '@/components/ui/form-dialog.module.css'
 import { SearchField } from '@/components/ui/search-field/search-field'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
-import type { ConnectionSummary, Repository } from '@/lib/api/client'
+import { type ConnectionSummary, type Repository, messageOf } from '@/lib/api/client'
 import { repositoriesQuery } from '@/lib/api/queries'
 import styles from './connections.module.css'
 

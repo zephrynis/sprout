@@ -98,11 +98,18 @@ Apps such as MCP clients sign in through OAuth 2.1 with PKCE; see the [MCP serve
 
 A token acts as its owner in the workspace it was created in. Requests made with a token cannot manage tokens or switch workspace; those need a browser session.
 
-### Teams, labels and projects
+### Teams, statuses, labels and projects
 
 | Method and path | Purpose |
 | --- | --- |
 | `GET /teams`, `POST /teams`, `POST /teams/:id/join` | List, create and join teams. Creating takes a `name` and a `key`: the team's ID, 2 to 10 letters and digits, unique in the workspace |
+| `POST /teams/:id/leave` | Leave a team. Its issues, projects and assignments stay as they are. A team whose last member leaves stays too, and can be joined again. Leaving a team you are not in changes nothing |
+| `PATCH /teams/:id` | Change a team's `name`, `icon`, `color` (a hex colour, such as `#22d3ee`) or `closeOnMerge` (whether merging a pull request moves [the issues it closes](pull-requests.md#closing-issues) to Done). The icon is `terminal`, `palette`, `flame`, `lifebuoy`, `coin`, `settings` or `flag`, one emoji, or a `data:` URL (PNG, JPEG or WebP, up to 40 KB). Its `key` cannot be changed |
+| `GET /teams/:id/members` | Who is in a team |
+| `PUT /teams/:id/members/:userId`, `DELETE /teams/:id/members/:userId` | Add someone from the workspace to a team, or take them out. With your own ID, `DELETE` leaves the team. Issues stay assigned to whoever leaves |
+| `GET /statuses`, `POST /statuses` | List the [statuses](#statuses) of the workspace, in order, and add one (`name` and `category`) at the end of its category. Changing them is for owners only |
+| `PATCH /statuses/:id` | Rename a status (`name`), or move it to another `category` or `position` (its place in the list of the category, counted from 0; at the end if it is left out). The `position` that the API returns only gives the order, and can have gaps |
+| `DELETE /statuses/:id` | Delete a status. Its issues move to the first other one of the category. The last one of a category is refused with 409 |
 | `GET /labels`, `POST /labels` | List and create labels |
 | `GET /projects?teamId=` | List projects with their lead, teams and progress (`issueCount`, `doneCount`). With `teamId`: only projects that belong to that team or have issues in it, counting only its issues |
 | `POST /projects` | Create a project: `name`, and optionally `description`, `status`, `leadId`, `targetDate`, `teamIds` |
@@ -111,18 +118,33 @@ A token acts as its owner in the workspace it was created in. Requests made with
 
 ### Issues
 
+Wherever the API takes the key of an issue, such as `ENG-142`, it also takes its `id`. Only [public projects](#public-projects) take nothing but keys.
+
 | Method and path | Purpose |
 | --- | --- |
-| `GET /issues?teamId=&projectId=&parentKey=` | List issues, optionally for one team, one project or the sub-issues of one issue. Each has its `parent` (`key`, `title` and `status`, or null) and how many sub-issues it has (`subIssueCount`, `subIssueDoneCount`) |
-| `POST /issues` | Create an issue. With `parentKey` it becomes a [sub-issue](#sub-issues) |
-| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue. Reading includes its linked pull requests and its `subIssues` (`key`, `title`, `status`, `priority` and `assignee`). Changing `parentKey` moves it under another issue, or under none with null. Moving an issue into a public project needs a browser session and `confirmPublic: true`. An entry of its `activity` that has an `agentRunId`, also a reply, was made by an agent for the `actor`, in that run |
-| `POST /issues/:key/comments` | Add a comment, or a reply with `parentId` |
+| `GET /issues?teamId=&projectId=&parentKey=` | List issues, optionally for one team, one project or the sub-issues of one issue. Each has its `parent` (`id`, `key`, `title` and `status`, or null) and how many sub-issues it has (`subIssueCount`, `subIssueDoneCount`) |
+| `POST /issues` | Create an issue. With `parentKey` it becomes a [sub-issue](#sub-issues). It gets the `id` you send, if any, which has to be a new UUID. Sending the same one again, whatever else the request says, changes nothing and answers 200 instead of 201, with the issue as it is now. 409 `id_taken` if anything else has that id |
+| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue. Reading includes its linked pull requests and its `subIssues` (`id`, `key`, `title`, `status`, `statusName`, `priority` and `assignee`). Changing `parentKey` moves it under another issue, or under none with null. Moving an issue into a public project needs a browser session and `confirmPublic: true`. An entry of its `activity` that has an `agentRunId`, also a reply, was made by an agent for the `actor`, in that run |
+| `POST /issues/:key/comments` | Add a comment, or a reply with `parentId`. `attachmentIds` names up to 20 files that were uploaded for it; `body` can then be empty |
+| `POST /issues/:key/attachments` | Start uploading a file for a comment on this issue: `name` and `size` in bytes, at most 25 MB. Answers with its `id` and an `uploadUrl` |
+| `PUT <uploadUrl>` | Send the file itself, with the content type `application/octet-stream`. If the address starts with `/api`, it needs the session or token like any other. Otherwise it is one in a bucket that works for five minutes, and must not get them. A file that no comment names within a day is removed |
+| `GET /issues/:key/attachments/:id` | One attached file, or a redirect to it. Its address is the `url` of an entry in a comment's `attachments`, which is null for those from before files were kept |
+
+#### Mentions
+
+`@username` in a comment, or in the description of an issue, mentions the member with that username and notifies them. Those between backticks or in a fenced block of code do not count, and neither do people outside the workspace. When a description changes, only those it did not mention before are notified. The `activity` then has an entry `mentioned`, with their usernames as the `target`.
+
+#### Statuses
+
+Every status belongs to a category: `backlog`, `todo`, `in_progress` or `done`. An issue has the category as its `status`, and which of the workspace's statuses it is as `statusId`, `statusName` and `statusPosition`. Issues count as done by category. Moving a status to another category changes the `status` of its issues along with it, but adds nothing to their `activity`.
+
+To create or move an issue, send a `statusId`. With only a category as the `status`, it gets the first status of that category, unless it is in the category already. A new issue without either gets the first one of `todo`.
 
 #### Sub-issues
 
 A sub-issue is an ordinary issue with a parent, which can be in another team of the same workspace. There is only one level. A `parentKey` is refused with 400 if:
 
-- no issue in the workspace has that key
+- no issue in the workspace has that key or id
 - it is the issue itself, or a sub-issue
 - the issue to be moved has sub-issues itself
 
@@ -137,7 +159,7 @@ Anyone can read these, without a session. They are the only thing that a visitor
 | `GET /public/projects/:id` | The project with its lead, teams and progress, and up to 500 of its issues, open ones first. `truncated` says if there are more |
 | `GET /public/projects/:id/issues/:key` | One issue with its description, activity, comments and linked pull requests. Those in private repositories are left out, and so are those that only mention the issue, unless they were merged or opened with an account that is connected to the workspace. `isAgent` marks what an agent did for the `actor` |
 
-People are shown by name only. Parents and sub-issues are left out, also from the `activity`, as they can be outside the project.
+People are shown by name only. Parents and sub-issues are left out, also from the `activity`, as they can be outside the project. So are the entries about [mentions](#mentions).
 
 ### Pull requests
 
@@ -151,9 +173,9 @@ See [Pull requests](pull-requests.md). Members can read those of the repositorie
 | `GET /repositories/:id/branches` | Its branches, as your own account sees them |
 | `GET /pull-requests?view=&state=&repositoryId=` | List them. `view` is `review`, `created` or `all`; `state` a list of `draft`, `open`, `merged` and `closed`, the first two unless given |
 | `GET /pull-requests/find?url=` | The one at an address of the host |
-| `GET /pull-requests/:id`, `POST /pull-requests/:id/sync` | What Sprout knows of one; read it again now |
+| `GET /pull-requests/:id`, `POST /pull-requests/:id/sync` | What Sprout knows of one, with the `issues` it is about (`id`, `key`, `title`, `status`, and `closes`: whether merging it moves that to Done); read it again now |
 | `GET /pull-requests/:id/conversation`, `.../checks`, `.../files`, `.../files/contents?path=&sha=` | Live from the host, or as it was at most a minute ago. If the host says no, the answer is 404 `gone` or 502 `refused`; if it cannot be reached, 502 `provider_failed`. What people wrote is passed on as it is: treat it as untrusted. In a conversation, `agent` is set for a review that [an agent](agents-reviews.md) wrote, and `isByAgent` for its comments on lines |
-| `GET /pull-requests/account` | Whether you have connected an account at a code host: `{ hasAccount }` |
+| `GET /pull-requests/account` | Your accounts at code hosts: `{ hasAccount, accounts }`, each with its `integrationId` and `accountId` |
 | `PUT /pull-requests/:id/issues/:key`, `DELETE /pull-requests/:id/issues/:key` | Link and unlink an issue |
 | `PUT /pull-requests/:id/reviewed` | Mark a file as reviewed (session) |
 | `GET /pull-requests/:id/abilities`, `.../choices`, `PUT .../account` | What you may do there; reviewers and labels to choose from; which of your accounts to use (session) |
@@ -210,7 +232,7 @@ Every request here needs the header `X-Sprout-Viewer: <user id>.<workspace id>`:
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /notifications` | The signed-in user's inbox, newest first. `agentRunId` is set if an agent did it for the `actor`. With `?include=pull_requests` also those about pull requests, which have `pullRequest` and `event` instead of `issue`, and with `?include=pull_requests,agents` those about agents' runs you started, which have `run` and `event` (`finished`, `failed` or `needs_you`) |
+| `GET /notifications` | The signed-in user's inbox, newest first. The `type` of those about issues is `assignment`, `mention`, `comment` or `status`, and `eventId` is the entry in the issue's `activity` that it is about. `agentRunId` is set if an agent did it for the `actor`. With `?include=pull_requests` also those about pull requests, which have `pullRequest` and `event` instead of `issue`, and with `?include=pull_requests,agents` those about agents' runs you started, which have `run` and `event` (`finished`, `failed` or `needs_you`) |
 | `PATCH /notifications/:id` | Mark one read or unread |
 | `POST /notifications/read-all` | Mark all read |
 | `DELETE /notifications/:id` | Delete one |

@@ -15,6 +15,7 @@ import { db } from '../db/client.ts'
 import { agentAccounts, agentReviews, agentRunBranches, agentRunEvents, agentRunRepositories, agentRuns, agentRunsAtRunner, pullRequestActions, repositories } from '../db/schema.ts'
 import { ApiError } from '../http.ts'
 import { notifyOfRun } from '../notify.ts'
+import { lockHeads } from '../sync/heads.ts'
 import { type Claimed, ClaimLost, type Run, mine, mustHoldClaim, save, whileMine } from './claim.ts'
 import { textOf } from './log.ts'
 import { CannotFetch, readToFetch, tokenToFetch } from './opening.ts'
@@ -70,8 +71,9 @@ export async function admit() {
       .from(agentRuns)
       .where(eq(agentRuns.state, 'queued'))
       .orderBy(asc(agentRuns.createdAt), asc(agentRuns.id))
+    const workspaceIds: string[] = []
     for (const run of waiting) {
-      if (active.length >= runsAtOnce()) return
+      if (active.length >= runsAtOnce()) break
       const isTaken = active.some(
         ({ starterId, issueId }) => (run.starterId && starterId === run.starterId) || (run.issueId && issueId === run.issueId),
       )
@@ -82,12 +84,14 @@ export async function admit() {
         .set({ state: 'preparing', startedAt: now, dueAt: now })
         // Someone may be stopping it right now.
         .where(and(eq(agentRuns.id, run.id), eq(agentRuns.state, 'queued')))
-        .returning({ id: agentRuns.id })
+        .returning({ workspaceId: agentRuns.workspaceId })
       if (!started) continue
+      workspaceIds.push(started.workspaceId)
       // From here on the runner may hear of it.
       await tx.insert(agentRunsAtRunner).values({ runId: run.id }).onConflictDoNothing()
       active.push(run)
     }
+    await lockHeads(tx, workspaceIds)
   })
 }
 

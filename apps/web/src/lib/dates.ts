@@ -13,6 +13,12 @@ export function toISODate(date: Date) {
 
 export const todayISO = () => toISODate(new Date())
 
+/** Moves by whole months and keeps the day, clamped to the shorter month: January 31 plus one month is February 28. */
+export function shiftMonths(date: Date, amount: number) {
+  const lastDay = new Date(date.getFullYear(), date.getMonth() + amount + 1, 0).getDate()
+  return new Date(date.getFullYear(), date.getMonth() + amount, Math.min(date.getDate(), lastDay))
+}
+
 /** Formats a `YYYY-MM-DD` deadline for display, e.g. "Dec 20". */
 export const formatDeadline = (deadline: string) => deadlineFormat.format(fromISODate(deadline))
 

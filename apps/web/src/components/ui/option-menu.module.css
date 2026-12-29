@@ -1,18 +1,30 @@
-/* Menus (Arc's dropdown stylesheet, tuned like the sidebar's) */
-.menu { font-family: var(--font-body); letter-spacing: var(--tracking-body); }
-:root .menu[role="menu"] { min-width: max(220px, var(--radix-dropdown-menu-trigger-width)); }
-.item[data-highlighted] { background: var(--surface-muted); }
-.item[data-state="checked"] .label { color: var(--foreground); }
-.icon { justify-content: center; }
-.label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.count { flex: none; color: var(--text-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-.check { display: inline-flex; width: 16px; flex: none; color: var(--link-accent); }
-.item:not([data-state="checked"])::after { width: 16px; flex: none; content: ""; }
-.heading { padding: 6px 8px 4px; color: var(--text-muted); font-size: var(--text-xs); font-weight: 500; }
-.empty { margin: 0; padding: 6px 8px; color: var(--text-muted); font-size: var(--text-sm); }
-.avatar { width: 22px !important; height: 22px !important; margin-inline: -3px; font-size: 9px; }
-.item:has(.avatar) .icon { width: 22px; }
-.icon .avatar svg { width: 11px; height: 11px; }
+/* Grows from what opened it, and is gone sooner than it came. */
+.popover {
+  z-index: 60;
+  display: flex;
+  width: max-content;
+  min-width: max(220px, var(--radix-popover-trigger-width, 0px));
+  max-width: min(340px, var(--radix-popover-content-available-width));
+  max-height: min(420px, var(--radix-popover-content-available-height));
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--overlay-border);
+  border-radius: var(--radius-panel);
+  background: var(--overlay);
+  box-shadow: var(--shadow-raised);
+  color: var(--foreground);
+  outline: none;
+  transform-origin: var(--radix-popover-content-transform-origin);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .popover:not([data-instant]) { animation: popover-in 120ms var(--ease-enter); }
+  .popover[data-state="closed"] { animation: popover-out 80ms linear forwards; }
+}
+@keyframes popover-in { from { opacity: 0; scale: .98; } }
+@keyframes popover-out { to { opacity: 0; } }
+
+.avatar { width: 20px !important; height: 20px !important; font-size: 9px; }
+.avatar svg { width: 11px; height: 11px; }
 .create { display: grid; gap: 4px; padding: 4px; }
 .createRow { display: flex; align-items: center; gap: 4px; }
 .input {
@@ -21,7 +33,7 @@
   flex: 1;
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--foreground);
   font: inherit;
@@ -37,7 +49,7 @@
   flex: none;
   place-items: center;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;

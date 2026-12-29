@@ -1,14 +1,11 @@
-import { UserIcon } from '@hugeicons/core-free-icons'
-import { useQuery } from '@tanstack/react-query'
+import { Folder01Icon, Globe02Icon, UserIcon } from '@hugeicons/core-free-icons'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Icon } from '@/components/ui/lib/icons'
-import { NONE, PickMenu, type MenuOption } from '@/components/ui/option-menu'
+import { NONE, type MenuOption } from '@/components/ui/option-menu'
 import menuStyles from '@/components/ui/option-menu.module.css'
-import { membersQuery } from '@/lib/api/queries'
-import type { IssuePriority, IssueStatus, Named, Person } from '@/lib/types'
+import type { Project } from '@/lib/api/client'
+import type { Named, WorkspaceStatus } from '@/lib/types'
 import {
-  ISSUE_STATUS_LABEL,
-  ISSUE_STATUS_ORDER,
   PRIORITY_LABEL,
   PRIORITY_ORDER,
   PriorityGlyph,
@@ -16,12 +13,12 @@ import {
 } from './issue-meta'
 import styles from './issue-pickers.module.css'
 
-export const statusOptions = (counts?: Record<string, number>): MenuOption[] =>
-  ISSUE_STATUS_ORDER.map((status) => ({
-    value: status,
-    label: ISSUE_STATUS_LABEL[status],
-    icon: <StatusGlyph status={status} />,
-    count: counts?.[status],
+export const statusOptions = (statuses: WorkspaceStatus[], counts?: Record<string, number>): MenuOption[] =>
+  statuses.map(({ id, name, category }) => ({
+    value: id,
+    label: name,
+    icon: <StatusGlyph status={category} />,
+    count: counts?.[id],
   }))
 
 export const priorityOptions = (): MenuOption[] =>
@@ -30,6 +27,27 @@ export const priorityOptions = (): MenuOption[] =>
     label: PRIORITY_LABEL[priority],
     icon: <PriorityGlyph priority={priority} />,
   }))
+
+/** Given a team, its projects go before the others, and the chosen one before them all. */
+export function projectOptions(projects: Project[], team?: Named, chosenId?: string): MenuOption[] {
+  const isOwn = (project: Project) => project.teams.some(({ id }) => id === team?.id)
+  const chosen = team && projects.find(({ id }) => id === chosenId)
+  const rest = projects.filter((project) => project !== chosen)
+  const own = rest.filter(isOwn)
+  const option = (group?: string) => ({ id, name, publicSince }: Project) => ({
+    value: id,
+    label: name,
+    icon: <Icon icon={publicSince ? Globe02Icon : Folder01Icon} />,
+    note: publicSince ? 'Public' : undefined,
+    group,
+  })
+  return [
+    { value: NONE, label: 'No project', icon: <Icon icon={Folder01Icon} /> },
+    ...(chosen ? [chosen] : []).map(option()),
+    ...own.map(option(`Projects of ${team?.name}`)),
+    ...rest.filter((project) => !isOwn(project)).map(option(team && 'Other projects')),
+  ]
+}
 
 /** Stands in for the avatar where nobody is chosen. */
 export function UnassignedMark({ className }: { className?: string }) {
@@ -50,75 +68,4 @@ export function peopleOptions(people: Named[], counts?: Record<string, number>):
       count: counts?.[person.id],
     })),
   ]
-}
-
-/* Row pickers: just the value's glyph in a square button. The name is read out and shown in a tooltip-like title. */
-
-export function StatusPicker({ value, onChange }: { value: IssueStatus; onChange: (value: IssueStatus) => void }) {
-  const label = ISSUE_STATUS_LABEL[value]
-  return (
-    <PickMenu
-      label="Status"
-      options={statusOptions()}
-      value={value}
-      onChange={(next) => next !== value && onChange(next as IssueStatus)}
-      trigger={
-        <button type="button" className={styles.cellButton} aria-label={`Status: ${label}. Change status`} title={label}>
-          <StatusGlyph status={value} />
-        </button>
-      }
-    />
-  )
-}
-
-export function PriorityPicker({ value, onChange }: { value: IssuePriority; onChange: (value: IssuePriority) => void }) {
-  const label = PRIORITY_LABEL[value]
-  return (
-    <PickMenu
-      label="Priority"
-      options={priorityOptions()}
-      value={value}
-      onChange={(next) => next !== value && onChange(next as IssuePriority)}
-      trigger={
-        <button
-          type="button"
-          className={styles.cellButton}
-          aria-label={`Priority: ${label}. Change priority`}
-          title={label}
-        >
-          <PriorityGlyph priority={value} />
-        </button>
-      }
-    />
-  )
-}
-
-export function AssigneePicker({ value, onChange }: { value: Person | null; onChange: (value: Named | null) => void }) {
-  const members = useQuery(membersQuery).data ?? []
-  // Keep the current assignee listed (and ticked) even if the member list has not loaded yet.
-  const people = value?.id && !members.some((member) => member.id === value.id) ? [{ id: value.id, name: value.name }, ...members] : members
-  const name = value?.name ?? 'Unassigned'
-  return (
-    <PickMenu
-      label="Assignee"
-      align="end"
-      options={peopleOptions(people)}
-      value={value?.id ?? NONE}
-      onChange={(id) => {
-        if (id === (value?.id ?? NONE)) return
-        const person = people.find((member) => member.id === id)
-        onChange(person ? { id: person.id, name: person.name } : null)
-      }}
-      trigger={
-        <button
-          type="button"
-          className={`${styles.cellButton} ${styles.assigneeButton}`}
-          aria-label={`Assignee: ${name}. Change assignee`}
-          title={name}
-        >
-          {value ? <Avatar name={value.name} size="sm" className={styles.avatar} /> : <UnassignedMark />}
-        </button>
-      }
-    />
-  )
 }

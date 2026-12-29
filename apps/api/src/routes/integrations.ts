@@ -21,10 +21,11 @@ import { callbackAddress, returnOrigin } from '../connections/oauth.ts'
 import { findProvider, listProviders } from '../connections/registry.ts'
 import { asApiError } from '../connections/service.ts'
 import { db } from '../db/client.ts'
-import { type IntegrationConfig, connections, integrations, oidcProviders, repositories } from '../db/schema.ts'
+import { type IntegrationConfig, agentRunRepositories, agentRuns, connections, integrations, oidcProviders, repositories } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
 import { actionsEnabled } from '../pulls/acting.ts'
 import { secretKeyId, secretKeys } from '../secrets.ts'
+import { lockHeads } from '../sync/heads.ts'
 import { isUniqueViolation } from './auth.ts'
 
 const fields = {
@@ -241,7 +242,16 @@ export const integrationRoutes = new Hono<AppEnv>()
   /** Removes the integration and every connection to it. */
   .delete('/:id', async (c) => {
     const integration = await findIntegration(c.req.param('id'))
-    await db.delete(integrations).where(eq(integrations.id, integration.id))
+    await db.transaction(async (tx) => {
+      const shown = await tx.select({ workspaceId: repositories.workspaceId }).from(repositories).where(eq(repositories.integrationId, integration.id))
+      const used = await tx
+        .select({ workspaceId: agentRuns.workspaceId })
+        .from(agentRunRepositories)
+        .innerJoin(agentRuns, eq(agentRuns.id, agentRunRepositories.runId))
+        .where(eq(agentRunRepositories.integrationId, integration.id))
+      await tx.delete(integrations).where(eq(integrations.id, integration.id))
+      await lockHeads(tx, [...shown, ...used].map(({ workspaceId }) => workspaceId))
+    })
     return c.body(null, 204)
   })
 

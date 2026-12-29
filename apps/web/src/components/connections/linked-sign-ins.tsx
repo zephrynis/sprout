@@ -1,11 +1,12 @@
 import { IconKeyFilled } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { messageOf } from '@/components/settings/form-footer'
 import { SettingsButton } from '@/components/settings/settings-button'
 import { Section, row } from '@/components/settings/settings-layout'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ErrorState } from '@/components/ui/error-state'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
+import { messageOf } from '@/lib/api/client'
 import { linkedSignInsQuery, useLinkSignIn, useUnlinkSignIn } from '@/lib/api/queries'
 import { fullDate } from '@/lib/dates'
 import styles from './connections.module.css'
@@ -15,8 +16,7 @@ export function LinkedSignIns() {
   const signIns = useQuery(linkedSignInsQuery)
   const link = useLinkSignIn()
   const unlink = useUnlinkSignIn()
-  /** The sign-in whose Unlink button was pressed once and is waiting for confirmation. */
-  const [confirming, setConfirming] = useState<string | null>(null)
+  const [unlinking, setUnlinking] = useState<{ id: string; name: string } | null>(null)
 
   return (
     <Section title="Sign-in" description="Ways to sign in to this Sprout account, besides a password.">
@@ -40,39 +40,11 @@ export function LinkedSignIns() {
                   {identity.name}
                   {!identity.enabled && <span className="font-normal text-muted-foreground"> (turned off)</span>}
                 </p>
-                <p className="text-xs text-muted-foreground">
-                  {confirming === identity.id
-                    ? `Signing in with ${identity.name} later links it again, if it has the same verified email.`
-                    : `Linked ${fullDate(identity.createdAt)}`}
-                </p>
+                <p className="text-xs text-muted-foreground">Linked {fullDate(identity.createdAt)}</p>
               </div>
-              <div className={styles.actions}>
-                {confirming === identity.id ? (
-                  <>
-                    <SettingsButton
-                      variant="danger"
-                      compact
-                      disabled={unlink.isPending}
-                      onClick={() => unlink.mutate(identity.id, { onSettled: () => setConfirming(null) })}
-                    >
-                      Confirm unlink
-                    </SettingsButton>
-                    <SettingsButton variant="ghost" compact onClick={() => setConfirming(null)}>
-                      Cancel
-                    </SettingsButton>
-                  </>
-                ) : (
-                  <SettingsButton
-                    compact
-                    onClick={() => {
-                      unlink.reset()
-                      setConfirming(identity.id)
-                    }}
-                  >
-                    Unlink
-                  </SettingsButton>
-                )}
-              </div>
+              <SettingsButton compact onClick={() => setUnlinking(identity)}>
+                Unlink
+              </SettingsButton>
             </li>
           ))}
           {signIns.data.available.map((provider) => (
@@ -96,13 +68,24 @@ export function LinkedSignIns() {
           ))}
         </ul>
       )}
-      {(link.isError || unlink.isError) && (
+      {link.isError && (
         <p role="alert" className="text-sm text-destructive">
-          {messageOf(
-            link.error ?? unlink.error,
-            link.isError ? 'That provider cannot be reached right now. Try again later.' : 'That could not be unlinked. Try again.',
-          )}
+          {messageOf(link.error, 'That provider cannot be reached right now. Try again later.')}
         </p>
+      )}
+      {unlinking && (
+        <ConfirmDialog
+          title={`Unlink ${unlinking.name}?`}
+          description={`Signing in with ${unlinking.name} later links it again, if it has the same verified email.`}
+          error={unlink.isError && messageOf(unlink.error, 'That could not be unlinked. Try again.')}
+          confirmLabel="Unlink"
+          isPending={unlink.isPending}
+          onConfirm={() => unlink.mutate(unlinking.id, { onSuccess: () => setUnlinking(null) })}
+          onClose={() => {
+            setUnlinking(null)
+            unlink.reset()
+          }}
+        />
       )}
     </Section>
   )

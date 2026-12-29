@@ -42,6 +42,10 @@ FROM base AS api-prod
 ENV NODE_ENV=production
 COPY apps/api apps/api
 WORKDIR /repo/apps/api
+# Attachments, unless they are kept in a bucket.
+ENV SPROUT_ATTACHMENTS_DIR=/data
+RUN mkdir /data && chown node:node /data
+VOLUME /data
 USER node
 EXPOSE 3000
 CMD ["node", "src/index.ts"]

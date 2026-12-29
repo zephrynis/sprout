@@ -1,9 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
 import { createFileRoute, retainSearchParams } from '@tanstack/react-router'
 import { ISSUE_SEARCH_KEYS, changeIssueSearch, readIssueSearch } from '@/components/issues/issue-search'
 import { IssuesPage } from '@/components/issues/issues-page'
-import { teamsQuery } from '@/lib/api/queries'
-import { findTeam } from './teams.$teamKey'
+import { useTeam } from '@/lib/sync'
 
 export const Route = createFileRoute('/_app/teams/$teamKey/issues')({
   validateSearch: readIssueSearch,
@@ -17,7 +15,7 @@ function TeamIssuesPage() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   // The layout route only renders this page once the team is known to exist.
-  const team = findTeam(useQuery(teamsQuery).data, teamKey)
+  const team = useTeam(teamKey)
   if (!team) return null
   // Keyed so nothing half-typed is carried over when moving between teams.
   return (

@@ -28,7 +28,9 @@ services:
       PORT: "3000"
       # Development only: this key is public. It decodes to "development-only-key-not-secret!".
       SPROUT_SECRET_KEY: ZGV2ZWxvcG1lbnQtb25seS1rZXktbm90LXNlY3JldCE=
+      SPROUT_ATTACHMENTS_DIR: /data
     volumes:
+      - attachments:/data
       - .:/repo
       - /repo/node_modules
       - /repo/apps/web/node_modules
@@ -49,4 +51,5 @@ services:
       - db-data:/var/lib/postgresql/data
 
 volumes:
+  attachments:
   db-data:

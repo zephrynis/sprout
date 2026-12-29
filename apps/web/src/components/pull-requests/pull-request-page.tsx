@@ -1,32 +1,42 @@
 import {
-  AlertCircleIcon,
-  ArrowLeft01Icon,
   ArrowUpRight01Icon,
-  Cancel01Icon,
   GitPullRequestClosedIcon,
   GitPullRequestDraftIcon,
-  InformationCircleIcon,
-  Menu01Icon,
-  MoreHorizontalIcon,
   RefreshIcon,
   Search01Icon,
 } from '@hugeicons/core-free-icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { Suspense, lazy, useEffect, useState } from 'react'
-import { ActionItem, ActionMenu, ActionSeparator } from '@/components/inbox/action-menu'
-import { messageOf } from '@/components/settings/form-footer'
+import {
+  BackLink,
+  BottomActions,
+  CrumbSeparator,
+  CurrentCrumb,
+  DetailHeader,
+  DetailLoading,
+  DetailPage,
+  HeaderActions,
+  HeaderMenuButton,
+  Placeholder,
+  detailState,
+  detailTitle,
+} from '@/components/page/detail-page'
+import { PageNotice } from '@/components/page/page-notice'
+import { ActionItem, ActionMenu, ActionSeparator } from '@/components/ui/action-menu'
 import { Button } from '@/components/ui/button/button'
-import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { EmptyState } from '@/components/ui/empty-state/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { Icon } from '@/components/ui/lib/icons'
 import SegmentedControl from '@/components/ui/segmented-control/segmented-control'
-import { NotFoundError } from '@/lib/api/client'
-import { type PullRequest, preloadFiles, pullRequestQuery, useRefreshPullRequest } from '@/lib/api/pull-requests'
+import { NotFoundError, messageOf } from '@/lib/api/client'
+import { type PullRequest, type PullRequestSummary, preloadFiles, pullRequestQuery, useRefreshPullRequest } from '@/lib/api/pull-requests'
+import { usePullRequest, useSyncStatus } from '@/lib/sync'
 import { AccountChanged, ActingAs } from './acting-as'
 import { loadDiffTab } from './load-diff-tab'
 import { MergeDialog, type MergeKind } from './merge-dialog'
-import { Overview } from './overview'
+import { Overview, PullFacts } from './overview'
 import styles from './pull-request-page.module.css'
 import { ReviewDialog } from './review-dialog'
 import { useReviewDraft } from './review-draft'
@@ -41,7 +51,53 @@ const savesData = () => (navigator as { connection?: { saveData?: boolean } }).c
 
 export type PullTab = 'overview' | 'diff'
 
-function Loaded({ pull, tab, file, onOpenNavigation }: { pull: PullRequest; tab: PullTab; file?: string; onOpenNavigation: () => void }) {
+/** `pull` is undefined while nothing is known about it. */
+function Crumbs({ pull }: { pull?: PullRequestSummary }) {
+  return (
+    <>
+      <BackLink to="/pull-requests" aria-label="Back to pull requests">
+        Pull requests
+      </BackLink>
+      {pull && (
+        <>
+          <CrumbSeparator />
+          <span className={styles.crumbRepository} title={pull.repository.name}>
+            {pull.repository.name}
+          </span>
+          <CurrentCrumb>#{pull.number}</CurrentCrumb>
+        </>
+      )}
+    </>
+  )
+}
+
+/** While it is being read: what the copy of the workspace has of it. */
+function Loading({ pullRequestId, tab }: { pullRequestId: string; tab: PullTab }) {
+  const known = usePullRequest(pullRequestId)
+  return (
+    <DetailPage title={known ? `#${known.number} ${known.title}` : 'Pull request'}>
+      <DetailHeader isFull crumbs={<Crumbs pull={known} />} />
+      <DetailLoading
+        label="Loading pull request"
+        head={
+          known &&
+          tab === 'overview' && (
+            <>
+              <h1 className={detailTitle}>{known.title}</h1>
+              <PullFacts pull={known} />
+              <div className={styles.loadingText}>
+                <Placeholder width="92%" />
+                <Placeholder width="78%" />
+              </div>
+            </>
+          )
+        }
+      />
+    </DetailPage>
+  )
+}
+
+function Loaded({ pull, tab, file }: { pull: PullRequest; tab: PullTab; file?: string }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const actions = usePull(pull)
@@ -78,7 +134,7 @@ function Loaded({ pull, tab, file, onOpenNavigation }: { pull: PullRequest; tab:
   const mainActions = (
     <>
       {actions.can('review') && (
-        <Button size="sm" variant="secondary" className={styles.button} disabled={actions.isBusy} onClick={() => setIsReviewing(true)}>
+        <Button size="sm" variant="secondary" disabled={actions.isBusy} onClick={() => setIsReviewing(true)}>
           {waiting > 0 ? `Review (${waiting})` : 'Review'}
         </Button>
       )}
@@ -86,7 +142,6 @@ function Loaded({ pull, tab, file, onOpenNavigation }: { pull: PullRequest; tab:
         <Button
           size="sm"
           data-primary=""
-          className={styles.button}
           title={merge.reason ?? undefined}
           disabled={actions.isBusy || merge.reason !== null || actions.hasNewCommits}
           onClick={() => setMerging('merge')}
@@ -99,25 +154,7 @@ function Loaded({ pull, tab, file, onOpenNavigation }: { pull: PullRequest; tab:
 
   return (
     <>
-      <header className={styles.header}>
-        <Button variant="ghost" size="sm" iconOnly className={styles.menuButton} aria-label="Open navigation" onClick={onOpenNavigation}>
-          <Icon icon={Menu01Icon} size={18} />
-        </Button>
-        <nav aria-label="Breadcrumb" className={styles.crumbs}>
-          <Link to="/pull-requests" className={styles.back} aria-label="Back to pull requests">
-            <Icon icon={ArrowLeft01Icon} size={16} />
-            <span>Pull requests</span>
-          </Link>
-          <span className={styles.crumbSep} aria-hidden="true">
-            /
-          </span>
-          <span className={styles.crumbRepository} title={pull.repository.name}>
-            {pull.repository.name}
-          </span>
-          <span className={styles.crumbNumber} aria-current="page">
-            #{pull.number}
-          </span>
-        </nav>
+      <DetailHeader isFull crumbs={<Crumbs pull={pull} />}>
         <SegmentedControl
           label="View"
           fullWidth
@@ -135,15 +172,8 @@ function Loaded({ pull, tab, file, onOpenNavigation }: { pull: PullRequest; tab:
         />
         <div className={styles.headerActions}>
           <ActingAs pull={pull} actions={actions} />
-          <span className={styles.wide}>{mainActions}</span>
-          <ActionMenu
-            label="More"
-            trigger={
-              <button type="button" className={styles.iconButton} aria-label="More">
-                <Icon icon={MoreHorizontalIcon} size={18} />
-              </button>
-            }
-          >
+          <HeaderActions>{mainActions}</HeaderActions>
+          <ActionMenu label="More" trigger={<HeaderMenuButton label="More" />}>
             {pull.url && (
               <ActionItem icon={<Icon icon={ArrowUpRight01Icon} size={16} />} onSelect={() => window.open(pull.url!, '_blank', 'noopener,noreferrer')}>
                 Open on {host}
@@ -173,36 +203,22 @@ function Loaded({ pull, tab, file, onOpenNavigation }: { pull: PullRequest; tab:
             )}
           </ActionMenu>
         </div>
-      </header>
+      </DetailHeader>
 
       {actions.hasNewCommits && (
-        <p role="status" className={styles.notice}>
-          <Icon icon={InformationCircleIcon} size={16} />
-          <span>New commits have arrived. What you see is the version from before them.</span>
-          <button type="button" className={styles.noticeAction} onClick={actions.showNewest}>
-            Show the newest
-          </button>
-        </p>
+        <PageNotice action={{ label: 'Show the newest', onClick: actions.showNewest }}>
+          New commits have arrived. What you see is the version from before them.
+        </PageNotice>
       )}
       {actions.accountChangedTo && (
-        <p role="alert" className={styles.notice} data-tone="error">
-          <Icon icon={AlertCircleIcon} size={16} />
-          <span>
-            You now act as {actions.accountChangedTo.name}, not {actions.account?.name}. Nothing can be sent from here until you agree to that.
-          </span>
-          <button type="button" className={styles.noticeAction} onClick={() => actions.acceptAccount(actions.accountChangedTo!)}>
-            Go on as {actions.accountChangedTo.name}
-          </button>
-        </p>
+        <PageNotice tone="error" action={{ label: `Go on as ${actions.accountChangedTo.name}`, onClick: () => actions.acceptAccount(actions.accountChangedTo!) }}>
+          You now act as {actions.accountChangedTo.name}, not {actions.account?.name}. Nothing can be sent from here until you agree to that.
+        </PageNotice>
       )}
       {actions.notice && (
-        <p role={actions.notice.tone === 'error' ? 'alert' : 'status'} className={styles.notice} data-tone={actions.notice.tone}>
-          <Icon icon={actions.notice.tone === 'error' ? AlertCircleIcon : InformationCircleIcon} size={16} />
-          <span>{actions.notice.text}</span>
-          <button type="button" className={styles.noticeClose} aria-label="Dismiss" onClick={() => actions.setNotice(null)}>
-            <Icon icon={Cancel01Icon} size={16} />
-          </button>
-        </p>
+        <PageNotice tone={actions.notice.tone} onDismiss={() => actions.setNotice(null)}>
+          {actions.notice.text}
+        </PageNotice>
       )}
 
       {tab === 'overview' ? (
@@ -213,36 +229,24 @@ function Loaded({ pull, tab, file, onOpenNavigation }: { pull: PullRequest; tab:
         </Suspense>
       )}
 
-      {(actions.can('review') || merge) && <div className={styles.bottomBar}>{mainActions}</div>}
+      {(actions.can('review') || merge) && <BottomActions>{mainActions}</BottomActions>}
 
       <MergeDialog kind={merging} pull={pull} actions={actions} onClose={() => setMerging(null)} />
       <ReviewDialog open={isReviewing} onClose={() => setIsReviewing(false)} actions={actions} review={review} />
-      <Dialog open={isClosing} onOpenChange={setIsClosing}>
-        <DialogContent
-          title={`Close #${pull.number}?`}
-          description={`It is closed on ${host} as ${actions.account?.name ?? 'you'}, without being merged. Its branch stays, and it can be reopened.`}
-          className={styles.confirm}
-        >
-          <AccountChanged from={actions.account} to={actions.accountChangedTo} onAccept={actions.acceptAccount} />
-          <div className={styles.confirmActions}>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setIsClosing(false)}>
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="danger"
-              size="sm"
-              disabled={actions.isBusy}
-              onClick={() => {
-                setIsClosing(false)
-                void actions.run({ kind: 'close' })
-              }}
-            >
-              Close pull request
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={isClosing}
+        onClose={() => setIsClosing(false)}
+        title={`Close #${pull.number}?`}
+        description={`It is closed on ${host} as ${actions.account?.name ?? 'you'}, without being merged. Its branch stays, and it can be reopened.`}
+        confirmLabel="Close pull request"
+        isDisabled={actions.isBusy}
+        onConfirm={() => {
+          setIsClosing(false)
+          void actions.run({ kind: 'close' })
+        }}
+      >
+        <AccountChanged from={actions.account} to={actions.accountChangedTo} onAccept={actions.acceptAccount} />
+      </ConfirmDialog>
     </>
   )
 }
@@ -252,62 +256,42 @@ export function PullRequestPage({
   pullRequestId,
   tab,
   file,
-  onOpenNavigation,
 }: {
   pullRequestId: string
   tab: PullTab
   /** A file to go to in the diff. */
   file?: string
-  onOpenNavigation: () => void
 }) {
   const navigate = useNavigate()
-  const pull = useQuery(pullRequestQuery(pullRequestId))
+  const pull = useQuery(pullRequestQuery(pullRequestId, useSyncStatus().isLive))
   const missing = pull.error instanceof NotFoundError
   // Not from an earlier visit either, once it is no longer shown here.
   if (pull.data && !missing) {
     return (
-      <div className={styles.page}>
-        <Loaded key={pull.data.id} pull={pull.data} tab={tab} file={file} onOpenNavigation={onOpenNavigation} />
-      </div>
+      <DetailPage title={`#${pull.data.number} ${pull.data.title}`}>
+        <Loaded key={pull.data.id} pull={pull.data} tab={tab} file={file} />
+      </DetailPage>
     )
   }
+  if (pull.isPending) return <Loading pullRequestId={pullRequestId} tab={tab} />
   return (
-    <div className={styles.page}>
-      <header className={styles.header}>
-        <Button variant="ghost" size="sm" iconOnly className={styles.menuButton} aria-label="Open navigation" onClick={onOpenNavigation}>
-          <Icon icon={Menu01Icon} size={18} />
-        </Button>
-        <nav aria-label="Breadcrumb" className={styles.crumbs}>
-          <Link to="/pull-requests" className={styles.back} aria-label="Back to pull requests">
-            <Icon icon={ArrowLeft01Icon} size={16} />
-            <span>Pull requests</span>
-          </Link>
-        </nav>
-      </header>
-      {pull.isPending ? (
-        <div className={styles.scroll} aria-busy="true" aria-label="Loading pull request">
-          <div className={styles.layout} aria-hidden="true">
-            <div className={styles.head}>
-              <span className={styles.placeholder} style={{ width: '62%', height: 20 }} />
-              <span className={styles.placeholder} style={{ width: '36%', marginTop: 8 }} />
-              <span className={styles.placeholder} style={{ width: '88%', marginTop: 20 }} />
-              <span className={styles.placeholder} style={{ width: '74%', marginTop: 8 }} />
-            </div>
-          </div>
-        </div>
-      ) : (
+    <DetailPage title={missing ? 'Not found' : 'Pull request'}>
+      <DetailHeader isFull crumbs={<Crumbs />} />
+      {missing ? (
         <EmptyState
-          className={styles.state}
-          icon={<Icon icon={missing ? Search01Icon : AlertCircleIcon} size={20} />}
-          title={missing ? 'Pull request not found' : 'This pull request could not be loaded'}
-          description={missing ? 'Its repository may no longer be shown here, or the link may be wrong.' : 'Check your connection, then try again.'}
+          className={detailState}
+          icon={<Icon icon={Search01Icon} size={20} />}
+          title="Pull request not found"
+          description="Its repository may no longer be shown here, or the link may be wrong."
           action={
-            <Button size="sm" variant="secondary" onClick={() => (missing ? void navigate({ to: '/pull-requests' }) : void pull.refetch())}>
-              {missing ? 'Back to pull requests' : 'Try again'}
+            <Button size="sm" variant="secondary" onClick={() => void navigate({ to: '/pull-requests' })}>
+              Back to pull requests
             </Button>
           }
         />
+      ) : (
+        <ErrorState className={detailState} title="This pull request could not be loaded" onRetry={() => void pull.refetch()} />
       )}
-    </div>
+    </DetailPage>
   )
 }

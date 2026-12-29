@@ -6,18 +6,30 @@ export interface Named {
   name: string
 }
 
-/** A file attached to a comment. Only its details are kept; nothing is uploaded yet. */
+/** A file attached to a comment. */
 export interface Attachment {
   name: string
   /** Size in bytes. */
   size: number
+  /** Missing where only the name and size are shown: on public pages, and for those from before files were kept. */
+  url?: string | null
 }
 
+/** The category of a status. A workspace has at least one status of its own in each. */
 export type IssueStatus = 'backlog' | 'todo' | 'in_progress' | 'done'
+
+/** One of the workspace's own statuses. */
+export interface WorkspaceStatus extends Named {
+  category: IssueStatus
+  /** Its place within the category. */
+  position: number
+}
 export type IssuePriority = 'none' | 'urgent' | 'high' | 'medium' | 'low'
 
 /** A pointer to another issue, with just enough to show it in a list. */
 export interface IssueRef {
+  /** Left out where only the key is known, and on public pages. */
+  id?: string
   key: string
   title: string
   status: IssueStatus
@@ -25,6 +37,7 @@ export interface IssueRef {
 
 /** A sub-issue, as its parent lists it. */
 export interface SubIssue extends IssueRef {
+  statusName: string
   priority: IssuePriority
   assignee: Named | null
 }
@@ -40,10 +53,14 @@ export interface PullRequestRef {
 }
 
 export interface Issue {
+  id: string
   key: string
   title: string
   description: string
   status: IssueStatus
+  statusId: string
+  statusName: string
+  statusPosition: number
   priority: IssuePriority
   assignee: Named | null
   /** Id of the team that owns the issue. */
@@ -79,8 +96,22 @@ export type Person = Pick<Named, 'name'> & Partial<Named>
 /** What a list draws of an issue. */
 export type ListedIssue = Pick<
   Issue,
-  'key' | 'title' | 'status' | 'priority' | 'deadline' | 'labels' | 'createdAt' | 'updatedAt'
-> & { assignee: Person | null }
+  | 'key'
+  | 'title'
+  | 'status'
+  | 'statusId'
+  | 'statusName'
+  | 'statusPosition'
+  | 'priority'
+  | 'deadline'
+  | 'labels'
+  | 'createdAt'
+  | 'updatedAt'
+> & {
+  /** Left out on public pages. */
+  id?: string
+  assignee: Person | null
+}
 
 export type PullRequestState = 'draft' | 'open' | 'merged' | 'closed'
 
@@ -92,6 +123,7 @@ export type ActivityType =
   | 'commented'
   | 'parent_set'
   | 'parent_removed'
+  | 'mentioned'
 
 /** A reply in the thread under a comment. */
 export interface Reply {
@@ -109,6 +141,8 @@ export interface Reply {
 /** One entry in an issue's timeline. */
 export interface ActivityEvent {
   id: string
+  /** Shown before it is saved, with an id that is not the real one. */
+  isUnsaved?: boolean
   type: ActivityType
   actor: string
   /** Whether an agent did it for someone, whom `actor` names too. */
@@ -116,7 +150,9 @@ export interface ActivityEvent {
   /** The agent's run. Left out on public pages. */
   agentRunId?: string
   time: string
-  /** What the event points at: the person assigned, the new status or label, or the key of the parent issue. */
+  /** Set if merging this pull request did it. Left out on public pages. */
+  mergedPullRequest?: { id: string; number: number }
+  /** What the event points at: the person assigned, the new status or label, the key of the parent issue, or who is mentioned. */
   target?: string
   /** Text written by the actor, for comments. */
   body?: string

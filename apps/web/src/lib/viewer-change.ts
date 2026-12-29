@@ -19,6 +19,7 @@ export type Doubt = ReturnType<typeof createDoubt>
 
 export function createDoubt() {
   let isUnsure = false
+  let askWhoItIs = () => {}
   const listeners = new Set<() => void>()
   return {
     get: () => isUnsure,
@@ -30,6 +31,11 @@ export function createDoubt() {
     subscribe: (listener: () => void) => {
       listeners.add(listener)
       return () => void listeners.delete(listener)
+    },
+    /** For whoever finds a reason for doubt that no query has come across. */
+    raise: () => askWhoItIs(),
+    onRaise: (ask: () => void) => {
+      askWhoItIs = ask
     },
   }
 }
@@ -106,8 +112,10 @@ export function watchViewer(client: QueryClient, tabs: Tabs | null, doubt: Doubt
       if (data !== viewer) askWhoItIs()
     }
   }
+  doubt.onRaise(askWhoItIs)
   return () => {
     stop()
+    doubt.onRaise(() => {})
     if (tabs) tabs.onmessage = null
   }
 }

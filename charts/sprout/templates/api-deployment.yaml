@@ -7,6 +7,14 @@ metadata:
     app.kubernetes.io/component: api
 spec:
   replicas: {{ .Values.api.replicaCount }}
+  {{- if .Values.api.persistence.enabled }}
+  # The volume can only be used on one node at a time, so the old pod has to go before the new one starts.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  {{- end }}
   selector:
     matchLabels:
       {{- include "sprout.selectorLabels" (dict "root" . "component" "api") | nindent 6 }}
@@ -25,6 +33,8 @@ spec:
         # The `node` user in the image.
         runAsUser: 1000
         runAsGroup: 1000
+        # Makes the volume writable by it.
+        fsGroup: 1000
       containers:
         - name: api
           image: {{ include "sprout.image" (dict "root" . "image" .Values.api.image) }}
@@ -113,9 +123,18 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.api.persistence.enabled }}
+            - name: attachments
+              mountPath: /data
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if .Values.api.persistence.enabled }}
+        - name: attachments
+          persistentVolumeClaim:
+            claimName: {{ include "sprout.fullname" . }}-attachments
+        {{- end }}
       {{- with .Values.api.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

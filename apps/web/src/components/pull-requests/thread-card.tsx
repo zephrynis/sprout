@@ -1,14 +1,16 @@
 import { ArrowTurnBackwardIcon, CheckmarkCircle02Icon, Delete02Icon, MoreHorizontalIcon, PencilEdit01Icon } from '@hugeicons/core-free-icons'
 import { useState, type ReactNode } from 'react'
-import { ActionItem, ActionMenu } from '@/components/inbox/action-menu'
+import { ActionItem, ActionMenu } from '@/components/ui/action-menu'
 import activityStyles from '@/components/issues/issue-activity.module.css'
 import { Markdown } from '@/components/markdown/markdown'
 import { TextComposer } from '@/components/markdown/text-composer'
 import { Avatar } from '@/components/ui/avatar/avatar'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Icon } from '@/components/ui/lib/icons'
 import type { PullComment, PullRequest, PullThread } from '@/lib/api/pull-requests'
 import { relativeTime } from '@/lib/api/client'
 import { ago } from '@/lib/dates'
+import { AccountChanged } from './acting-as'
 import styles from './thread-card.module.css'
 import type { PullActions } from './use-pull'
 
@@ -53,7 +55,7 @@ export function CommentBody({ comment, pull, actions }: { comment: PullComment; 
           isByAgent={comment.isByAgent}
         />
         {comment.editedAt && <span className={styles.edited}>edited</span>}
-        {mayEdit && mode === null && (
+        {mayEdit && mode !== 'edit' && (
           <ActionMenu
             label="Comment actions"
             trigger={
@@ -89,15 +91,19 @@ export function CommentBody({ comment, pull, actions }: { comment: PullComment; 
         <Markdown base={pull.url}>{comment.body}</Markdown>
       )}
       {mode === 'delete' && (
-        <p className={styles.confirm}>
-          Delete this comment as {actions.account?.name}?
-          <button type="button" data-danger="" disabled={actions.isBusy} onClick={() => void actions.run({ kind: 'delete_comment', commentId: comment.id })}>
-            Delete
-          </button>
-          <button type="button" onClick={() => setMode(null)}>
-            Keep it
-          </button>
-        </p>
+        <ConfirmDialog
+          title="Delete this comment?"
+          description={`It is deleted on ${pull.integration.name} as ${actions.account?.name ?? 'you'}, and cannot be brought back.`}
+          confirmLabel="Delete comment"
+          isDisabled={actions.isBusy}
+          onConfirm={() => {
+            setMode(null)
+            void actions.run({ kind: 'delete_comment', commentId: comment.id })
+          }}
+          onClose={() => setMode(null)}
+        >
+          <AccountChanged from={actions.account} to={actions.accountChangedTo} onAccept={actions.acceptAccount} />
+        </ConfirmDialog>
       )}
     </div>
   )

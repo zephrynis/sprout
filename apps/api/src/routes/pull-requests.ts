@@ -8,6 +8,7 @@ import { findProvider } from '../connections/registry.ts'
 import { db } from '../db/client.ts'
 import { issues, pullRequestReviewed } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
+import { isIssue } from '../issue-changes.ts'
 import { act, chooseAccount, followUp, listActions, openPull, readAsActor, showAbilities } from '../pulls/acting.ts'
 import { markAgentReviews } from '../pulls/agent-reviews.ts'
 import { linkIssue, unlinkIssue } from '../pulls/links.ts'
@@ -52,7 +53,7 @@ async function findIssue(c: Context<AppEnv>, key: string) {
   const [issue] = await db
     .select({ id: issues.id })
     .from(issues)
-    .where(and(eq(issues.workspaceId, c.var.auth.workspace.id), eq(issues.key, key.toUpperCase())))
+    .where(isIssue(c.var.auth.workspace.id, key.toUpperCase()))
   if (!issue) throw notFound('Issue')
   return issue
 }
@@ -154,8 +155,11 @@ export const pullRequestRoutes = new Hono<AppEnv>()
     return c.json(await listActions(db, c.var.auth, everyone))
   })
 
-  /** Whether Sprout knows any host account as this person's, for screens that need no list. */
-  .get('/account', async (c) => c.json({ hasAccount: (await accountsOf(c.var.auth.user.id)).length > 0 }))
+  /** The host accounts Sprout knows as this person's, by which their pull requests are recognised. */
+  .get('/account', async (c) => {
+    const accounts = await accountsOf(c.var.auth.user.id)
+    return c.json({ hasAccount: accounts.length > 0, accounts })
+  })
 
   /** The one at an address of the host, for opening it by pasting that. */
   .get('/find', async (c) => {

@@ -28,5 +28,8 @@ dist-ssr
 .env.*
 !.env.example
 
+# Attachments, when the API runs without containers
+/apps/api/data
+
 # TanStack Router plugin scratch files
 .tanstack

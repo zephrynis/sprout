@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { CopyField } from '@/components/settings/copy-field'
-import { messageOf } from '@/components/settings/form-footer'
 import { SettingsButton } from '@/components/settings/settings-button'
 import { Section, row } from '@/components/settings/settings-layout'
 import { Button } from '@/components/ui/button/button'
@@ -11,7 +10,7 @@ import { ErrorState } from '@/components/ui/error-state'
 import formStyles from '@/components/ui/form-dialog.module.css'
 import { Input } from '@/components/ui/input/input'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
-import type { ConnectionSummary } from '@/lib/api/client'
+import { type ConnectionSummary, messageOf } from '@/lib/api/client'
 import {
   type ShownRepository,
   shownRepositoriesQuery,

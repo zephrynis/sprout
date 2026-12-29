@@ -16,8 +16,8 @@ import { errorBody } from './http.ts'
 import { PULL_STATES } from './pulls/reading.ts'
 import { resourceMetadataUrl } from './routes/oauth.ts'
 import { PROJECT_STATUSES } from './routes/projects.ts'
+import { STATUS_CATEGORIES } from './routes/statuses.ts'
 
-const STATUSES = ['backlog', 'todo', 'in_progress', 'done'] as const
 const PRIORITIES = ['none', 'urgent', 'high', 'medium', 'low'] as const
 const LIST_LIMIT = 200
 /** A larger diff would crowd out everything else the model has to keep in mind. */
@@ -31,8 +31,12 @@ interface Team extends Named {
   key: string
   joined: boolean
 }
+interface Status extends Named {
+  category: string
+}
 interface Member extends Named {
   email: string
+  username: string
   role: string
 }
 interface IssueSummary {
@@ -40,7 +44,10 @@ interface IssueSummary {
   teamId: string
   title: string
   description: string
+  /** The category of its status. */
   status: string
+  statusId: string
+  statusName: string
   priority: string
   deadline: string | null
   createdAt: string
@@ -72,6 +79,7 @@ function summarise(issue: IssueSummary) {
     key: issue.key,
     title: issue.title,
     status: issue.status,
+    statusName: issue.statusName,
     priority: issue.priority,
     assignee: issue.assignee?.name ?? null,
     labels: issue.labels.map((label) => label.name),
@@ -138,8 +146,9 @@ function buildServer(auth: Auth, api: CallApi) {
       instructions:
         `Sprout is a project manager. You are acting as ${auth.user.name} in the "${auth.workspace.name}" workspace. ` +
         'Issues are identified by keys such as ENG-142, where the prefix is the team ID. ' +
-        'Teams are referred to by ID, people by name or email (or "me"), and labels and projects by name. ' +
-        'An issue can have sub-issues, one level deep: each is an ordinary issue that names its parent.',
+        'Teams are referred to by ID, people by name or email (or "me"), and statuses, labels and projects by name. ' +
+        'An issue can have sub-issues, one level deep: each is an ordinary issue that names its parent. ' +
+        'Writing @username in the description of an issue or in a comment notifies that member.',
     },
   )
 
@@ -175,6 +184,16 @@ function buildServer(auth: Auth, api: CallApi) {
     })
   }
 
+  /** Written exactly like a category it is that, and otherwise the name of a status. */
+  async function statusOf(input: string | undefined): Promise<{ status?: string; statusId?: string }> {
+    if (input === undefined || STATUS_CATEGORIES.some((category) => category === input)) return { status: input }
+    const all = await api<Status[]>('GET', '/statuses')
+    const status = all.find((candidate) => same(candidate.name, input))
+    if (!status) throw new ToolError(`No status "${input}". Statuses: ${all.map((s) => s.name).join(', ')}.`)
+    return { statusId: status.id }
+  }
+  const statusInput = 'Name of a status, or a category: backlog, todo, in_progress or done.'
+
   async function projectId(name: string) {
     const all = await api<Named[]>('GET', '/projects')
     const project = all.find((candidate) => same(candidate.name, name))
@@ -197,16 +216,17 @@ function buildServer(auth: Auth, api: CallApi) {
     {
       title: 'Get workspace',
       description:
-        'The workspace you are connected to, who you are acting as, and its teams, members, labels and projects. ' +
+        'The workspace you are connected to, who you are acting as, and its teams, members, statuses, labels and projects. ' +
         'Call this first to learn the names that other tools accept. ' +
         'Anyone on the internet can read the projects in publicProjects, with their issues and the comments on those.',
       annotations: readOnly,
     },
     () =>
       run(async () => {
-        const [allTeams, members, labels, projects] = await Promise.all([
+        const [allTeams, members, statuses, labels, projects] = await Promise.all([
           teams(),
           api<Member[]>('GET', '/members'),
+          api<Status[]>('GET', '/statuses'),
           api<Named[]>('GET', '/labels'),
           api<(Named & { publicSince: string | null })[]>('GET', '/projects'),
         ])
@@ -214,7 +234,8 @@ function buildServer(auth: Auth, api: CallApi) {
           workspace: auth.workspace.name,
           you: { name: auth.user.name, email: auth.user.email, role: auth.role },
           teams: allTeams.map(({ key, name, joined }) => ({ id: key, name, joined })),
-          members: members.map(({ name, email, role }) => ({ name, email, role })),
+          members: members.map(({ name, email, username, role }) => ({ name, email, username, role })),
+          statuses: statuses.map(({ name, category }) => ({ name, category })),
           labels: labels.map((label) => label.name),
           projects: projects.map((project) => project.name),
           publicProjects: projects.filter((project) => project.publicSince).map((project) => project.name),
@@ -231,7 +252,7 @@ function buildServer(auth: Auth, api: CallApi) {
         'narrow the filters if the result says it was truncated. Descriptions are left out: use get_issue for one issue in full.',
       inputSchema: {
         team: z.string().optional().describe('Team ID, e.g. ENG'),
-        status: z.enum(STATUSES).optional(),
+        status: z.string().optional().describe(`${statusInput} A category finds every status in it`),
         priority: z.enum(PRIORITIES).optional(),
         assignee: z
           .string()
@@ -254,6 +275,7 @@ function buildServer(auth: Auth, api: CallApi) {
         // Resolved only to reject names that do not exist, rather than silently matching nothing.
         if (input.label) await labelIds([input.label])
         if (input.project) await projectId(input.project)
+        const { status, statusId } = await statusOf(input.status)
         const search = input.search?.trim().toLowerCase()
 
         const query = new URLSearchParams()
@@ -263,7 +285,8 @@ function buildServer(auth: Auth, api: CallApi) {
         const all = await api<IssueSummary[]>('GET', `/issues?${query}`)
         const matching = all.filter(
           (issue) =>
-            (!input.status || issue.status === input.status) &&
+            (!status || issue.status === status) &&
+            (!statusId || issue.statusId === statusId) &&
             (!input.priority || issue.priority === input.priority) &&
             (!topLevel || issue.parent === null) &&
             (input.assignee === undefined ||
@@ -301,7 +324,7 @@ function buildServer(auth: Auth, api: CallApi) {
         team: z.string().describe('Team ID, e.g. ENG'),
         title: z.string().min(1).max(300),
         description: z.string().optional(),
-        status: z.enum(STATUSES).optional().describe('Defaults to todo'),
+        status: z.string().optional().describe(`${statusInput} A category stands for its first status. Defaults to todo`),
         priority: z.enum(PRIORITIES).optional().describe('Defaults to none'),
         assignee: z.string().optional().describe('Member name or email, or "me"'),
         labels: z.array(z.string()).optional().describe('Names of existing labels'),
@@ -321,7 +344,7 @@ function buildServer(auth: Auth, api: CallApi) {
           teamId: await teamId(input.team),
           title: input.title,
           description: input.description,
-          status: input.status,
+          ...(await statusOf(input.status)),
           priority: input.priority,
           assigneeId: input.assignee ? await memberId(input.assignee) : undefined,
           labelIds: input.labels ? await labelIds(input.labels) : undefined,
@@ -344,7 +367,10 @@ function buildServer(auth: Auth, api: CallApi) {
         key: issueKey,
         title: z.string().min(1).max(300).optional(),
         description: z.string().optional().describe('Replaces the whole description'),
-        status: z.enum(STATUSES).optional(),
+        status: z
+          .string()
+          .optional()
+          .describe(`${statusInput} A category moves the issue to its first status, unless it is in that category already: name the status then`),
         priority: z.enum(PRIORITIES).optional(),
         assignee: z.string().nullable().optional().describe('Member name or email, "me", or null to unassign'),
         labels: z.array(z.string()).optional().describe('Names of existing labels; replaces the current set'),
@@ -367,7 +393,7 @@ function buildServer(auth: Auth, api: CallApi) {
         const patch = {
           title: input.title,
           description: input.description,
-          status: input.status,
+          ...(await statusOf(input.status)),
           priority: input.priority,
           assigneeId: input.assignee ? await memberId(input.assignee) : input.assignee,
           labelIds: input.labels ? await labelIds(input.labels) : undefined,
@@ -525,7 +551,7 @@ function buildServer(auth: Auth, api: CallApi) {
     {
       title: 'List notifications',
       description:
-        'Your inbox, newest first: assignments, comments, replies and status changes on issues you are involved in, and news about ' +
+        'Your inbox, newest first: assignments, mentions, comments, replies and status changes on issues you are involved in, and news about ' +
         'pull requests: reviews asked of you, and reviews, comments, failed checks and merges on yours.',
       inputSchema: { unreadOnly: z.boolean().optional() },
       annotations: readOnly,

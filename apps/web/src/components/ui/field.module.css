@@ -1,13 +1,13 @@
 /* The forms outside dialogs keep their own field: a steady border with a soft ring for focus and errors, and messages in
-   the same size as the text around them. The page sets --field-height, --field-radius
-   and --field-surface. */
+   the same size as the text around them. The page sets --field-height and
+   --field-surface. */
 .field {
   min-width: 0;
 }
 :root .field.field input {
   min-height: var(--field-height, 36px);
   padding: 0 10px;
-  border-radius: var(--field-radius, 10px);
+  border-radius: var(--radius);
   background: var(--field-surface, var(--surface));
   letter-spacing: inherit;
 }

@@ -49,7 +49,7 @@
   min-width: 0;
   padding: 10px 14px 6px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--surface-raised);
 }
 .commentHead { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; font-size: var(--text-sm); line-height: 20px; }
@@ -58,7 +58,7 @@
 .comment .files { margin-top: 8px; }
 .replies { display: grid; gap: 12px; margin: 12px -14px 0; padding: 12px 14px 0; border-top: 1px solid var(--border-subtle); list-style: none; }
 .reply { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; }
-.replyAvatar { width: 22px; height: 22px; font-size: 10px; }
+.replyAvatar { width: 22px; height: 22px; font-size: 9px; }
 .replyMain { min-width: 0; }
 .replyArea { margin-top: 4px; }
 .replyArea:has(form) { margin: 10px -8px 8px; }
@@ -70,7 +70,7 @@
   margin-left: -8px;
   padding: 0 8px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text-muted);
   font: inherit;

@@ -5,6 +5,9 @@
  * commits to that one pull request's branch, and do nothing else: it cannot rewrite the branch, open another
  * pull request, or change the text of this one.
  *
+ * A pull request into a fork can come from the same branch, and then gets the commits too. GitHub does not
+ * list those reliably, so the dialog says it, and nothing here can check for them.
+ *
  * Agents never push to a pull request that is ready for review. So if it is, the person who starts this
  * turns it back into a draft with the same press of a button, and has been told so before.
  */
@@ -25,7 +28,7 @@ import { feedbackParts, introduction, pullPart, quote } from './feedback.ts'
 import { BEFORE_NOTE, HOW_TO_USE_THE_ISSUE, HOW_TO_WORK, issueText } from './prompt.ts'
 import { unknownIfRefused } from './protection.ts'
 import { publishProblem } from './publish-preview.ts'
-import { PublishRefusal, findFrozen } from './publishing.ts'
+import { PublishRefusal, findFrozen, refuseGuarded } from './publishing.ts'
 import { hasUnclearPush } from './run-publishing.ts'
 import { runner, runnerInstalled } from './runner.ts'
 import { ACTIVE, type RunAccounts, USUAL_RUN_MS, accountsShown, findByRequest, isActive, prepareIn, refuse, requireRunner, saveRun, showRun } from './runs.ts'
@@ -112,6 +115,7 @@ async function prepare(auth: Auth, { pullRequestId, note, leftOut }: Wanted, sho
         publishing.pullsFrom(actor, repository, pull.sourceBranch),
         // The one itself can be made a draft again with this start. Others are for whoever made them ready.
         findFrozen(publishing, actor, repository, pull.sourceBranch, pull.number),
+        refuseGuarded(publishing, actor, repository, pull.sourceBranch),
       ])
       return { pull, conversation, checks, own: sameBranch.find(({ number }) => number === pull.number), frozen }
     },
@@ -127,6 +131,7 @@ async function prepare(auth: Auth, { pullRequestId, note, leftOut }: Wanted, sho
   }
   if (pull.sourceBranch !== found.pull.sourceBranch) throw refuse('not_ours', `Pull request #${pull.number} now comes from another branch than the one the agent made.`)
   const { own, frozen, conversation, checks } = read
+  if (own.sourceRepositoryId !== repository.hostId) throw refuse('not_ours', `Pull request #${pull.number} does not come from a branch in ${seen.name}.`)
   if (own.isQueued) throw refuse('frozen', `Pull request #${pull.number} is in a merge queue. Take it out first.`)
   if (own.autoMerge) throw refuse('frozen', `Pull request #${pull.number} is set to merge by itself. Turn that off first.`)
   if (frozen) {

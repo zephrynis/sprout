@@ -8,6 +8,7 @@ import { SsoButtons } from '@/components/auth/sso-buttons'
 import { Field } from '@/components/ui/field'
 import { ApiError, api } from '@/lib/api/client'
 import { authConfigQuery, inviteQuery, sessionQuery } from '@/lib/api/queries'
+import { sync } from '@/lib/sync/browser'
 import { validateEmail } from '@/lib/validate-email'
 
 interface SignInSearch {
@@ -91,6 +92,8 @@ function SignInPage() {
     },
     onError: (error) => {
       if (!(error instanceof ApiError) || error.code !== 'no_workspace') return
+      // They were removed from the last one, whose copy may still be here.
+      void sync.leave()
       setSubmitted(false)
       if (logo.current) setLogoTop(logo.current.getBoundingClientRect().top + window.scrollY)
       setStep('workspace')

@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { csrf } from 'hono/csrf'
 import { HTTPException } from 'hono/http-exception'
+import { checkShownViewer } from './agents/identity.ts'
 import { type AppEnv, requireAuth } from './auth.ts'
 import { ApiError, errorBody } from './http.ts'
 import { mcpRoutes } from './mcp.ts'
@@ -23,19 +24,26 @@ import { oauthPublicRoutes, oauthSessionRoutes, wellKnownRoutes } from './routes
 import { projectRoutes } from './routes/projects.ts'
 import { publicRoutes } from './routes/public.ts'
 import { referenceRoutes } from './routes/reference.ts'
+import { syncRoutes } from './routes/sync.ts'
 import { pullRequestRoutes } from './routes/pull-requests.ts'
 import { chooseRepositoryRoutes, repositoryRoutes } from './routes/repositories.ts'
+import { statusRoutes } from './routes/statuses.ts'
 import { teamRoutes } from './routes/teams.ts'
 import { tokenRoutes } from './routes/tokens.ts'
 import { webhookRoutes } from './routes/webhooks.ts'
 import { workspaceRoutes } from './routes/workspace.ts'
+import { tellVersion } from './sync/heads.ts'
 
 const signedIn = new Hono<AppEnv>()
   .use(requireAuth)
+  .use(checkShownViewer)
+  .use(tellVersion)
+  .route('/sync', syncRoutes)
   .route('/teams', teamRoutes)
   .route('/issues', issueRoutes)
   .route('/notifications', notificationRoutes)
   .route('/projects', projectRoutes)
+  .route('/statuses', statusRoutes)
   .route('/tokens', tokenRoutes)
   .route('/account/identities', identityRoutes)
   .route('/account/agents', agentAccountRoutes)

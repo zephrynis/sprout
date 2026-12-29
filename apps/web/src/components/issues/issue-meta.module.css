@@ -1,9 +1,10 @@
-/* Glyph colours: grey for not started, one restrained blue for work in progress, green when done. */
+/* Glyph colours: grey until work starts, amber while it is under way, green when done. None of them is the accent, which
+   is kept for what can be pressed or is chosen. Shape says the same without colour. */
 .glyph { display: block; width: 16px; height: 16px; flex: none; }
 .glyph[data-issue-status="backlog"] { color: var(--text-muted); }
 .glyph[data-issue-status="todo"] { color: var(--text-secondary); }
-.glyph[data-issue-status="in_progress"] { color: color-mix(in oklab, var(--link-accent) 88%, var(--text-secondary)); }
-.glyph[data-issue-status="done"] { color: color-mix(in oklab, var(--success) 85%, var(--text-secondary)); }
+.glyph[data-issue-status="in_progress"] { color: var(--status-started); }
+.glyph[data-issue-status="done"] { color: var(--status-done); }
 .glyph[data-issue-priority] { color: var(--text-secondary); }
 .glyph[data-issue-priority="none"] { color: var(--text-muted); }
-.glyph[data-issue-priority="urgent"] { color: color-mix(in oklab, var(--danger) 62%, var(--text-secondary)); }
+.glyph[data-issue-priority="urgent"] { color: var(--urgent); }

@@ -1,26 +1,30 @@
-/** Changes to an issue that both people and agents can make, with their timeline entry and news in inboxes. */
-import { and, eq, sql } from 'drizzle-orm'
+/** Changes to an issue that people, agents and merged pull requests can make, with their timeline entry and news in inboxes. */
+import { and, asc, eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
 import type { Transaction } from './connections/lock.ts'
-import { type Attachment, issueEvents, issues } from './db/schema.ts'
+import { type Attachment, issueEvents, issueStatuses, issues } from './db/schema.ts'
 import { ApiError } from './http.ts'
+import { newlyMentioned } from './mentions.ts'
 import { notify } from './notify.ts'
 
-export const STATUS_NAME: Record<typeof issues.$inferSelect.status, string> = {
-  backlog: 'Backlog',
-  todo: 'Todo',
-  in_progress: 'In progress',
-  done: 'Done',
-}
+type StatusCategory = typeof issues.$inferSelect.status
 
 export interface Author {
-  userId: string
+  /** Null for someone who merged a pull request at the host, and whom Sprout does not know. */
+  userId: string | null
   /** Set if an agent does it on behalf of that person: its run, and which of its requests this is. */
   agent?: { runId: string; requestId: string }
+  /** Set if merging this pull request does it. */
+  pullRequestId?: string
 }
+
+/** Matches the issue of a workspace that a client names, by its key or by its id. No key looks like an id. */
+export const isIssue = (workspaceId: string, keyOrId: string) =>
+  and(eq(issues.workspaceId, workspaceId), eq(z.uuid().safeParse(keyOrId).success ? issues.id : issues.key, keyOrId))
 
 type Issue = Pick<typeof issues.$inferSelect, 'id' | 'workspaceId' | 'assigneeId' | 'createdById'>
 
-const signed = ({ userId, agent }: Author) => ({ actorId: userId, agentRunId: agent?.runId, agentRequestId: agent?.requestId })
+const signed = ({ userId, agent, pullRequestId }: Author) => ({ actorId: userId, agentRunId: agent?.runId, agentRequestId: agent?.requestId, pullRequestId })
 
 /** `parent`: the comment it is a reply to, which is not a reply itself. Returns its ID. */
 export async function addComment(
@@ -39,24 +43,70 @@ export async function addComment(
     .values({ issueId: issue.id, parentId: parent?.id ?? null, type: 'commented', ...signed(by), body, attachments })
     .returning({ id: issueEvents.id })
   await tx.update(issues).set({ updatedAt: new Date() }).where(eq(issues.id, issue.id))
+  const news = { workspaceId: issue.workspaceId, issueId: issue.id, eventId: comment.id, actorId: by.agent ? null : by.userId }
+  const mentioned = (await newlyMentioned(tx, issue.workspaceId, body)).map(({ id }) => id)
+  await notify(tx, { ...news, type: 'mention', recipients: mentioned })
   await notify(tx, {
-    workspaceId: issue.workspaceId,
-    issueId: issue.id,
-    eventId: comment.id,
+    ...news,
     type: 'comment',
-    actorId: by.agent ? null : by.userId,
     // Whoever started an agent wants to hear what it says.
-    recipients: [issue.assigneeId, issue.createdById, parent?.actorId, ...earlier.map((row) => row.actorId), by.agent && by.userId],
+    recipients: [issue.assigneeId, issue.createdById, parent?.actorId, ...earlier.map((row) => row.actorId), by.agent && by.userId].filter(
+      (id) => !id || !mentioned.includes(id),
+    ),
   })
   return comment.id
 }
 
-/** The issue has to be locked, and to have another status now. */
-export async function changeStatus(tx: Transaction, issue: Issue, status: keyof typeof STATUS_NAME, by: Author) {
-  await tx.update(issues).set({ status, updatedAt: new Date() }).where(eq(issues.id, issue.id))
+/** Tells the members who are mentioned in an issue's description, and were not in the one before. `assigneeId`: who has just been told of the issue anyway. */
+export async function announceMentions(
+  tx: Transaction,
+  issue: Pick<Issue, 'id' | 'workspaceId'>,
+  { description, before, assigneeId }: { description: string; before?: string; assigneeId?: string },
+  actorId: string,
+) {
+  const mentioned = (await newlyMentioned(tx, issue.workspaceId, description, before)).filter(({ id }) => id !== actorId && id !== assigneeId)
+  if (mentioned.length === 0) return
   const [event] = await tx
     .insert(issueEvents)
-    .values({ issueId: issue.id, type: 'status_changed', ...signed(by), target: STATUS_NAME[status] })
+    .values({ issueId: issue.id, type: 'mentioned', actorId, target: mentioned.map(({ username }) => `@${username}`).join(', ') })
+    .returning({ id: issueEvents.id })
+  await notify(tx, {
+    workspaceId: issue.workspaceId,
+    issueId: issue.id,
+    eventId: event.id,
+    type: 'mention',
+    actorId,
+    recipients: mentioned.map(({ id }) => id),
+  })
+}
+
+/**
+ * A status of the workspace, or the default one of a category. It stays as it is until the transaction ends.
+ * Take it before locking any issue.
+ */
+export async function requireStatus(tx: Transaction, workspaceId: string, wanted: { id: string } | { category: StatusCategory }) {
+  const [status] = await tx
+    .select({ id: issueStatuses.id, name: issueStatuses.name, category: issueStatuses.category })
+    .from(issueStatuses)
+    .where(
+      and(
+        eq(issueStatuses.workspaceId, workspaceId),
+        'id' in wanted ? eq(issueStatuses.id, wanted.id) : eq(issueStatuses.category, wanted.category),
+      ),
+    )
+    .orderBy(asc(issueStatuses.position), asc(issueStatuses.id))
+    .limit(1)
+    .for('key share')
+  if (!status) throw new ApiError(400, 'invalid_request', 'This status no longer exists.')
+  return status
+}
+
+/** The issue has to be locked, and to have another status now. */
+export async function changeStatus(tx: Transaction, issue: Issue, status: Awaited<ReturnType<typeof requireStatus>>, by: Author) {
+  await tx.update(issues).set({ status: status.category, statusId: status.id, updatedAt: new Date() }).where(eq(issues.id, issue.id))
+  const [event] = await tx
+    .insert(issueEvents)
+    .values({ issueId: issue.id, type: 'status_changed', ...signed(by), target: status.name })
     .returning({ id: issueEvents.id })
   await notify(tx, {
     workspaceId: issue.workspaceId,
@@ -70,7 +120,7 @@ export async function changeStatus(tx: Transaction, issue: Issue, status: keyof 
 
 /**
  * Keeps issues one level deep. Whether an issue can get a parent depends on other issues than the ones that change,
- * so everything that sets or removes a parent, or deletes an issue, waits here for its turn in the workspace.
+ * so everything that sets or removes a parent, or deletes an issue, or changes the statuses, waits here for its turn in the workspace.
  * Take it before locking any issue.
  */
 export async function lockHierarchy(tx: Transaction, workspaceId: string) {
@@ -86,7 +136,7 @@ export async function requireParent(tx: Transaction, workspaceId: string, parent
   const [parent] = await tx
     .select({ id: issues.id, key: issues.key, parentId: issues.parentId })
     .from(issues)
-    .where(and(eq(issues.workspaceId, workspaceId), eq(issues.key, parentKey)))
+    .where(isIssue(workspaceId, parentKey))
   if (!parent) throw refuse('issue does not exist.')
   if (parent.id === child?.id) throw refuse('an issue cannot be its own parent.')
   if (parent.parentId) throw refuse(`${parent.key} is a sub-issue, and cannot have sub-issues itself.`)
@@ -97,14 +147,20 @@ export async function requireParent(tx: Transaction, workspaceId: string, parent
   return parent
 }
 
-/** Deletes an issue. Its sub-issues stay, and their history says that they have lost their parent. */
+/**
+ * Deletes an issue. Its sub-issues stay, and their history says that they have lost their parent. Returns the
+ * attachments it had, whose files are to be removed once this is committed, or null if there is no such issue.
+ */
 export async function deleteIssue(tx: Transaction, workspaceId: string, key: string, by: Author) {
   await lockHierarchy(tx, workspaceId)
   const [issue] = await tx
     .select({ id: issues.id, key: issues.key })
     .from(issues)
-    .where(and(eq(issues.workspaceId, workspaceId), eq(issues.key, key)))
-  if (!issue) return false
+    .where(isIssue(workspaceId, key))
+    // From here on nobody can comment, so no attachment is missed.
+    .for('update')
+  if (!issue) return null
+  const comments = await tx.select({ attachments: issueEvents.attachments }).from(issueEvents).where(eq(issueEvents.issueId, issue.id))
   const orphans = await tx
     .update(issues)
     .set({ parentId: null, updatedAt: new Date() })
@@ -116,5 +172,5 @@ export async function deleteIssue(tx: Transaction, workspaceId: string, key: str
       .values(orphans.map(({ id }) => ({ issueId: id, type: 'parent_removed' as const, ...signed(by), target: issue.key })))
   }
   await tx.delete(issues).where(eq(issues.id, issue.id))
-  return true
+  return comments.flatMap((comment) => comment.attachments)
 }

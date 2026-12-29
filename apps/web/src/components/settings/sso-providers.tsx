@@ -1,6 +1,7 @@
 import { IconPlus } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ErrorState } from '@/components/ui/error-state'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
 import type { OidcProvider } from '@/lib/api/client'
@@ -17,8 +18,7 @@ export function SsoProviders() {
   const test = useTestProvider()
   /** The provider being edited, 'new' for the add dialog, or null when closed. */
   const [editing, setEditing] = useState<OidcProvider | 'new' | null>(null)
-  /** The provider whose Remove button was pressed once and is waiting for confirmation. */
-  const [confirming, setConfirming] = useState<string | null>(null)
+  const [removing, setRemoving] = useState<OidcProvider | null>(null)
 
   return (
     <Section
@@ -50,39 +50,15 @@ export function SsoProviders() {
                 </p>
                 <p className="truncate text-xs text-muted-foreground">{provider.issuer}</p>
               </div>
-              {confirming === provider.id ? (
-                <>
-                  <SettingsButton
-                    variant="danger"
-                    compact
-                    disabled={remove.isPending}
-                    onClick={() => remove.mutate(provider.id, { onSettled: () => setConfirming(null) })}
-                  >
-                    Confirm remove
-                  </SettingsButton>
-                  <SettingsButton variant="ghost" compact onClick={() => setConfirming(null)}>
-                    Cancel
-                  </SettingsButton>
-                </>
-              ) : (
-                <>
-                  <SettingsButton compact disabled={test.isPending} onClick={() => test.mutate(provider.id)}>
-                    {test.isPending && test.variables === provider.id ? 'Testing…' : 'Test'}
-                  </SettingsButton>
-                  <SettingsButton compact onClick={() => setEditing(provider)}>
-                    Edit
-                  </SettingsButton>
-                  <SettingsButton
-                    compact
-                    onClick={() => {
-                      remove.reset()
-                      setConfirming(provider.id)
-                    }}
-                  >
-                    Remove
-                  </SettingsButton>
-                </>
-              )}
+              <SettingsButton compact disabled={test.isPending} onClick={() => test.mutate(provider.id)}>
+                {test.isPending && test.variables === provider.id ? 'Testing…' : 'Test'}
+              </SettingsButton>
+              <SettingsButton compact onClick={() => setEditing(provider)}>
+                Edit
+              </SettingsButton>
+              <SettingsButton compact onClick={() => setRemoving(provider)}>
+                Remove
+              </SettingsButton>
             </li>
           ))}
         </ul>
@@ -97,10 +73,19 @@ export function SsoProviders() {
           The test could not be run. Try again.
         </p>
       )}
-      {remove.isError && (
-        <p role="alert" className="text-sm text-destructive">
-          {adminMessageOf(remove.error, 'That provider could not be removed. Try again.')}
-        </p>
+      {removing && (
+        <ConfirmDialog
+          title={`Remove ${removing.name}?`}
+          description="People can no longer sign in with it. Their accounts stay."
+          error={remove.isError && adminMessageOf(remove.error, 'That provider could not be removed. Try again.')}
+          confirmLabel="Remove"
+          isPending={remove.isPending}
+          onConfirm={() => remove.mutate(removing.id, { onSuccess: () => setRemoving(null) })}
+          onClose={() => {
+            setRemoving(null)
+            remove.reset()
+          }}
+        />
       )}
       {editing && (
         <SsoProviderDialog

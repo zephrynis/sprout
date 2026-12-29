@@ -11,12 +11,14 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node src/db/migrate.ts",
     "db:check": "node src/db/check.ts",
+    "db:restored": "node src/db/restored.ts",
     "db:seed": "node src/seed.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",
     "@hono/zod-validator": "^0.9.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "aws4fetch": "1.0.20",
     "drizzle-orm": "^0.45.4",
     "hono": "^5.0.3",
     "jose": "^6.3.1",

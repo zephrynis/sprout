@@ -1,25 +1,41 @@
 import { UserGroupIcon } from '@hugeicons/core-free-icons'
-import { useQuery } from '@tanstack/react-query'
-import { ISSUE_STATUS_LABEL, ISSUE_STATUS_ORDER, StatusGlyph, countBy } from '@/components/issues/issue-meta'
+import { StatusGlyph, countBy } from '@/components/issues/issue-meta'
 import { UnassignedMark, peopleOptions } from '@/components/issues/issue-pickers'
-import { TeamMark } from '@/components/teams/team-mark'
+import { TeamIcon } from '@/components/teams/team-icon'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { DateProperty } from '@/components/ui/date-property'
 import { Icon } from '@/components/ui/lib/icons'
 import { MultiMenu, NONE, PickMenu } from '@/components/ui/option-menu'
 import { Property, PropertyList, PropertySection } from '@/components/ui/property'
 import propertyStyles from '@/components/ui/property.module.css'
-import type { Project, ProjectOverview, ProjectStatus } from '@/lib/api/client'
-import { membersQuery, teamsQuery, type useUpdateProject } from '@/lib/api/queries'
+import type { Project, ProjectInput, ProjectOverview, ProjectStatus } from '@/lib/api/client'
+import { fullDate } from '@/lib/dates'
+import { useMembers, useStatuses, useTeams } from '@/lib/sync'
 import type { Issue } from '@/lib/types'
 import { STATUS, STATUS_ORDER, isProjectOverdue, percentOf } from './project-meta'
 import { ProgressBar } from './project-progress'
 import styles from './project-properties.module.css'
 
+/** How many of the project's issues have each status. */
+function StatusBreakdown({ issues }: { issues: Issue[] }) {
+  const statuses = useStatuses() ?? []
+  const counts = countBy(issues, (issue) => [issue.statusId])
+  return (
+    <ul className={styles.breakdown} aria-label="Issues by status">
+      {statuses.map(({ id, name, category }) => (
+        <li key={id} className={styles.breakdownItem}>
+          <StatusGlyph status={category} />
+          <span className={styles.breakdownLabel}>{name}</span>
+          <span className={styles.breakdownCount}>{counts[id] ?? 0}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 /** How far along the project is. `issues` adds how many there are of each status. */
 export function ProjectProgress({ project, issues }: { project: ProjectOverview; issues?: Issue[] }) {
   const percent = percentOf(project)
-  const byStatus = issues ? countBy(issues, (issue) => [issue.status]) : null
   return (
     <section className={propertyStyles.section} aria-labelledby="project-progress">
       <div className={styles.progressHead}>
@@ -34,17 +50,7 @@ export function ProjectProgress({ project, issues }: { project: ProjectOverview;
           ? 'No issues yet'
           : `${project.doneCount} of ${project.issueCount} ${project.issueCount === 1 ? 'issue' : 'issues'} done`}
       </p>
-      {byStatus && project.issueCount > 0 && (
-        <ul className={styles.breakdown} aria-label="Issues by status">
-          {ISSUE_STATUS_ORDER.map((status) => (
-            <li key={status} className={styles.breakdownItem}>
-              <StatusGlyph status={status} />
-              <span className={styles.breakdownLabel}>{ISSUE_STATUS_LABEL[status]}</span>
-              <span className={styles.breakdownCount}>{byStatus[status] ?? 0}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      {issues && project.issueCount > 0 && <StatusBreakdown issues={issues} />}
     </section>
   )
 }
@@ -56,20 +62,16 @@ export function ProjectProperties({
   onChange,
 }: {
   project: Project
-  issues: Issue[] | undefined
-  onChange: (changes: Parameters<ReturnType<typeof useUpdateProject>['mutate']>[0]) => void
+  issues: Issue[]
+  onChange: (changes: Partial<ProjectInput>) => void
 }) {
-  const members = useQuery(membersQuery).data ?? []
-  const teams = useQuery(teamsQuery).data ?? []
+  const members = useMembers() ?? []
+  const teams = useTeams() ?? []
   const people =
     project.lead && !members.some((member) => member.id === project.lead?.id) ? [project.lead, ...members] : members
   const teamIds = project.teams.map((team) => team.id)
   const overdue = isProjectOverdue(project)
-  const created = new Date(project.createdAt).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  })
+  const created = fullDate(project.createdAt)
 
   return (
     <>
@@ -131,7 +133,7 @@ export function ProjectProperties({
           <Property label="Teams" align="top">
             <MultiMenu
               label="Teams"
-              options={teams.map((team) => ({ value: team.id, label: team.name, icon: <TeamMark team={team} /> }))}
+              options={teams.map((team) => ({ value: team.id, label: team.name, icon: <TeamIcon team={team} /> }))}
               value={teamIds}
               onChange={(ids) => onChange({ teamIds: ids })}
               empty="No teams yet"
@@ -148,7 +150,7 @@ export function ProjectProperties({
                       const full = teams.find((candidate) => candidate.id === team.id)
                       return (
                         <span key={team.id} className={styles.teamPill}>
-                          {full && <TeamMark team={full} className={styles.pillMark} />}
+                          {full && <TeamIcon team={full} />}
                           {team.name}
                         </span>
                       )

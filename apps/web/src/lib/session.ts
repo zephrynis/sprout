@@ -19,7 +19,7 @@ export function useViewer() {
   return viewerOf(useSession())
 }
 
-const viewerOf = (session: Session | null | undefined) => (session ? `${session.user.id}.${session.workspace.id}` : '')
+export const viewerOf = (session: Session | null | undefined) => (session ? `${session.user.id}.${session.workspace.id}` : '')
 
 /** The same, outside of components. Empty while nobody is signed in or that is not known yet. */
 export const viewerIn = (client: QueryClient) => viewerOf(client.getQueryData(sessionQuery.queryKey))

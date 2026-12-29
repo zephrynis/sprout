@@ -21,6 +21,8 @@ web:
     tag: ""
     pullPolicy: IfNotPresent
   replicaCount: 1
+  # The same as SPROUT_S3_URL, if the API has SPROUT_S3_DIRECT: lets browsers send attachments there.
+  bucketUrl: ""
   service:
     type: ClusterIP
     port: 80
@@ -47,6 +49,13 @@ api:
     port: 3000
   # Extra environment variables, e.g. [{ name: LOG_LEVEL, value: debug }].
   extraEnv: []
+  # The volume for files attached to comments. Turn it off if you keep them in a bucket (see
+  # "Attachments" in the chart README), which more than one replica needs.
+  persistence:
+    enabled: true
+    size: 8Gi
+    # Empty uses the cluster's default storage class.
+    storageClass: ""
   resources: {}
   #  requests: { cpu: 50m, memory: 128Mi }
   #  limits: { memory: 512Mi }

@@ -37,7 +37,7 @@ export function People() {
                     <span className="font-normal text-muted-foreground"> (you)</span>
                   )}
                 </p>
-                <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+                <p className="truncate text-xs text-muted-foreground select-text">{user.email}</p>
               </div>
               {user.isAdmin && <span className="text-xs text-muted-foreground">Administrator</span>}
               {user.id !== session?.user.id && (

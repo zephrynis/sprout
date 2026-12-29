@@ -5,6 +5,7 @@ import formStyles from '@/components/ui/form-dialog.module.css'
 import { Input } from '@/components/ui/input/input'
 import { Select } from '@/components/ui/select/select'
 import { Textarea } from '@/components/ui/textarea/textarea'
+import { useDefaultStatus } from '@/hooks/use-default-status'
 import type { MergeMethod, PullRequest, Stack } from '@/lib/api/pull-requests'
 import styles from './merge-dialog.module.css'
 import { AccountChanged } from './acting-as'
@@ -66,6 +67,12 @@ function MergeForm({ kind, pull, actions, onClose }: { kind: MergeKind; pull: Pu
   const count = stack ? stack.below.length + 1 : 1
   // GitHub does not say which of several commits a message would go to, so it writes them all itself.
   const hasText = !stack && (method === 'merge' || method === 'squash')
+
+  const done = useDefaultStatus('done')
+  const closing = pull.issues.filter(({ closes }) => closes)
+  // Those below in the stack can close them.
+  const others = stack ? [] : pull.issues.filter(({ closes }) => !closes)
+  const keysOf = (issues: typeof pull.issues) => issues.map(({ key }) => key).join(', ')
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -183,10 +190,13 @@ function MergeForm({ kind, pull, actions, onClose }: { kind: MergeKind; pull: Pu
             </dd>
           </div>
         )}
-        {pull.issues.length > 0 && (
+        {closing.length + others.length > 0 && (
           <div>
             <dt>Issues</dt>
-            <dd>{pull.issues.map(({ key }) => key).join(', ')}. Their status does not change.</dd>
+            <dd>
+              {closing.length > 0 && <p>Moves {keysOf(closing)} to {done}.</p>}
+              {others.length > 0 && <p>The status of {keysOf(others)} does not change.</p>}
+            </dd>
           </div>
         )}
       </dl>

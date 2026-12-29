@@ -1,5 +1,6 @@
 .markdown {
   min-width: 0;
+  user-select: text;
   /* Where it is shown can set these two, whatever order the styles load in. */
   color: var(--markdown-color, color-mix(in oklab, var(--foreground) 92%, var(--surface)));
   font-size: var(--markdown-size, var(--text-base));
@@ -25,11 +26,12 @@
 .markdown li:has(> input[type="checkbox"]) > :is(ul, ol) { padding-left: 42px; }
 .markdown input[type="checkbox"] { margin: 0 6px 0 0; accent-color: var(--control-on); vertical-align: -1px; }
 .markdown code { padding: 1px 5px; border-radius: 5px; background: var(--surface-muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; }
-.markdown pre { overflow-x: auto; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--background); font-size: var(--text-sm); line-height: 1.55; overflow-wrap: normal; scrollbar-width: thin; }
+.markdown pre { overflow-x: auto; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--background); font-size: var(--text-sm); line-height: 1.55; overflow-wrap: normal; scrollbar-width: thin; }
 .markdown pre code { padding: 0; background: none; font-size: 1em; }
 .markdown blockquote { padding-left: 12px; border-left: 2px solid var(--border-strong); color: var(--text-secondary); }
 .markdown blockquote > * + * { margin-top: 8px; }
 .markdown hr { height: 1px; border: 0; background: var(--border); }
+.markdown .mention { color: color-mix(in oklab, var(--link-accent) 75%, var(--foreground)); font-weight: 500; }
 .markdown strong { color: var(--foreground); font-weight: 600; }
 .table { overflow-x: auto; scrollbar-width: thin; }
 .table table { border-collapse: collapse; font-size: var(--text-sm); }

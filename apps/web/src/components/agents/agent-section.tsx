@@ -1,5 +1,4 @@
 import { BotIcon, PlayIcon } from '@hugeicons/core-free-icons'
-import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import issueStyles from '@/components/issues/issue-properties.module.css'
@@ -7,18 +6,18 @@ import { Badge } from '@/components/ui/badge/badge'
 import { Button } from '@/components/ui/button/button'
 import { Icon, StopGlyph } from '@/components/ui/lib/icons'
 import { PropertySection } from '@/components/ui/property'
-import { type AgentRun, isActive, issueAgentsQuery } from '@/lib/api/agents'
-import { useViewer } from '@/lib/session'
+import { type AgentRun, isActive } from '@/lib/api/agents'
 import { ConnectClaude, useNeedsSignIn } from './connect-claude'
 import { RunPullLink } from './run-pull-link'
 import styles from './runs.module.css'
 import { elapsed, reasonText, stateOf, useNow } from './runs'
 import { StartDialog } from './start-dialog'
 import { StopDialog, useStopQuestion } from './stop-dialog'
+import { useIssueAgents } from './use-agents'
 
 /** What an agent does on an issue: a way to start one, or how it is going. Absent where none could work. */
 export function AgentSection({ issueKey }: { issueKey: string }) {
-  const agents = useQuery(issueAgentsQuery(issueKey, useViewer())).data
+  const agents = useIssueAgents(issueKey).data
   const [isStarting, setIsStarting] = useState(false)
   if (!agents?.isOn || (agents.repositories.length === 0 && !agents.run)) return null
   const { run, repositories } = agents

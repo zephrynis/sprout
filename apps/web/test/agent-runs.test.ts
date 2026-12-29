@@ -15,7 +15,7 @@ const vite = await createServer({
   resolve: { alias: { '@': `${root}src` } },
 })
 after(() => vite.close())
-const { readRunLog, withRun } = await vite.ssrLoadModule('/src/lib/api/agents.ts')
+const { askAgainIn, readRunLog, withRun } = await vite.ssrLoadModule('/src/lib/api/agents.ts')
 const { isChosen, whatIsSent } = await vite.ssrLoadModule('/src/components/agents/follow-up.ts')
 const { doingNow, followUpOutcome, isStillAbout, pullName, reasonText, summaryOf, timelineOf } = await vite.ssrLoadModule('/src/components/agents/runs.ts')
 const { describeRun, describeRunEnd, runTitle } = await vite.ssrLoadModule('/src/components/inbox/notifications.ts')
@@ -97,6 +97,21 @@ test('an issue shows a run as soon as it is started, unless another one still go
   assert.equal(withRun(issue(run('working', { id: 'one' })), started).run.id, 'one')
   // Such as an old one whose page someone has open.
   assert.equal(withRun(issue(run('done', { id: 'three', createdAt: at(9) })), started).run.id, 'three')
+})
+
+test('a run that goes on never stands still, also if changes do not arrive by themselves', () => {
+  const next = (one: object | null | undefined, isLive: boolean, state = {}) => askAgainIn(one, { status: 'success', ...state }, isLive)
+  for (const state of ['queued', 'preparing', 'working']) {
+    assert.equal(next(run(state), true), false)
+    assert.ok(next(run(state), false) > 0)
+  }
+  for (const isLive of [true, false]) {
+    assert.equal(next(run('done'), isLive), false)
+    assert.equal(next(null, isLive), false)
+    assert.equal(next(undefined, isLive, { status: 'error' }), false)
+    // The page says that Sprout keeps trying.
+    assert.ok(next(run('done'), isLive, { status: 'error' }) > 0)
+  }
 })
 
 test('says what it waits for until the agent works', () => {

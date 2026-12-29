@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useRef, useState, type FormEvent } from 'react'
-import { messageOf } from '@/components/settings/form-footer'
 import { Toggle } from '@/components/settings/toggle'
 import { Button } from '@/components/ui/button/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
@@ -10,9 +9,10 @@ import { Input } from '@/components/ui/input/input'
 import { Select } from '@/components/ui/select/select'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
 import { Textarea } from '@/components/ui/textarea/textarea'
-import { ApiError } from '@/lib/api/client'
-import { branchesQuery, shownRepositoriesQuery, useOpenPullRequest } from '@/lib/api/pull-requests'
+import { ApiError, messageOf } from '@/lib/api/client'
+import { branchesQuery, useOpenPullRequest } from '@/lib/api/pull-requests'
 import { randomId } from '@/lib/random-id'
+import { useRepositories } from '@/lib/sync'
 import { AccountChanged } from './acting-as'
 import { useShownAccount } from './use-pull'
 
@@ -43,11 +43,10 @@ export function OpenPullDialog({
 const LAST_REPOSITORY = 'sprout.pull-requests.repository'
 
 function OpenPullForm({ issue, onClose }: { issue?: { key: string; title: string }; onClose: () => void }) {
-  const repositories = useQuery(shownRepositoriesQuery)
+  const repositories = useRepositories()
   const [picked, setPicked] = useState(() => window.localStorage.getItem(LAST_REPOSITORY))
-  const list = repositories.data ?? []
-  const repository = list.find(({ id }) => id === picked) ?? list[0]
-  if (repositories.isPending) return <SkeletonBlock label="Loading repositories" className="h-40" />
+  if (!repositories) return <SkeletonBlock label="Loading repositories" className="h-40" />
+  const repository = repositories.find(({ id }) => id === picked) ?? repositories[0]
   if (!repository) return <p className="text-sm text-muted-foreground">No repositories are shown in this workspace yet.</p>
   return (
     <div className={formStyles.form}>
@@ -58,7 +57,7 @@ function OpenPullForm({ issue, onClose }: { issue?: { key: string; title: string
           setPicked(id)
           window.localStorage.setItem(LAST_REPOSITORY, id)
         }}
-        options={list.map(({ id, name }) => ({ value: id, label: name }))}
+        options={repositories.map(({ id, name }) => ({ value: id, label: name }))}
       />
       {/* Keyed so that branches never carry over from one repository to another. */}
       <BranchesForm key={repository.id} repositoryId={repository.id} issue={issue} onClose={onClose} />

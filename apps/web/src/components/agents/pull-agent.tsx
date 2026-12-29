@@ -1,15 +1,14 @@
-import { useQuery } from '@tanstack/react-query'
 import { PropertySection } from '@/components/ui/property'
-import { type RunPull, isActive, pullAgentsQuery } from '@/lib/api/agents'
-import { useViewer } from '@/lib/session'
+import { type RunPull, isActive } from '@/lib/api/agents'
 import { RunLink } from './agent-section'
 import styles from './runs.module.css'
 import { reasonText } from './runs'
 import { SendBack } from './send-back'
+import { usePullAgents } from './use-agents'
 
 /** On a pull request that an agent opened: the last run on it, and a way to send an agent back. Absent on all others. */
 export function PullAgent({ pull }: { pull: Pick<RunPull, 'id' | 'number' | 'state'> }) {
-  const run = useQuery(pullAgentsQuery(pull.id, useViewer())).data?.run
+  const run = usePullAgents(pull.id).data?.run
   if (!run) return null
   return (
     <PropertySection id="pull-agent" title="Agent">

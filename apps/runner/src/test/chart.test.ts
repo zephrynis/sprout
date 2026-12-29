@@ -35,11 +35,11 @@ describe('the chart', { skip }, () => {
     for (const one of all) assert.doesNotMatch(one, /agents|runner|^kind: (Namespace|NetworkPolicy|Role|RoleBinding|ServiceAccount)$/im)
   })
 
-  test('with agents keeps what shuts them in, the namespace and the database password, and no more', async () => {
+  test('with agents keeps what shuts them in, the namespace, attachments and the database password, and no more', async () => {
     const all = await render('sprout', ...agents)
     const kept = all.filter((one) => one.includes('helm.sh/resource-policy: keep')).map((one) => /^kind: (.*)$/m.exec(one)![1])
     // The Secret is that of the database, which stays too.
-    assert.deepEqual(kept.sort(), ['Namespace', 'NetworkPolicy', 'Secret'])
+    assert.deepEqual(kept.sort(), ['Namespace', 'NetworkPolicy', 'PersistentVolumeClaim', 'Secret'])
     const shut = named(all, 'NetworkPolicy', 'sprout-runner-default')
     assert.match(shut, /helm\.sh\/resource-policy: keep/)
     assert.match(shut, /^spec:\n  podSelector: \{\}\n  policyTypes: \[Ingress, Egress\]\s*$/m)

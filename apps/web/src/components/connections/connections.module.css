@@ -6,7 +6,7 @@
   width: 32px;
   height: 32px;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: var(--surface);
   color: var(--text-secondary);
 }
@@ -27,7 +27,7 @@
   gap: 12px;
   padding: 12px 16px;
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: var(--surface-raised);
   font-size: var(--text-sm);
   line-height: 1.55;
@@ -48,7 +48,7 @@
 .note {
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--surface);
   color: var(--text-secondary);
   font-size: var(--text-sm);
@@ -73,7 +73,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--surface);
   scrollbar-color: var(--border-strong) transparent;
   scrollbar-width: thin;

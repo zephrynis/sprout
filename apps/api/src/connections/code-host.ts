@@ -61,6 +61,8 @@ export interface Review {
 }
 
 export interface PullDetail extends PullSummary {
+  /** Where merging it leads if it is part of a stack. Its target is then the branch of the one below it. */
+  stackBase?: string
   /** See `PullVersion`. */
   baseSha: string
   /** GitHub's GraphQL id. */

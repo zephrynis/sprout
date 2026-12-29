@@ -26,7 +26,7 @@ import { type Database, db } from '../db/client.ts'
 import { oidcLogins, oidcProviders, userIdentities, users, workspaceMembers } from '../db/schema.ts'
 import { LIMITS, addressOf, countAttempt } from '../rate-limit.ts'
 import { getSettings } from '../settings.ts'
-import { createWorkspace, defaultWorkspaceName, firstMembership, isUniqueViolation, noAdminYet } from './auth.ts'
+import { createWorkspace, defaultWorkspaceName, firstMembership, generateUsername, isUniqueViolation, noAdminYet } from './auth.ts'
 import { publicOrigin } from './oauth.ts'
 
 const LOGIN_COOKIE = 'sprout_oidc'
@@ -257,7 +257,7 @@ async function resolveAccount(provider: Provider, identity: Identity, inviteToke
         const name = identity.name ?? identity.email.split('@')[0]
         const [created] = await tx
           .insert(users)
-          .values({ name: name.slice(0, 100), email: identity.email, isAdmin: await noAdminYet(tx) })
+          .values({ name: name.slice(0, 100), username: await generateUsername(tx, name), email: identity.email, isAdmin: await noAdminYet(tx) })
           .returning({ id: users.id })
         userId = created.id
         if (!invite) await createWorkspace(tx, userId, defaultWorkspaceName(name))

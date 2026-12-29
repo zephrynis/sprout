@@ -1,12 +1,11 @@
 import { PlayIcon } from '@hugeicons/core-free-icons'
-import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button/button'
 import { Icon } from '@/components/ui/lib/icons'
-import { type AgentRun, type RunPull, isActive, pullAgentsQuery } from '@/lib/api/agents'
-import { useViewer } from '@/lib/session'
+import { type AgentRun, type RunPull, isActive } from '@/lib/api/agents'
 import { FollowUpDialog } from './follow-up-dialog'
 import styles from './runs.module.css'
+import { usePullAgents } from './use-agents'
 
 /** Sends an agent back to a pull request that one opened. Absent while that is not possible. */
 export function SendBack({
@@ -18,7 +17,7 @@ export function SendBack({
   label?: string
   onStarted?: (run: AgentRun) => void
 }) {
-  const run = useQuery(pullAgentsQuery(pull.id, useViewer())).data?.run
+  const run = usePullAgents(pull.id).data?.run
   const [isStarting, setIsStarting] = useState(false)
   const isOpen = pull.state === 'draft' || pull.state === 'open'
   // While one is at it, or somebody has to look at its branches, there is something else to do first.

@@ -13,20 +13,26 @@ export const VIEWER_HEADER = 'X-Sprout-Viewer'
 /** The person and the workspace they are in, because someone can switch that in another tab, too. */
 export const viewerOf = (auth: Auth) => `${auth.user.id}.${auth.workspace.id}`
 
+export const viewerChanged = () =>
+  new ApiError(
+    409,
+    'viewer_changed',
+    'Since this page was opened, someone else has signed in to Sprout in this browser, or another workspace was opened. Nothing was done. Reload the page first.',
+  )
+
+/** For every route: a request that says whom the page shows is refused if someone else is signed in. */
+export const checkShownViewer: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const shown = c.req.header(VIEWER_HEADER)
+  if (shown && shown !== viewerOf(c.var.auth)) throw viewerChanged()
+  await next()
+}
+
 /**
- * For all routes about agents: every request has to say whom the page shows. Also one that only reads,
+ * For all routes about agents and for sync: every request has to say whom the page shows. Also one that only reads,
  * because a page adds what is new in a log to what it has, which must not be someone else's.
  */
 export const requireShownViewer: MiddlewareHandler<AppEnv> = async (c, next) => {
-  const shown = c.req.header(VIEWER_HEADER)
-  if (!shown) throw new ApiError(400, 'invalid_request', `${VIEWER_HEADER}: Required`)
-  if (shown !== viewerOf(c.var.auth)) {
-    throw new ApiError(
-      409,
-      'viewer_changed',
-      'Since this page was opened, someone else has signed in to Sprout in this browser, or another workspace was opened. Nothing was done. Reload the page first.',
-    )
-  }
+  if (!c.req.header(VIEWER_HEADER)) throw new ApiError(400, 'invalid_request', `${VIEWER_HEADER}: Required`)
   await next()
 }
 

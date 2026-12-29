@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import styles from './property.module.css'
 
 /** A titled block of the properties column. `id` ties the heading to the block. */
@@ -18,9 +18,9 @@ export function PropertyList({ className, children }: { className?: string; chil
 }
 
 /** One labelled property; the value is usually a button that opens a menu. */
-export function Property({ label, children, align }: { label: string; children: ReactNode; align?: 'top' }) {
+export function Property({ label, children, align, ...row }: { label: string; align?: 'top' } & ComponentProps<'div'>) {
   return (
-    <div className={styles.row} data-align={align}>
+    <div {...row} className={styles.row} data-align={align}>
       <dt className={styles.label}>{label}</dt>
       <dd className={styles.value}>{children}</dd>
     </div>

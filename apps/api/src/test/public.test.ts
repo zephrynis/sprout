@@ -100,9 +100,13 @@ test('answers name people, without their emails or ids, and only say that an age
   const team = await createTeam(owner)
   const project = await createProject(owner, 'Launch', { leadId: ownerId, teamIds: [team.id], isPublic: true })
   const issue = await createIssue(owner, { teamId: team.id, title: 'One', projectId: project, assigneeId: memberId })
-  const commented = await member.post(`/issues/${issue.key}/comments`, { body: 'Question', attachments: [{ name: 'a.png', size: 5 }] })
+  const { body: upload } = await member.post(`/issues/${issue.key}/attachments`, { name: 'a.png', size: 5 })
+  const commented = await member.post(`/issues/${issue.key}/comments`, { body: 'Question', attachmentIds: [upload.id] })
   const question = commented.body.activity.at(-1).id
   await owner.post(`/issues/${issue.key}/comments`, { body: 'Answer', parentId: question })
+  const username = `mem${Date.now()}`
+  await member.patch('/account', { username })
+  for (const description of [`Ask @${username}`, 'Ask']) await owner.patch(`/issues/${issue.key}`, { description })
 
   const [run] = await db
     .insert(agentRuns)
@@ -133,7 +137,7 @@ test('answers name people, without their emails or ids, and only say that an age
 
   for (const answer of [page, detail]) {
     const text = JSON.stringify(answer)
-    for (const secret of [email, memberEmail, ownerId, memberId, workspaceId, run.id, 'agentRunId', 'email', 'publishedBy']) {
+    for (const secret of [email, memberEmail, username, ownerId, memberId, workspaceId, run.id, 'agentRunId', 'email', 'publishedBy']) {
       assert.ok(!text.includes(secret), `${secret} in ${text}`)
     }
   }
@@ -247,11 +251,12 @@ describe('sub-issues', () => {
       const { status, body } = await readPublic(path)
       assert.equal(status, 200)
       const text = JSON.stringify(body)
-      for (const hidden of ['SEC-', 'Hidden', 'Former', 'parent_', 'parentId', 'parentKey', 'subIssue']) {
+      for (const hidden of ['SEC-', 'Hidden', 'Former', 'parent_', 'parentId', 'parentKey', 'subIssue', parent.id, below.id]) {
         assert.ok(!text.includes(hidden), `${hidden} in ${text}`)
       }
     }
     for (const { key } of [parent, below]) assert.equal((await readPublic(`${shared}/issues/${key}`)).status, 404)
+    assert.equal((await readPublic(`${shared}/issues/${child.id}`)).status, 404, 'only keys count here')
     // The workspace still sees all of it.
     assert.equal((await owner.get(`/issues/${child.key}`)).body.parent.key, parent.key)
   })

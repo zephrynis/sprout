@@ -1,7 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { PullRequestPage, type PullTab } from '@/components/pull-requests/pull-request-page'
 import { loadDiffTab } from '@/components/pull-requests/load-diff-tab'
-import { useOpenNavigation } from '@/components/shell/app-shell'
 import { preloadPullRequest } from '@/lib/api/pull-requests'
 
 export const Route = createFileRoute('/_app/pull-requests/$pullRequestId')({
@@ -24,6 +23,6 @@ export const Route = createFileRoute('/_app/pull-requests/$pullRequestId')({
 function Page() {
   const { tab, file } = Route.useSearch()
   return (
-    <PullRequestPage pullRequestId={Route.useParams().pullRequestId} tab={tab ?? 'overview'} file={file} onOpenNavigation={useOpenNavigation()} />
+    <PullRequestPage pullRequestId={Route.useParams().pullRequestId} tab={tab ?? 'overview'} file={file} />
   )
 }

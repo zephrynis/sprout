@@ -6,9 +6,10 @@
   container: settings / inline-size;
   --gutter: 24px;
   --page-inset: max(0px, (100cqw - var(--page-form)) / 2);
-  --field-radius: 12px;
   --field-surface: var(--surface-raised);
 }
+/* Lines up with the tabs of a team, which are as wide as its other pages. */
+.settings[data-wide] { --page-inset: max(0px, (100cqw - var(--page-wide)) / 2); }
 .settings > header {
   display: flex;
   gap: 10px;
@@ -34,15 +35,15 @@
   align-items: center;
   gap: 7px;
   padding: 8px 11px;
-  border-radius: 10px;
+  border-radius: var(--radius);
   color: var(--text-secondary);
   font-weight: 500;
   transition: background var(--duration-standard) var(--ease-standard), color .15s;
 }
 .settings nav a:hover { background: var(--surface-muted); color: var(--foreground); }
 .settings nav a[aria-current] {
-  color: color-mix(in oklab, var(--link-accent) 75%, var(--foreground));
-  background: var(--accent-subtle);
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--surface-raised) 89%, var(--foreground));
 }
 /* The section picker that replaces a long row of tabs when it would not fit. */
 .settings-picker {
@@ -81,10 +82,10 @@
   padding: 32px var(--gutter) 60px;
 }
 .settings-heading { display: flex; align-items: start; gap: 16px; }
+@media (min-width: 768px) { .settings-heading:not(:has(p)) { align-items: center; } }
 .settings-heading h2 { font-size: var(--text-lg); letter-spacing: -.015em; }
 .settings-heading p { line-height: 1.55; }
 .settings-body .rounded-lg.border {
-  border-radius: 12px;
   background: var(--surface-raised);
 }
 .settings-body .border-dashed {
@@ -107,7 +108,7 @@
 .settings input:not([type=file],[type=checkbox],[type=hidden]) {
   background: var(--surface);
   color: var(--foreground);
-  border-radius: 10px;
+  border-radius: var(--radius);
   border: 1px solid var(--border-strong);
   min-height: 36px;
   min-width: 0;
@@ -121,10 +122,6 @@
   .settings-row > .flex-1 { min-width: 110px; }
   .settings input { font-size: 16px; }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .settings-body { animation: settings-in var(--duration-standard) var(--ease-standard); }
-}
-@keyframes settings-in { from { opacity: 0; transform: translateY(4px); } }
 
 .settings nav a:focus-visible { outline: 2px solid var(--link-accent); }
 .settings .settings-row p { overflow-wrap: anywhere; }

@@ -22,7 +22,7 @@ const vite = await createServer({
 })
 after(() => vite.close())
 const { agentRunQuery, runLogQuery, showRunChange } = await vite.ssrLoadModule('/src/lib/api/agents.ts')
-const { profileQuery, projectsQuery, sessionQuery } = await vite.ssrLoadModule('/src/lib/api/queries.ts')
+const { profileQuery, workspacesQuery, sessionQuery } = await vite.ssrLoadModule('/src/lib/api/queries.ts')
 const { viewerIn } = await vite.ssrLoadModule('/src/lib/session.ts')
 const { createDoubt, watchViewer } = await vite.ssrLoadModule('/src/lib/viewer-change.ts')
 const { ViewerGate, askAgainQuery } = await vite.ssrLoadModule('/src/components/shell/viewer-gate.tsx')
@@ -55,7 +55,7 @@ beforeEach(() => {
     const fail = (status: number, code: string) => Response.json({ error: { code, message: 'No.' } }, { status })
     if (path === '/auth/session') return sessionIsDown ? fail(502, 'down') : session ? Response.json(session) : fail(401, 'unauthorized')
     if (!session) return fail(401, 'unauthorized')
-    if (path === '/projects') return Response.json([{ id: 'one', name: `project of ${idOf(session)}` }])
+    if (path === '/workspaces') return Response.json([{ id: 'one', name: `workspaces of ${idOf(session)}` }])
     if (path === '/account/profile') return Response.json({ name: `profile of ${idOf(session)}` })
     if (viewer !== idOf(session)) return fail(409, 'viewer_changed')
     // An answer is made for whoever is signed in when it is asked for.
@@ -190,7 +190,7 @@ test('signing out in another tab takes it away and leaves the page', async () =>
 })
 
 /** A tab with a page that has nothing to do with agents. */
-async function openProjects(tabs: any[] | null) {
+async function openPage(tabs: any[] | null) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.mount()
   /** What was still on the page or kept for it when it was loaded anew. */
@@ -198,7 +198,7 @@ async function openProjects(tabs: any[] | null) {
   const kept = () => JSON.stringify(client.getQueryCache().getAll().filter(({ queryKey }) => queryKey[0] !== 'session').map(({ state }) => state.data ?? null))
   const doubt = createDoubt()
   closing.push(watchViewer(client, tabs && channel(tabs), doubt, () => reloads.push(kept())))
-  const observers = [sessionQuery, projectsQuery, profileQuery].map((query) => new QueryObserver<any>(client, query))
+  const observers = [sessionQuery, workspacesQuery, profileQuery].map((query) => new QueryObserver<any>(client, query))
   closing.push(...observers.map((observer) => observer.subscribe(() => {})), () => (client.unmount(), client.clear()))
   await settle()
   const shown = () => JSON.stringify(observers.slice(1).map((observer) => observer.getCurrentResult().data ?? null))
@@ -215,9 +215,9 @@ for (const [how, breakIt, mendIt] of [
   for (const [who, next] of [['someone else', ben], ['nobody', null], ['the same person', ada]] as const) {
     test(`${how} after another tab changed it: a page without agents is gone until it turns out to be ${who}`, async () => {
       const tabs: any[] = []
-      const tab = await openProjects(tabs)
+      const tab = await openPage(tabs)
       closing.push(() => onlineManager.setOnline(true))
-      assert.match(tab.page(), /project of ada\.team.*profile of ada\.team/)
+      assert.match(tab.page(), /workspaces of ada\.team.*profile of ada\.team/)
 
       session = next
       breakIt()
@@ -237,7 +237,7 @@ for (const [how, breakIt, mendIt] of [
       await settle()
       if (next === ada) {
         assert.deepEqual(tab.reloads, [])
-        assert.match(tab.page(), /project of ada\.team.*profile of ada\.team/)
+        assert.match(tab.page(), /workspaces of ada\.team.*profile of ada\.team/)
       } else {
         assert.deepEqual(tab.reloads, ['[null,null]'], 'loaded anew once, with nothing left')
         assert.match(tab.page(), /Checking who is signed in/)
@@ -254,7 +254,7 @@ test('the gate keeps asking who is signed in', () => {
 test('a sign-in form stays while another tab signs in', async () => {
   session = null
   const tabs: any[] = []
-  const tab = await openProjects(tabs)
+  const tab = await openPage(tabs)
   sessionIsDown = true
   tabs[0].onmessage({ data: idOf(ben) })
   assert.match(tab.page(), /<main>/)
@@ -265,8 +265,8 @@ test('a sign-in form stays while another tab signs in', async () => {
 for (const [what, next] of [['someone else signs in', ben], ['another workspace is opened', adaElsewhere], ['someone signs out', null]] as const) {
   test(`${what} in another tab: a page without agents is emptied and loaded anew`, async () => {
     const tabs: any[] = []
-    const tab = await openProjects(tabs)
-    assert.match(tab.shown(), /project of ada\.team.*profile of ada\.team/)
+    const tab = await openPage(tabs)
+    assert.match(tab.shown(), /workspaces of ada\.team.*profile of ada\.team/)
     session = next
     tabs[0].onmessage({ data: idOf(next) })
     await settle()
@@ -275,7 +275,7 @@ for (const [what, next] of [['someone else signs in', ben], ['another workspace 
   })
 
   test(`${what}, and a page without agents finds out when it is looked at again`, async () => {
-    const tab = await openProjects(null)
+    const tab = await openPage(null)
     session = next
     await tab.client.refetchQueries({ queryKey: sessionQuery.queryKey })
     await settle()
@@ -284,7 +284,7 @@ for (const [what, next] of [['someone else signs in', ben], ['another workspace 
 }
 
 test('what this tab does itself does not load it anew, unless it turns out to be someone else', async () => {
-  const tab = await openProjects(null)
+  const tab = await openPage(null)
   session = adaElsewhere
   tab.client.setQueryData(sessionQuery.queryKey, adaElsewhere)
   await settle()
@@ -306,11 +306,11 @@ test('what this tab does itself does not load it anew, unless it turns out to be
 
 test('a page stays as it is if the same person is still signed in', async () => {
   const tabs: any[] = []
-  const tab = await openProjects(tabs)
+  const tab = await openPage(tabs)
   tabs[0].onmessage({ data: idOf(ben) })
   await settle()
   assert.deepEqual(tab.reloads, [])
-  assert.match(tab.shown(), /project of ada\.team/)
+  assert.match(tab.shown(), /workspaces of ada\.team/)
 })
 
 test('tabs that show the same person leave each other alone', async () => {

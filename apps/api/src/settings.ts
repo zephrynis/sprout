@@ -1,6 +1,7 @@
 import { isNotNull } from 'drizzle-orm'
 import { db } from './db/client.ts'
 import { instanceSettings, projects } from './db/schema.ts'
+import { lockHeads } from './sync/heads.ts'
 
 export interface Settings {
   allowSignUp: boolean
@@ -32,7 +33,12 @@ export async function updateSettings(changes: Partial<Settings>): Promise<Settin
       .returning(columns)
     // So that allowing it again later does not publish anything by itself.
     if (!next.allowPublicProjects) {
-      await tx.update(projects).set({ publicSince: null, publishedById: null }).where(isNotNull(projects.publicSince))
+      const hidden = await tx
+        .update(projects)
+        .set({ publicSince: null, publishedById: null })
+        .where(isNotNull(projects.publicSince))
+        .returning({ workspaceId: projects.workspaceId })
+      await lockHeads(tx, hidden.map(({ workspaceId }) => workspaceId))
     }
     return next
   })

@@ -1,9 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { ErrorState } from '@/components/ui/error-state'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
-import type { NotificationSettings } from '@/lib/api/client'
+import { type NotificationSettings, messageOf } from '@/lib/api/client'
 import { notificationSettingsQuery, useUpdateNotificationSettings } from '@/lib/api/queries'
-import { messageOf } from './form-footer'
 import { Section } from './settings-layout'
 import { Toggle } from './toggle'
 

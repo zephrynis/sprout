@@ -4,7 +4,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { type AppEnv, hashPassword, requireSession, verifyPassword } from '../auth.ts'
 import { db } from '../db/client.ts'
-import { MAX_AVATAR_BYTES, avatarUrl, readAvatarUpload } from '../avatar.ts'
+import { MAX_AVATAR_BYTES, avatarUrl, readImageUpload } from '../avatar.ts'
 import { notificationSettings, sessions, userAvatars, users } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
 import { LIMITS, countAttempt } from '../rate-limit.ts'
@@ -13,13 +13,12 @@ import { email, isUniqueViolation, sessionBody } from './auth.ts'
 const profileBody = z
   .object({
     name: z.string().trim().min(1).max(100),
-    /** 3 to 30 letters, digits, dots, dashes and underscores, starting with a letter or digit. Null clears it. */
+    /** 3 to 30 letters, digits, dots, dashes and underscores, starting with a letter or digit. */
     username: z
       .string()
       .trim()
       .toLowerCase()
-      .regex(/^[a-z0-9][a-z0-9._-]{2,29}$/, 'Use 3 to 30 letters, digits, dots, dashes or underscores.')
-      .nullable(),
+      .regex(/^[a-z0-9][a-z0-9._-]{2,29}$/, 'Use 3 to 30 letters, digits, dots, dashes or underscores.'),
     /** Null or empty clears it. */
     jobTitle: z.string().trim().max(100).nullable(),
     email,
@@ -109,7 +108,7 @@ export const accountRoutes = new Hono<AppEnv>()
   .patch('/', jsonBody(profileBody), async (c) => {
     const auth = c.var.auth
     const input = c.req.valid('json')
-    const changes: { name?: string; email?: string; username?: string | null; jobTitle?: string | null } = {}
+    const changes: { name?: string; email?: string; username?: string; jobTitle?: string | null } = {}
     if (input.name !== undefined && input.name !== auth.user.name) changes.name = input.name
     if (input.username !== undefined) changes.username = input.username
     if (input.jobTitle !== undefined) changes.jobTitle = input.jobTitle || null
@@ -132,7 +131,7 @@ export const accountRoutes = new Hono<AppEnv>()
     } catch (error) {
       if (isUniqueViolation(error)) {
         // Only one of the two unique fields can have been sent with a new value that clashes.
-        if (changes.email !== undefined && (changes.username == null || (await emailTaken(changes.email, auth.user.id)))) {
+        if (changes.email !== undefined && (changes.username === undefined || (await emailTaken(changes.email, auth.user.id)))) {
           throw new ApiError(409, 'email_taken', 'An account with this email already exists.')
         }
         throw new ApiError(409, 'username_taken', 'That username is taken. Try another.')
@@ -143,7 +142,7 @@ export const accountRoutes = new Hono<AppEnv>()
 
   /** Sets the profile picture from a `data:` URL holding a PNG, JPEG or WebP. */
   .put('/avatar', jsonBody(avatarBody), async (c) => {
-    const upload = readAvatarUpload(c.req.valid('json').image)
+    const upload = readImageUpload(c.req.valid('json').image)
     if (!upload) throw new ApiError(400, 'invalid_request', 'Choose a PNG, JPEG or WebP image.')
     if (upload.size > MAX_AVATAR_BYTES) throw new ApiError(400, 'invalid_request', 'That image is too large.')
     const userId = c.var.auth.user.id

@@ -57,6 +57,7 @@ export interface GatewayAnswer {
   id: string
   ok: boolean
   message: string
+  freshBranchesOnly?: true
 }
 
 const maxRequestBytes = 5_000_000
@@ -152,8 +153,8 @@ async function giveAnswer(id: string, response: ServerResponse) {
     })
   }
   if (!entry.answer) return response.writeHead(204).end()
-  const { ok, message } = entry.answer
-  response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok, message }))
+  const { ok, message, freshBranchesOnly } = entry.answer
+  response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok, message, freshBranchesOnly }))
 }
 
 /** Meant for the connection to the gateway, or for the gateway itself. */

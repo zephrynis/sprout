@@ -1,4 +1,4 @@
-.dialog { width: min(calc(100vw - 32px), 480px); border-radius: 10px; font-family: var(--font-body); }
+.dialog { width: min(calc(100vw - 32px), 480px); font-family: var(--font-body); }
 .content { display: grid; gap: 16px; }
 .scope { display: grid; gap: 8px; padding-top: 16px; border-top: 1px solid var(--border-subtle); color: var(--text-secondary); font-size: var(--text-sm); line-height: var(--leading-body); }
 .scope h3 { margin: 0; color: var(--foreground); font-size: var(--text-sm); font-weight: 550; }

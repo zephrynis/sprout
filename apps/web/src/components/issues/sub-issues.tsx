@@ -1,26 +1,28 @@
 import { Link01Icon, PlusSignIcon } from '@hugeicons/core-free-icons'
-import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { PickDialog } from '@/components/pull-requests/pick-dialog'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Icon } from '@/components/ui/lib/icons'
 import { Progress } from '@/components/ui/progress/progress'
-import { issuesQuery, useUpdateListedIssue } from '@/lib/api/queries'
-import type { Issue } from '@/lib/types'
+import { useIssues, useUpdateListedIssue } from '@/lib/sync'
+import type { Issue, SubIssue } from '@/lib/types'
+import { useChangeIssues } from './change-issues'
 import { CreateIssueDialog } from './create-issue-dialog'
-import { ISSUE_STATUS_LABEL, StatusGlyph } from './issue-meta'
+import { StatusGlyph } from './issue-meta'
 import { UnassignedMark } from './issue-pickers'
+import { useIssueAddress } from './new-issues'
 import styles from './sub-issues.module.css'
 
-/** Finds an issue that can still become a sub-issue, and makes it one of `parent`. */
+/**
+ * Finds an issue that can still become a sub-issue, and makes it one of `parent`. Offers those there were when it
+ * was opened, so that nothing moves once one is picked.
+ */
 function AttachDialog({ parent, onClose }: { parent: Issue; onClose: () => void }) {
-  const all = useQuery(issuesQuery())
-  const attach = useUpdateListedIssue()
-
-  let error: string | null = null
-  if (all.isError) error = 'The issues could not be loaded. Try again.'
-  else if (attach.isError) error = 'It could not be attached. One of the two may have changed in the meantime.'
+  const issues = useIssues() ?? []
+  const [candidates] = useState(() => issues.filter((issue) => !issue.parent && issue.subIssueCount === 0 && issue.id !== parent.id))
+  const attach = useUpdateListedIssue({ isSilent: true })
+  const { remember } = useChangeIssues()
 
   return (
     <PickDialog
@@ -29,25 +31,36 @@ function AttachDialog({ parent, onClose }: { parent: Issue; onClose: () => void 
       title="Attach an existing issue"
       description={`It becomes a sub-issue of ${parent.key}. Issues that have a parent or sub-issues already are not listed.`}
       placeholder="Search issues"
-      items={
-        all.isError
-          ? []
-          : all.data
-              ?.filter((issue) => !issue.parent && issue.subIssueCount === 0 && issue.key !== parent.key)
-              .map((issue) => ({
-                id: issue.key,
-                name: issue.key,
-                title: issue.title,
-                icon: <StatusGlyph status={issue.status} />,
-              }))
-      }
-      error={error}
-      onPick={(key) => {
+      items={candidates.map(({ id, key, title, status }) => ({ id, name: key, title, icon: <StatusGlyph status={status} /> }))}
+      error={attach.isError ? 'It could not be attached. One of the two may have changed in the meantime.' : null}
+      onPick={(id) => {
         if (attach.isPending) return
-        const { title, status } = parent
-        attach.mutate({ key, patch: { parent: { key: parent.key, title, status } } }, { onSuccess: onClose })
+        const issue = candidates.find((candidate) => candidate.id === id)!
+        const { key, title, status } = parent
+        const patch = { parent: { id: parent.id, key, title, status } }
+        const forget = remember([{ issue, patch }], `parent of ${issue.key}`)
+        attach.mutateAsync({ id, patch }, { onSuccess: onClose }).catch(() => forget(id))
       }}
     />
+  )
+}
+
+function SubIssueRow({ issue }: { issue: SubIssue }) {
+  return (
+    <li>
+      <Link to="/issues/$issueKey" params={{ issueKey: useIssueAddress(issue) }} className={styles.row}>
+        <span className={styles.status} title={issue.statusName}>
+          <StatusGlyph status={issue.status} />
+          <span className={styles.srOnly}>{issue.statusName}</span>
+        </span>
+        <span className={styles.key}>{issue.key}</span>
+        <span className={styles.title}>{issue.title}</span>
+        <span className={styles.assignee} title={issue.assignee?.name ?? 'Unassigned'}>
+          {issue.assignee ? <Avatar name={issue.assignee.name} size="sm" className={styles.avatar} /> : <UnassignedMark />}
+          <span className={styles.srOnly}>{issue.assignee ? `Assigned to ${issue.assignee.name}` : 'Unassigned'}</span>
+        </span>
+      </Link>
+    </li>
   )
 }
 
@@ -79,20 +92,7 @@ export function SubIssues({ issue }: { issue: Issue }) {
       {total > 0 && (
         <ul className={styles.list}>
           {subIssues.map((child) => (
-            <li key={child.key}>
-              <Link to="/issues/$issueKey" params={{ issueKey: child.key }} className={styles.row}>
-                <span className={styles.status} title={ISSUE_STATUS_LABEL[child.status]}>
-                  <StatusGlyph status={child.status} />
-                  <span className={styles.srOnly}>{ISSUE_STATUS_LABEL[child.status]}</span>
-                </span>
-                <span className={styles.key}>{child.key}</span>
-                <span className={styles.title}>{child.title}</span>
-                <span className={styles.assignee} title={child.assignee?.name ?? 'Unassigned'}>
-                  {child.assignee ? <Avatar name={child.assignee.name} size="sm" className={styles.avatar} /> : <UnassignedMark />}
-                  <span className={styles.srOnly}>{child.assignee ? `Assigned to ${child.assignee.name}` : 'Unassigned'}</span>
-                </span>
-              </Link>
-            </li>
+            <SubIssueRow key={child.id ?? child.key} issue={child} />
           ))}
         </ul>
       )}

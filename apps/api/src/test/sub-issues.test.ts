@@ -27,6 +27,7 @@ async function history(client: Client, key: string) {
 describe('sub-issues', () => {
   test('a new issue can be a sub-issue, with properties of its own', async () => {
     const { client, session, team } = await setUp(1)
+    const { id: parentId } = (await client.get('/issues/ENG-1')).body
     const design = await createTeam(client, 'Design', 'DES')
     const child = await client.post('/issues', {
       teamId: design.id,
@@ -38,7 +39,7 @@ describe('sub-issues', () => {
     })
     assert.equal(child.status, 201)
     assert.equal(child.body.key, 'DES-1')
-    assert.deepEqual(child.body.parent, { key: 'ENG-1', title: 'Issue 1', status: 'todo' })
+    assert.deepEqual(child.body.parent, { id: parentId, key: 'ENG-1', title: 'Issue 1', status: 'todo' })
     assert.equal(child.body.activity[0].type, 'created')
     assert.deepEqual(await history(client, 'DES-1'), [['parent_set', 'ENG-1']])
 
@@ -46,9 +47,11 @@ describe('sub-issues', () => {
     assert.equal(parent.parent, null)
     assert.deepEqual(parent.subIssues, [
       {
+        id: child.body.id,
         key: 'DES-1',
         title: 'Child',
         status: 'in_progress',
+        statusName: 'In progress',
         priority: 'high',
         assignee: { id: session.user.id, name: session.user.name },
       },

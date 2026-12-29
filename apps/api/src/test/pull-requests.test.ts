@@ -9,7 +9,7 @@ import { type Setup, ada, addMember, ben, connectAccount, pullRow, setUp, sync }
 
 const { db } = await import('../db/client.ts')
 const { pullRequests } = await import('../db/schema.ts')
-const { mentionedKeys } = await import('../pulls/links.ts')
+const { closingKeys, mentionedKeys } = await import('../pulls/links.ts')
 const { forgetPages } = await import('../pulls/pages-cache.ts')
 
 let setup: Setup
@@ -44,9 +44,23 @@ describe('links to issues', () => {
     const keys = (title: string, sourceBranch = '', description = '') => mentionedKeys({ title, sourceBranch, description })
     assert.deepEqual(keys('Fix eng-142 and ENG-7'), ['ENG-142', 'ENG-7'])
     assert.deepEqual(keys('x', 'zeph/spr-18-pull-requests'), ['SPR-18'])
-    assert.deepEqual(keys('x', '', 'Part of ENG-1.\n\nUses utf-8 and `ENG-2`.\n```\nENG-3\n```\n~~~\nENG-4\n~~~\n<!-- ENG-5 --> (ENG-6)'), ['ENG-1', 'ENG-6'])
+    assert.deepEqual(keys('x', '', 'Part of ENG-1.\n\nUses utf-8 and `ENG-2`.\n```\nENG-3\n```\n~~~\nENG-4\n~~~\n<!-- ENG-5 --> (ENG-6) `<!--` ENG-7'), ['ENG-1', 'ENG-6', 'ENG-7'])
     assert.deepEqual(keys('XENG-1x ENG-0 ENG-01 A-1'), [])
     assert.equal(keys(Array.from({ length: 200 }, (_, n) => `ENG-${n + 1}`).join(' ')).length, 50)
+  })
+
+  test('the keys it closes come after a word for it', () => {
+    assert.deepEqual(closingKeys('Closes ENG-1. fixed: ENG-2\nRESOLVES ENG-3, about ENG-4'), ['ENG-1', 'ENG-2', 'ENG-3'])
+    assert.deepEqual(closingKeys('Fixes ENG-1, ENG-2, and ENG-3 and ENG-4 but not ENG-5'), ['ENG-1', 'ENG-2', 'ENG-3', 'ENG-4'])
+    assert.deepEqual(closingKeys('Closes [ENG-1], [ENG-2](https://example.com/x) and [ENG-3]'), ['ENG-1', 'ENG-2', 'ENG-3'])
+    assert.deepEqual(closingKeys('Fixes utf-8. Discloses ENG-1, pre-fix ENG-2, fixing ENG-3, closes#ENG-4, closes ENG-5x. ## Fix\n\nENG-8 `closes ENG-6` <!-- closes ENG-7 -->'), [])
+  })
+
+  test('a description made to be slow is not', () => {
+    const runs = Array.from({ length: 1400 }, (_, n) => '`'.repeat(n + 1)).join(' ')
+    const started = performance.now()
+    for (const text of [runs, 'x' + '`'.repeat(60_000) + ' y', '<!-- '.repeat(12_000), 'closes ENG-1, '.repeat(4000), 'closes ['.repeat(8000), 'closes' + ' '.repeat(60_000)]) closingKeys(text)
+    assert.ok(performance.now() - started < 1000)
   })
 
   test('mentioning, editing and removing', async () => {
@@ -95,11 +109,11 @@ describe('reading', () => {
   test('"To review" and "Created" need to know who you are', async () => {
     const numbers = async (client: Client, view: string) => (await client.get(`/pull-requests?view=${view}`)).body.pullRequests.map((one: any) => one.number).sort()
     assert.deepEqual((await member.get('/pull-requests?view=review')).body, { hasAccount: false, pullRequests: [], truncated: false })
-    assert.deepEqual((await member.get('/pull-requests/account')).body, { hasAccount: false })
+    assert.deepEqual((await member.get('/pull-requests/account')).body, { hasAccount: false, accounts: [] })
     assert.equal((await createClient().get('/pull-requests/account')).status, 401)
     await connectAccount(setup, member, ada)
-    assert.deepEqual((await member.get('/pull-requests/account')).body, { hasAccount: true })
-    assert.deepEqual((await owner.get('/pull-requests/account')).body, { hasAccount: false })
+    assert.deepEqual((await member.get('/pull-requests/account')).body, { hasAccount: true, accounts: [{ integrationId: setup.integrationId, accountId: String(ada.id) }] })
+    assert.deepEqual((await owner.get('/pull-requests/account')).body, { hasAccount: false, accounts: [] })
     assert.deepEqual(await numbers(member, 'review'), [2])
     assert.deepEqual(await numbers(member, 'created'), [1])
     assert.deepEqual(await numbers(member, 'all'), [1, 2])

@@ -1,14 +1,17 @@
 import { ArrowLeft01Icon, type Mail01Icon } from '@hugeicons/core-free-icons'
 import type { ReactNode } from 'react'
 import { Avatar } from '@/components/ui/avatar/avatar'
+import { KeyHint } from '@/components/ui/keys'
 import { Icon } from '@/components/ui/lib/icons'
 import { Tooltip } from '@/components/ui/tooltip/tooltip'
+import { timeInWords } from '@/lib/api/client'
+import type { ShortcutId } from '@/lib/shortcuts'
 import styles from './issue-preview.module.css'
 
 /** A quiet square icon button with a tooltip, for the preview's top bar. */
-export function BarButton({ label, icon, onClick }: { label: string; icon: typeof Mail01Icon; onClick: () => void }) {
+export function BarButton({ label, icon, shortcut, onClick }: { label: string; icon: typeof Mail01Icon; shortcut: ShortcutId; onClick: () => void }) {
   return (
-    <Tooltip content={label}>
+    <Tooltip content={<KeyHint id={shortcut}>{label}</KeyHint>}>
       <button type="button" className={styles.iconButton} aria-label={label} onClick={onClick}>
         <Icon icon={icon} size={16} />
       </button>
@@ -35,7 +38,7 @@ export function EventHeader({ actor, verb, time }: { actor: string; verb: string
       <Avatar name={actor} size="sm" className={styles.eventAvatar} />
       <p className={styles.eventText}>
         <span className={styles.eventActor}>{actor}</span> {verb}
-        <span className={styles.eventTime}> · {time === 'now' ? 'just now' : `${time} ago`}</span>
+        <span className={styles.eventTime}> · {timeInWords(time)}</span>
       </p>
     </div>
   )

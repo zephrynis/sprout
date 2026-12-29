@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input/input'
 import styles from '@/components/ui/form-dialog.module.css'
 import { Button } from '@/components/ui/button/button'
 import { ApiError } from '@/lib/api/client'
-import { useCreateTeam } from '@/lib/api/queries'
+import { useCreateTeam } from '@/lib/sync'
 
 const suggestKey = (name: string) => name.replace(/[^a-z0-9]/gi, '').slice(0, 3).toUpperCase()
 

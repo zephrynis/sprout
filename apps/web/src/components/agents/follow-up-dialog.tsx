@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import noteStyles from '@/components/connections/connections.module.css'
-import { messageOf } from '@/components/settings/form-footer'
 import { Button } from '@/components/ui/button/button'
 import { Checkbox } from '@/components/ui/checkbox/checkbox'
 import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
@@ -9,7 +8,7 @@ import formStyles from '@/components/ui/form-dialog.module.css'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
 import { Textarea } from '@/components/ui/textarea/textarea'
 import { type AgentRun, type FollowUpPreview, type RunPull, agentsApi, useSendBack } from '@/lib/api/agents'
-import { ApiError } from '@/lib/api/client'
+import { ApiError, messageOf } from '@/lib/api/client'
 import { randomId } from '@/lib/random-id'
 import { useViewer } from '@/lib/session'
 import { type Choices, isChosen, whatIsSent } from './follow-up'
@@ -200,6 +199,10 @@ function Form({
             </>
           )}
           , for up to {preview.usualMinutes} minutes. Sprout never merges for it.
+        </p>
+        <p className={styles.may}>
+          If a pull request in another repository, such as a fork, also uses <strong>{preview.branch}</strong>, it gets these commits too, even if it is ready for review
+          or set to merge by itself. Sprout can’t check for that.
         </p>
         {preview.hasIssue && <IssueNote />}
       </div>

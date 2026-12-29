@@ -1,36 +1,36 @@
 import {
-  AlertCircleIcon,
   Folder01Icon,
   GridViewIcon,
   LeftToRightListBulletIcon,
-  Menu01Icon,
   PlusSignIcon,
   Search01Icon,
   UserIcon,
 } from '@hugeicons/core-free-icons'
-import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { ResultCount } from '@/components/issues/issue-filters'
+import filterStyles from '@/components/issues/issue-filters.module.css'
+import { CreateButton } from '@/components/page/create-button'
+import { ListContent, ListPage, listState, listToolbar } from '@/components/page/list-page'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { Badge } from '@/components/ui/badge/badge'
 import { Button } from '@/components/ui/button/button'
 import { Card } from '@/components/ui/card/card'
 import { EmptyState } from '@/components/ui/empty-state/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { Icon } from '@/components/ui/lib/icons'
 import { Progress } from '@/components/ui/progress/progress'
-import { rowMotion } from '@/components/ui/row-motion'
 import { SearchField } from '@/components/ui/search-field/search-field'
 import SegmentedControl from '@/components/ui/segmented-control/segmented-control'
 import { Skeleton } from '@/components/ui/skeleton/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group/toggle-group'
-import { Tooltip } from '@/components/ui/tooltip/tooltip'
+import { useSearchShortcut } from '@/hooks/use-search-shortcut'
 import type { Project, ProjectStatus, Team } from '@/lib/api/client'
-import { projectsQuery, teamProjectsQuery } from '@/lib/api/queries'
 import { plainText } from '@/lib/plain-text'
 import { formatDeadline } from '@/lib/dates'
+import { useProjects, useSyncStatus } from '@/lib/sync'
 import { CreateProjectDialog } from './create-project-dialog'
-import { STATUS, STATUS_ORDER, isProjectOverdue, percentOf } from './project-meta'
+import { STATUS, byStatusAndName, isProjectOverdue, percentOf } from './project-meta'
 import { PublicBadge } from './public-badge'
 import styles from './projects-page.module.css'
 
@@ -131,7 +131,7 @@ function ProjectRow({ project }: { project: Project }) {
   const description = plainText(project.description)
   const due = dueInfo(project)
   return (
-    <motion.li {...rowMotion}>
+    <li>
       <Link to="/projects/$projectId" params={{ projectId: project.id }} className={styles.row}>
         <span className={styles.rowName}>
           <span className={styles.rowHeading}>
@@ -160,7 +160,7 @@ function ProjectRow({ project }: { project: Project }) {
           {due.date ?? <span className={styles.muted}>—</span>}
         </span>
       </Link>
-    </motion.li>
+    </li>
   )
 }
 
@@ -191,8 +191,9 @@ function LoadingList() {
 }
 
 /** Every project in the workspace, or in one team, as cards or a list. */
-export function ProjectsPage({ onOpenNavigation, team }: { onOpenNavigation?: () => void; team?: Team }) {
-  const projects = useQuery(team ? teamProjectsQuery(team.id) : projectsQuery)
+export function ProjectsPage({ team }: { team?: Team }) {
+  const projects = useProjects(team?.id)
+  const { state, retry } = useSyncStatus()
   const [creating, setCreating] = useState(false)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
@@ -200,31 +201,13 @@ export function ProjectsPage({ onOpenNavigation, team }: { onOpenNavigation?: ()
     typeof window !== 'undefined' && window.localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'grid',
   )
   const searchRef = useRef<HTMLInputElement>(null)
+  useSearchShortcut(searchRef)
 
   useEffect(() => {
     window.localStorage.setItem(VIEW_KEY, view)
   }, [view])
 
-  // "/" jumps to search, as on Issues.
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      const target = event.target as HTMLElement | null
-      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
-      if (target?.closest('input, textarea, [contenteditable="true"]')) return
-      event.preventDefault()
-      searchRef.current?.focus()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
-
-  const sorted = useMemo(
-    () =>
-      [...(projects.data ?? [])].sort(
-        (a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) || a.name.localeCompare(b.name),
-      ),
-    [projects.data],
-  )
+  const sorted = useMemo(() => [...(projects ?? [])].sort(byStatusAndName), [projects])
   const counts = useMemo(
     () =>
       Object.fromEntries(
@@ -243,66 +226,15 @@ export function ProjectsPage({ onOpenNavigation, team }: { onOpenNavigation?: ()
         project.lead?.name.toLowerCase().includes(needle)),
   )
 
-  const newProject = (
-    <>
-      <Button size="sm" data-primary="" className={styles.newWide} onClick={() => setCreating(true)}>
-        <Icon icon={PlusSignIcon} size={16} />
-        New project
-      </Button>
-      <Tooltip content="New project">
-        <Button
-          size="sm"
-          iconOnly
-          data-primary=""
-          className={styles.newCompact}
-          aria-label="New project"
-          onClick={() => setCreating(true)}
-        >
-          <Icon icon={PlusSignIcon} size={16} />
-        </Button>
-      </Tooltip>
-    </>
-  )
-
-  // Rendered twice: in the toolbar on wider panels, and in the header on phones so the filters get the full row.
-  const viewToggle = (className: string) => (
-    <ToggleGroup
-      label="Layout"
-      size="sm"
-      value={view}
-      onValueChange={(value) => value && setView(value as View)}
-      className={className}
-    >
-      <ToggleGroupItem value="grid" label="Grid">
-        <Icon icon={GridViewIcon} size={16} />
-      </ToggleGroupItem>
-      <ToggleGroupItem value="list" label="List">
-        <Icon icon={LeftToRightListBulletIcon} size={16} />
-      </ToggleGroupItem>
-    </ToggleGroup>
-  )
-
   let body
-  if (projects.isPending) {
+  if (!projects && state !== 'failed') {
     body = view === 'grid' ? <LoadingGrid /> : <LoadingList />
-  } else if (projects.isError) {
-    body = (
-      <EmptyState
-        className={styles.state}
-        icon={<Icon icon={AlertCircleIcon} size={20} />}
-        title="Projects could not be loaded"
-        description="Check your connection, then try again."
-        action={
-          <Button size="sm" variant="secondary" onClick={() => void projects.refetch()}>
-            Try again
-          </Button>
-        }
-      />
-    )
+  } else if (!projects) {
+    body = <ErrorState className={listState} title="Projects could not be loaded" onRetry={retry} />
   } else if (sorted.length === 0) {
     body = (
       <EmptyState
-        className={styles.state}
+        className={listState}
         icon={<Icon icon={Folder01Icon} size={20} />}
         title={team ? `${team.name} has no projects yet` : 'No projects yet'}
         description={team ? 'Projects created here belong to this team. A project also appears here when it contains an issue from this team.' : 'A project groups issues from any team around one goal, and shows how far along it is.'}
@@ -317,7 +249,7 @@ export function ProjectsPage({ onOpenNavigation, team }: { onOpenNavigation?: ()
   } else if (visible.length === 0) {
     body = (
       <EmptyState
-        className={styles.state}
+        className={listState}
         icon={<Icon icon={Search01Icon} size={20} />}
         title={needle ? 'No matching projects' : 'Nothing here yet'}
         description={
@@ -343,13 +275,11 @@ export function ProjectsPage({ onOpenNavigation, team }: { onOpenNavigation?: ()
     body = (
       // data-count lets the grid pick a column count that leaves no lone card on the last row.
       <ul className={styles.grid} data-count={visible.length}>
-        <AnimatePresence initial={false} mode="popLayout">
-          {visible.map((project) => (
-            <motion.li {...rowMotion} key={project.id} className={styles.gridItem}>
-              <ProjectCard project={project} />
-            </motion.li>
-          ))}
-        </AnimatePresence>
+        {visible.map((project) => (
+          <li key={project.id} className={styles.gridItem}>
+            <ProjectCard project={project} />
+          </li>
+        ))}
       </ul>
     )
   } else {
@@ -363,70 +293,68 @@ export function ProjectsPage({ onOpenNavigation, team }: { onOpenNavigation?: ()
           <span className={styles.alignEnd}>Target</span>
         </div>
         <ul className={styles.list}>
-          <AnimatePresence initial={false} mode="popLayout">
-            {visible.map((project) => (
-              <ProjectRow key={project.id} project={project} />
-            ))}
-          </AnimatePresence>
+          {visible.map((project) => (
+            <ProjectRow key={project.id} project={project} />
+          ))}
         </ul>
       </div>
     )
   }
 
   return (
-    <div className={styles.page}>
-      <header className={styles.header}>
-        <div className={styles.titleRow}>
-          {onOpenNavigation && (
-            <Button
-              variant="ghost"
-              size="sm"
-              iconOnly
-              className={styles.menuButton}
-              aria-label="Open navigation"
-              onClick={onOpenNavigation}
-            >
-              <Icon icon={Menu01Icon} size={18} />
-            </Button>
-          )}
-          <h1 className={styles.title}>Projects</h1>
-          {projects.isSuccess && <span className={styles.titleCount}>{sorted.length}</span>}
+    <ListPage
+      title="Projects"
+      team={team}
+      actions={
+        <>
+          <ToggleGroup
+            label="Layout"
+            size="sm"
+            value={view}
+            onValueChange={(value) => value && setView(value as View)}
+            className={styles.viewToggle}
+          >
+            <ToggleGroupItem value="grid" label="Grid">
+              <Icon icon={GridViewIcon} size={16} />
+            </ToggleGroupItem>
+            <ToggleGroupItem value="list" label="List">
+              <Icon icon={LeftToRightListBulletIcon} size={16} />
+            </ToggleGroupItem>
+          </ToggleGroup>
+          <CreateButton label="New project" onClick={() => setCreating(true)} />
+        </>
+      }
+      toolbar={
+        <div className={listToolbar}>
+          <div className={filterStyles.search}>
+            <SearchField
+              ref={searchRef}
+              label="Search projects"
+              placeholder="Search projects"
+              value={query}
+              onValueChange={setQuery}
+            />
+          </div>
+          <div className={filterStyles.filters}>
+            <SegmentedControl
+              label="Filter by status"
+              className={styles.segments}
+              value={filter}
+              onValueChange={(value) => setFilter(value as Filter)}
+              options={FILTERS.map((option) => ({
+                value: option.value,
+                label: option.label,
+                accessory: projects ? <span className={styles.segmentCount}>{counts[option.value]}</span> : undefined,
+              }))}
+            />
+            <ResultCount shown={visible.length} total={sorted.length} />
+          </div>
         </div>
-        <div className={styles.actions}>
-          {viewToggle(styles.viewToggleCompact)}
-          {newProject}
-        </div>
-      </header>
-
-      <div className={styles.toolbar}>
-        <div className={styles.search}>
-          <SearchField
-            ref={searchRef}
-            label="Search projects"
-            placeholder="Search projects"
-            value={query}
-            onValueChange={setQuery}
-          />
-        </div>
-        <div className={styles.filters}>
-          <SegmentedControl
-            label="Filter by status"
-            className={styles.segments}
-            value={filter}
-            onValueChange={(value) => setFilter(value as Filter)}
-            options={FILTERS.map((option) => ({
-              value: option.value,
-              label: option.label,
-              accessory: projects.isSuccess ? <span className={styles.segmentCount}>{counts[option.value]}</span> : undefined,
-            }))}
-          />
-          {viewToggle(styles.viewToggle)}
-        </div>
-      </div>
-
-      <div key={view + filter} className={styles.content}>{body}</div>
+      }
+    >
+      <ListContent>{body}</ListContent>
 
       <CreateProjectDialog initialTeamId={team?.id} open={creating} onOpenChange={setCreating} />
-    </div>
+    </ListPage>
   )
 }

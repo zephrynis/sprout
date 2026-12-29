@@ -7,7 +7,7 @@
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
@@ -21,12 +21,13 @@
   display: grid;
   gap: 4px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--surface-raised);
   transition: border-color var(--duration-fast) var(--ease-standard);
 }
 .composer:focus-within { border-color: var(--border-strong); }
 .files { padding: 10px 12px 0; }
+.problem { margin: 0; padding: 4px 12px 0; color: var(--danger); font-size: var(--text-xs); }
 .input {
   box-sizing: border-box;
   width: 100%;
@@ -47,5 +48,4 @@
 .note { margin: 0; padding: 0 12px; color: var(--text-muted); font-size: var(--text-xs); }
 .bar { display: flex; align-items: center; gap: 6px; padding: 4px 6px 6px; }
 .spacer { flex: 1; }
-/* Arc's small buttons round to one pixel under the control radius; every non-circular control here uses 10px. */
-.button { min-height: var(--hit) !important; border-radius: 10px !important; }
+.button { min-height: var(--hit) !important; }

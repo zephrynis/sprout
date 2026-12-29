@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import noteStyles from '@/components/connections/connections.module.css'
-import { messageOf } from '@/components/settings/form-footer'
 import { Button } from '@/components/ui/button/button'
 import { type AgentRun, isActive, unclearPushQuery, useSettlePush } from '@/lib/api/agents'
+import { messageOf } from '@/lib/api/client'
 import { useViewer } from '@/lib/session'
 import styles from './runs.module.css'
 

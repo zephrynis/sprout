@@ -1,0 +1,6 @@
+.dialog { width: min(calc(100vw - 32px), 400px); font-family: var(--font-body); }
+.error { margin: 0 0 4px; color: var(--danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 12px; }
+@media (max-width: 560px) {
+  .actions button { min-height: 44px; }
+}

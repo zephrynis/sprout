@@ -1,0 +1,97 @@
+/* It hangs from a fixed line, so that it only grows downwards as more is typed. */
+:root .dialog {
+  width: min(calc(100vw - 24px), 640px);
+  max-height: calc(80dvh - 16px);
+  margin-top: 20dvh;
+  border-color: var(--overlay-border);
+  background: var(--overlay);
+}
+/* Only read out. */
+.dialog h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* Leaves the close button beside the title field, unless there is a line about the parent issue. */
+.dialog > :first-child:not(:has(p)) { position: absolute; top: 4px; right: 0; }
+.dialog > :first-child:not(:has(p)) + div { padding-top: 16px; }
+.dialog > :first-child:not(:has(p)) + div .title { width: calc(100% - 32px); }
+
+.title,
+.description {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  outline: none;
+}
+.title { height: 32px; font-size: var(--text-2xl); font-weight: 500; letter-spacing: -.015em; }
+.description {
+  max-height: 32dvh;
+  margin-top: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: var(--text-base);
+  line-height: 1.55;
+  resize: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--overlay-border) transparent;
+}
+.title::placeholder,
+.description::placeholder { color: var(--text-muted); opacity: 1; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
+.chip {
+  display: inline-flex;
+  height: 28px;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--overlay-border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.chip[data-unset] { color: var(--text-muted); }
+.chip[data-state="open"] { background: var(--overlay-hover); }
+.chip:disabled { cursor: default; opacity: .7; }
+.chip svg { flex: none; }
+.chip .avatar { width: 18px; height: 18px; border-color: var(--overlay-border); font-size: 8px; }
+.value { min-width: 0; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) and (pointer: fine) {
+  .chip:hover:not(:disabled) { background: var(--overlay-hover); }
+}
+
+.note, .error { margin: 12px 0 0; color: var(--text-secondary); }
+.error { color: var(--danger); }
+.note button { color: var(--foreground); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+/* Reaches the dialog's edges through the body's padding. */
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 16px calc(-1 * var(--space-6)) calc(-1 * var(--space-6));
+  /* The checkbox's own box is wider than its square by 10px on each side. */
+  padding: 8px 12px 8px calc(var(--space-6) - 10px);
+  border-top: 1px solid var(--overlay-line);
+}
+.footer label { color: var(--text-secondary); font-weight: 400; }
+.submit { margin-left: auto; }
+
+@media (max-width: 640px), (pointer: coarse) {
+  .description { font-size: 16px; }
+  .chip { height: 40px; padding: 0 12px 0 10px; }
+  .note button { min-height: 40px; }
+  .footer { --control-height-md: 40px; }
+  :root .submit { min-height: 40px; }
+}
+/* A phone needs its lower half for the keyboard, and a low window has no height to spare. */
+@media (max-width: 640px), (max-height: 560px) {
+  :root .dialog { max-height: calc(100dvh - 24px); margin-top: 12px; }
+}

@@ -32,13 +32,19 @@ export interface PublishingHost {
     /** Everything says that it is public, and nothing is missing. For what may only be done where that is so. */
     isSurelyPublic: boolean
     canWrite: boolean
-    /** It is a fork or has forks, or nobody can say. Its branches can then have pull requests into other repositories. */
-    mayHaveForks: boolean
+    /** True only when GitHub explicitly rules out a fork. */
+    original: boolean
+    forkCount: number | undefined
     /** As it is now: people can make any branch the default one. Null if GitHub does not say. */
     defaultBranch: string | null
   }>
   /** The commit a branch is at, or null if there is none of that name. */
   branchCommit(client: ProviderClient, repo: RepoRef, branch: string): Promise<string | null>
+  /**
+   * Whether there are any rules about who may change a branch that is there, of the older kind or in a
+   * ruleset. GitHub lets some people past them, so that it takes a push does not show that there are none.
+   */
+  isProtected(client: ProviderClient, repo: RepoRef, branch: string): Promise<boolean>
   /** Every pull request into this repository that was ever opened from branches of this name, forks included, newest first. */
   pullsFrom(client: ProviderClient, repo: RepoRef, branch: string): Promise<AgentPull[]>
   /** The open ones that go into it. */
@@ -142,7 +148,7 @@ export const githubPublishing: PublishingHost = {
         visibility: z.string().optional(),
         archived: z.boolean().optional(),
         fork: z.boolean().optional(),
-        forks_count: z.number().optional(),
+        forks_count: z.number().int().nonnegative().optional(),
         default_branch: z.string().nullish(),
         permissions: z.object({ push: z.boolean() }).optional(),
       }),
@@ -155,7 +161,8 @@ export const githubPublishing: PublishingHost = {
       isPublic: !row.private || row.visibility === 'public',
       isSurelyPublic: !row.private && row.visibility === 'public',
       canWrite: row.permissions?.push === true && !row.archived,
-      mayHaveForks: row.fork !== false || row.forks_count !== 0,
+      original: row.fork === false,
+      forkCount: row.forks_count,
       defaultBranch: row.default_branch || null,
     }
   },
@@ -168,6 +175,14 @@ export const githubPublishing: PublishingHost = {
     const { ref, object } = parsed(client, z.object({ ref: z.string(), object: z.object({ type: z.string(), sha: z.string() }) }), response.data)
     if (ref !== `refs/heads/${branch}` || object.type !== 'commit') throw client.unexpected()
     return object.sha
+  },
+
+  async isProtected(client, repo, branch) {
+    const { data } = await client.api(`${repoPath(repo)}/branches/${encodeURIComponent(branch)}`)
+    const row = parsed(client, z.object({ name: z.string(), protected: z.boolean() }), data)
+    // One that was renamed is answered for under its new name.
+    if (row.name !== branch) throw client.unexpected()
+    return row.protected
   },
 
   pullsFrom: (client, repo, branch) => readPulls(client, repo, PULLS_FROM, branch),
@@ -198,9 +213,13 @@ export const githubPublishing: PublishingHost = {
     if (method === 'GET') {
       if (json !== undefined) return null
       const refs = `${root}/git/ref/heads/`
+      const branches = `${root}/branches/`
       // Unchanged by parsing, so there is no `..` in it, however it is written.
-      const isRef = address.startsWith(refs) && !/[?#]/.test(address) && URL.parse(address)?.href === address
-      return address === root || isRef ? 'read' : null
+      const isPlain = !/[?#]/.test(address) && URL.parse(address)?.href === address
+      const isRef = isPlain && address.startsWith(refs)
+      // Nothing below a branch, such as the details of its protection.
+      const isBranch = isPlain && address.startsWith(branches) && /^[^/]+$/.test(address.slice(branches.length))
+      return address === root || isRef || isBranch ? 'read' : null
     }
     if (typeof json !== 'object' || json === null) return null
     const has = (...names: string[]) => Object.keys(json).every((name) => names.includes(name))

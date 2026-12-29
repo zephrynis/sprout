@@ -31,7 +31,7 @@
   flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--surface);
 }
 
@@ -88,7 +88,3 @@
   min-height: 0;
   min-width: 0;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .screen { animation: arrive var(--duration-standard) var(--ease-standard); }
-}
-@keyframes arrive { from { translate: 0 5px; } }

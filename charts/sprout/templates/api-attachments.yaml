@@ -1,0 +1,23 @@
+{{- if .Values.api.persistence.enabled }}
+{{- if gt (int .Values.api.replicaCount) 1 }}
+{{- fail "api.replicaCount is above 1, but the volume for attachments only works with one API pod. Keep attachments in a bucket and set api.persistence.enabled to false, as \"Attachments\" in the chart README describes." }}
+{{- end }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "sprout.fullname" . }}-attachments
+  labels:
+    {{- include "sprout.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+  annotations:
+    # The database outlives the release too, and refers to these files.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.api.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.api.persistence.size }}
+{{- end }}

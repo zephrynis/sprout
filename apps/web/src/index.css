@@ -5,6 +5,8 @@
 /* Tailwind's colour and radius utilities, drawn from the design tokens in foundation.css. */
 @theme inline {
   --font-sans: "Geist Variable", sans-serif;
+  /* Other fonts have some of the emoji too, but without colour. */
+  --font-emoji: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-muted: var(--surface-muted);
@@ -14,7 +16,7 @@
   --color-border: var(--border);
   --color-ring: var(--link-accent);
   --radius-md: 0.5rem;
-  --radius-lg: 0.625rem;
+  --radius-lg: var(--radius);
 }
 
 :root {
@@ -23,13 +25,42 @@
   --font-display: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   background: var(--background);
 
+  /* Every corner that is not round, in place of Arc's softer ones. */
+  --radius: 10px;
+  --radius-control: var(--radius);
+  --radius-panel: var(--radius);
+  --radius-surface: var(--radius);
+
   /* The widest a page's contents get, gutters included; past that they sit centred in the panel. Each page turns its
      width into a --page-inset that it adds to its gutters, so scroll areas (and their scrollbars) and the rules under
      headers still run the full width of the panel. */
   --page-wide: 1320px; /* inbox, lists and grids, team pages, a project */
   --page-detail: 1140px; /* an issue: 760px of text, 40px gutters, 300px of properties */
   --page-form: 960px; /* settings, account, admin */
+
+  --radius-row: 8px;
+
+  /* Colours that mean something about an issue. Alike in lightness, so that neither shouts, except for urgent, which has
+     the most colour on the page to itself. */
+  --status-started: oklch(80% .135 85);
+  --status-done: oklch(70% .11 152);
+  --urgent: oklch(71% .17 42);
+
+  /* What floats over the page (menus, the command menu, messages) is a step lighter than any surface, with an edge that
+     can be seen. All mixed from the surface, so that they keep their distance from it in any theme. */
+  --overlay: color-mix(in oklab, var(--surface-raised) 96.5%, var(--foreground));
+  --overlay-line: color-mix(in oklab, var(--surface-raised) 91%, var(--foreground));
+  --overlay-hover: color-mix(in oklab, var(--surface-raised) 89%, var(--foreground));
+  --overlay-border: color-mix(in oklab, var(--surface-raised) 84%, var(--foreground));
 }
+
+/* A highlight is there at once and fades when the pointer leaves: the answer is immediate, the rest is calm. */
+@media (hover: hover) and (pointer: fine) {
+  :is(a, button):hover { --duration-instant: 0ms; --duration-fast: 0ms; }
+}
+/* Most things load faster than this, and are better off without a placeholder that only flashes by. */
+:is(div, ul)[aria-busy="true"] { animation: late 200ms step-end; }
+@keyframes late { from { opacity: 0; } to { opacity: 1; } }
 
 /* The foundation's dark blue fill, oklch(60% .19 258), gives white 13px labels only ~4:1. One step deeper keeps the same
    hue and chroma and clears AA: 5.3:1 at rest, 4.6:1 on the lighter hover step. Covers every accent fill (primary buttons,
@@ -44,13 +75,12 @@
 /* The page's primary action ("New project", its phone "+", the empty state's button, the dialog's "Create project"): a
    member of the navy selection family (sidebar row, view toggle, filter chip), one step more prominent: a deeper accent
    tint than those pills, a hairline accent border and a lighter blue label. All derived from the accent and the surface,
-   so the family stays in step. 10px corners, like the search field, filter highlight and sidebar rows. Dark-mode label
-   contrast: ~6.9:1 at rest, ~6.2:1 on hover. */
+   so the family stays in step. Dark-mode label contrast: ~6.9:1 at rest, ~6.2:1 on hover. */
 :root[data-theme="dark"] [data-primary] {
   --primary-fill: color-mix(in oklab, var(--accent) 32%, var(--surface));
   --primary-edge: color-mix(in oklab, var(--link-accent) 42%, var(--surface));
   border-color: var(--primary-edge);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--primary-fill);
   color: color-mix(in oklab, var(--link-accent) 70%, var(--foreground));
 }
@@ -88,4 +118,9 @@ body {
   font-family: var(--font-body);
   font-size: var(--text-sm);
   letter-spacing: var(--tracking-body);
+  -webkit-user-select: none;
+  user-select: none;
 }
+/* What people write or may want to copy. Everything else is there to be used, and only gets marked by accident. More of
+   it says so where it is styled: Markdown, code, logs, keys, titles and public pages. */
+:is(input, textarea, pre, code, [role="alert"]) { -webkit-user-select: text; user-select: text; }

@@ -37,8 +37,4 @@ export function FormFooter({
   )
 }
 
-/** The server's message when it is one meant for the user, otherwise a generic one. */
-export const messageOf = (error: unknown, fallback: string) =>
-  error instanceof ApiError && error.status < 500 && error.status !== 401 ? error.message : fallback
-
 export const wrongPassword = (error: unknown) => error instanceof ApiError && error.code === 'wrong_password'

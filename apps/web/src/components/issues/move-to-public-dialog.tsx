@@ -1,37 +1,28 @@
-import { Button } from '@/components/ui/button/button'
-import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
-import type { Named } from '@/lib/types'
-import styles from './issue-page.module.css'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 
 /** Asks before an issue that only the workspace could read becomes readable for everyone. */
 export function MoveToPublicDialog({
-  issueKey,
-  project,
+  what,
+  projects,
   onCancel,
   onConfirm,
 }: {
-  issueKey: string
-  /** The public project it would move to. Null while nothing is asked. */
-  project: Named | null
+  /** What would move there, e.g. "ENG-1". */
+  what: string
+  /** The names of the public projects it would move to. Null while nothing is asked. */
+  projects: string[] | null
   onCancel: () => void
-  onConfirm: (project: Named) => void
+  onConfirm: () => void
 }) {
   return (
-    <Dialog open={project !== null} onOpenChange={(open) => !open && onCancel()}>
-      <DialogContent
-        title={`Make ${issueKey} public?`}
-        description={`${project?.name} is public. Anyone on the internet will be able to read this issue, with all of its comments and history.`}
-        className={styles.confirm}
-      >
-        <div className={styles.confirmActions}>
-          <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
-            Cancel
-          </Button>
-          <Button type="button" size="sm" data-primary="" onClick={() => project && onConfirm(project)}>
-            Move and make public
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      isPrimary
+      open={projects !== null}
+      onClose={onCancel}
+      title={`Make ${what} public?`}
+      description={`Anyone on the internet can read what is in ${projects?.join(' and ')}. That will include ${what}, with all comments and history.`}
+      confirmLabel="Move and make public"
+      onConfirm={onConfirm}
+    />
   )
 }

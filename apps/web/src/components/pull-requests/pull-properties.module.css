@@ -10,7 +10,7 @@ a.text:hover { text-decoration: underline; text-underline-offset: 3px; }
 .state { flex: none; color: var(--text-muted); font-size: var(--text-xs); }
 .state[data-state="approved"] { color: color-mix(in oklab, var(--success) 75%, var(--text-secondary)); }
 .state[data-state="changes_requested"] { color: color-mix(in oklab, var(--danger) 72%, var(--text-secondary)); }
-.branch { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: var(--text-xs); }
+.branch { user-select: text; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: var(--text-xs); }
 .into { flex: none; color: var(--text-muted); font-size: var(--text-xs); }
 .issue { min-width: 0; flex: 1; margin-inline: -8px 0; }
 .labels { display: flex; flex-wrap: wrap; gap: 6px; }

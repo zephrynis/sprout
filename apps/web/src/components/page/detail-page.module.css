@@ -1,0 +1,170 @@
+/* Wide panels: the writing beside a 300px column of properties. Narrow panels: the properties become a card under the
+   head, so that they stay within reach on a phone. Layout follows the panel's own width (container queries). */
+.page {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  container-type: inline-size;
+  --page-width: var(--page-detail);
+  --page-inset: max(0px, (100cqw - var(--page-width)) / 2);
+  --gutter: 40px;
+  /* Height of rows and small controls: 40px on touch screens. */
+  --hit: 32px;
+}
+.page[data-wide] { --page-width: var(--page-wide); }
+@media (pointer: coarse) { .page { --hit: 40px; } }
+
+/* Header */
+.header {
+  display: flex;
+  min-height: 52px;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 8px calc(var(--page-inset) + 16px);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.header[data-full] { gap: 12px; padding: 8px 12px 8px 16px; }
+.crumbs { display: flex; min-width: 0; flex: 1 1 0; align-items: center; gap: 6px; font-size: var(--text-sm); }
+.back {
+  display: inline-flex;
+  min-height: var(--hit);
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: -4px;
+  padding: 0 10px 0 6px;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  font-weight: 500;
+  text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.back svg { color: var(--text-muted); }
+@media (hover: hover) and (pointer: fine) {
+  .back:hover { background: var(--surface-muted); color: var(--foreground); }
+}
+.separator { flex: none; color: var(--border-strong); }
+.current { flex: none; user-select: text; color: var(--foreground); font-size: var(--text-base); font-weight: 550; font-variant-numeric: tabular-nums; }
+.current[data-shrinks] { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menuButton[aria-expanded="true"] { background: var(--surface-muted); color: var(--foreground); }
+.headerActions { display: inline-flex; flex: none; align-items: center; gap: 8px; }
+.headerActions button { min-height: var(--hit); }
+.bottomActions {
+  display: none;
+  flex: none;
+  gap: 8px;
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface);
+}
+.bottomActions button { min-height: 44px; flex: 1; }
+
+/* Scroll area and grid */
+.scroll {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.layout {
+  display: grid;
+  max-width: var(--page-width);
+  min-height: 100%;
+  margin-left: var(--page-inset);
+  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-rows: auto 1fr;
+  grid-template-areas: "head side" "main side";
+}
+.head,
+.main { box-sizing: border-box; width: 100%; min-width: 0; padding-inline: var(--gutter); }
+.page:not([data-wide]) :is(.head, .main) { max-width: calc(760px + 2 * var(--gutter)); justify-self: center; }
+.head { display: grid; grid-area: head; gap: 10px; align-content: start; padding-top: 36px; }
+.main { grid-area: main; padding-top: 28px; padding-bottom: 48px; }
+/* What these pages are for is the list, so it starts higher up. */
+.page[data-wide] .head { padding-top: 20px; }
+.page[data-wide] .main { padding-top: 16px; }
+.side { grid-area: side; min-width: 0; border-left: 1px solid var(--border-subtle); }
+.sideInner { position: sticky; top: 0; display: grid; gap: 28px; padding: 24px 20px 32px; }
+
+.title {
+  user-select: text;
+  color: var(--foreground);
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 600;
+  letter-spacing: -.018em;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.state { height: 100%; justify-content: center; }
+
+.sectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 16px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border-subtle);
+}
+.sectionTitle { margin: 0; font-size: var(--text-base); font-weight: 550; }
+.sectionNote { color: var(--text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+
+.facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--text-muted); font-size: var(--text-sm); }
+
+/* Loading */
+.placeholder {
+  display: block;
+  height: 12px;
+  border-radius: 99px;
+  background: color-mix(in oklab, var(--border-strong) 62%, var(--surface));
+  animation: placeholder-pulse 1.6s var(--ease-standard) infinite;
+}
+.head > .placeholder:first-child { height: 20px; margin-bottom: 6px; }
+.placeholderRow { display: grid; min-height: 32px; grid-template-columns: 56px 1fr; align-items: center; gap: 28px; }
+@keyframes placeholder-pulse { 50% { opacity: .7; } }
+@media (prefers-reduced-motion: reduce) { .placeholder { animation: none; } }
+
+/* The variables are set on the children, because a container query cannot style its own container. */
+@container (max-width: 1040px) {
+  .scroll { --gutter: 28px; }
+  .layout { grid-template-columns: minmax(0, 1fr) 272px; }
+}
+@container (max-width: 900px) {
+  .header[data-full] :is(.back span, .separator) { display: none; }
+  .header[data-full] .back { padding: 0 6px; }
+}
+@container (max-width: 820px) {
+  .scroll { --gutter: 24px; }
+  /* The last row takes any spare height, so the head and the card never stretch. */
+  .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; grid-template-areas: "head" "side" "main"; }
+  .head { padding-top: 24px; }
+  .side {
+    box-sizing: border-box;
+    width: calc(100% - 2 * var(--gutter));
+    align-self: start;
+    justify-self: center;
+    margin-top: 20px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+    background: var(--surface-raised);
+  }
+  .sideInner { position: static; gap: 20px; padding: 14px 16px 16px; }
+  .main { padding-top: 24px; }
+  .sectionHead { padding-top: 0; border-top: 0; }
+}
+@container (max-width: 560px) {
+  .header, .scroll { --hit: 40px; }
+  .scroll { --gutter: 16px; }
+  .header { min-height: 56px; gap: 4px; padding: 8px 8px 8px 12px; }
+  .header[data-full] { flex-wrap: wrap; gap: 4px 8px; padding: 8px 8px 8px 12px; }
+  .header[data-full] .crumbs { flex: 1 1 auto; }
+  .headerActions { display: none; }
+  .bottomActions { display: flex; }
+  .head { padding-top: 16px; }
+  .title { font-size: 1.375rem; }
+}

@@ -6,9 +6,10 @@ import { Toggle } from '@/components/settings/toggle'
 import { Button } from '@/components/ui/button/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
 import { Icon } from '@/components/ui/lib/icons'
-import { ApiError, type Project } from '@/lib/api/client'
-import { authConfigQuery, useSetProjectPublic } from '@/lib/api/queries'
+import { type Project, messageOf } from '@/lib/api/client'
+import { authConfigQuery } from '@/lib/api/queries'
 import { useSession } from '@/lib/session'
+import { useSetProjectPublic } from '@/lib/sync'
 import styles from './share-project.module.css'
 
 /** Lets owners publish the project, where the installation allows that, and everyone else pass on its link once it is public. */
@@ -55,9 +56,7 @@ export function ShareProject({ project }: { project: Project }) {
             {project.publicSince && <CopyField label="Public link" value={`${window.location.origin}/public/${project.id}`} />}
             {setPublic.isError && (
               <p role="alert" className={styles.error}>
-                {setPublic.error instanceof ApiError && setPublic.error.status === 403
-                  ? setPublic.error.message
-                  : 'That could not be saved. Try again.'}
+                {messageOf(setPublic.error, 'That could not be saved. Try again.')}
               </p>
             )}
             <div className={styles.scope}>

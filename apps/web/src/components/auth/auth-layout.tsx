@@ -1,6 +1,7 @@
 import { IconSeedlingFilled } from '@tabler/icons-react'
 import type { CSSProperties, ReactNode, Ref } from 'react'
 import styles from '@/components/auth/auth-layout.module.css'
+import { usePageTitle } from '@/hooks/use-page-title'
 
 /** The centred card that the sign-in, sign-up, invite and OAuth pages share. */
 export function AuthLayout({
@@ -23,6 +24,7 @@ export function AuthLayout({
    */
   logoTop?: number
 }) {
+  usePageTitle(title)
   return (
     <main
       className={styles.page}

@@ -179,6 +179,17 @@ describe('MCP endpoint', () => {
     assert.equal(updated.data.project, 'Launch')
     assert.equal(updated.data.activity, undefined)
 
+    for (const [name, category] of [['In review', 'in_progress'], ['Cancelled', 'done']]) await owner.post('/statuses', { name, category })
+    assert.ok((await mcp.call('get_workspace')).data.statuses.some(({ name }: { name: string }) => name === 'In review'))
+    const reviewed = await mcp.call('update_issue', { key: 'ENG-1', status: 'in review' })
+    assert.deepEqual([reviewed.data.status, reviewed.data.statusName], ['in_progress', 'In review'])
+    // It is in that category already.
+    assert.equal((await mcp.call('update_issue', { key: 'ENG-1', status: 'in_progress' })).data.statusName, 'In review')
+    await mcp.call('update_issue', { key: 'ENG-2', status: 'Cancelled' })
+    const withStatus = async (status: string) => (await mcp.call('list_issues', { status })).data.issues.map((issue: { key: string }) => issue.key)
+    assert.deepEqual([await withStatus('done'), await withStatus('Done'), await withStatus('cancelled')], [['ENG-2'], [], ['ENG-2']])
+    assert.match((await mcp.call('list_issues', { status: 'Nope' })).error!, /No status "Nope"\. Statuses: Backlog, Todo/)
+
     const commented = await mcp.call('add_comment', { key: 'ENG-1', body: 'On it.' })
     assert.equal(commented.data.key, 'ENG-1')
     const replied = await mcp.call('add_comment', { key: 'ENG-1', body: 'Thanks.', replyTo: commented.data.commentId })

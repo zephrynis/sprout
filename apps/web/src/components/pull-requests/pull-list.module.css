@@ -4,7 +4,7 @@
   margin: 0;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--surface-raised);
   list-style: none;
   --row-hover: color-mix(in oklab, var(--border-strong) 35%, var(--surface-raised));

@@ -9,16 +9,16 @@
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
   transition: background-color var(--duration-fast) var(--ease-standard);
 }
 .cellButton:focus-visible { outline: 2px solid var(--link-accent); outline-offset: 1px; }
-.cellButton[data-state="open"] { background: var(--surface-muted); }
+/* See-through, as the row under it can be plain, highlighted or selected. */
 @media (hover: hover) and (pointer: fine) {
-  .cellButton:hover { background: var(--surface-muted); }
+  .cellButton:hover { background: color-mix(in oklab, var(--foreground) 12%, transparent); }
 }
 /* Avatars are 28px with 11px initials; the round button round them is 32px (40px on phones). */
 .assigneeButton { width: 32px; height: 32px; border-radius: 99px; }
@@ -36,6 +36,6 @@
   color: var(--text-muted);
 }
 @container (max-width: 560px) {
-  .cellButton { width: 40px; height: 40px; border-radius: 10px; }
+  .cellButton { width: 40px; height: 40px; border-radius: var(--radius); }
   .assigneeButton { border-radius: 99px; }
 }

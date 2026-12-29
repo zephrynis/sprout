@@ -1,3 +1,4 @@
+import type { Server } from 'node:http'
 import { serve } from '@hono/node-server'
 import { startAgentWorker } from './agents/worker.ts'
 import { app } from './app.ts'
@@ -8,6 +9,8 @@ import { pool } from './db/client.ts'
 import { runMigrations } from './db/migrate.ts'
 import { startWorker } from './pulls/worker.ts'
 import { secretKeys } from './secrets.ts'
+import { stopStreams } from './sync/hub.ts'
+import { startPruning } from './sync/prune.ts'
 
 // Stops here if an encryption key is set but malformed, rather than quietly not encrypting.
 const keys = secretKeys()
@@ -41,17 +44,22 @@ if (keys) {
 startDailyChecks()
 startWorker()
 startAgentWorker()
+startPruning()
 
 const port = Number(process.env.PORT ?? 3000)
 const server = serve({ fetch: app.fetch, port }, (info) => {
   console.log(`Sprout API listening on http://localhost:${info.port}`)
-})
+}) as Server
 
 // Finish in-flight requests before exiting when the container is stopped.
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
+    // They would stay open for as long as someone has Sprout open.
+    void stopStreams()
     server.close(() => {
       void pool.end().then(() => process.exit(0))
     })
+    // Browsers go on using the connections they have, which would never end.
+    setInterval(() => server.closeIdleConnections(), 200)
   })
 }
