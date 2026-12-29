@@ -151,6 +151,7 @@ through OAuth. Taken from `publicUrl`, or else from the ingress host.
   "gitImage" (include "sprout.image" (dict "root" . "image" $agents.gitImage))
   "toolsImage" (include "sprout.image" (dict "root" . "image" $agents.toolsImage))
   "claudeImage" $agents.claudeImage
+  "codexImage" ($agents.codexImage | default "")
   "allowUnrestrictedNetwork" $agents.network.allowUnrestrictedNetwork
   "allowSharedProcessLimit" $agents.pods.allowSharedProcessLimit
   "control" (include "sprout.selectorLabels" (dict "root" . "component" "network-control") | fromYaml)

@@ -9,6 +9,6 @@ metadata:
     {{- include "sprout.labels" . | nindent 4 }}
     pod-security.kubernetes.io/enforce: restricted
   annotations:
-    # Deleting it would delete everyone's sign-in to Claude Code. See the chart README.
+    # Deleting it would delete everyone's sign-in to Claude Code and Codex. See the chart README.
     helm.sh/resource-policy: keep
 {{- end }}

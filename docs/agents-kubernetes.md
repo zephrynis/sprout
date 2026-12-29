@@ -1,6 +1,6 @@
 # Installing agents on Kubernetes
 
-How to add agents to a Sprout that is installed with the [Helm chart](../charts/sprout/README.md). They are **off by default**. With them, people can sign in to Claude Code and have it work on issues. It opens draft pull requests in public repositories on github.com. In any other its changes stay in the run and are deleted with it. That part has [not been tried with the real GitHub](agents-publishing.md#the-provider-trial). What agents protect against, and how, is in the [design](agents-design.md).
+How to add agents to a Sprout that is installed with the [Helm chart](../charts/sprout/README.md). They are **off by default**. With them, people can sign in to Claude Code, or to [Codex](#adding-codex) if you add it, and have it work on issues. It opens draft pull requests in public repositories on github.com. In any other its changes stay in the run and are deleted with it. That part has [not been tried with the real GitHub](agents-publishing.md#the-provider-trial). What agents protect against, and how, is in the [design](agents-design.md).
 
 ## What you need
 
@@ -13,7 +13,7 @@ How to add agents to a Sprout that is installed with the [Helm chart](../charts/
 | Storage | A default StorageClass that makes `ReadWriteOnce` volumes, or name one in `agents.storage.className`. A run asks for 25 GiB in four volumes, and each person's sign-in for 1 GiB |
 | Room on one node | About 4.5 GB of memory for each run, all on the same node. Two runs go at once, unless you set `SPROUT_AGENTS_AT_ONCE` in `api.extraEnv` |
 | `linux/amd64` nodes | The published images are for nothing else. In a mixed cluster set `agents.pods.nodeSelector` and `agents.runner.nodeSelector` to `kubernetes.io/arch: amd64` |
-| A way out | Straight to the internet: on port 443 for Anthropic and your code host, and on any port for the commands of agents. A cluster that only gets out through a proxy will not do |
+| A way out | Straight to the internet: on port 443 for Anthropic, OpenAI if you add Codex, and your code host, and on any port for the commands of agents. A cluster that only gets out through a proxy will not do |
 
 The runner tests the first two before anything starts. If one is missing, nothing starts and its log says why. It tries the limit on processes on one node only, so make sure that the others have it too.
 
@@ -47,6 +47,8 @@ CLAUDE_IMAGE=registry.example.com/sprout-claude:$TAG
 docker build --platform linux/amd64 --target claude -t $CLAUDE_IMAGE apps/runner
 docker push $CLAUDE_IMAGE
 ```
+
+For Codex as well, see [below](#adding-codex).
 
 **3. Only if a registry needs a password:** make the namespace for agents yourself, because pods can only use pull secrets of their own namespace.
 
@@ -88,9 +90,28 @@ kubectl -n sprout-agents logs deployment/sprout-runner
 
 **7. Turn agents on.** The owner of a workspace does that under **Settings → Agents**. Each person then signs in to Claude Code under **Account settings → Agents**, and **Start work** appears on issues.
 
+## Adding Codex
+
+Optional, and beside Claude Code, which stays required. Build its image from the same version of Sprout and push it:
+
+```sh
+CODEX_IMAGE=registry.example.com/sprout-codex:$TAG
+docker build --platform linux/amd64 --target codex -t $CODEX_IMAGE apps/runner
+docker push $CODEX_IMAGE
+```
+
+```yaml
+agents:
+  codexImage: registry.example.com/sprout-codex:sha-1234567
+```
+
+After the upgrade **Codex** is under **Account settings → Agents**. People sign in there with their own ChatGPT plan or a key of the OpenAI API, and choose the agent and its model when they start work, send an agent back or ask for a review. For a ChatGPT plan, signing in with device codes has to be allowed in ChatGPT's security settings. If you run Sprout for other people, check OpenAI's terms for that yourself.
+
+Containers with Codex reach `chatgpt.com`, `auth.openai.com` and `api.openai.com`, and nothing else. If you take the image away again, disconnect the accounts first: without it the sign-ins stay in their volumes.
+
 ## What commands can reach
 
-By default every public IPv4 address, on any port, and nothing else. It goes through a gateway that each run has to itself, which refuses names that lead to a private address. The container with Claude Code reaches only Anthropic, and those that fetch and push only the code host.
+By default every public IPv4 address, on any port, and nothing else. It goes through a gateway that each run has to itself, which refuses names that lead to a private address. The container with Claude Code reaches only Anthropic, that with Codex only OpenAI, and those that fetch and push only the code host.
 
 **Machines of yours with a public address** can be reached like any other. If some of them trust your cluster by its address, or the public addresses of your nodes offer something that others are kept from, keep commands away from them. The node a run is on is always refused:
 
@@ -135,7 +156,7 @@ The runner tests the cluster again by itself, so there is no need to restart it 
 
 ## Later
 
-- **Upgrading:** repeat steps 1, 2 and 4 to 6. **Build the Claude image again each time**, also if the version of Claude Code is the same: it contains a part of Sprout that has to fit the runner. Give it a new tag, or nodes keep the old one.
+- **Upgrading:** repeat steps 1, 2 and 4 to 6. **Build the Claude image again each time**, and that with Codex, also if the version of the program is the same: they contain a part of Sprout that has to fit the runner. Give them a new tag, or nodes keep the old ones.
 - **Upgrading from before commands could use the internet:** they can afterwards, also if you had set `agents.network.toolsHosts`. To keep to that list, set `agents.network.openInternet: false` before you upgrade.
 - **Without Helm's memory**, such as with Argo CD or `helm template`, the secret between the API and the runner would change each time. Make it yourself, at least 32 characters and the same in both namespaces, and name it in `agents.existingSecret`. Its key is `runner-secret`.
 - **Turning agents off, storage, and removing everything** are in the [chart's README](../charts/sprout/README.md#agents).

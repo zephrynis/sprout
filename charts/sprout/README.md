@@ -112,7 +112,7 @@ Setting `encryption.key` (and `encryption.previousKey`) works too, but keeps the
 
 ## Agents
 
-**Off by default, and not finished.** With `agents.enabled` people can sign in to Claude Code from their account settings. The runner can also work on issues where a workspace owner allows it. It opens draft pull requests, only in [public repositories on github.com](../../docs/agents-publishing.md). What it is meant to become, and what it protects against, is in the [design](../../docs/agents-design.md).
+**Off by default, and not finished.** With `agents.enabled` people can sign in to Claude Code, and to Codex if you add it, from their account settings. The runner can also work on issues where a workspace owner allows it. It opens draft pull requests, only in [public repositories on github.com](../../docs/agents-publishing.md). What it is meant to become, and what it protects against, is in the [design](../../docs/agents-design.md).
 
 **[Installing agents on Kubernetes](../../docs/agents-kubernetes.md) goes through it step by step**: what the cluster needs, the image with Claude Code that you have to build, and how to see that it works. In short, you need a network plugin that enforces NetworkPolicy, `podPidsLimit` on the nodes, and that image:
 
@@ -121,6 +121,7 @@ imageTag: sha-1234567
 agents:
   enabled: true
   claudeImage: registry.example.com/sprout-claude:sha-1234567
+  # codexImage: registry.example.com/sprout-codex:sha-1234567   # optional
 ```
 
 The runner tests the first two before anything starts, on one node, so make sure that the others are set up the same.
@@ -129,9 +130,9 @@ The runner tests the first two before anything starts, on one node, so make sure
 
 **Commands of agents can use the internet.** So any code an agent can read can also be sent out, by the code itself, by a package or by an agent that was tricked. Private networks, the cluster, cloud metadata and other runs stay out of reach. `agents.network.openInternet: false` holds commands to a list of hosts. See [what commands can reach](../../docs/agents-kubernetes.md#what-commands-can-reach).
 
-**Sign-ins are kept unencrypted** in a volume for each person. Whoever can read those volumes, or create pods in that namespace, can use them. Leave them out of backups. **Disconnect** in the account settings deletes one, and tells Anthropic.
+**Sign-ins are kept unencrypted** in a volume for each person. Whoever can read those volumes, or create pods in that namespace, can use them. Leave them out of backups. **Disconnect** in the account settings deletes one, after the program has signed out.
 
-**Turning agents off, or uninstalling**, takes away the runner but not the pods of runs. They go on until their time is up, without a way out through the gateway. So the namespace stays, and in it the NetworkPolicy `…-runner-default` that shuts every pod in. Don't delete that policy while there are pods. Turning agents on again in the same release picks both up. To remove everything, with all sign-ins and without telling Anthropic, end the pods first:
+**Turning agents off, or uninstalling**, takes away the runner but not the pods of runs. They go on until their time is up, without a way out through the gateway. So the namespace stays, and in it the NetworkPolicy `…-runner-default` that shuts every pod in. Don't delete that policy while there are pods. Turning agents on again in the same release picks both up. To remove everything, with all sign-ins and without telling Anthropic or OpenAI, end the pods first:
 
 ```sh
 kubectl -n <release namespace>-agents delete pods --all
@@ -169,6 +170,7 @@ kubectl delete namespace <release namespace>-agents
 | `externalDatabase.url`, `.existingSecret`, `.existingSecretKey` | empty, empty, `database-url` | External database connection |
 | `agents.enabled` | `false` | Install the runner. See [Agents](#agents) |
 | `agents.claudeImage` | empty | Your image with Claude Code, built from the same version of Sprout. Required for agents |
+| `agents.codexImage` | empty | Your image with [Codex](../../docs/agents-kubernetes.md#adding-codex), built from the same version of Sprout. Without it people can only use Claude Code |
 | `agents.namespace.name`, `.create` | release namespace with `-agents`, `true` | Where the runner and its pods live |
 | `agents.existingSecret` | empty, generated | Secret with the key `runner-secret`, in both namespaces |
 | `agents.runner.*`, `agents.gateway.image.*`, `agents.gitImage.*`, `agents.toolsImage.*` | see `values.yaml` | Images, and where the runner is placed |

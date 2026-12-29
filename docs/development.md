@@ -45,7 +45,7 @@ Those for attachments use a temporary folder. With `SPROUT_S3_URL` and [the sett
 
 The API tests also check [sync](sync.md): after each request, the copy that a web app would have by then is compared with a new one. The web app only has a few tests, in `apps/web/test`, for sync, for the order and address of issue lists, for what happens when a code host refuses something, for when an old answer arrives after a change to an agent account, and for the log of an agent's run. The [CI workflow](../.github/workflows/ci.yaml) runs the typecheck, lint and all three sets of tests on every pull request.
 
-Some runner tests start real containers, with stand-ins for Claude Code and the code host. Those in `claude.test.ts` and `stages.test.ts` install the real Claude Code and give it dummy credentials and a stand-in for Anthropic's API. The latter also fetch from a server of their own and push to it, with real git. They all need Docker Engine 28 or newer, take a few minutes and remove what they started. Without Docker they are skipped, except in CI, where they fail.
+Some runner tests start real containers, with stand-ins for Claude Code and the code host. `codex.test.ts` does the same as `claude.test.ts` with the real Codex. Without Docker it can use one that is installed: `SPROUT_TEST_CODEX=<path to codex>`. Those in `claude.test.ts` and `stages.test.ts` install the real Claude Code and give it dummy credentials and a stand-in for Anthropic's API. The latter also fetch from a server of their own and push to it, with real git. They all need Docker Engine 28 or newer, take a few minutes and remove what they started. Without Docker they are skipped, except in CI, where they fail.
 
 ### Tests with Kubernetes
 
@@ -70,7 +70,7 @@ kind delete cluster --name sprout-test --kubeconfig /tmp/sprout-test.kubeconfig
 
 Current versions of kind enforce NetworkPolicy. The tests check that: whatever they find blocked, they also reach from a pod without limits.
 
-## Signing in to Claude Code
+## Signing in to Claude Code and Codex
 
 [Agents](agents-design.md) can be [installed on Kubernetes](agents-kubernetes.md), but not with Compose yet. To work on them, build the images and start the runner next to an API that runs without containers:
 
@@ -78,10 +78,13 @@ Current versions of kind enforce NetworkPolicy. The tests check that: whatever t
 cd apps/runner
 docker build -t sprout-agents-gateway --target gateway .
 docker build -t sprout-agents-claude --target claude .
+docker build -t sprout-agents-codex --target codex .     # only for Codex
 docker build -t sprout-agents-git --target git .
 docker build -t sprout-agents-tools --target tools .
 SPROUT_RUNNER_SECRET=<at least 32 characters> node src/index.ts   # on 127.0.0.1:3100
 ```
+
+With `CODEX_IMAGE=sprout-agents-codex` the runner also offers Codex. Without it there is only Claude Code.
 
 Set `SPROUT_RUNNER_URL=http://127.0.0.1:3100` and the same secret in `apps/api/.env`, and **Agents** appears in the account settings. With Docker Desktop on Windows, also set `DOCKER_SOCKET=//./pipe/dockerDesktopLinuxEngine` for the runner. Whoever has the secret can use every sign-in, and the runner controls Docker, so keep its port off the network.
 
@@ -123,6 +126,8 @@ apps/runner              Runs agents in containers. Signs people in, fetches, wo
   src/docker             The backend for Docker
   src/kubernetes         The backend for Kubernetes; its index.ts starts the runner in a cluster, set up by charts/sprout
   src/claude             How Claude Code signs in and out, and what is asked about the account
+  src/codex              The same for Codex, and the settings that take its own tools away
+  src/tools              The command server beside the code. For a review by Codex it only reads
   src/gateway            The containers' only way out, and the test that this is so. Runs in its own image
   src/fake.ts            Stand-in that only exists in memory, for tests
   src/test/contract.ts   Tests that every backend must pass

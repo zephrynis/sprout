@@ -45,6 +45,17 @@ describe('the chart', { skip }, () => {
     assert.match(shut, /^spec:\n  podSelector: \{\}\n  policyTypes: \[Ingress, Egress\]\s*$/m)
   })
 
+  test('has Codex only if it is given an image', async () => {
+    const images = (all: string[]) => named(all, 'DaemonSet', 'sprout-runner-images')
+    const without = await render('sprout', ...agents)
+    assert.doesNotMatch(images(without), /codex/)
+    assert.match(without.join('\n'), /codexImage\\*":\\*"\\*"/)
+    const all = await render('sprout', ...agents, 'agents.codexImage=codex:1')
+    assert.match(images(all), /- name: codex\n\s+image: codex:1\n/)
+    assert.match(images(all), /- name: claude\n\s+image: claude:1\n/)
+    assert.match(all.join('\n'), /codexImage\\*":\\*"codex:1/)
+  })
+
   test('names the runner, and with it all that it makes, after the release', async () => {
     for (const [release, name] of [
       ['sprout', 'sprout-runner'],
