@@ -35,10 +35,16 @@ import styles from './doc-page.module.css'
 
 const MAX_LENGTH = 100_000
 
+interface Editing {
+  isEditing: boolean
+  setIsEditing: (isEditing: boolean) => void
+  /** Whether someone else deleted the document meanwhile, so that what was typed can only be copied. */
+  isGone: boolean
+}
+
 /** The text, with a button that swaps it for a field. What was typed stays there if saving fails. */
-function DocText({ id, text: { content, revision } }: { id: string; text: Pick<Doc, 'content' | 'revision'> }) {
+function DocText({ id, text: { content, revision }, isEditing, setIsEditing, isGone }: { id: string; text: Pick<Doc, 'content' | 'revision'> } & Editing) {
   const update = useUpdateDoc(id)
-  const [isEditing, setIsEditing] = useState(false)
 
   if (isEditing) {
     return (
@@ -51,6 +57,9 @@ function DocText({ id, text: { content, revision } }: { id: string; text: Pick<D
           initial={content}
           submitLabel="Save"
           maxLength={MAX_LENGTH}
+          isClosed={isGone}
+          note={isGone && <span role="status">This document was deleted while you were writing, so it can no longer be saved. Copy what you want to keep.</span>}
+          cancelLabel={isGone ? 'Discard' : 'Cancel'}
           onCancel={() => setIsEditing(false)}
           onSubmit={async (body) => {
             const next = body.trimEnd()
@@ -104,16 +113,29 @@ function DocProperties({ doc, team }: { doc: SyncedDoc; team: Team | undefined }
   )
 }
 
-function LoadedDoc({ doc, team, text, error, onRetry }: { doc: SyncedDoc; team: Team | undefined; text: DocDetail['text']; error: Error | null; onRetry: () => void }) {
+function LoadedDoc({
+  doc,
+  team,
+  text,
+  error,
+  onRetry,
+  ...editing
+}: { doc: SyncedDoc; team: Team | undefined; text: DocDetail['text']; error: Error | null; onRetry: () => void } & Editing) {
   const update = useUpdateDoc(doc.id)
   return (
     <DetailLayout
       label="Document"
-      head={<EditableText value={doc.title} onCommit={(title) => update.mutateAsync({ title })} label="Title" required maxLength={200} className={detailTitle} />}
+      head={
+        editing.isGone ? (
+          <h1 className={detailTitle}>{doc.title}</h1>
+        ) : (
+          <EditableText value={doc.title} onCommit={(title) => update.mutateAsync({ title })} label="Title" required maxLength={200} className={detailTitle} />
+        )
+      }
       side={<DocProperties doc={doc} team={team} />}
     >
       {text ? (
-        <DocText id={doc.id} text={text} />
+        <DocText id={doc.id} text={text} {...editing} />
       ) : error ? (
         <ErrorState title="The text could not be loaded" onRetry={onRetry} />
       ) : (
@@ -135,9 +157,17 @@ export function DocPage({ docId }: { docId: string }) {
   const [isConfirming, setIsConfirming] = useState(false)
   /** As it was when deleting it began. It is gone from the copy from then on, but the page stays until that is done. */
   const [deleted, setDeleted] = useState<DocDetail | null>(null)
-  const { doc, text, error, retry } = deleted ?? detail
+  const [isEditing, setIsEditing] = useState(false)
+  /** As it was last seen. While someone writes, the page stays with that if the document leaves the copy, so their text is not lost. */
+  const [seen, setSeen] = useState<Pick<DocDetail, 'doc' | 'text'>>(detail)
+  if (detail.doc && (detail.doc !== seen.doc || detail.text !== seen.text)) setSeen({ doc: detail.doc, text: detail.text })
+  const isKept = !deleted && !detail.doc && isEditing
+  const isGone = isKept && detail.doc === null
+  const { doc, text, error, retry } = deleted ?? (isKept ? { ...detail, ...seen } : detail)
   const team = useTeams()?.find(({ id }) => id === doc?.teamId)
-  const blocker = useBlocker({ shouldBlockFn: () => !deleted && hasDraft(), enableBeforeUnload: hasDraft, withResolver: true })
+  // With nothing left to save it to, this may be the only copy of the text.
+  const hasUnsaved = () => isGone || hasDraft()
+  const blocker = useBlocker({ shouldBlockFn: () => !deleted && hasUnsaved(), enableBeforeUnload: hasUnsaved, withResolver: true })
 
   function confirmDelete() {
     setDeleted(detail)
@@ -152,7 +182,7 @@ export function DocPage({ docId }: { docId: string }) {
 
   let body
   if (doc) {
-    body = <LoadedDoc doc={doc} team={team} text={text} error={error} onRetry={retry} />
+    body = <LoadedDoc doc={doc} team={team} text={text} error={error} onRetry={retry} isEditing={isEditing} setIsEditing={setIsEditing} isGone={isGone} />
   } else if (doc === undefined && !error) {
     body = <DetailLoading label="Loading document" />
   } else if (doc === undefined) {
@@ -190,7 +220,7 @@ export function DocPage({ docId }: { docId: string }) {
           </>
         }
       >
-        {doc && (
+        {doc && !isGone && (
           <ActionMenu label="Document actions" trigger={<HeaderMenuButton label="Document actions" />}>
             <ActionItem icon={<Icon icon={Delete02Icon} size={16} />} onSelect={() => setIsConfirming(true)} danger>
               Delete document
@@ -202,7 +232,7 @@ export function DocPage({ docId }: { docId: string }) {
       {body}
 
       <ConfirmDialog
-        open={isConfirming}
+        open={isConfirming && !isGone}
         onClose={() => {
           setIsConfirming(false)
           deleteDoc.reset()
@@ -218,7 +248,11 @@ export function DocPage({ docId }: { docId: string }) {
         open={blocker.status === 'blocked'}
         onClose={() => blocker.reset?.()}
         title="Discard what you wrote?"
-        description="Your changes to this document are not saved yet, and are lost if you leave now."
+        description={
+          isGone
+            ? 'This document was deleted, so what you wrote is lost if you leave now.'
+            : 'Your changes to this document are not saved yet, and are lost if you leave now.'
+        }
         cancelLabel="Keep writing"
         confirmLabel="Discard"
         onConfirm={() => blocker.proceed?.()}

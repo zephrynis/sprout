@@ -18,9 +18,11 @@ export function TextComposer({
   onSubmit,
   other,
   onCancel,
+  cancelLabel = 'Cancel',
   onChange,
   autoFocus = false,
   allowEmpty = false,
+  isClosed = false,
   base = null,
   breaks,
   members,
@@ -34,9 +36,12 @@ export function TextComposer({
   /** A second way to send it, such as adding it to a review. */
   other?: { label: string; onSubmit: (body: string) => Promise<boolean> }
   onCancel?: () => void
+  cancelLabel?: string
   onChange?: (body: string) => void
   autoFocus?: boolean
   allowEmpty?: boolean
+  /** There is nowhere left to send it. What was typed stays, to be copied. */
+  isClosed?: boolean
   /** What links in the preview are relative to. */
   base?: string | null
   /** Whether the preview keeps single line breaks, as the text will once it is sent. */
@@ -51,14 +56,14 @@ export function TextComposer({
   const [isPreview, setIsPreview] = useState(false)
   const [sending, setSending] = useState<'main' | 'other' | null>(null)
   const textarea = useRef<HTMLTextAreaElement>(null)
-  const canSend = sending === null && (allowEmpty || body.trim() !== '')
+  const canSend = !isClosed && sending === null && (allowEmpty || body.trim() !== '')
   const isChanged = body.trim() !== start.trim()
   // A new value from outside replaces the old one, unless someone is changing that.
   if (initial !== start && !isChanged) {
     setStart(initial)
     setBody(initial)
   }
-  const isOutdated = initial !== start && sending === null
+  const isOutdated = !isClosed && initial !== start && sending === null
   useAutoHeight(textarea, isPreview ? '' : body)
 
   // Inside the diff the field exists a moment before the line it belongs to makes room for it, and
@@ -141,7 +146,7 @@ export function TextComposer({
         <span className={issueStyles.spacer} />
         {onCancel && (
           <Button type="button" variant="ghost" size="sm" className={issueStyles.button} disabled={sending !== null} onClick={onCancel}>
-            Cancel
+            {cancelLabel}
           </Button>
         )}
         {other && (
