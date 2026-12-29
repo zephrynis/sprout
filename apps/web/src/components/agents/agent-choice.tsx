@@ -4,23 +4,25 @@ import { Select } from '@/components/ui/select/select'
 import type { RunPreview } from '@/lib/api/agents'
 import type { AgentName } from '@/lib/api/client'
 import styles from './runs.module.css'
+import { modelFor, type TypedModel } from './typed-model'
 
 type Shown = Pick<RunPreview, 'agent' | 'agents' | 'agentKind'> & { model?: string | null }
 
 /** Which program, and which model of it, someone picked in a dialog. Until they do, it is what the API suggests. */
 export function useAgentChoice() {
   const [agent, setAgent] = useState<AgentName>()
-  const [model, setModel] = useState<string | null>(null)
+  const [typed, setTyped] = useState<TypedModel | null>(null)
+  const shownIn = (preview: Shown) => agent ?? preview.agent
   return {
     agent,
     /** While another program is being read about, `preview` is still that of the one before. */
-    modelFor: (preview: Shown) => model ?? ((agent ?? preview.agent) === preview.agent ? preview.model : null) ?? '',
+    shownIn,
+    modelFor: (preview: Shown) => modelFor(shownIn(preview), typed, preview),
     choose(next: AgentName) {
       setAgent(next)
-      // Each program has models of its own.
-      setModel(null)
+      setTyped(null)
     },
-    setModel,
+    typeModel: (preview: Shown, name: string) => setTyped({ agent: shownIn(preview), name }),
   }
 }
 
@@ -29,7 +31,7 @@ export type AgentChoice = ReturnType<typeof useAgentChoice>
 /** `onChoose` is told about another program, which changes what is sent and whose account pays. */
 export function AgentFields({ preview, choice, onChoose }: { preview: Shown; choice: AgentChoice; onChoose?: () => void }) {
   const listId = useId()
-  const name = choice.agent ?? preview.agent
+  const name = choice.shownIn(preview)
   const models = preview.agents.find((agent) => agent.name === name)?.models ?? []
   return (
     <div className={styles.agentFields}>
@@ -51,7 +53,7 @@ export function AgentFields({ preview, choice, onChoose }: { preview: Shown; cho
       <Input
         label="Model (optional)"
         value={choice.modelFor(preview)}
-        onChange={(event) => choice.setModel(event.target.value)}
+        onChange={(event) => choice.typeModel(preview, event.target.value)}
         list={listId}
         placeholder="The usual one"
         // The same as the API takes.
