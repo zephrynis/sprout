@@ -502,6 +502,28 @@ describe('projects of several teams', () => {
     assert.deepEqual((await ina.get(`/projects/${shared}`)).body.teams.map(({ key }: any) => key).sort(), ['ENG', 'OPS', 'OWN', 'SEC'])
   })
 
+  test('do not lose an issue to someone who sees it, but not its project', async () => {
+    const { olga, ina, max, gus, eng, sec, open } = setup
+    const [hidden, shared] = [await createProject(ina, `${SECRET} project`, [sec.id]), await createProject(olga, 'Shared', [eng.id])]
+    assert.equal((await ina.patch(`/issues/${open.key}`, { projectId: hidden })).status, 200)
+    for (const client of [olga, max, gus]) {
+      for (const projectId of [shared, null]) {
+        const { status, body } = await client.patch(`/issues/${open.key}`, { projectId, title: 'Changed' })
+        assert.equal(status, 400)
+        assert.match(JSON.stringify(body), /in a project you cannot see/)
+        assert.ok(!JSON.stringify(body).includes(SECRET))
+      }
+    }
+    const { body } = await ina.get(`/issues/${open.key}`)
+    assert.deepEqual([body.project.id, body.title], [hidden, 'Open'])
+
+    // Everything else about the issue can still be changed, and so can the project by those who see it.
+    assert.equal((await gus.patch(`/issues/${open.key}`, { title: 'Renamed' })).status, 200)
+    assert.equal((await ina.get(`/issues/${open.key}`)).body.project.id, hidden)
+    assert.equal((await ina.patch(`/issues/${open.key}`, { projectId: shared })).status, 200)
+    assert.equal((await gus.patch(`/issues/${open.key}`, { projectId: null })).status, 200)
+  })
+
   test('do not become readable for the public again by an issue of another team', async () => {
     const { olga, ops, eng, open } = setup
     const project = await createProject(olga, 'Launch', [ops.id])

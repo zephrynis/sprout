@@ -498,6 +498,12 @@ export const issueRoutes = new Hono<AppEnv>()
         const member = await requireMember(tx, auth.workspace.id, current.teamId, input.assigneeId)
         record('assigned', member.name)
       }
+      if (input.projectId !== undefined && current.projectId && input.projectId !== current.projectId) {
+        const [seen] = await tx.select({ id: projects.id }).from(projects).where(and(eq(projects.id, current.projectId), seesProject(personOf(auth))))
+        if (!seen) {
+          throw new ApiError(400, 'invalid_request', 'projectId: this issue is in a project you cannot see. Only someone who sees it can change that.')
+        }
+      }
       if (input.projectId && input.projectId !== current.projectId) {
         const project = await requireProject(tx, personOf(auth), input.projectId)
         if (project.publicSince) requireConsentToPublish(auth, input.confirmPublic)
