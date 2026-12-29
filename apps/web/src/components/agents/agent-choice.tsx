@@ -43,7 +43,7 @@ export function AgentFields({ preview, choice, onChoose }: { preview: Shown; cho
           }}
           options={preview.agents.map(({ name: value, title, isConnected }) => ({
             value,
-            label: isConnected ? title : `${title} (not connected)`,
+            label: isConnected ? title : `${title} (connect it first)`,
             disabled: !isConnected,
           }))}
         />

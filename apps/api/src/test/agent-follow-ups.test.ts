@@ -18,7 +18,7 @@ import { comment, newSha, pull, review } from './pull-request-host.ts'
 import { type Setup, ada, addMember, ben, cat, pullRow, setUp, sync } from './pull-request-setup.ts'
 
 const { db, pool } = await import('../db/client.ts')
-const { agentRunBranches, agentRunPushes, agentRunRepositories, agentRuns, agentSettings, integrations, notifications, pullRequestActions, issues, users } = await import('../db/schema.ts')
+const { agentAccounts, agentRunBranches, agentRunPushes, agentRunRepositories, agentRuns, agentSettings, integrations, notifications, pullRequestActions, issues, users } = await import('../db/schema.ts')
 const { sealIntegration } = await import('../connections/credentials.ts')
 const { limitsForTests } = await import('../rate-limit.ts')
 const { lookAtRuns } = await import('../agents/worker.ts')
@@ -240,6 +240,11 @@ describe('going on with a pull request', () => {
     assert.equal((await adaClient.get('/account/agents')).body.codex.status, 'connected')
     const usual = await show()
     assert.deepEqual([usual.agent, usual.model], ['codex', 'gpt-6'])
+    // If that sign-in ends too soon, the other one is suggested.
+    const isCodex = eq(agentAccounts.provider, 'codex')
+    await db.update(agentAccounts).set({ expiresAt: new Date(Date.now() + 10 * 60_000) }).where(isCodex)
+    assert.equal((await show()).agent, 'claude')
+    await db.update(agentAccounts).set({ expiresAt: null }).where(isCodex)
     assert.equal((await show({ agent: 'claude' })).model, null)
     const input = `${usual.parts.map(({ text }: { text: string }) => text).join('\n\n')}${usual.beforeNote}More.`
     const { status, body } = await adaClient.post('/agents/runs/follow-up', {

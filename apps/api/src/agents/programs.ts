@@ -44,6 +44,15 @@ export const accountRevision = (userId: string, agent: AgentName, account: Pick<
 
 const refuse = (code: string, message: string) => new ApiError(409, code, message)
 
+/** What keeps a run from using this sign-in, or null if nothing does. */
+function problemWithAccount(account: Pick<Account, 'status' | 'signInId' | 'expiresAt'> | undefined) {
+  if (account?.status !== 'connected') return 'not_connected'
+  // Until someone has looked at how it went, it is not known whose sign-in is there.
+  if (account.signInId) return 'sign_in_begun'
+  if (account.expiresAt && account.expiresAt.getTime() < Date.now() + USUAL_RUN_MS) return 'expires_soon'
+  return null
+}
+
 const KEEP_MS = 60_000
 const onlyClaude: InstalledAgent[] = [{ name: 'claude', models: [] }]
 let known: { agents: InstalledAgent[]; url: string | undefined; until: number } | null = null
@@ -62,8 +71,9 @@ export async function installedAgents(): Promise<InstalledAgent[]> {
 }
 
 /**
- * The person's sign-in that a run would use. `wanted` is what they chose. Without that it is `usual` if they are
- * signed in to it, and otherwise the first they are signed in to. `shown` is the sign-in they agreed to.
+ * The person's sign-in that a run would use. `wanted` is what they chose. Without that it is `usual` if a run can
+ * use that, and otherwise the first that it can. If there is none, `mustBeReady` says what is missing. `shown` is
+ * the sign-in they agreed to.
  */
 export async function findAgentAccount(
   auth: Auth,
@@ -73,8 +83,9 @@ export async function findAgentAccount(
   const installed = (await installedAgents()).map(({ name }) => name)
   const of = (name: AgentName) => accounts.find(({ provider }) => provider === name)
   const order = [...(usual ? [usual] : []), ...installed].filter((name) => installed.includes(name))
+  const ready = order.find((name) => !problemWithAccount(of(name)))
   const connected = order.find((name) => of(name)?.status === 'connected')
-  const agent = wanted ?? connected ?? order[0] ?? 'claude'
+  const agent = wanted ?? ready ?? connected ?? order[0] ?? 'claude'
   const account = of(agent)
   // First, so that whoever signed out or in again since is shown that, and not only what is missing now.
   if (shown !== undefined && shown !== accountRevision(auth.user.id, agent, account)) throw changed()
@@ -84,27 +95,26 @@ export async function findAgentAccount(
     account,
     mustBeReady() {
       if (!installed.includes(agent)) throw refuse('not_installed', `${title} is not installed here.`)
-      if (account?.status !== 'connected') {
+      const problem = problemWithAccount(account)
+      if (!account || problem === 'not_connected') {
         const possible = wanted || installed.length < 2 ? title : installed.map((name) => PROGRAMS[name].title).join(' or ')
         throw refuse('not_signed_in', `Connect ${possible} in your account settings first.`)
       }
-      // Until someone has looked at how it went, it is not known whose sign-in is there.
-      if (account.signInId) throw refuse('not_signed_in', `A sign-in to ${title} was begun. Finish it or clear it away in your account settings first.`)
-      if (account.expiresAt && account.expiresAt.getTime() < Date.now() + USUAL_RUN_MS) {
-        throw refuse('expires_soon', `Your sign-in to ${title} ends before the work could be done. Connect it again first.`)
-      }
+      if (problem === 'sign_in_begun') throw refuse('not_signed_in', `A sign-in to ${title} was begun. Finish it or clear it away in your account settings first.`)
+      if (problem === 'expires_soon') throw refuse('expires_soon', `Your sign-in to ${title} ends before the work could be done. Connect it again first.`)
       return account
     },
   }
 }
 
-/** What someone can choose from when they start something, and which of it they are signed in to. */
+/** What someone can choose from when they start something, and which of it a run could use now. */
 export async function agentChoices(userId: string) {
   const accounts = await db.select().from(agentAccounts).where(eq(agentAccounts.userId, userId))
   return (await installedAgents()).map(({ name, models }) => ({
     name,
     title: PROGRAMS[name].title,
-    isConnected: accounts.some(({ provider, status, signInId }) => provider === name && status === 'connected' && !signInId),
+    /** And stays so for long enough. */
+    isConnected: accounts.some((account) => account.provider === name && !problemWithAccount(account)),
     /** To suggest. Others are fine, too. */
     models,
   }))

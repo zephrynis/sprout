@@ -268,6 +268,31 @@ describe('starting', () => {
     assert.ok(!('model' in world.work.get(other)!))
   })
 
+  test('uses the sign-in that can be used if another one cannot, and offers only that', async () => {
+    const key = await createIssue()
+    const claude = and(eq(agentAccounts.userId, adaId), eq(agentAccounts.provider, 'claude'))
+    const soon = { expiresAt: new Date(Date.now() + 10 * 60_000) }
+    for (const [given, code] of [[soon, 'expires_soon'], [{ expiresAt: new Date(Date.now() - 60_000) }, 'expires_soon'], [{ signInId: randomUUID() }, 'not_signed_in']] as const) {
+      await db.update(agentAccounts).set(given).where(claude)
+      const { status, body } = await preview(adaClient, key)
+      assert.equal(status, 200, JSON.stringify(body))
+      assert.equal(body.agent, 'codex')
+      assert.deepEqual(body.agents.map(({ name, isConnected }: { name: string; isConnected: boolean }) => [name, isConnected]), [['claude', false], ['codex', true]])
+      // Whoever asks for the other one is told what is wrong with it.
+      assert.equal((await preview(adaClient, key, { agent: 'claude' })).body.error.code, code)
+      await db.update(agentAccounts).set({ expiresAt: null, signInId: null }).where(claude)
+    }
+    assert.equal((await preview(adaClient, key)).body.agent, 'claude')
+
+    // With none that can be used, it says what is wrong with the one there is.
+    const codex = and(eq(agentAccounts.userId, adaId), eq(agentAccounts.provider, 'codex'))
+    await db.update(agentAccounts).set(soon).where(claude)
+    await db.update(agentAccounts).set({ status: 'expired' }).where(codex)
+    assert.equal((await preview(adaClient, key)).body.error.code, 'expires_soon')
+    await db.update(agentAccounts).set({ status: 'connected' }).where(codex)
+    await db.update(agentAccounts).set({ expiresAt: null }).where(claude)
+  })
+
   test('is told about a sign-in that has ended by the name of its program, and only that one ends', async () => {
     const key = await createIssue()
     const message = 'OpenAI no longer accepts this sign-in to Codex.'
@@ -1439,7 +1464,7 @@ describe('recovery', () => {
     // The code is accepted, and nobody has looked at the account page since.
     await adaClient.post('/account/agents/claude/sign-in/code', { code: fakeSignInCode, revision: started.body.claude.revision })
     const key = await createIssue()
-    assert.equal((await preview(adaClient, key)).body.error.code, 'not_signed_in')
+    assert.equal((await preview(adaClient, key, { agent: 'claude' })).body.error.code, 'not_signed_in')
     assert.match((await becomes(id, 'failed')).endReason!, /has changed since this run was started/)
     assert.equal(world.runs.get(id)!.status.work.state, 'not_started')
     assert.equal((await adaClient.get('/account/agents')).body.claude.status, 'connected')
