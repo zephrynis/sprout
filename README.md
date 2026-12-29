@@ -39,7 +39,7 @@
 - **Workspaces and invites** — invite people with a link, manage members, and switch between the workspaces you belong to.
 - **Single sign-on** — sign in through any OpenID Connect provider, set up from the admin settings, with controls for open sign-up and password sign-in.
 - **MCP server** — connect AI assistants such as Claude to your workspace to work with your issues and projects, signing in through the browser or with an API token.
-- **Self-hosted** — runs with Docker Compose or on Kubernetes with the included Helm chart.
+- **Self-hosted** — runs with Docker Compose, on Kubernetes with the included Helm chart, or on Nomad.
 
 <p align="center">
   <img src="docs/screenshots/projects.jpg" alt="The Projects page in Sprout, with a card showing the progress of each project" width="100%" />
@@ -68,6 +68,7 @@ Open http://localhost:5173. Create an account from the sign-up page, or use the 
 | --- | --- |
 | Docker Compose | [docs/deployment.md](docs/deployment.md) |
 | Kubernetes (Helm) | [charts/sprout](charts/sprout/README.md) |
+| Nomad | [nomad](nomad/README.md) |
 
 Serve Sprout over HTTPS: sign-in does not work over plain HTTP anywhere except localhost.
 
@@ -87,6 +88,7 @@ Serve Sprout over HTTPS: sign-in does not work over plain HTTP anywhere except l
 | [Development](docs/development.md) | Running locally, project layout, checks, database changes |
 | [Deployment](docs/deployment.md) | Docker Compose in production and the published images |
 | [Helm chart](charts/sprout/README.md) | Installing on Kubernetes |
+| [Nomad job](nomad/README.md) | Installing on Nomad |
 | [Agents on Kubernetes](docs/agents-kubernetes.md) | Adding agents to that, off by default |
 | [Reviews by agents](docs/agents-reviews.md) | What an agent that reviews a pull request does, and what it cannot |
 | [API](docs/api.md) | Endpoint reference |

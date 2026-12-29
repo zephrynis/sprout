@@ -3,5 +3,6 @@
 .git
 .github
 charts
+nomad
 **/.env
 apps/api/data

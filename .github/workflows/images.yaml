@@ -11,9 +11,9 @@ on:
     branches: [main]
     tags: ["v*.*.*"]
     # Changes that cannot affect the images do not need a rebuild.
-    paths-ignore: ["**.md", "docs/**", "charts/**", "LICENSE"]
+    paths-ignore: ["**.md", "docs/**", "charts/**", "nomad/**", "LICENSE"]
   pull_request:
-    paths-ignore: ["**.md", "docs/**", "charts/**", "LICENSE"]
+    paths-ignore: ["**.md", "docs/**", "charts/**", "nomad/**", "LICENSE"]
   # Allows running it by hand from the Actions tab.
   workflow_dispatch:
 

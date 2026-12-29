@@ -6,9 +6,9 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "docs/**", "charts/**", "LICENSE"]
+    paths-ignore: ["**.md", "docs/**", "charts/**", "nomad/**", "LICENSE"]
   pull_request:
-    paths-ignore: ["**.md", "docs/**", "charts/**", "LICENSE"]
+    paths-ignore: ["**.md", "docs/**", "charts/**", "nomad/**", "LICENSE"]
 
 # A newer push to the same branch or pull request replaces a run still in progress.
 concurrency:

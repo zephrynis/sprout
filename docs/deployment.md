@@ -4,6 +4,7 @@
 | --- | --- |
 | Docker Compose | [Below](#docker-compose) |
 | Kubernetes (Helm) | [`charts/sprout`](../charts/sprout/README.md) |
+| Nomad | [`nomad`](../nomad/README.md) |
 | Agents, with the Helm chart | [agents-kubernetes.md](agents-kubernetes.md) |
 
 Sprout's session cookie is marked Secure, so **serve it over HTTPS**. Sign-in will not work over plain HTTP anywhere except localhost.

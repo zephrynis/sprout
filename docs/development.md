@@ -129,6 +129,7 @@ apps/runner              Runs agents in containers. Signs people in, fetches, wo
   src/test/isolation.test.ts  What a hostile repository can reach; kubernetes-isolation.test.ts asks the same in a cluster
   src/test/claude.test.ts     The real Claude Code: its sign-in, and whether its file tools stay in their folder
 charts/sprout            Helm chart
+nomad                    Nomad job
 Dockerfile               One file with a build stage per service and environment
 compose.yaml             Development stack
 compose.prod.yaml        Production stack
