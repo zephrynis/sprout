@@ -15,7 +15,8 @@ const secrets = [
   /\bxox[a-z]-[\w-]{20,}/g,
   /\bsprout_\w{20,}/g,
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
-  /\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g,
+  // Only from the first `eyJ` of a word: trying each one again takes minutes on a long `-eyJ-eyJ-eyJ…`.
+  /\beyJ(?<!\beyJ[\w-]*?eyJ)[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
   // A password in an address.
   /(?<=\b[a-z][a-z+.-]*:\/\/[^\s/:@]*:)[^\s/@]+(?=@)/g,
