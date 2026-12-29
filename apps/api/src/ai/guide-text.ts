@@ -9,6 +9,7 @@ import type { ChangedFile } from '../connections/code-host.ts'
 import type { GuideContent } from '../db/schema.ts'
 import { type Category, categoryOf, patchHash } from '../pulls/categories.ts'
 
+/** With the lines that name the files: a thousand tiny changes have more of those than of anything else. */
 const MAX_CHANGES = 130_000
 /** So that one huge file does not take the room of all others. */
 const MAX_FILE = 30_000
@@ -17,7 +18,12 @@ const MIN_PART = 1_000
 const MAX_DESCRIPTION = 10_000
 /** The most files that are named without their changes. */
 const MAX_NAMES = 300
+/** And the most characters of that list, because whoever opens a pull request chooses how long a path is. */
+const MAX_NAMED = 20_000
 const MAX_STEPS = 20
+
+const BETWEEN = '\n\n'
+const REST = '\n(The rest of the changes to this file is left out.)'
 
 /** What is shown first if not everything fits. Generated files are only ever named. */
 const ORDER: Category[] = ['implementation', 'tests', 'configuration', 'documentation', 'generated']
@@ -54,28 +60,39 @@ const startOf = (text: string, most: number) => text.slice(0, most).replace(/[\u
 /** The question, and which files the model does not get to see in full. */
 export function askForGuide(pull: Described) {
   let left = MAX_CHANGES
-  const notSeen: string[] = []
-  const named: string[] = []
+  const notSeen = new Set<string>()
+  const unshown: ChangedFile[] = []
   const shown: string[] = []
   const sorted = [...pull.files].sort((a, b) => ORDER.indexOf(categoryOf(a.path)) - ORDER.indexOf(categoryOf(b.path)))
   for (const file of sorted) {
     const isOnlyRenamed = file.patch === null && file.status === 'renamed' && file.additions + file.deletions === 0
     if (file.patch === null || categoryOf(file.path) === 'generated') {
-      named.push(headOf(file))
-      if (!isOnlyRenamed) notSeen.push(file.path)
+      unshown.push(file)
+      if (!isOnlyRenamed) notSeen.add(file.path)
       continue
     }
     // One file at a time: a key without an end hides everything after it.
     const patch = clean(file.patch)
-    const part = partOf(patch, Math.min(MAX_FILE, left))
-    if (part === null) named.push(headOf(file))
+    const head = `File ${headOf(file)}:\n`
+    const part = partOf(patch, Math.min(MAX_FILE, left - head.length - REST.length))
+    if (part === null) unshown.push(file)
     else {
-      left -= part.length
-      shown.push(`File ${headOf(file)}:\n${part}${part === patch ? '' : '\n(The rest of the changes to this file is left out.)'}`)
+      const block = `${head}${part}${part === patch ? '' : REST}`
+      left -= block.length + BETWEEN.length
+      shown.push(block)
     }
-    if (part !== file.patch) notSeen.push(file.path)
+    if (part !== file.patch) notSeen.add(file.path)
   }
-  const unnamed = named.length - MAX_NAMES
+  const named: string[] = []
+  let leftForNames = MAX_NAMED
+  for (const file of unshown) {
+    const head = headOf(file)
+    if (named.length < MAX_NAMES && head.length < leftForNames) {
+      leftForNames -= head.length + 1
+      named.push(head)
+    } else notSeen.add(file.path) // Also if it was only renamed: the model is not even told that.
+  }
+  const unnamed = unshown.length - named.length
   const description = clean(pull.description)
   // Nobody who wrote the text in between can know it, so nothing in there can seem to be outside.
   const mark = `pull-request-${randomBytes(9).toString('hex')}`
@@ -107,17 +124,17 @@ export function askForGuide(pull: Described) {
     `Title: ${clean(pull.title)}`,
     `Description:\n${description.length > MAX_DESCRIPTION ? `${startOf(description, MAX_DESCRIPTION)}\n(The rest is left out.)` : description.trim() || '(None.)'}`,
     ...shown,
-    ...(named.length > 0
-      ? [`Also changed, but not shown, because they are generated, too large, not text, or only renamed:\n${[...named.slice(0, MAX_NAMES), ...(unnamed > 0 ? [`and ${unnamed} more`] : [])].join('\n')}`]
+    ...(unshown.length > 0
+      ? [`Also changed, but not shown, because they are generated, too large, not text, or only renamed:\n${[...named, ...(unnamed > 0 ? [`and ${unnamed} more`] : [])].join('\n')}`]
       : []),
     ...(pull.truncated ? ['The code host did not name all the files that were changed.'] : []),
     `</${mark}>`,
     'Write the guide.',
   ]
-    .join('\n\n')
+    .join(BETWEEN)
     // Half an emoji is no valid text, and a provider can refuse the whole request for it.
     .toWellFormed()
-  return { system, text, notSeen }
+  return { system, text, notSeen: [...notSeen] }
 }
 
 // ---------------------------------------------------------------------------

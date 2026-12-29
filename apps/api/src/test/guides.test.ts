@@ -416,6 +416,27 @@ describe('what the model is sent', () => {
     for (const path of ['src/0.ts', 'src/new.ts']) assert.ok(!notSeen.includes(path), path)
   })
 
+  test('very many files and very long paths do not get past the limit', () => {
+    const tiny = Array.from({ length: 2_000 }, (_, n) => file(`packages/some-package/src/components/file-${n}.ts`, '@@ -1 +1 @@\n-a\n+b'))
+    const { text, notSeen } = ask(tiny)
+    assert.ok(text.length < 152_000, `${text.length}`)
+    // Each one was either shown or is known to be missing, and none is both.
+    const shown = new Set([...text.matchAll(/^File (\S+),/gm)].map(([, path]) => path))
+    assert.ok(shown.size > 500)
+    assert.deepEqual(notSeen, tiny.flatMap(({ path }) => (shown.has(path) ? [] : [path])))
+    assert.match(text, /^and \d+ more$/m)
+
+    const deep = (n: number) => `${'long-folder/'.repeat(330)}${n}`
+    const long = [
+      ...Array.from({ length: 200 }, (_, n) => file(`${deep(n)}.ts`, '@@ -1 +1 @@\n-a\n+b')),
+      ...Array.from({ length: 200 }, (_, n) => file(`${deep(n)}.png`, null, { status: 'renamed', previousPath: `${deep(n)}.gif`, additions: 0, deletions: 0 })),
+    ]
+    const asked = ask(long)
+    assert.ok(asked.text.length < 152_000, `${asked.text.length}`)
+    // A rename that the model is not told of is one it did not see.
+    assert.ok(asked.notSeen.includes(`${deep(199)}.png`))
+  })
+
   test('what looks like a key is taken out, and hides no other file', () => {
     const token = `ghp_${'a'.repeat(36)}`
     const { text, notSeen } = ask([file('src/a.ts', `@@ -1 +1 @@\n+const t = '${token}'`), file('src/b.ts', '@@ -1 +1 @@\n+-----BEGIN PRIVATE KEY-----\n+abc'), file('src/c.ts')], { description: token })

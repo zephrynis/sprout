@@ -36,7 +36,7 @@ The name of the repository, the title, the description, the names of the branche
 - **Private repositories are off** until an owner allows them. Sprout asks the code host whether a repository is private right before it sends anything. Changing the provider or the server takes the permission back.
 - **Repositories that [agents](agents-design.md) are kept out of** get no guides either, and those they had are hidden.
 - **What looks like a token or a key** is taken out first. That is a safety net and no guarantee.
-- **Large changes:** up to 130,000 characters of changes are sent, and up to 30,000 of one file. Implementation goes first, then tests, configuration and documentation. Generated files are only named. The page lists the files that the model did not see in full, and those that the guide does not mention.
+- **Large changes:** up to 130,000 characters of changes are sent, counting the names of their files, and up to 30,000 of one file. Implementation goes first, then tests, configuration and documentation. Generated files are only named, like those that do not fit. That list ends after 300 files or 20,000 characters. The page lists the files that the model did not see in full, and those that the guide does not mention.
 
 Removing the connection deletes the key and every guide in the workspace. What was sent before stays with the provider, under its terms.
 
