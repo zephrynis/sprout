@@ -308,7 +308,7 @@ function buildServer(auth: Auth, api: CallApi) {
     'get_issue',
     {
       title: 'Get issue',
-      description: 'One issue in full: its description, properties, parent or sub-issues, and activity timeline with comments and replies. Those with an agentRunId were written by an agent, for the person they name.',
+      description: 'One issue in full: its description, properties, parent or sub-issues, the issues it is blocked by, blocking or related to, and activity timeline with comments and replies. Those with an agentRunId were written by an agent, for the person they name.',
       inputSchema: { key: issueKey },
       annotations: readOnly,
     },

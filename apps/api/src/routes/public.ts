@@ -78,7 +78,7 @@ const publicEntry = ({ id, actor, agentRunId, body, attachments, createdAt }: Om
 })
 
 /** These name another issue, which can be outside the project, or people by their username. */
-const isPrivate = ({ type }: Entry) => type === 'parent_set' || type === 'parent_removed' || type === 'mentioned'
+const isPrivate = ({ type }: Entry) => type === 'mentioned' || /^(parent|blocked_by|blocking|related)_/.test(type)
 
 const publicActivity = (events: Entry[]) =>
   events

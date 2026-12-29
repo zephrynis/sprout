@@ -84,7 +84,7 @@ test('hooks have nothing until the copy is there, and then need no request', asy
   sync.start()
   await settle()
   assert.deepEqual(asked.map(({ path, viewer }) => [path, viewer]), [['GET /auth/session', null], ['GET /sync/bootstrap', 'ada.team']])
-  assert.equal(streams.at(-1)!.url, '/api/sync/stream?since=10&epoch=first&schema=1&viewer=ada.team')
+  assert.equal(streams.at(-1)!.url, '/api/sync/stream?since=10&epoch=first&schema=2&viewer=ada.team')
   asked.splice(0)
 
   assert.deepEqual(draw(hooks.useIssues).map(({ key }: any) => key), ['ENG-1', 'ENG-2'])

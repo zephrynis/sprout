@@ -52,7 +52,9 @@ const { PullRequestPage } = await modules.load('../components/pull-requests/pull
 const { RunPage } = await modules.load('../components/agents/run-page.tsx')
 const { PullProperties } = await modules.load('../components/pull-requests/pull-properties.tsx')
 const { IssuePullRequests } = await modules.load('../components/pull-requests/issue-pull-requests.tsx')
-const { useIssue, useNotifications } = await modules.load('sync/index.ts')
+const { IssueRelations } = await modules.load('../components/issues/issue-relations.tsx')
+const { useChangeIssues } = await modules.load('../components/issues/change-issues.ts')
+const { useIssue, useNotifications, useSetRelation } = await modules.load('sync/index.ts')
 after(() => {
   sync.stop()
   queryClient.clear()
@@ -161,6 +163,32 @@ test('an issue that is linked shows on both pages, and a new title of it without
   assert.match(await shown(), /ENG-1 Renamed/)
   assert.deepEqual(asked, [])
   stop()
+})
+
+test('relations show on both issues, and what was changed about them can be undone unless it was changed again', async () => {
+  const at = (id: string) => show(IssueRelations, { issue: draw(() => useIssue(`ENG-${id}`)) })
+  const relate = (type: string | null) => draw(useChangeIssues).setRelation(draw(() => useIssue('ENG-1')), { id: '2', key: 'ENG-2' }, type)
+  const answer = (method: string) => answers.set(`${method} /issues/1/relations/2`, { ...issue('1'), description: '', assignee: null, project: null, labels: [], parent: null, subIssueCount: 0, subIssueDoneCount: 0 })
+  answer('PUT')
+  answer('DELETE')
+  assert.match(await at('1'), /No blockers or related issues/)
+  relate('related')
+  await settle()
+  relate('blocked_by')
+  await settle()
+  assert.match(await at('1'), /Blocked by ENG-2 Issue 2/)
+  assert.match(await at('2'), /Blocking ENG-1/)
+
+  draw(useChangeIssues).undo()
+  await settle()
+  assert.match(await at('2'), /Related to ENG-1/)
+  assert.deepEqual(asked, Array(3).fill('PUT /issues/1/relations/2'))
+  // Someone else removes it, so there is nothing left to undo.
+  await draw(useSetRelation).mutateAsync({ id: '1', otherId: '2', type: null })
+  draw(useChangeIssues).undo()
+  await settle()
+  assert.match(await at('1'), /No blockers or related issues/)
+  assert.equal(asked.length, 4)
 })
 
 test('a run is read again when it changes, and not what the code host or a person was asked about it', async () => {

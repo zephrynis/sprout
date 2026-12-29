@@ -1,7 +1,7 @@
 import { ArrowUpRight01Icon, Delete02Icon, Mail01Icon, Search01Icon } from '@hugeicons/core-free-icons'
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
-import { PRIORITY_LABEL, PriorityGlyph, StatusGlyph, categoryOf } from '@/components/issues/issue-meta'
+import { PRIORITY_LABEL, PriorityGlyph, StatusGlyph, categoryOf, describeRelation } from '@/components/issues/issue-meta'
 import { Markdown } from '@/components/markdown/markdown'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { InlineError } from '@/components/ui/error-state'
@@ -32,6 +32,13 @@ function describeEvent(event: Issue['activity'][number]) {
       return `removed it from ${event.target ?? 'its parent issue'}`
     case 'mentioned':
       return `mentioned ${event.target ?? 'someone'} in the description`
+    case 'blocked_by_added':
+    case 'blocked_by_removed':
+    case 'blocking_added':
+    case 'blocking_removed':
+    case 'related_added':
+    case 'related_removed':
+      return describeRelation(event.type, event.target)
     case 'commented':
       return 'commented'
     default:

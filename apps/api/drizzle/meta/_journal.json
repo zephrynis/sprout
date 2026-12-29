@@ -260,6 +260,13 @@
       "when": 1798502086063,
       "tag": "0036_required_usernames",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798518382871,
+      "tag": "0037_issue_relations",
+      "breakpoints": true
     }
   ]
 }

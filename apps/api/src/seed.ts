@@ -10,6 +10,7 @@ import { db, pool } from './db/client.ts'
 import {
   issueEvents,
   issueLabels,
+  issueRelations,
   issues,
   labels,
   projects,
@@ -159,6 +160,7 @@ if (existing) {
       ['DES-49', 'Onboarding checklist layout', 'todo', 'high', 'Mei Tanaka', ['Design'], { project: 'Onboarding refresh', deadline: '2027-01-15' }],
     ]
 
+    const issueIds = new Map<string, string>()
     for (const [key, title, status, priority, assignee, labelNames, extra] of seeds) {
       const [issue] = await tx
         .insert(issues)
@@ -176,6 +178,7 @@ if (existing) {
           createdById: userId('Priya Nair'),
         })
         .returning({ id: issues.id })
+      issueIds.set(key, issue.id)
       await tx
         .insert(issueLabels)
         .values(labelNames.map((name) => ({ issueId: issue.id, labelId: labelId(name) })))
@@ -183,6 +186,16 @@ if (existing) {
         .insert(issueEvents)
         .values({ issueId: issue.id, type: 'created', actorId: userId('Priya Nair') })
     }
+
+    await tx.insert(issueRelations).values(
+      (
+        [
+          ['ENG-131', 'blocks', 'ENG-142'],
+          ['ENG-142', 'blocks', 'DES-61'],
+          ['ENG-142', 'related', 'ENG-150'],
+        ] as const
+      ).map(([key, type, other]) => ({ issueId: issueIds.get(key)!, otherId: issueIds.get(other)!, type })),
+    )
   })
 
   console.log(`Seeded the demo workspace. Sign in as alex@example.com with password "${DEMO_PASSWORD}".`)

@@ -100,6 +100,18 @@ describe('what pages are shown', () => {
     assert.equal(views.issue('ENG-9'), null)
   })
 
+  test('an issue names those it has a relation with, oldest first, and none that are gone', () => {
+    const { copy, views } = open({
+      issue: [issue('1', { blockedByIds: ['3', '2', 'gone'], blockingIds: ['4'], relatedIds: ['5'] }), issue('2', { blockingIds: ['1'] }), issue('3', { blockingIds: ['1'], createdAt: day(2) }), issue('4', { blockedByIds: ['1'] }), issue('5', { relatedIds: ['1'] })],
+    })
+    const keys = () => ['blockedBy', 'blocking', 'related'].map((field) => views.issue('1')[field].map(({ key }: any) => key))
+    assert.deepEqual(keys(), [['ENG-2', 'ENG-3'], ['ENG-4'], ['ENG-5']])
+    assert.deepEqual(views.issues()[0].blockedBy, [])
+    copy.apply({ from: 10, to: 11, rows: { issue: [issue('4', { title: 'Renamed', status: 'done', blockedByIds: ['1'] })] }, deleted: { issue: ['5'] } })
+    const [blocked] = views.issue('1').blocking
+    assert.deepEqual([blocked, keys()[2]], [{ id: '4', key: 'ENG-4', title: 'Renamed', status: 'done' }, []])
+  })
+
   test('a changed name shows on everything that has it, and leaves the rest alone', () => {
     const { copy, views } = open({ member: [member('ada'), member('ben')], issue: [issue('1', { assigneeId: 'ada' }), issue('2', { assigneeId: 'ben' }), issue('3', { parentId: '1' })] })
     const [, second, third] = views.issues()
