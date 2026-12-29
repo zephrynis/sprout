@@ -323,7 +323,7 @@ export function createChanges(copy: Copy, { send, details, findIssue, me, isOnli
       })
     },
 
-    createTeam(input: { name: string; key: string }): Promise<Team> {
+    createTeam(input: { name: string; key: string; isPrivate: boolean }): Promise<Team> {
       const color = TEAM_COLORS[[...copy.all('team')].length % TEAM_COLORS.length]
       const row: Rows['team'] = { ...input, key: input.key.toUpperCase(), id: newId(), icon: 'flag', color, closeOnMerge: false, nextIssueNumber: 1, joined: true, memberIds: [me], createdAt: today() }
       return create('team', '/teams', row, { body: () => input })
@@ -345,13 +345,15 @@ export function createChanges(copy: Copy, { send, details, findIssue, me, isOnli
         made: (result) => ({ result }),
       }),
 
-    updateTeam: (id: string, input: TeamChanges): Promise<Team> =>
-      change<Team, Team>({
+    updateTeam(id: string, input: TeamChanges): Promise<Team> {
+      const { confirmPublic: _confirmPublic, ...changes } = input
+      return change<Team, Team>({
         about: [id],
-        shows: { effects: [patch('team', id, () => input)] },
+        shows: { effects: [patch('team', id, () => changes)] },
         request: () => send<Team>('PATCH', `/teams/${segment(copy.real(id))}`, input),
         made: (result) => ({ result }),
-      }),
+      })
+    },
 
     /** Puts someone in a team, or takes them out. */
     setTeamMember: (id: string, { userId, isMember }: { userId: string; isMember: boolean }) =>
@@ -359,6 +361,14 @@ export function createChanges(copy: Copy, { send, details, findIssue, me, isOnli
         about: [id],
         shows: { effects: [putInTeam(id, userId, isMember)] },
         request: () => send(isMember ? 'PUT' : 'DELETE', `/teams/${segment(copy.real(id))}/members/${segment(userId)}`),
+        made: () => ({ result: undefined }),
+      }),
+
+    setMemberRole: ({ id, role }: { id: string; role: 'member' | 'guest' }) =>
+      change<void, void>({
+        about: [id],
+        shows: { effects: [patch('member', id, () => ({ role }))] },
+        request: () => send('PATCH', `/members/${segment(id)}`, { role }),
         made: () => ({ result: undefined }),
       }),
 

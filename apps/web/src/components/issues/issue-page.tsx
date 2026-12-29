@@ -32,7 +32,7 @@ import type { IssuePatch } from '@/lib/api/client'
 import { issueQuery } from '@/lib/api/queries'
 import { hasDraft } from '@/lib/has-draft'
 import { SHORTCUTS, type ShortcutId, useShortcut } from '@/lib/shortcuts'
-import { useAddComment, useDeleteIssue, useIssue, useIssueDetail, useMembers, useStatuses, useTeams } from '@/lib/sync'
+import { useAddComment, useDeleteIssue, useIssue, useIssueDetail, usePeopleOf, useStatuses, useTeams } from '@/lib/sync'
 import { showNote } from '@/lib/toasts'
 import type { Issue } from '@/lib/types'
 import { useChangeIssues } from './change-issues'
@@ -79,7 +79,8 @@ function LoadedIssue({
 }) {
   const { change: changeIssues, save } = useChangeIssues()
   const addComment = useAddComment(issue.id)
-  const members = useMembers()
+  // Who can be mentioned. It would not reach anyone else.
+  const members = usePeopleOf([issue.teamId])
   const statuses = useStatuses()
   const isPublic = useIsPublic()(issue.project)
 

@@ -49,11 +49,11 @@ describe('what may be written', () => {
     assert.equal(whatToWrite(undefined, { from: 10, to: 11, epoch }), 'everything')
   })
   test('one of another shape, or from more than a week ago, is not used', () => {
-    const state = { version: 10, epoch, schema: 1, savedAt: NOW }
+    const state = { version: 10, epoch, schema: 2, savedAt: NOW }
     assert.equal(isUsable(state, NOW + 6 * DAY), true)
     assert.equal(isUsable(state, NOW + 7 * DAY), false)
-    assert.equal(isUsable({ ...state, schema: 0 }, NOW), false)
-    assert.equal(isUsable({ ...state, schema: 2 }, NOW), false)
+    assert.equal(isUsable({ ...state, schema: 1 }, NOW), false)
+    assert.equal(isUsable({ ...state, schema: 3 }, NOW), false)
     assert.equal(isUsable(state, NOW - DAY), false)
     assert.equal(isUsable(undefined, NOW), false)
   })
@@ -70,7 +70,7 @@ describe('one tab', () => {
     await finish()
     tab.saved.close()
     const kept = await openTab(storage).saved.load()
-    assert.deepEqual([kept.version, kept.epoch, kept.schema], [12, 'first', 1])
+    assert.deepEqual([kept.version, kept.epoch, kept.schema], [12, 'first', 2])
     assert.deepEqual([kept.rows.issue.map(({ title }: any) => title), kept.rows.label.map(({ id }: any) => id)], [['Version 11'], ['a', 'b']])
   })
 
@@ -177,7 +177,7 @@ describe('several tabs', () => {
     const old = openTab(storage)
     old.everything({ issue: [issue('1')] })
     await finish()
-    const opened = storage.factory.open(NAME, 2)
+    const opened = storage.factory.open(NAME, 3)
     await finish()
     assert.ok(opened.result)
     old.apply(change(10, 11))

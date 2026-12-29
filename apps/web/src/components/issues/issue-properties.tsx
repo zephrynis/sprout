@@ -8,6 +8,7 @@ import { MenuCreateField, MultiMenu, NONE, PickMenu } from '@/components/ui/opti
 import { Property, PropertyList, PropertySection } from '@/components/ui/property'
 import propertyStyles from '@/components/ui/property.module.css'
 import type { IssuePatch } from '@/lib/api/client'
+import { useIsGuest } from '@/lib/session'
 import { SHORTCUTS } from '@/lib/shortcuts'
 import { readIssue, useCreateLabel, useCreateProject, useLabels, useProjects, useStatuses, useTeams } from '@/lib/sync'
 import type { Issue, IssueRef, Named } from '@/lib/types'
@@ -55,7 +56,8 @@ export function IssueProperties({
   onChange: (patch: IssuePatch) => void
 }) {
   const team = useTeams()?.find((candidate) => candidate.id === issue.teamId)
-  const people = usePeople()
+  const people = usePeople([issue.teamId])
+  const isGuest = useIsGuest()
   const statuses = useStatuses() ?? []
   const labels = useLabels() ?? []
   const projects = useProjects() ?? []
@@ -158,7 +160,7 @@ export function IssueProperties({
               onChange={(ids) => onChange({ labels: labels.filter((label) => ids.includes(label.id)) })}
               empty="No labels yet"
               footer={
-                <MenuCreateField
+                !isGuest && <MenuCreateField
                   placeholder="New label"
                   pending={createLabel.isPending}
                   error={createLabel.error}

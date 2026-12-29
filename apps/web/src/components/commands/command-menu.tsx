@@ -54,7 +54,7 @@ function valuesIn(issues: Issue[], valuesOf: (issue: Issue) => string[]) {
 
 function Commands({ initialIssues, initialField, isMenu, close }: { initialIssues: Issue[]; initialField?: IssueField; isMenu: boolean; close: () => void }) {
   const navigate = useNavigate()
-  const fields = useIssueFields()
+  const fields = useIssueFields([...new Set(initialIssues.map(({ teamId }) => teamId))])
   const { change, assignToMe } = useChangeIssues()
   const teams = useTeams() ?? []
   const projects = useProjects() ?? []

@@ -4,7 +4,7 @@ import type { ChecksState, HostUser, ReviewState } from '@/lib/api/pull-requests
 import type { IssuePriority, IssueStatus, Named, PullRequestState, WorkspaceStatus } from '@/lib/types'
 
 /** The shape of the rows that this page was made for. Goes up together with the API's. */
-export const SCHEMA = 1
+export const SCHEMA = 2
 
 export type NotificationRow = { id: string; read: boolean; createdAt: string } & (
   | {
@@ -37,6 +37,7 @@ export interface Rows {
     icon: string
     color: string
     closeOnMerge: boolean
+    isPrivate: boolean
     nextIssueNumber: number
     joined: boolean
     memberIds: string[]
@@ -47,7 +48,7 @@ export interface Rows {
   member: {
     id: string
     name: string
-    email: string
+    email: string | null
     username: string
     jobTitle: string | null
     avatarUrl: string | null

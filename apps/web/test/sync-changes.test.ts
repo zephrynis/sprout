@@ -413,6 +413,37 @@ describe('other changes', () => {
     assert.deepEqual(paths(), ['PATCH /teams/eng', 'PUT /teams/eng/members/ben', 'POST /teams/eng/leave'])
   })
 
+  test('a private team: only its people can be given its issues, and a guest none of a team they are not in', async () => {
+    const people = [member('ada'), member('ben'), member('gus', { role: 'guest' })]
+    const teams = [team('eng', { memberIds: ['ada', 'gus'] }), team('ops', { memberIds: ['ada'] })]
+    const { changes, requests, views, outcome } = open({ team: teams, member: people })
+    const who = (...ids: string[]) => views.peopleOf(ids).map(({ id }: any) => id)
+    assert.deepEqual([who('eng'), who('ops'), who('eng', 'ops')], [['ada', 'ben', 'gus'], ['ada', 'ben'], ['ada', 'ben']])
+    const hidden = outcome(changes.updateTeam('eng', { isPrivate: true }))
+    assert.deepEqual([who('eng'), who('eng', 'ops')], [['ada', 'gus'], ['ada']])
+    await settle()
+    await requests[0].refuse()
+    assert.deepEqual([who('eng'), (await hidden)[0]], [['ada', 'ben', 'gus'], 'refused'])
+  })
+
+  test('showing a team to everyone sends the consent, but does not keep it', async () => {
+    const { changes, requests, views } = open({ team: [team('eng', { isPrivate: true })] })
+    void changes.updateTeam('eng', { isPrivate: false, confirmPublic: true })
+    assert.deepEqual([views.teams()[0].isPrivate, 'confirmPublic' in views.teams()[0]], [false, false])
+    await settle()
+    assert.deepEqual([requests[0].path, requests[0].body], ['PATCH /teams/eng', { isPrivate: false, confirmPublic: true }])
+  })
+
+  test('someone who becomes a guest, and stays a member if that is refused', async () => {
+    const { changes, requests, views } = open({ member: [member('ben')] })
+    const changed = changes.setMemberRole({ id: 'ben', role: 'guest' }).catch(() => 'refused')
+    assert.equal(views.members()[0].role, 'guest')
+    await settle()
+    assert.deepEqual([requests[0].path, requests[0].body], ['PATCH /members/ben', { role: 'guest' }])
+    await requests[0].refuse()
+    assert.deepEqual([await changed, views.members()[0].role], ['refused', 'member'])
+  })
+
   test('a status: renamed and moved at once, with its issues, and as it was if that is refused', async () => {
     const statuses = [status('todo'), status('later', { category: 'todo', position: 1 }), status('doing', { category: 'in_progress' })]
     const { changes, requests, paths, views, show, outcome } = open({ status: statuses, issue: [issue('1', { statusId: 'later' })] })

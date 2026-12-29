@@ -11,6 +11,9 @@ export function useSession() {
   return useQuery(sessionQuery).data ?? null
 }
 
+/** Whether they only see the teams they were added to. The API refuses guests what is hidden from them with this. */
+export const useIsGuest = () => useSession()?.role === 'guest'
+
 /**
  * Whom this page shows as signed in, and in which workspace. Sent along with what is confirmed here, because
  * by then the browser can be signed in as someone else. Take it when the question is asked, not when it is answered.
