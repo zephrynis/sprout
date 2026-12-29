@@ -18,6 +18,7 @@ import {
   uploadFile,
 } from '@/lib/api/client'
 import { given } from '@/lib/given'
+import type { Theme } from '@/lib/theme'
 import type { Issue, IssueStatus, Named, RelationType, WorkspaceStatus } from '@/lib/types'
 import type { Copy } from './copy'
 import { byPlace } from './order'
@@ -73,6 +74,7 @@ const segment = encodeURIComponent
 const TEAM_COLORS = ['#22d3ee', '#f87171', '#a3e635', '#c084fc', '#fbbf24']
 const NOTIFICATIONS = 'notifications'
 const STATUSES = 'statuses'
+const PREFERENCES = 'preferences'
 
 /** What another issue is to one, seen from the other. */
 const MIRRORED = { blocked_by: 'blocking', blocking: 'blocked_by', related: 'related' } as const satisfies Record<RelationType, RelationType>
@@ -427,6 +429,14 @@ export function createChanges(copy: Copy, { send, details, findIssue, me, isOnli
           const next = inCategory(copy.get('status', id)?.category).find((status) => status.id !== id)
           return { result: undefined, effects: [effect('status', id, () => undefined), ...(next ? patchIssuesWith(id, { statusId: next.id }) : [])] }
         },
+      }),
+
+    setPreferences: (input: { theme: Theme; importedTheme?: Theme }) =>
+      change<void, void>({
+        about: [PREFERENCES],
+        shows: { effects: [effect('preferences', me, (row) => ({ id: me, importedTheme: null, ...row, ...input }))] },
+        request: () => send('PATCH', '/account/preferences', input),
+        made: () => ({ result: undefined }),
       }),
 
     setNotificationRead: ({ id, read }: { id: string; read: boolean }) =>

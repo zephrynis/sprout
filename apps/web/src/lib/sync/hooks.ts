@@ -6,6 +6,7 @@ import { type ListedPullRequest, hostAccountQuery } from '@/lib/api/pull-request
 import { issueQuery } from '@/lib/api/queries'
 import { queryClient } from '@/lib/query-client'
 import { useSession } from '@/lib/session'
+import type { Theme } from '@/lib/theme'
 import type { Issue, RelationType, WorkspaceStatus } from '@/lib/types'
 import { sync } from './browser'
 import type { SyncChanges } from './changes'
@@ -177,6 +178,9 @@ export function useNotifications() {
   return useCopy(({ views }) => views.notifications(time))
 }
 
+/** The last theme from Open VSX that this person chose. */
+export const useImportedTheme = () => useCopy(({ copy, viewer }) => copy.get('preferences', viewer.split('.')[0])?.importedTheme)
+
 // ---------------------------------------------------------------------------
 // Changing
 
@@ -257,6 +261,10 @@ export const useMoveStatus = () =>
   useChange((changes, input: Omit<WorkspaceStatus, 'name'>) => changes.moveStatus(input), 'The status could not be moved. Try again.')
 /** Deletes a status. Its issues get the first other one of the category. */
 export const useDeleteStatus = () => useChange((changes, id: string) => changes.deleteStatus(id))
+
+/** Shows a theme here and wherever else this person is signed in. */
+export const useSetTheme = () =>
+  useChange((changes, input: { theme: Theme; importedTheme?: Theme }) => changes.setPreferences(input), 'Your theme could not be saved. Try again.')
 
 const INBOX_FAILURE = 'Your inbox could not be changed, so it is back as it was. Try again.'
 export const useSetNotificationRead = ({ isSilent = false } = {}) =>

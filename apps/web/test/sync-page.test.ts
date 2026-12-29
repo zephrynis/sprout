@@ -34,7 +34,8 @@ class Stream extends EventTarget {
 }
 const localStorage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value), removeItem: (key: string) => stored.delete(key) }
 const page = Object.assign(new EventTarget(), { setTimeout, clearTimeout, setInterval, clearInterval, indexedDB: storage.factory, localStorage, sessionStorage: localStorage, location: { hostname: 'sprout.example.com', pathname: '/issues', search: '' } })
-Object.assign(globalThis, { window: page, document: Object.assign(new EventTarget(), { visibilityState: 'visible' }), EventSource: Stream })
+const shownPage = Object.assign(new EventTarget(), { visibilityState: 'visible', hidden: false, documentElement: { style: Object.assign([], { setProperty() {}, removeProperty() {} }), dataset: {} } })
+Object.assign(globalThis, { window: page, document: shownPage, localStorage, EventSource: Stream })
 globalThis.fetch = async (input, init) => {
   const path = `${init?.method ?? 'GET'} ${String(input).replace('/api', '')}`
   asked.push({ path, viewer: new Headers(init?.headers).get('X-Sprout-Viewer'), body: init?.body && JSON.parse(String(init.body)) })
@@ -84,7 +85,7 @@ test('hooks have nothing until the copy is there, and then need no request', asy
   sync.start()
   await settle()
   assert.deepEqual(asked.map(({ path, viewer }) => [path, viewer]), [['GET /auth/session', null], ['GET /sync/bootstrap', 'ada.team']])
-  assert.equal(streams.at(-1)!.url, '/api/sync/stream?since=10&epoch=first&schema=2&viewer=ada.team')
+  assert.equal(streams.at(-1)!.url, '/api/sync/stream?since=10&epoch=first&schema=3&viewer=ada.team')
   asked.splice(0)
 
   assert.deepEqual(draw(hooks.useIssues).map(({ key }: any) => key), ['ENG-1', 'ENG-2'])
@@ -164,14 +165,74 @@ test('a new issue is there by its own id before it is saved, with its descriptio
   assert.equal(sync.running().copy.isWaiting(), false)
 })
 
+test('the theme is what was chosen last, here or elsewhere', async () => {
+  const { currentTheme, showTheme, startTheme } = await modules.load('theme.ts')
+  const [nord, ayu, mint] = ['nord', 'ayu', 'mint'].map((id) => ({ id, name: id, type: 'dark', colors: {} }))
+  const shown = () => [currentTheme.get().id, JSON.parse(stored.get('sprout.theme')!).theme.id]
+  const change = (version: number, theme: object) => streams.at(-1)!.send('change', { from: version - 1, to: version, rows: { preferences: [{ id: 'ada', theme, importedTheme: null }] } })
+  change(14, nord)
+  assert.deepEqual(shown(), ['nord', 'nord'])
+
+  let version = 14
+  answers.set('PATCH /account/preferences', () => versioned(null, ++version))
+  const { mutateAsync } = draw(hooks.useSetTheme)
+  const saved = [mutateAsync({ theme: ayu }), mutateAsync({ theme: mint })]
+  await Promise.resolve()
+  assert.deepEqual(shown(), ['mint', 'mint'])
+  await Promise.all(saved)
+  change(15, ayu)
+  assert.deepEqual(shown(), ['mint', 'mint'])
+  change(16, mint)
+  assert.deepEqual(shown(), ['mint', 'mint'])
+
+  startTheme()
+  stored.set('sprout.theme', JSON.stringify({ theme: ayu, vars: {} }))
+  const tell = () => page.dispatchEvent(Object.assign(new Event('storage'), { key: 'sprout.theme' }))
+  tell()
+  assert.equal(currentTheme.get().id, 'mint', 'a page in view goes by the account')
+  shownPage.hidden = true
+  tell()
+  assert.equal(currentTheme.get().id, 'ayu')
+  page.dispatchEvent(new Event('offline'))
+  assert.deepEqual(shown(), ['ayu', 'ayu'])
+  shownPage.hidden = false
+  page.dispatchEvent(new Event('online'))
+  answers.set('GET /sync/changes', { from: 16, to: 16 })
+  await settle()
+  assert.deepEqual(shown(), ['mint', 'mint'], 'back in view, it goes by the account again')
+
+  answers.set('GET /sync/changes', () => new Promise(() => {}))
+  shownPage.dispatchEvent(new Event('visibilitychange'))
+  showTheme(ayu)
+  answers.set('PATCH /issues/1', () => versioned(wire('1'), 17))
+  await draw(() => hooks.useUpdateIssue('ENG-1')).mutateAsync({ title: 'Other' })
+  assert.deepEqual(shown(), ['ayu', 'ayu'], 'another change says nothing about the theme')
+  answers.set('PATCH /account/preferences', Response.json({ error: { code: 'invalid', message: 'No.' } }, { status: 400 }))
+  const refused = draw(hooks.useSetTheme).mutateAsync({ theme: nord })
+  await Promise.resolve()
+  assert.deepEqual([shown(), sync.running().engine.isBehind()], [['nord', 'nord'], true])
+  await assert.rejects(refused)
+  assert.deepEqual(shown(), ['mint', 'mint'])
+  answers.set('GET /sync/changes', { from: 16, to: 16 })
+})
+
 test('what was saved is there after a reload, and gone after signing out', async () => {
   await settle()
   assert.deepEqual(storage.names(), ['sprout.sync.ada.team'])
-  assert.deepEqual(storage.rows('sprout.sync.ada.team', 'state')[0].version, 13)
+  assert.deepEqual(storage.rows('sprout.sync.ada.team', 'state')[0].version, 16)
   assert.equal(JSON.parse(stored.get('sprout.session')!).user.id, 'ada')
+  let answer!: () => void
+  answers.set('PATCH /account/preferences', () => new Promise((resolve) => (answer = () => resolve(versioned(null, 17)))))
+  const late = draw(hooks.useSetTheme).mutateAsync({ theme: null })
+  await settle()
   await sync.leave()
   await settle()
   assert.deepEqual([storage.names(), stored.has('sprout.session'), streams.at(-1)!.isOpen], [[], false, false])
   queryClient.setQueryData(sessionQuery.queryKey, null)
   assert.equal(draw(hooks.useIssues), undefined)
+  const { currentTheme, showTheme } = await modules.load('theme.ts')
+  showTheme({ id: 'bo', name: 'Bo', type: 'dark', colors: {} })
+  answer()
+  await Promise.allSettled([late])
+  assert.equal(currentTheme.get().id, 'bo', 'what ends after someone left is not shown')
 })

@@ -29,12 +29,13 @@ import {
   repositories,
   teamMembers,
   teams,
+  userPreferences,
   users,
   workspaceMembers,
 } from '../db/schema.ts'
 
 /** Raise this when rows change their shape or `show` leaves out more or less, so that copies are read anew. The web app has the same number. */
-export const SYNC_SCHEMA = 2
+export const SYNC_SCHEMA = 3
 
 export interface Person {
   userId: string
@@ -335,6 +336,17 @@ const notification = kind({
   },
 })
 
+const preferences = kind({
+  load: (database, workspaceId, ids) =>
+    database
+      .select({ id: userPreferences.userId, theme: userPreferences.theme, importedTheme: userPreferences.importedTheme })
+      .from(userPreferences)
+      .innerJoin(workspaceMembers, eq(workspaceMembers.userId, userPreferences.userId))
+      .where(and(eq(workspaceMembers.workspaceId, workspaceId), ids ? inArray(userPreferences.userId, ids) : undefined)),
+  first: async (_database, { userId }) => [userId],
+  show: (row, { userId }) => (row.id === userId ? row : null),
+})
+
 /** What the inbox says about runs that have ended. Nothing of their logs, which takes access to the repositories. */
 async function readRuns(database: Reader, ids: string[]) {
   if (ids.length === 0) return new Map<string, never>()
@@ -401,6 +413,6 @@ export async function inTurn<T extends readonly (() => PromiseLike<unknown>)[] |
 }
 
 /** Entities with rows, in the order they are read. */
-export const KINDS = { team, status, label, member, project, issue, repository, pull, notification }
+export const KINDS = { team, status, label, member, project, issue, repository, pull, notification, preferences }
 export type Entity = keyof typeof KINDS
 export const ENTITIES = Object.keys(KINDS) as Entity[]

@@ -17,6 +17,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
+import type { Theme } from '../theme.ts'
 
 const id = () => uuid().primaryKey().defaultRandom()
 const createdAt = () => timestamp({ withTimezone: true }).notNull().defaultNow()
@@ -660,6 +661,16 @@ export const notifications = pgTable(
     ),
   ],
 )
+
+/** What someone chose for themselves. Synced to them only. */
+export const userPreferences = pgTable('user_preferences', {
+  userId: uuid()
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  theme: jsonb().$type<Theme>(),
+  /** The last theme from Open VSX, kept so that going back to it takes no search. */
+  importedTheme: jsonb().$type<Theme>(),
+})
 
 /** What each person wants to hear about pull requests. Without a row: everything. */
 export const notificationSettings = pgTable('notification_settings', {

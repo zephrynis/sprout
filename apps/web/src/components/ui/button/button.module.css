@@ -53,8 +53,8 @@
 :global(:root[data-theme="dark"]:root) .button { --btn-step: white; --btn-step-amount: 8%; }
 @media (hover: hover) and (pointer: fine) {
   :root .primary:hover:not(:disabled) { opacity: 1; box-shadow: none; --btn-hover: color-mix(in oklab, var(--accent) calc(100% - var(--btn-step-amount)), var(--btn-step)); background: var(--btn-hover); border-color: var(--btn-hover); }
-  :root :is(.secondary, .danger):hover:not(:disabled) { box-shadow: none; background: color-mix(in oklab, var(--surface) calc(100% - var(--btn-step-amount) / 2), var(--btn-step)); border-color: color-mix(in oklab, var(--border) calc(100% - var(--btn-step-amount)), var(--btn-step)); }
-  :root .ghost:hover:not(:disabled) { background: color-mix(in oklab, var(--surface) calc(100% - var(--btn-step-amount) / 2), var(--btn-step)); }
+  :root :is(.secondary, .danger):hover:not(:disabled) { box-shadow: none; background: color-mix(in srgb, var(--surface) calc(100% - var(--btn-step-amount) / 2), var(--btn-step)); border-color: color-mix(in oklab, var(--border) calc(100% - var(--btn-step-amount)), var(--btn-step)); }
+  :root .ghost:hover:not(:disabled) { background: color-mix(in srgb, var(--surface) calc(100% - var(--btn-step-amount) / 2), var(--btn-step)); }
 }
 
 .iconOnly { flex: none; width: var(--button-size); height: var(--button-size); padding: 0; }

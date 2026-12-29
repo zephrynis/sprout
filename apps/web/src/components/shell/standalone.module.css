@@ -6,9 +6,9 @@
   justify-content: center;
   padding: 16px;
   overflow-wrap: anywhere;
-  /* As on the sign-in pages: the foundation's own accent. */
-  --accent: oklch(60% .19 258);
 }
+/* As on the sign-in pages: the foundation's own accent. */
+:where(:global(:root[data-theme="dark"]:not([data-accent]))) .page { --accent: oklch(60% .19 258); }
 .page > section { max-width: 420px; }
 
 .crash {

@@ -117,7 +117,7 @@ export function SettingsPlaceholder({
   title: string
   description: string
   icon: IconSvgElement
-  /** What is true today, e.g. "Sprout uses a dark theme". */
+  /** What is true today, e.g. "Agents are not installed". */
   state: string
   detail: string
   link: { to: LinkProps['to']; label: string }

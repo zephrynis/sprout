@@ -53,6 +53,7 @@ For administrators of the installation, from a browser session; see [Admin setti
 | `POST /account/password` | Change your password (`currentPassword`, `newPassword`); ends your other sessions |
 | `GET /account/sessions`, `DELETE /account/sessions/:id` | List where you are signed in (browser, address, last activity), and sign one out |
 | `GET /account/notifications`, `PATCH /account/notifications` | Which news about pull requests reaches your inbox |
+| `PATCH /account/preferences` | Set your `theme` and `importedTheme`, the last one from Open VSX, each in the format of Visual Studio Code. The web app reads them through [sync](sync.md) |
 | `POST /account/sign-out-others` | End every session of yours except the current one |
 | `GET /account/identities`, `DELETE /account/identities/:id` | The single sign-on providers linked to your account and those you could link; unlink one |
 | `POST /account/identities/link` | Start linking a `provider` (its slug). Answers with the address to open |
