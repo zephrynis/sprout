@@ -18,6 +18,10 @@ const KEY_LENGTH = 64
 export interface Auth {
   /** The browser session, or null when the request carries an API token instead. */
   sessionId: string | null
+  /** The connected app that makes the request, if it is one. Null for a browser session and for an API token. */
+  app: { grantId: string; mayStartRuns: boolean } | null
+  /** Only `asRunStarter` sets this, on a copy: the app is starting or looking at a run of an agent. See `requirePerson`. */
+  isStartingRun?: true
   user: { id: string; name: string; email: string }
   workspace: { id: string; name: string; slug: string }
   /** The user's role in `workspace`. */
@@ -146,12 +150,12 @@ async function readTokenAuth(token: string): Promise<Auth | null> {
     await db.update(apiTokens).set({ lastUsedAt: new Date() }).where(eq(apiTokens.id, row.tokenId))
   }
   const { tokenId: _tokenId, lastUsedAt: _lastUsedAt, ...auth } = row
-  return { sessionId: null, ...auth }
+  return { sessionId: null, app: null, ...auth }
 }
 
 async function readOAuthAuth(token: string): Promise<Auth | null> {
   const [row] = await db
-    .select({ grantId: oauthGrants.id, lastUsedAt: oauthGrants.lastUsedAt, ...authColumns })
+    .select({ grantId: oauthGrants.id, mayStartRuns: oauthGrants.mayStartRuns, lastUsedAt: oauthGrants.lastUsedAt, ...authColumns })
     .from(oauthGrants)
     .innerJoin(users, eq(users.id, oauthGrants.userId))
     .innerJoin(workspaces, eq(workspaces.id, oauthGrants.workspaceId))
@@ -168,8 +172,8 @@ async function readOAuthAuth(token: string): Promise<Auth | null> {
   if (isStale(row.lastUsedAt)) {
     await db.update(oauthGrants).set({ lastUsedAt: new Date() }).where(eq(oauthGrants.id, row.grantId))
   }
-  const { grantId: _grantId, lastUsedAt: _lastUsedAt, ...auth } = row
-  return { sessionId: null, ...auth }
+  const { grantId, mayStartRuns, lastUsedAt: _lastUsedAt, ...auth } = row
+  return { sessionId: null, app: { grantId, mayStartRuns }, ...auth }
 }
 
 /** "Last used" only needs to be roughly right, so it is written at most once a minute. */
@@ -218,7 +222,7 @@ export async function readAuth(c: Context): Promise<Auth | null> {
       .where(eq(sessions.id, row.sessionId))
   }
   const { lastActiveAt: _lastActiveAt, userAgent: _userAgent, ...auth } = row
-  return auth
+  return { app: null, ...auth }
 }
 
 /** Rejects requests without a valid session and exposes the session as `c.var.auth`. */
@@ -239,6 +243,42 @@ export function requireSession(auth: Auth) {
     throw new ApiError(403, 'forbidden', 'This cannot be done with an API token. Sign in instead.')
   }
   return auth.sessionId
+}
+
+/**
+ * What a connected app acts with when it starts a run of an agent, or looks at one, for its user. Refused unless
+ * the user has allowed the app that. The rest of the API never gets this, so a token opens nothing else with it.
+ */
+export function asRunStarter(auth: Auth): Auth {
+  if (!auth.app?.mayStartRuns) {
+    throw new ApiError(
+      403,
+      'runs_not_allowed',
+      auth.app
+        ? 'This app is not allowed to start agents. The user can allow it in Sprout, under Account settings → Security & access → Connected apps.'
+        : 'An API token cannot start agents. Connect the app by signing in to Sprout in the browser, and allow it to start agents there.',
+    )
+  }
+  return { ...auth, isStartingRun: true }
+}
+
+/** Like `requireSession`, for what a run of an agent needs: also lets through what `asRunStarter` has. */
+export function requirePerson(auth: Auth) {
+  if (!auth.isStartingRun) requireSession(auth)
+}
+
+/**
+ * For right before a run is saved, because asking the code host took a while: whether the app may still start one, and
+ * its user is still in the workspace. Nothing to check for a browser session.
+ */
+export async function checkStillAllowed(database: Pick<Database, 'select'>, { app, user, workspace }: Auth) {
+  if (!app) return
+  const [allowed] = await database
+    .select({ id: oauthGrants.id })
+    .from(oauthGrants)
+    .innerJoin(workspaceMembers, and(eq(workspaceMembers.workspaceId, oauthGrants.workspaceId), eq(workspaceMembers.userId, oauthGrants.userId)))
+    .where(and(eq(oauthGrants.id, app.grantId), eq(oauthGrants.userId, user.id), eq(oauthGrants.workspaceId, workspace.id), eq(oauthGrants.mayStartRuns, true)))
+  if (!allowed) throw new ApiError(403, 'runs_not_allowed', 'This app is no longer allowed to start agents. Nothing was started.')
 }
 
 /** Rejects the request unless it comes from an administrator's browser session. Use after `requireAuth`. */

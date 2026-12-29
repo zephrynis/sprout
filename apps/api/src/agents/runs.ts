@@ -5,7 +5,7 @@
 import { randomInt } from 'node:crypto'
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { type Auth, requireSession } from '../auth.ts'
+import { type Auth, checkStillAllowed, requirePerson } from '../auth.ts'
 import { type ActingAccount, actAs, actingAccounts } from '../connections/actor.ts'
 import type { Transaction } from '../connections/lock.ts'
 import { asApiError } from '../connections/service.ts'
@@ -149,6 +149,7 @@ export async function prepareAccounts(auth: Auth, { repository, integration }: A
 
 /** Checks once more that both are as they were. Neither can change from here on until the run is saved with them. */
 export async function holdAccounts(tx: Transaction, auth: Auth, account: typeof agentAccounts.$inferSelect, acting: ActingAccount) {
+  await checkStillAllowed(tx, auth)
   const [stillSignedIn] = await tx
     .select({ id: agentAccounts.id })
     .from(agentAccounts)
@@ -176,12 +177,12 @@ export async function prepareIn(auth: Auth, repositoryId: string, shown?: RunAcc
 type Prepared = Awaited<ReturnType<typeof prepareIn>>
 
 export function requireRunner(auth: Auth) {
-  requireSession(auth)
+  requirePerson(auth)
   if (!runnerInstalled()) throw new ApiError(404, 'agents_not_installed', 'Agents are not installed here.')
 }
 
 async function prepare(auth: Auth, { issueKey, note }: Wanted, shown?: RunAccounts) {
-  requireSession(auth)
+  requirePerson(auth)
   if (!runnerInstalled()) throw new ApiError(404, 'agents_not_installed', 'Agents are not installed here.')
   const [issue] = await db.select().from(issues).where(isIssue(auth.workspace.id, issueKey))
   if (!issue) throw notFound('Issue')
@@ -278,7 +279,7 @@ export async function startRun(
   auth: Auth,
   { input, requestId, accounts, reviewsDrafts, ...wanted }: Wanted & { input: string; requestId: string; accounts: RunAccounts; reviewsDrafts: boolean },
 ): Promise<Run> {
-  requireSession(auth)
+  requirePerson(auth)
   const earlier = await findByRequest(auth, requestId)
   if (earlier) return earlier
   const ready = await prepare(auth, wanted, accounts)
@@ -361,6 +362,7 @@ export const saveRun = (
     if (!stillSignedIn) throw accountsChanged()
     // A draft action can refresh credentials on another connection. Lock the row only after it finishes.
     const checkConnection = async (lock: boolean) => {
+      await checkStillAllowed(tx, auth)
       const query = tx
         .select({ config: connections.config })
         .from(connections)
@@ -406,7 +408,7 @@ export const saveRun = (
 // Looking and stopping
 
 export async function findRun(auth: Auth, id: string) {
-  requireSession(auth)
+  requirePerson(auth)
   const [found] = z.uuid().safeParse(id).success
     ? await db
         .select({ run: agentRuns, starterName: users.name })
@@ -543,7 +545,7 @@ export async function showRun(auth: Auth, id: string) {
 
 /** For the issue's page: whether an agent can work on it, and the run that matters most now. */
 export async function showForIssue(auth: Auth, issueKey: string) {
-  requireSession(auth)
+  requirePerson(auth)
   const [issue] = await db.select({ id: issues.id }).from(issues).where(isIssue(auth.workspace.id, issueKey))
   if (!issue) throw notFound('Issue')
   const [settings] = await db.select({ enabled: agentSettings.enabled }).from(agentSettings).where(eq(agentSettings.workspaceId, auth.workspace.id))

@@ -38,7 +38,7 @@
 - **Inbox** — notifications when you are assigned an issue, when someone mentions you, comments or replies, and when an issue you are involved in changes status.
 - **Workspaces and invites** — invite people with a link, manage members, and switch between the workspaces you belong to.
 - **Single sign-on** — sign in through any OpenID Connect provider, set up from the admin settings, with controls for open sign-up and password sign-in.
-- **MCP server** — connect AI assistants such as Claude to your workspace to work with your issues and projects, signing in through the browser or with an API token.
+- **MCP server** — connect AI assistants such as Claude to your workspace to work with your issues and projects, signing in through the browser or with an API token. If you allow it, they can also start Sprout’s own agents, and Sprout asks you before each run.
 - **Self-hosted** — runs with Docker Compose or on Kubernetes with the included Helm chart.
 
 <p align="center">

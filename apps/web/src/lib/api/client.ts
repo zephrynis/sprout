@@ -372,6 +372,8 @@ export interface ConnectedApp {
   id: string
   app: string
   workspace: string
+  /** Whether it may start runs of agents, which is allowed apart from everything else. */
+  mayStartRuns: boolean
   createdAt: string
   lastUsedAt: string | null
 }
@@ -826,9 +828,11 @@ export const api = {
   checkConnectRequest: (input: ConnectRequest) =>
     request<{ client: { name: string }; returnsTo: string }>('POST', '/oauth/authorize/check', input),
   /** Approves it for one workspace. Answers with the address to send the browser to. */
-  approveConnectRequest: (input: ConnectRequest & { workspaceId: string; state?: string }) =>
+  approveConnectRequest: (input: ConnectRequest & { workspaceId: string; mayStartRuns: boolean; state?: string }) =>
     request<{ redirectTo: string }>('POST', '/oauth/authorize', input),
   listConnectedApps: () => request<ConnectedApp[]>('GET', '/oauth/grants'),
+  allowAppRuns: ({ id, mayStartRuns }: Pick<ConnectedApp, 'id' | 'mayStartRuns'>) =>
+    request<Pick<ConnectedApp, 'id' | 'mayStartRuns'>>('PATCH', `/oauth/grants/${segment(id)}`, { mayStartRuns }),
   disconnectApp: (id: string) => request<void>('DELETE', `/oauth/grants/${segment(id)}`),
 
   listLinkedSignIns: () =>
