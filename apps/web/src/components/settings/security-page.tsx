@@ -253,7 +253,7 @@ function ConnectedApps() {
                 <div className="mt-2">
                   <Checkbox
                     label="May start agents"
-                    description="With your Claude and code host accounts. Sprout asks you before each one starts."
+                    description="Without asking you each time. Agents use up your Claude allowance, and can push code, open draft pull requests and post reviews with your code host account."
                     checked={allowRuns.isPending && allowRuns.variables.id === app.id ? allowRuns.variables.mayStartRuns : app.mayStartRuns}
                     disabled={allowRuns.isPending}
                     onCheckedChange={(checked) => allowRuns.mutate({ id: app.id, mayStartRuns: checked === true })}

@@ -39,7 +39,7 @@
 - **Themes** — dark and light themes to choose from, and any Visual Studio Code theme on [Open VSX](https://open-vsx.org), which also colours the code in pull requests.
 - **Workspaces and invites** — invite people with a link, manage members, and switch between the workspaces you belong to. Make a team private to the people in it, or invite guests who only see the teams you give them.
 - **Single sign-on** — sign in through any OpenID Connect provider, set up from the admin settings, with controls for open sign-up and password sign-in.
-- **MCP server** — connect AI assistants such as Claude to your workspace to work with your issues and projects, signing in through the browser or with an API token. If you allow it, they can also start Sprout’s own agents, and Sprout asks you before each run.
+- **MCP server** — connect AI assistants such as Claude to your workspace to work with your issues and projects, signing in through the browser or with an API token. If you allow it, they can also start Sprout’s own agents.
 - **Self-hosted** — runs with Docker Compose or on Kubernetes with the included Helm chart.
 
 <p align="center">

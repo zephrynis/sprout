@@ -2,9 +2,10 @@
  * Starting runs of agents from a connected app, such as an AI assistant, for the person who connected it. See
  * docs/agents-design.md, section 12, and docs/mcp.md.
  *
- * The assistant is not the person. It reads issues and pull requests that anyone may have written, and those can
- * talk it into things. So what it says never starts anything. It can only prepare a preview. Sprout then has the app
- * put its own question to the person, and only the answer to that question starts what the question said.
+ * The person's approval is the permission they gave the app, which is off by default: with it, the app starts runs
+ * without Sprout asking them about each. So Sprout cannot tell whether they asked for a run, or whether something the
+ * assistant read talked it into one. What holds is that the permission is looked at each time, that only what a
+ * preview showed is started, and that a run can do no more than one from the web app.
  *
  * What is started, by whom and within which limits is decided by the same functions as for the web app.
  */
@@ -25,25 +26,23 @@ import { previewFollowUp, startFollowUp } from './follow-ups.ts'
 import { previewReview, showForPull as reviewsOf, startReview } from './reviews.ts'
 import { findByRequest, isActive, previewRun, refuse, showForIssue, showRun, startRun } from './runs.ts'
 
-/** Long enough to read it and answer. */
+/** Long enough for the person to read it and tell the assistant to go on. */
 const PREVIEW_MINUTES = 30
-/** The person has to read it in whatever window their app has for questions. */
+/** The person has to be able to read it in the summary. */
 export const MAX_NOTE = 4_000
 /** Of what the agent is sent, for the assistant. All of it would crowd out everything else it has to keep in mind. */
 const MAX_SENT = 20_000
 
 /** Something that could be started, as it stands now. */
 interface Offer {
-  /** Everything the person agrees to. If any of it changes, they have to look again. */
+  /** Everything that starting it means. If any of it changes, a new preview is needed. */
   shown: object
-  /** The same in words, for the question they are asked. */
-  question: string
+  /** The same in words, for the person. */
+  summary: string
   /** The text for the agent. Null for a review, which is written from the changes when it begins. */
   input: string | null
   /** What `shown` leaves out, because it says nothing to a person. */
   accounts: object
-  /** Where they could start it in Sprout instead. */
-  page: string
   start: (requestId: string) => Promise<Run>
 }
 
@@ -81,7 +80,7 @@ async function offerWork(auth: Auth, wanted: Extract<WantedRun, { kind: 'work' }
       repositories: repositories.map(({ id: _, ...repository }) => repository),
       ...{ repositoriesLeftOut: leftOut, privateRepositoryEndsPublishing: keepsPrivateApart, reviewsDraftsAutomatically: reviewsDrafts },
     },
-    question: [
+    summary: [
       `Start a Sprout agent on ${issue.key}: ${name(issue.title)}`,
       ...(isWorkedOn ? ['An agent is already working on this issue. This starts another one.'] : []),
       usage(preview),
@@ -97,7 +96,7 @@ async function offerWork(auth: Auth, wanted: Extract<WantedRun, { kind: 'work' }
       `The issue moves to In progress. The agent is sent its text and comments, written by ${list(authors.map(name))}, and may comment on it and change its status.`,
       instructions(wanted.note),
     ].join('\n\n'),
-    ...{ input, accounts, page: `/issues/${issue.key}` },
+    ...{ input, accounts },
     start: (requestId) => startRun(auth, { issueKey: wanted.issueKey, note: wanted.note, input, requestId, accounts, reviewsDrafts }),
   }
 }
@@ -110,7 +109,7 @@ async function offerReview(auth: Auth, { pullRequestId }: Extract<WantedRun, { k
   const pullRequest = { repository, number: pull.number, title: pull.title, state: pull.state, commit: pull.headSha }
   return {
     shown: { pullRequest, account, claudeAccount: claudeKind, usualMinutes, countsAsYourReview: wasAsked },
-    question: [
+    summary: [
       `Have a Sprout agent review #${pull.number} in ${name(repository)}: ${name(pull.title)}`,
       usage(preview),
       `Repository: it can read ${name(repository)}, and cannot change or run the code.`,
@@ -118,7 +117,7 @@ async function offerReview(auth: Auth, { pullRequestId }: Extract<WantedRun, { k
       ...(wasAsked ? ['You were asked for a review yourself. The code host may count this one as yours.'] : []),
       `The latest commit is ${pull.headSha.slice(0, 7)}. A later push makes the review out of date.`,
     ].join('\n\n'),
-    ...{ input: null, accounts, page: `/pull-requests/${pull.id}` },
+    ...{ input: null, accounts },
     start: (requestId) => startReview(auth, { pullRequestId, requestId, accounts }),
   }
 }
@@ -146,7 +145,7 @@ async function offerFollowUp(auth: Auth, { pullRequestId, note, include, leaveOu
       ...{ becomesDraftAgain: returnsToDraft, issue: issue && { key: issue.key, writtenBy: issue.authors }, canCommentOnIssue: issue !== null, reviewsDraftsAutomatically: false },
       parts: said.map(({ id, label, author, isOutsider }, i) => ({ id, label, author, isOutsider, isSent: isSent(said[i]) })),
     },
-    question: [
+    summary: [
       `Send a Sprout agent back to #${number} in ${name(repository)}: ${name(pull.title)}`,
       usage(preview),
       `Repository: it can work in ${name(repository)}.`,
@@ -158,7 +157,7 @@ async function offerFollowUp(auth: Auth, { pullRequestId, note, include, leaveOu
       ...(issue ? [`It is also sent the issue ${issue.key} with its comments, written by ${list(issue.authors.map(name))}, and may comment on it and change its status.`] : []),
       instructions(note),
     ].join('\n\n'),
-    ...{ input, accounts, page: `/pull-requests/${pull.id}` },
+    ...{ input, accounts },
     start: (requestId) => startFollowUp(auth, { pullRequestId, note, leftOut, input, requestId, accounts, returnsToDraft }),
   }
 }
@@ -169,13 +168,13 @@ function offerOf(auth: Auth, wanted: WantedRun): Promise<Offer> {
 }
 
 /** Built the same way each time, so the order of what is in it is the same too. */
-const fingerprintOf = ({ shown, question, input, accounts }: Offer) =>
-  createHash('sha256').update(JSON.stringify([shown, question, input, accounts])).digest('hex')
+const fingerprintOf = ({ shown, summary, input, accounts }: Offer) =>
+  createHash('sha256').update(JSON.stringify([shown, summary, input, accounts])).digest('hex')
 
 /** What would be started, for the assistant to show its user. Starts nothing. */
 export async function previewForApp(given: Auth, wanted: WantedRun) {
   const auth = asRunStarter(given)
-  // Before anything else, so that what the person reads in the question is exactly what the agent gets.
+  // Before anything else, so that what the person reads in the summary is exactly what the agent gets.
   if ('note' in wanted) wanted = { ...wanted, note: visible(wanted.note).trim() }
   const offer = await offerOf(auth, wanted)
   await db.delete(agentRunPreviews).where(lt(agentRunPreviews.expiresAt, new Date()))
@@ -186,24 +185,20 @@ export async function previewForApp(given: Auth, wanted: WantedRun) {
   return {
     previewId: preview.id,
     expiresAt: preview.expiresAt,
-    summary: offer.question,
+    summary: offer.summary,
     details: offer.shown,
     /** Written by others for the most part. */
     sentToAgent: offer.input === null ? null : { characters: offer.input.length, text: offer.input.slice(0, MAX_SENT), isCut: offer.input.length > MAX_SENT },
-    page: offer.page,
   }
 }
-
-export type Step = { run: Run } | { question: string; confirmation: string; page: string }
 
 const mine = (auth: Auth, previewId: string) => and(eq(agentRunPreviews.id, previewId), eq(agentRunPreviews.grantId, auth.app!.grantId))
 
 /**
- * Starts what a preview showed, or says what to ask the person first. `confirmation` is what came back with their yes:
- * only that of this preview counts. Everything is looked at anew both before they are asked and after they have
- * answered. Calling it again once the run is there answers with that run.
+ * Starts what a preview showed, if everything is still as it was then. Calling it again once the run is there answers
+ * with that run.
  */
-export async function startForApp(given: Auth, previewId: string, confirmation: string | null): Promise<Step> {
+export async function startForApp(given: Auth, previewId: string): Promise<Run> {
   const auth = asRunStarter(given)
   if (!z.uuid().safeParse(previewId).success) throw notFound('Preview')
   // Read first: once it is gone because of a start, the run is there to be found.
@@ -213,7 +208,7 @@ export async function startForApp(given: Auth, previewId: string, confirmation: 
     return run?.workspaceId === auth.workspace.id ? run : null
   }
   const earlier = await started()
-  if (earlier) return { run: earlier }
+  if (earlier) return earlier
   if (!preview || preview.expiresAt < new Date()) throw refuse('preview_expired', 'There is no such preview, or it has expired. Nothing was started. Make a new one.')
 
   try {
@@ -221,22 +216,15 @@ export async function startForApp(given: Auth, previewId: string, confirmation: 
     if (fingerprintOf(offer) !== preview.fingerprint) {
       throw refuse('preview_changed', 'What this would start has changed since the preview. Nothing was started. Make a new preview, and show it to the user.')
     }
-    if (confirmation !== preview.confirmation) return { question: offer.question, confirmation: preview.confirmation, page: offer.page }
     const run = await offer.start(preview.id)
     await db.delete(agentRunPreviews).where(mine(auth, previewId))
-    return { run }
+    return run
   } catch (error) {
     // The same request, sent twice, can be what is in the way of this one.
     const run = error instanceof ApiError ? await started() : null
-    if (run) return { run }
+    if (run) return run
     throw error
   }
-}
-
-/** The person said no, so a yes to the same question no longer counts. */
-export async function dropPreview(given: Auth, previewId: string) {
-  const auth = asRunStarter(given)
-  if (z.uuid().safeParse(previewId).success) await db.delete(agentRunPreviews).where(mine(auth, previewId))
 }
 
 /** How a run is going and what came of it. What anyone but a guest can see in Sprout who sees its issue, so nothing of its log. */

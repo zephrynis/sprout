@@ -91,7 +91,7 @@ Apps such as MCP clients sign in through OAuth 2.1 with PKCE; see the [MCP serve
 | `POST /oauth/token`, `POST /oauth/revoke` | Exchange a code or refresh token for tokens; revoke a token. Form-encoded, as OAuth specifies |
 | `POST /oauth/authorize/check`, `POST /oauth/authorize` | Used by the approval page: check an app's request, and approve it for a workspace |
 | `GET /oauth/grants`, `DELETE /oauth/grants/:id` | List and disconnect the apps you have connected |
-| `PATCH /oauth/grants/:id` | Allow an app to [start agents](mcp.md#starting-agents), or no longer (`mayStartRuns`). `POST /oauth/authorize` takes it too, and it is off if left out |
+| `PATCH /oauth/grants/:id` | Allow an app to [start agents](mcp.md#starting-agents) without asking each time, or no longer (`mayStartRuns`). `POST /oauth/authorize` takes it too, and it is off if left out |
 
 ### API tokens
 

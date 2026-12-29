@@ -322,7 +322,7 @@ Forgejo and GitLab would get linked pull requests; what they offer for stacks ha
 
 | Action | Approval |
 | --- | --- |
-| Start a run | Always a person: in a browser session, or by answering Sprout's question in [an app they allowed this](#starting-from-a-connected-app). Not through API tokens |
+| Start a run | A person in a browser session, or [an app that a person allowed to start runs](#starting-from-a-connected-app), without asking them each time. Not through API tokens |
 | Push to the run's branches, open and update its draft pull requests | None. Covered by Start |
 | Comment on the run's issue, and move it between Todo and In progress | None. Covered by Start |
 | Let the agent continue on a frozen pull request | A person makes it a draft again |
@@ -613,7 +613,7 @@ Built for SPR-70. An agent can comment on the issue its run was started from, re
 - **A comment is marked by a column, not by its text.** `issue_events.agent_run_id` names the run, and the actor is the person who started it. The page says *Agent for Ada* with a sign of its own, and links to the run. The API, the inbox and the text that a later run gets say it too. Nothing that anyone writes can add or remove the mark.
 - **The starter is told as well.** Otherwise nobody hears of their own comments, but these can be questions to them.
 - **Comments are read when the agent asks**, and it is told to look before it finishes. It gets those by others since the run was started, or those after one it names. Each line is quoted and cleaned, as [in a follow-up run](#what-step-13-settled), and long ones are cut. **No person has looked at them first**, unlike the text at the start. As everywhere, the defence is what a run can do at most.
-- **A comment never starts an agent, and does not wake one that has finished.** Starting takes a person who has seen what it means and whose account pays (section 6). Otherwise anyone who can comment, also with an API token, could spend someone else's Claude plan and push in their name. What was said is not lost: the next run on the issue, or on its pull request, is sent all comments with their IDs and can reply to them.
+- **A comment never starts an agent, and does not wake one that has finished.** Starting takes the person whose account pays, or an app they allowed it (section 6). Otherwise anyone who can comment, also with an API token, could spend someone else's Claude plan and push in their name. What was said is not lost: the next run on the issue, or on its pull request, is sent all comments with their IDs and can reply to them.
 - **Only runs with public repositories may comment.** Everyone in the workspace can read comments, and so can anyone on the internet if the project of the issue is public. Repository code can send comments itself, so the API refuses them until a repository is open, and whenever any repository offered or opened is not known to be public. Even unopened offers disclose names in the prompt. Follow-ups inherit this restriction independently of the publishing settings. Each issue request checks and locks workspace membership.
 - **30 comments and changes of status for each run**, because each can end up in inboxes. Each write result is saved even if nothing changed or it was refused, so retries cannot undo later human edits.
 - **The summary at the end is the agent's own.** It is told to write one, with links to its pull requests, which *publish* now answers with. Sprout does not write one in its place if it does not, such as when it ran out of time. The last thing it said counts as log, and is not for everyone.
@@ -622,13 +622,14 @@ Built for SPR-70. An agent can comment on the issue its run was started from, re
 
 Built for SPR-117. How it is used is in [the MCP guide](mcp.md#starting-agents); the code is `apps/api/src/agents/app-starts.ts`.
 
-- **The assistant is not the person.** It reads text that anyone may have written. So a code that the assistant gets and hands back would prove nothing. Sprout asks through the app's *elicitation*: the question, and what has to come back with the answer, pass between Sprout and the app and are never shown to the model. An app that cannot ask cannot start anything.
-- **What this rests on:** the app itself. It holds the token, so one that is dishonest, or is set up to say yes to everything, can answer for its user. That is why starting is a permission of its own, off by default.
+- **The permission is the approval.** The owner decided this: whoever ticks the box has agreed to the runs that the app starts. At first Sprout also asked before each run, through the app's *elicitation*, but many apps cannot show such a question and so could not start anything.
+- **What this gives up:** the assistant reads text that anyone may have written, and can be talked into a run its user did not ask for. The tools tell it not to, which is no guarantee. What limits the damage is that the permission is off by default and can be taken back at once, that apps have the same limits as the web app, that comments by outsiders are left out of a follow-up unless the assistant names them, and that a run can push only to its own branches and Sprout never merges for it.
+- **Apps allowed before this change stay allowed.** The box used to say that Sprout asks each time. Only the owner had used it by then, within hours of it being added, so nothing was reset.
 - **The permission is a column of the app's grant, not an OAuth scope.** An app could ask for a scope, and people agree to what they are asked. It is read with each request, and once more in the transaction that saves the run, together with the membership of the workspace.
 - **The rest of the API stays closed.** `asRunStarter` marks a copy of who is signed in, and only `app-starts.ts` makes one. The routes for agents and for acting on pull requests still need a browser session, also for an app that has the permission.
-- **A preview keeps no text of the issue,** only what was asked for and a hash of everything the person agrees to: the exact input, the accounts, the repositories and the settings. That is made anew before the question and after the answer. Then `startRun`, `startReview` and `startFollowUp` do their own checks, as for the web app.
+- **A preview keeps no text of the issue,** only what was asked for and a hash of everything that starting it means: the exact input, the accounts, the repositories and the settings. That is made anew when it is started, and has to be the same. Then `startRun`, `startReview` and `startFollowUp` do their own checks, as for the web app.
 - **The preview's id is the run's `requestId`,** which is what keeps a repeated start from being a second run.
-- **The person does not see the whole text that is sent,** unlike in the dialog. It can have 200,000 characters. The question says who wrote it and shows the instructions in full, and the assistant gets the beginning of the text to show.
+- **The person does not see the whole text that is sent,** unlike in the dialog. It can have 200,000 characters. The summary says who wrote it and shows the instructions in full, and the assistant gets the beginning of the text to show.
 
 ## 13. Decisions for the owner
 
