@@ -153,3 +153,20 @@ pnpm db:check     # confirm the database has every table and column the code exp
 ```
 
 In development the API restarts whenever a file changes, and applies any new migration as it does. If you edit a migration file after generating it, the first version may already have been applied to your local database.
+
+## Releasing
+
+1. In a pull request, set `appVersion` in `charts/sprout/Chart.yaml` to the new version, without the `v`, and raise the chart's own `version`. Merge it.
+2. Tag that commit on `main` and push the tag:
+
+   ```sh
+   git switch main && git pull
+   git tag v0.1.0
+   git push origin v0.1.0
+   ```
+
+The [Images workflow](../.github/workflows/images.yaml) then publishes the images, followed by a release on GitHub. Its notes list the pull requests merged since the last one, so give those titles that make sense to someone who runs Sprout. If people have to do something when they upgrade, edit the release to say so at the top.
+
+- The workflow stops before it publishes anything if the tag and `appVersion` differ.
+- A tag such as `v0.2.0-rc.1` publishes a prerelease. It leaves `latest` alone, and the chart does not have to name it.
+- From then on, CI tests every change by upgrading a database built by that release. Until there is a first one, it takes the previous commit.

@@ -1,5 +1,5 @@
 # Checks every push to main and every pull request: types, lint, the API tests
-# against a real Postgres, and that a database from the previous version can be
+# against a real Postgres, and that a database from the last release can be
 # upgraded to this one.
 name: CI
 
@@ -72,7 +72,7 @@ jobs:
 
 
   upgrade:
-    name: Upgrade a database from the previous version
+    name: Upgrade a database from the last release
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -106,19 +106,25 @@ jobs:
       - name: Enable pnpm
         run: corepack enable
 
-      # A first push or a rewritten branch has no previous version to upgrade from.
-      - name: Find the previous version
+      # The newest version tag that this change comes after, as that is what people upgrade from. Prereleases
+      # do not count. Until there is a release, it is what the change is built on. A first push or a rewritten
+      # branch has neither.
+      - name: Find the version to upgrade from
         id: previous
         run: |
-          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            echo "found=true" >> "$GITHUB_OUTPUT"
-          else
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             echo "::notice::No previous version to upgrade from; skipping the upgrade check."
             echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          release=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*' "$BASE" 2>/dev/null || true)
+          echo "::notice::Upgrading from ${release:-$BASE, as there is no release yet}."
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          echo "ref=${release:-$BASE}" >> "$GITHUB_OUTPUT"
 
-      # A migration only ever runs once per database, so editing one that has shipped
-      # changes nothing for existing installs and leaves them different from new ones.
+      # Compared with what this is built on and not with the last release, because the images of main have
+      # migrations that no release has yet. A migration only ever runs once per database, so editing one that
+      # has shipped changes nothing for existing installs and leaves them different from new ones.
       - name: Refuse changes to migrations that have already shipped
         if: steps.previous.outputs.found == 'true'
         run: |
@@ -129,10 +135,12 @@ jobs:
             exit 1
           fi
 
-      - name: Build a database as the previous version leaves it, with data in it
+      - name: Build a database as that version leaves it, with data in it
         if: steps.previous.outputs.found == 'true'
+        env:
+          PREVIOUS: ${{ steps.previous.outputs.ref }}
         run: |
-          git worktree add "$RUNNER_TEMP/previous" "$BASE"
+          git worktree add --detach "$RUNNER_TEMP/previous" "$PREVIOUS"
           cd "$RUNNER_TEMP/previous"
           pnpm install --frozen-lockfile
           cd apps/api
