@@ -14,6 +14,7 @@ export const NOTIFICATION_TYPES: { value: SyncedNotification['type']; label: str
   { value: 'status', label: 'Status changes' },
   { value: 'pull_request', label: 'Pull requests' },
   { value: 'agent', label: 'Agents' },
+  { value: 'release', label: 'Sprout releases' },
 ]
 
 /** One row in the list: a notification, shaped for display. */
@@ -23,7 +24,7 @@ export interface InboxItem {
   actor: string
   /** What happened, phrased to follow the actor's name ("commented", "moved to Done"). */
   verb: string
-  /** Issue key, or a pull request's number. */
+  /** Issue key, a pull request's number, or the version of a release. */
   ref: string
   title: string
   time: string
@@ -33,6 +34,8 @@ export interface InboxItem {
   pull?: { id: string; state: PullRequestState }
   /** Set for agents: the run it is about. */
   runId?: string
+  /** Set for releases of Sprout: the page that says what changed. */
+  releaseUrl?: string
   /** Text written by the actor, when there is some (comments): the row's preview line. */
   excerpt?: string
 }
@@ -85,6 +88,10 @@ export function verbFor(notification: IssueNotification) {
 
 export function toItem(notification: SyncedNotification): InboxItem {
   const common = { id: notification.id, type: notification.type, time: notification.time, unread: !notification.read }
+  if (notification.type === 'release') {
+    const { version, url } = notification.release
+    return { ...common, actor: 'Sprout', verb: 'has a new release', ref: version, title: 'Ready to install', releaseUrl: url }
+  }
   if (notification.type === 'agent') {
     const { run, issue } = notification
     return {

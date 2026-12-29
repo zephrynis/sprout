@@ -32,7 +32,7 @@ For administrators of the installation, from a browser session; see [Admin setti
 | --- | --- |
 | `GET /auth/config` | What sign-in pages need: whether sign-up and passwords are allowed, and the single sign-on providers. Needs no session |
 | `GET /auth/oidc/:slug/start`, `GET /auth/oidc/:slug/callback` | Browser redirects that sign someone in through a provider |
-| `GET /admin/settings`, `PATCH /admin/settings` | Read and change `allowSignUp`, `allowPasswordSignIn` and `allowPublicProjects`. Turning the last one off makes every project private again |
+| `GET /admin/settings`, `PATCH /admin/settings` | Read and change `allowSignUp`, `allowPasswordSignIn`, `allowPublicProjects` and `checkForReleases`. Turning `allowPublicProjects` off makes every project private again |
 | `GET /admin/providers`, `POST /admin/providers`, `PATCH /admin/providers/:id`, `DELETE /admin/providers/:id` | Manage OpenID Connect providers. The client secret is write-only |
 | `POST /admin/providers/:id/test` | Check the provider's settings can be read from its issuer |
 | `GET /admin/users`, `PATCH /admin/users/:id` | List accounts; grant or remove administrator access |
@@ -241,7 +241,7 @@ Every request here needs the header `X-Sprout-Viewer: <user id>.<workspace id>`:
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /notifications` | The signed-in user's inbox, newest first. The `type` of those about issues is `assignment`, `mention`, `comment` or `status`, and `eventId` is the entry in the issue's `activity` that it is about. `agentRunId` is set if an agent did it for the `actor`. With `?include=pull_requests` also those about pull requests, which have `pullRequest` and `event` instead of `issue`, and with `?include=pull_requests,agents` those about agents' runs you started, which have `run` and `event` (`finished`, `failed` or `needs_you`) |
+| `GET /notifications` | The signed-in user's inbox, newest first. The `type` of those about issues is `assignment`, `mention`, `comment` or `status`, and `eventId` is the entry in the issue's `activity` that it is about. `agentRunId` is set if an agent did it for the `actor`. With `?include=pull_requests` also those about pull requests, which have `pullRequest` and `event` instead of `issue`, and with `?include=pull_requests,agents` those about agents' runs you started, which have `run` and `event` (`finished`, `failed` or `needs_you`). Adding `releases` to the list includes new releases of Sprout, for administrators, which have `release` with its `version` and `url` |
 | `PATCH /notifications/:id` | Mark one read or unread |
 | `POST /notifications/read-all` | Mark all read |
 | `DELETE /notifications/:id` | Delete one |

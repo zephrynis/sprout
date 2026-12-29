@@ -38,7 +38,7 @@ const { compareCopies, follow } = await import('./replay.ts')
 
 await migrate(db, { migrationsFolder: fileURLToPath(new URL('../../drizzle', import.meta.url)) })
 // Every other table hangs off one of these, so this empties the database.
-await pool.query('truncate users, workspaces, instance_settings, oidc_providers, oauth_clients, integrations, agent_runs_at_runner cascade')
+await pool.query('truncate users, workspaces, instance_settings, releases, oidc_providers, oauth_clients, integrations, agent_runs_at_runner cascade')
 
 /** Call from `after()` so the test process can exit. */
 export async function closeDatabase() {

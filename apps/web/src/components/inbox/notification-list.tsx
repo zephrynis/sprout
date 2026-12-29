@@ -1,4 +1,4 @@
-import { ArrowUpRight01Icon, BotIcon, Delete02Icon, Mail01Icon, MailOpen01Icon, MoreHorizontalIcon } from '@hugeicons/core-free-icons'
+import { ArrowUpRight01Icon, BotIcon, Delete02Icon, Mail01Icon, MailOpen01Icon, MoreHorizontalIcon, PackageIcon } from '@hugeicons/core-free-icons'
 import { memo, useEffect, useRef, type RefObject } from 'react'
 import agentStyles from '@/components/agents/runs.module.css'
 import { StatusGlyph } from '@/components/issues/issue-meta'
@@ -36,9 +36,9 @@ const Row = memo(function Row({ item, selected, handlers }: { item: InboxItem; s
         }}
       >
         <span className={styles.unreadDot} aria-hidden="true" />
-        {item.runId ? (
+        {item.runId || item.releaseUrl ? (
           <span className={`${styles.rowAvatar} ${agentStyles.agentMark}`} aria-hidden="true">
-            <Icon icon={BotIcon} size={16} />
+            <Icon icon={item.runId ? BotIcon : PackageIcon} size={16} />
           </span>
         ) : (
           <Avatar name={item.actor} size="sm" className={styles.rowAvatar} aria-hidden="true" />
@@ -68,7 +68,7 @@ const Row = memo(function Row({ item, selected, handlers }: { item: InboxItem; s
         }
       >
         <ActionItem icon={<Icon icon={ArrowUpRight01Icon} size={16} />} onSelect={() => handlers.current.onOpenIssue(item)}>
-          {item.runId ? 'Open run' : item.pull ? 'Open pull request' : 'Open issue'}
+          {item.runId ? 'Open run' : item.releaseUrl ? 'Open release notes' : item.pull ? 'Open pull request' : 'Open issue'}
         </ActionItem>
         <ActionItem
           icon={<Icon icon={item.unread ? MailOpen01Icon : Mail01Icon} size={16} />}

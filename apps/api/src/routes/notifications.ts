@@ -14,6 +14,7 @@ import {
   notifications,
   pullRequestEvents,
   pullRequests,
+  releases,
   repositories,
   users,
 } from '../db/schema.ts'
@@ -113,11 +114,27 @@ async function aboutRuns(auth: Auth) {
   })
 }
 
+/** Entries about new releases of Sprout, which only administrators get. */
+const aboutReleases = (auth: Auth) =>
+  db
+    .select({
+      id: notifications.id,
+      type: notifications.type,
+      read: sql<boolean>`${notifications.readAt} is not null`,
+      createdAt: notifications.createdAt,
+      release: { version: releases.version, url: releases.url },
+    })
+    .from(notifications)
+    .innerJoin(releases, eq(releases.id, notifications.releaseId))
+    .where(mine(auth))
+    .orderBy(desc(notifications.createdAt), desc(notifications.id))
+    .limit(INBOX_LIMIT)
+
 export const notificationRoutes = new Hono<AppEnv>()
   /**
    * The inbox, newest first. Each entry carries enough of its issue to show in a list. Those about
-   * pull requests and agents' runs are shaped differently, so they are only included for clients that
-   * say they expect them: `include=pull_requests,agents`.
+   * pull requests, agents' runs and releases of Sprout are shaped differently, so they are only included for
+   * clients that say they expect them: `include=pull_requests,agents,releases`.
    */
   .get('/', async (c) => {
     const rows = await db
@@ -154,6 +171,7 @@ export const notificationRoutes = new Hono<AppEnv>()
       ...aboutIssues,
       ...(include.includes('pull_requests') ? await aboutPullRequests(c.var.auth) : []),
       ...(include.includes('agents') ? await aboutRuns(c.var.auth) : []),
+      ...(include.includes('releases') ? await aboutReleases(c.var.auth) : []),
     ]
     return c.json(all.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, INBOX_LIMIT))
   })

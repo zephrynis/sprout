@@ -71,10 +71,10 @@ All of them need a browser session, and say whom the page shows: `X-Sprout-Viewe
 Everything, read at one moment.
 
 ```json
-{ "schema": 2, "epoch": "…", "version": 41, "rows": { "team": [], "label": [], "member": [], "project": [], "issue": [], "repository": [], "pull": [], "notification": [] } }
+{ "schema": 3, "epoch": "…", "version": 41, "rows": { "team": [], "label": [], "member": [], "project": [], "issue": [], "repository": [], "pull": [], "notification": [] } }
 ```
 
-### `GET /api/sync/changes?since=41&epoch=…&schema=2`
+### `GET /api/sync/changes?since=41&epoch=…&schema=3`
 
 What changed after that version.
 
@@ -84,9 +84,9 @@ What changed after that version.
 
 Entities without changes are left out. Rows are whole and as they are at version `to`, so applying an answer twice does no harm. A client applies one only if `from` is not above the version it has.
 
-It answers `{ "reset": true, "schema": 2 }` if it cannot tell: `since` is older than what was removed or newer than the workspace, too much has changed, the person may see something else than they could then, or `epoch` or `schema` is another one. The client then reads everything again.
+It answers `{ "reset": true, "schema": 3 }` if it cannot tell: `since` is older than what was removed or newer than the workspace, too much has changed, the person may see something else than they could then, or `epoch` or `schema` is another one. The client then reads everything again.
 
-### `GET /api/sync/stream?since=41&epoch=…&schema=2&viewer=…`
+### `GET /api/sync/stream?since=41&epoch=…&schema=3&viewer=…`
 
 The same as server-sent events, for as long as the page is visible.
 
@@ -121,6 +121,7 @@ interface Rows {
   }
   notification: { id; read: boolean; createdAt } & (
     | { type: 'assignment' | 'mention' | 'comment' | 'status'; issueId; eventId; actor: { id; name } | null; agentRunId: string | null; isReply: boolean; target: string | null; excerpt: string | null }
+    | { type: 'release'; release: { version; url } }
     | { type: 'pull_request'; event; actor: { id: null; name } | null; pullRequestId }
     | { type: 'agent'; event: 'finished' | 'failed' | 'needs_you'; issueId: string | null; run: {
         id; kind: 'work' | 'review'; issueKey; state; verdict: string | null; endReason: string | null; hasUnclearPush: boolean

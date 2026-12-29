@@ -131,6 +131,8 @@ export interface InstanceSettings {
   allowPasswordSignIn: boolean
   /** Turning this off makes every public project private again. */
   allowPublicProjects: boolean
+  /** Whether administrators are told of new releases of Sprout. */
+  checkForReleases: boolean
 }
 
 /** A single sign-on provider as an administrator sees it. The client secret is never sent back. */
@@ -570,7 +572,17 @@ export interface AgentNotification {
   issue: { key: string; title: string; status: IssueStatus } | null
 }
 
-export type InboxNotification = IssueNotification | PullRequestNotification | AgentNotification
+/** One entry in the inbox about a new release of Sprout. Only administrators get them. */
+export interface ReleaseNotification {
+  id: string
+  type: 'release'
+  read: boolean
+  time: string
+  /** `url` is its page on GitHub. */
+  release: { version: string; url: string }
+}
+
+export type InboxNotification = IssueNotification | PullRequestNotification | AgentNotification | ReleaseNotification
 
 /** Which news about pull requests reaches someone's inbox. */
 export interface NotificationSettings {

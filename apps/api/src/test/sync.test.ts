@@ -34,7 +34,7 @@ type Setup = Awaited<ReturnType<typeof setUp>>
 
 const as = (viewer: string) => ({ 'X-Sprout-Viewer': viewer })
 const bootstrap = (client: Client, viewer: string) => client.request('GET', '/sync/bootstrap', undefined, as(viewer))
-const changes = (client: Client, viewer: string, { epoch, version }: Point, schema = 2) =>
+const changes = (client: Client, viewer: string, { epoch, version }: Point, schema = 3) =>
   client.request('GET', `/sync/changes?since=${version}&epoch=${epoch}&schema=${schema}`, undefined, as(viewer))
 
 /** What an open page is told after something was done, as `issue <id>` or `-issue <id>`. */
@@ -323,7 +323,7 @@ describe('reading', () => {
   test('is for a browser session, and for whom the page shows', async () => {
     const { owner, member, asOwner, asMember, team } = await setUp()
     const { token } = (await owner.post('/tokens', { name: 'script' })).body
-    const query = `since=0&epoch=${randomUUID()}&schema=2`
+    const query = `since=0&epoch=${randomUUID()}&schema=3`
     for (const path of ['/sync/bootstrap', `/sync/changes?${query}`, `/sync/stream?${query}&viewer=${asOwner}`]) {
       assert.equal((await createClient().request('GET', path, undefined, as(asOwner))).status, 401, path)
       assert.equal((await createClient().request('GET', path, undefined, { ...as(asOwner), Authorization: `Bearer ${token}` })).status, 403, path)
@@ -341,11 +341,11 @@ describe('reading', () => {
   test('begins anew where it cannot be told what changed', async () => {
     const { owner, asOwner, workspaceId } = await setUp()
     const now: Point = (await bootstrap(owner, asOwner)).body
-    const reset = { reset: true, schema: 2 }
+    const reset = { reset: true, schema: 3 }
     assert.deepEqual((await changes(owner, asOwner, now)).body, { from: now.version, to: now.version, rows: {}, deleted: {}, touched: {} })
     assert.deepEqual((await changes(owner, asOwner, { ...now, version: now.version + 1 })).body, reset)
     assert.deepEqual((await changes(owner, asOwner, { ...now, epoch: randomUUID() })).body, reset)
-    assert.deepEqual((await changes(owner, asOwner, now, 3)).body, reset)
+    assert.deepEqual((await changes(owner, asOwner, now, 4)).body, reset)
 
     const label = (await owner.post('/labels', { name: 'Gone' })).body
     await db.delete(labels).where(eq(labels.id, label.id))
@@ -367,7 +367,7 @@ describe('reading', () => {
     const [ofOwner, ofMember] = [(await bootstrap(owner, asOwner)).body, (await bootstrap(member, asMember)).body]
     const isMember = and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, memberId))
     await db.update(workspaceMembers).set({ role: 'owner' }).where(isMember)
-    assert.deepEqual((await changes(member, asMember, ofMember)).body, { reset: true, schema: 2 })
+    assert.deepEqual((await changes(member, asMember, ofMember)).body, { reset: true, schema: 3 })
     const { rows } = (await changes(owner, asOwner, ofOwner)).body
     assert.deepEqual(rows.member.map(({ id, role }: any) => [id, role]), [[memberId, 'owner']])
     const asNewOwner = (await bootstrap(member, asMember)).body
@@ -376,11 +376,11 @@ describe('reading', () => {
 
     await db.delete(workspaceMembers).where(isMember)
     await db.insert(workspaceMembers).values({ workspaceId, userId: memberId })
-    assert.deepEqual((await changes(member, asMember, asNewOwner)).body, { reset: true, schema: 2 })
+    assert.deepEqual((await changes(member, asMember, asNewOwner)).body, { reset: true, schema: 3 })
 
     const now = (await bootstrap(owner, asOwner)).body
     await db.execute(sql`select sync_touch(${workspaceId}, 'access', ${workspaceId}, false)`)
-    for (const [client, viewer] of [[owner, asOwner], [member, asMember]] as const) assert.deepEqual((await changes(client, viewer, now)).body, { reset: true, schema: 2 })
+    for (const [client, viewer] of [[owner, asOwner], [member, asMember]] as const) assert.deepEqual((await changes(client, viewer, now)).body, { reset: true, schema: 3 })
   })
 
   test('what changed and may not be seen leaves the copy, unless it was only ever for someone else', () => {

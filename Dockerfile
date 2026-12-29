@@ -46,6 +46,9 @@ WORKDIR /repo/apps/api
 ENV SPROUT_ATTACHMENTS_DIR=/data
 RUN mkdir /data && chown node:node /data
 VOLUME /data
+# Which release this is, such as 1.2.3. Empty, or anything else, means that it is not known.
+ARG SPROUT_VERSION=
+ENV SPROUT_VERSION=$SPROUT_VERSION
 USER node
 EXPOSE 3000
 CMD ["node", "src/index.ts"]

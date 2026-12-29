@@ -7,6 +7,7 @@ import { reencryptConnectionSecrets } from './connections/credentials.ts'
 import { startDailyChecks } from './connections/daily-check.ts'
 import { pool } from './db/client.ts'
 import { runMigrations } from './db/migrate.ts'
+import { startReleaseChecks } from './releases.ts'
 import { startWorker } from './pulls/worker.ts'
 import { secretKeys } from './secrets.ts'
 import { stopStreams } from './sync/hub.ts'
@@ -42,6 +43,7 @@ if (keys) {
   )
 }
 startDailyChecks()
+startReleaseChecks()
 startWorker()
 startAgentWorker()
 startPruning()

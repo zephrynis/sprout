@@ -12,7 +12,7 @@ import { slugify } from './auth.ts'
 import { callbackUrl, discover, issuerProblem } from './oidc.ts'
 
 const settingsBody = z
-  .object({ allowSignUp: z.boolean(), allowPasswordSignIn: z.boolean(), allowPublicProjects: z.boolean() })
+  .object({ allowSignUp: z.boolean(), allowPasswordSignIn: z.boolean(), allowPublicProjects: z.boolean(), checkForReleases: z.boolean() })
   .partial()
 
 const providerFields = {

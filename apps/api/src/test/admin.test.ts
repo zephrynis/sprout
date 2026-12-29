@@ -183,6 +183,7 @@ describe('sign-up and password settings', () => {
       allowSignUp: false,
       allowPasswordSignIn: true,
       allowPublicProjects: false,
+      checkForReleases: true,
     })
     assert.equal((await createClient().get('/auth/config')).body.allowSignUp, false)
 

@@ -42,7 +42,7 @@ export const issueEventType = pgEnum('issue_event_type', [
 export const issueRelationType = pgEnum('issue_relation_type', ['blocks', 'related'])
 
 export const workspaceRole = pgEnum('workspace_role', ['owner', 'member'])
-export const notificationType = pgEnum('notification_type', ['assignment', 'comment', 'status', 'pull_request', 'agent', 'mention'])
+export const notificationType = pgEnum('notification_type', ['assignment', 'comment', 'status', 'pull_request', 'agent', 'mention', 'release'])
 
 export const users = pgTable('users', {
   id: id(),
@@ -83,6 +83,20 @@ export const instanceSettings = pgTable('instance_settings', {
   allowPasswordSignIn: boolean().notNull().default(true),
   /** Whether workspace owners may show a project to anyone on the internet. */
   allowPublicProjects: boolean().notNull().default(false),
+  /** Whether to ask GitHub about new releases of Sprout, and tell administrators of them. */
+  checkForReleases: boolean().notNull().default(true),
+  /** When that was last asked. Null: never. */
+  releasesCheckedAt: timestamp({ withTimezone: true }),
+})
+
+/** Releases of Sprout that this installation has heard of. The newest one at a time, so older ones may be missing. */
+export const releases = pgTable('releases', {
+  id: id(),
+  /** Without the `v` of its tag: `1.2.3`. */
+  version: text().notNull().unique(),
+  /** Its page on GitHub, with what changed. */
+  url: text().notNull(),
+  createdAt: createdAt(),
 })
 
 /** Single sign-on providers that speak OpenID Connect, set up by an administrator. */
@@ -638,6 +652,7 @@ export const notifications = pgTable(
     eventId: uuid().references(() => issueEvents.id, { onDelete: 'cascade' }),
     pullRequestEventId: uuid().references((): AnyPgColumn => pullRequestEvents.id, { onDelete: 'cascade' }),
     agentRunId: uuid().references((): AnyPgColumn => agentRuns.id, { onDelete: 'cascade' }),
+    releaseId: uuid().references(() => releases.id, { onDelete: 'cascade' }),
     type: notificationType().notNull(),
     /** Null while unread. */
     readAt: timestamp({ withTimezone: true }),
@@ -649,9 +664,9 @@ export const notifications = pgTable(
     index().on(table.agentRunId),
     check(
       'notifications_subject_check',
-      sql`case when ${table.pullRequestEventId} is null and ${table.agentRunId} is null
+      sql`case when ${table.pullRequestEventId} is null and ${table.agentRunId} is null and ${table.releaseId} is null
         then ${table.issueId} is not null and ${table.eventId} is not null
-        else ${table.issueId} is null and ${table.eventId} is null and num_nonnulls(${table.pullRequestEventId}, ${table.agentRunId}) = 1
+        else ${table.issueId} is null and ${table.eventId} is null and num_nonnulls(${table.pullRequestEventId}, ${table.agentRunId}, ${table.releaseId}) = 1
       end`,
     ),
   ],

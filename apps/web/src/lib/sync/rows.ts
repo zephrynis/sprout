@@ -1,10 +1,10 @@
 /** What `docs/sync.md` says about the rows and the answers they come in. */
-import type { AgentNotification, ProjectStatus, PullRequestEvent, WorkspaceRole } from '@/lib/api/client'
+import type { AgentNotification, ProjectStatus, PullRequestEvent, ReleaseNotification, WorkspaceRole } from '@/lib/api/client'
 import type { ChecksState, HostUser, ReviewState } from '@/lib/api/pull-requests'
 import type { IssuePriority, IssueStatus, Named, PullRequestState, WorkspaceStatus } from '@/lib/types'
 
 /** The shape of the rows that this page was made for. Goes up together with the API's. */
-export const SCHEMA = 2
+export const SCHEMA = 3
 
 export type NotificationRow = { id: string; read: boolean; createdAt: string } & (
   | {
@@ -18,6 +18,7 @@ export type NotificationRow = { id: string; read: boolean; createdAt: string } &
       excerpt: string | null
     }
   | { type: 'pull_request'; event: PullRequestEvent; actor: { id: null; name: string } | null; pullRequestId: string }
+  | { type: 'release'; release: ReleaseNotification['release'] }
   | {
       type: 'agent'
       event: AgentNotification['event']
