@@ -1196,6 +1196,88 @@ export const agentRunEvents = pgTable(
 )
 
 // ---------------------------------------------------------------------------
+// Guides to pull requests, written by a model. See docs/guides.md.
+
+/** The model a workspace's owners have connected. Without a row there is none, and nothing is sent anywhere. */
+export const aiConnections = pgTable('ai_connections', {
+  /** The key is bound to it, so it stays the same when the connection is changed. */
+  id: id(),
+  workspaceId: uuid()
+    .notNull()
+    .unique()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  /** `anthropic`, or `openai` for any endpoint that works like OpenAI's. */
+  provider: text().notNull(),
+  baseUrl: text().notNull(),
+  model: text().notNull(),
+  /** Encrypted: the API key. Null for an endpoint that needs none. */
+  secrets: text(),
+  /** Allows private addresses and plain http. Only someone who is also an administrator can turn it on. */
+  allowPrivateNetwork: boolean().notNull().default(false),
+  /** Whether code of private repositories may be sent to it. */
+  allowPrivateCode: boolean().notNull().default(false),
+  /** How many guides may be asked for in 24 hours. */
+  dailyLimit: integer().notNull().default(50),
+  createdAt: createdAt(),
+})
+
+/** What a guide says. Written by a model that read hostile text, so it is only ever shown as text. */
+export interface GuideContent {
+  summary: string
+  /** In the order to read them. `files` are paths that the pull request changes. */
+  steps: { title: string; body: string; files: string[] }[]
+  /** Files the model did not see in full. */
+  notSeen: string[]
+  /** Files no step names. */
+  notMentioned: string[]
+  /** The host has more files than it named. */
+  truncated: boolean
+}
+
+/** The one guide of a pull request, and how the latest attempt to write one went. */
+export const pullRequestGuides = pgTable(
+  'pull_request_guides',
+  {
+    pullRequestId: uuid()
+      .primaryKey()
+      .references(() => pullRequests.id, { onDelete: 'cascade' }),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    /** Null until one has been written. This and the next four belong together. */
+    content: jsonb().$type<GuideContent>(),
+    headSha: text(),
+    /** Of the changes it is about. As long as they are the same, it is up to date, whatever the commit. */
+    changesHash: text(),
+    model: text(),
+    writtenAt: timestamp({ withTimezone: true }),
+    /** Set while one is being written. Only that attempt may save. */
+    attemptId: uuid(),
+    attemptedAt: timestamp({ withTimezone: true }).notNull(),
+    /** The changes the latest attempt was about. */
+    attemptHash: text().notNull(),
+    /** Why it failed, in words for whoever reads the page. */
+    failure: text(),
+  },
+  (table) => [index().on(table.workspaceId)],
+)
+
+/** One row for each time a model was asked for a guide, to keep to the limit. Outlives the connection, so that connecting again does not start a new count. */
+export const aiRequests = pgTable(
+  'ai_requests',
+  {
+    id: id(),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    /** Whoever opened the page or pressed the button. */
+    userId: uuid().references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (table) => [index().on(table.workspaceId, table.createdAt)],
+)
+
+// ---------------------------------------------------------------------------
 // What changed, for the copies of a workspace that web apps keep. Triggers write both tables: see docs/sync.md.
 
 export const syncHeads = pgTable('sync_heads', {

@@ -92,6 +92,10 @@ export const LIMITS = {
   /** Opening pull requests, which reads them from the host. */
   /** Changing something at a host through a person's own account. */
   pullRequestActionPerUser: { name: 'pull-request-action', limit: 60, windowMs: 10 * MINUTE },
+  /** Having a guide written, besides the workspace's own limit. */
+  writeGuidePerUser: { name: 'guide', limit: 30, windowMs: 10 * MINUTE },
+  /** Trying out a model, which sends it a request. */
+  connectAiPerUser: { name: 'ai-connect', limit: 20, windowMs: 10 * MINUTE },
   /** Starting a sign-in to Claude Code, each of which starts containers. */
   agentSignInPerUser: { name: 'agent-sign-in', limit: 20, windowMs: 10 * MINUTE },
   /** Showing what a run would be sent, starting one and stopping one, which ask the code host or the runner. */

@@ -2,6 +2,7 @@
 import { and, eq } from 'drizzle-orm'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
+import { readGuidePage, startGuide } from '../ai/guides.ts'
 import { type AppEnv, requireSession } from '../auth.ts'
 import { ProviderError } from '../connections/client.ts'
 import { findProvider } from '../connections/registry.ts'
@@ -214,6 +215,25 @@ export const pullRequestRoutes = new Hono<AppEnv>()
     countRead(c)
     const contents = await readFile(found, c.req.query('path') ?? '', c.req.query('sha') ?? '').catch(readingFailed)
     return c.json({ contents })
+  })
+
+  /** The guide a model wrote, if there is one, and how it stands. Never starts one. */
+  .get('/:id/guide', async (c) => {
+    const found = await findPull(c.var.auth, c.req.param('id'))
+    countRead(c)
+    return c.json(await readGuidePage(found).catch(readingFailed))
+  })
+
+  /**
+   * Has one written, which goes on after the answer. The page sends this when it is opened and `isDue`, and with
+   * `again` when someone presses the button. It costs the workspace money, so not with an API token.
+   */
+  .post('/:id/guide', jsonBody(z.object({ again: z.boolean().default(false) })), async (c) => {
+    requireSession(c.var.auth)
+    const found = await findPull(c.var.auth, c.req.param('id'))
+    countRead(c)
+    countAttempt(c, LIMITS.writeGuidePerUser, c.var.auth.user.id)
+    return c.json(await startGuide(c.var.auth, found, c.req.valid('json').again).catch(readingFailed))
   })
 
   /** What the person asking may do, with their own account. Asked each time, and never kept. */
