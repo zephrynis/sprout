@@ -17,6 +17,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
+import type { Theme } from '../theme.ts'
 
 const id = () => uuid().primaryKey().defaultRandom()
 const createdAt = () => timestamp({ withTimezone: true }).notNull().defaultNow()
@@ -243,6 +244,8 @@ export const oauthCodes = pgTable('oauth_codes', {
   redirectUri: text().notNull(),
   /** PKCE: the SHA-256 of a secret only the app that started the sign-in knows. */
   codeChallenge: text().notNull(),
+  /** Whether they also allowed the app to start runs of agents. Passed on to the grant. */
+  mayStartRuns: boolean().notNull().default(false),
   expiresAt: timestamp({ withTimezone: true }).notNull(),
   createdAt: createdAt(),
 })
@@ -266,6 +269,8 @@ export const oauthGrants = pgTable('oauth_grants', {
   accessExpiresAt: timestamp({ withTimezone: true }).notNull(),
   refreshTokenHash: text().notNull().unique(),
   refreshExpiresAt: timestamp({ withTimezone: true }).notNull(),
+  /** Whether the app may start runs of agents, which the user allows apart from everything else. */
+  mayStartRuns: boolean().notNull().default(false),
   lastUsedAt: timestamp({ withTimezone: true }),
   createdAt: createdAt(),
 })
@@ -562,7 +567,7 @@ export const issueLabels = pgTable(
       .notNull()
       .references(() => labels.id, { onDelete: 'cascade' }),
   },
-  (table) => [primaryKey({ columns: [table.issueId, table.labelId] })],
+  (table) => [primaryKey({ columns: [table.issueId, table.labelId] }), index().on(table.labelId)],
 )
 
 /**
@@ -674,6 +679,16 @@ export const notifications = pgTable(
     ),
   ],
 )
+
+/** What someone chose for themselves. Synced to them only. */
+export const userPreferences = pgTable('user_preferences', {
+  userId: uuid()
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  theme: jsonb().$type<Theme>(),
+  /** The last theme from Open VSX, kept so that going back to it takes no search. */
+  importedTheme: jsonb().$type<Theme>(),
+})
 
 /** What each person wants to hear about pull requests. Without a row: everything. */
 export const notificationSettings = pgTable('notification_settings', {
@@ -1113,6 +1128,33 @@ export interface ReviewPlaces {
   old: [number, number][]
   new: [number, number][]
 }
+
+/** What a connected app wants to start, as its user was last shown it. See `agents/app-starts.ts`. */
+export const agentRunPreviews = pgTable(
+  'agent_run_previews',
+  {
+    /** Also the `requestId` of the run that comes of it, so that there is never more than one. */
+    id: id(),
+    grantId: uuid()
+      .notNull()
+      .references(() => oauthGrants.id, { onDelete: 'cascade' }),
+    wanted: jsonb().$type<WantedRun>().notNull(),
+    /** A hash of everything that starting it agrees to. With another one by now, it has to be looked at again. */
+    fingerprint: text().notNull(),
+    /** Goes to the app with the question to its user, and comes back with the answer. The assistant never sees it. */
+    confirmation: uuid().notNull().defaultRandom(),
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [index().on(table.grantId), index().on(table.expiresAt)],
+)
+
+/** What someone asks for through a connected app. */
+export type WantedRun =
+  | { kind: 'work'; issueKey: string; note: string }
+  | { kind: 'review'; pullRequestId: string }
+  /** `include`: parts by people outside the repository to send, too. `leaveOut`: other parts not to send. */
+  | { kind: 'follow_up'; pullRequestId: string; note: string; include: string[]; leaveOut: string[] }
 
 /**
  * Runs the runner may know of, from before it first hears of one until it has confirmed its removal. This

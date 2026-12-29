@@ -76,7 +76,7 @@
 .account[data-state="open"] { background: var(--surface-muted); color: var(--foreground); }
 
 /* Current page: brighter, not coloured. The accent is for what wants attention, and being here does not. */
-.item[data-active] { background: color-mix(in oklab, var(--background) 91%, var(--foreground)); color: var(--foreground); }
+.item[data-active] { background: color-mix(in srgb, var(--background) 91%, var(--foreground)); color: var(--foreground); }
 .item[data-active] :is(.itemIcon, .count) { color: var(--text-secondary); }
 .itemKeys { color: var(--text-muted); }
 

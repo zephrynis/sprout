@@ -1,4 +1,4 @@
-/** Starting and stopping an agent's work on an issue. Browser sessions only: an API token must not start one. */
+/** Starting and stopping an agent's work on an issue. Browser sessions only: an API token must not start one. Connected apps go through `agents/app-starts.ts`. */
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { requireShownViewer } from '../agents/identity.ts'

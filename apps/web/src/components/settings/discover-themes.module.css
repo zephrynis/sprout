@@ -1,0 +1,8 @@
+:root .dialog { width: min(calc(100vw - 32px), 760px); overflow: hidden; }
+.search { margin-bottom: 16px; }
+.search label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* As high for few as for many, so that the dialog stays where it is. The padding is for outlines. */
+.results { position: relative; height: min(calc(100dvh - 200px), 540px); margin: 0 -24px -24px; padding: 4px 24px 24px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+/* Reached before the end is, so that the next ones are there in time. */
+.more { position: absolute; width: 1px; height: 800px; margin-top: -800px; pointer-events: none; }
+.empty { padding: 48px 0; color: var(--text-muted); text-align: center; }

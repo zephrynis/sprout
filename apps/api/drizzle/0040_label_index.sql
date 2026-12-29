@@ -1,0 +1,1 @@
+CREATE INDEX "issue_labels_label_id_index" ON "issue_labels" USING btree ("label_id");

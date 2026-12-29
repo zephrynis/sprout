@@ -54,6 +54,7 @@ For administrators of the installation, from a browser session; see [Admin setti
 | `POST /account/password` | Change your password (`currentPassword`, `newPassword`); ends your other sessions |
 | `GET /account/sessions`, `DELETE /account/sessions/:id` | List where you are signed in (browser, address, last activity), and sign one out |
 | `GET /account/notifications`, `PATCH /account/notifications` | Which news about pull requests reaches your inbox |
+| `PATCH /account/preferences` | Set your `theme` and `importedTheme`, the last one from Open VSX, each in the format of Visual Studio Code. The web app reads them through [sync](sync.md) |
 | `POST /account/sign-out-others` | End every session of yours except the current one |
 | `GET /account/identities`, `DELETE /account/identities/:id` | The single sign-on providers linked to your account and those you could link; unlink one |
 | `POST /account/identities/link` | Start linking a `provider` (its slug). Answers with the address to open |
@@ -90,6 +91,7 @@ Apps such as MCP clients sign in through OAuth 2.1 with PKCE; see the [MCP serve
 | `POST /oauth/token`, `POST /oauth/revoke` | Exchange a code or refresh token for tokens; revoke a token. Form-encoded, as OAuth specifies |
 | `POST /oauth/authorize/check`, `POST /oauth/authorize` | Used by the approval page: check an app's request, and approve it for a workspace |
 | `GET /oauth/grants`, `DELETE /oauth/grants/:id` | List and disconnect the apps you have connected |
+| `PATCH /oauth/grants/:id` | Allow an app to [start agents](mcp.md#starting-agents), or no longer (`mayStartRuns`). `POST /oauth/authorize` takes it too, and it is off if left out |
 
 ### API tokens
 
@@ -118,6 +120,8 @@ Guests can work with the issues of their teams. Anything about repositories, pul
 | `PATCH /statuses/:id` | Rename a status (`name`), or move it to another `category` or `position` (its place in the list of the category, counted from 0; at the end if it is left out). The `position` that the API returns only gives the order, and can have gaps |
 | `DELETE /statuses/:id` | Delete a status. Its issues move to the first other one of the category. The last one of a category is refused with 409 |
 | `GET /labels`, `POST /labels` | List and create labels |
+| `PATCH /labels/:id` | Rename a label (`name`). Owners only |
+| `POST /labels/delete` | Delete labels (`ids`), which takes them off their issues. Those that do not exist are skipped. Owners only |
 | `GET /projects?teamId=` | List projects with their lead, teams and progress (`issueCount`, `doneCount`). With `teamId`: only projects that belong to that team or have issues in it, counting only its issues |
 | `POST /projects` | Create a project: `name`, and optionally `description`, `status`, `leadId`, `targetDate`, `teamIds`. One with no teams is for everyone except guests |
 | `GET /projects/:id`, `PATCH /projects/:id` | Read and change one project. `status` is `planned`, `in_progress`, `completed` or `cancelled`. `publicSince` is null unless the project is public |
@@ -232,7 +236,7 @@ Every request here needs the header `X-Sprout-Viewer: <user id>.<workspace id>`:
 | `POST /agents/runs/preview` | The exact text (`input`) that an agent would be sent about an issue (`issueKey`, optional `note`), its `authors`, what comes between it and a note (`beforeNote`), and whose `account` it would publish with. `repositories` are all it could use, each with whether it can publish there (`canPublish`) or why not (`publishProblem`), and the main branch's `protection`. That is null where nobody asked, because nothing would be pushed. `leftOut` names those that agents may use and this run could not, and `why` (`other_account`, `no_access` or `empty`). `keepsPrivateApart`: whether opening a private one ends publishing to public ones. `accounts` names exactly which sign-in to Claude Code (`claude`) and which connection (`connectionId`) it would use. `reviewsDrafts`: whether another agent then reviews its drafts with the same accounts. Starts nothing |
 | `POST /agents/runs` | Start work: the same fields, the `input`, the `accounts` and `reviewsDrafts` (false if left out) that were shown, and a new `requestId` for each press of the button. Publication is limited to what was shown for each repository, even if it becomes public or writable later. 409 `input_changed` if the issue or the repository permissions in the prompt have changed since, and `accounts_changed` if it would use other accounts by now, and `reviews_changed` if whether its drafts are reviewed is no longer as shown |
 | `GET /agents/runs/follow-up?pullRequestId=<id>` | What a pull request's page shows: the last `run` on it, or null if no agent opened it |
-| `POST /agents/runs/follow-up/preview` | What an agent would be told if it were sent back to a pull request (`pullRequestId`). `parts` are pieces of text, to be joined by an empty line. Those with an `id` can be left out, and `isOutsider` says that someone outside the repository wrote it. `returnsToDraft` if the pull request is ready for review, and `hasIssue` if the agent can comment on its issue. The rest is as for `/agents/runs/preview`. Starts nothing. 409 with the reason if it is not possible, such as `already_running`, `frozen`, `not_open` or `unclear_push` |
+| `POST /agents/runs/follow-up/preview` | What an agent would be told if it were sent back to a pull request (`pullRequestId`). `parts` are pieces of text, to be joined by an empty line. Those with an `id` can be left out, and `isOutsider` says that someone outside the repository wrote it. `returnsToDraft` if the pull request is ready for review, and `hasIssue` if the agent can comment on its issue. `issue` is that issue's `key` and the `authors` of what is sent of it, or null. The rest is as for `/agents/runs/preview`. Starts nothing. 409 with the reason if it is not possible, such as `already_running`, `frozen`, `not_open` or `unclear_push` |
 | `POST /agents/runs/follow-up` | Send it back: `pullRequestId`, an optional `note`, the ids that are `leftOut`, and `returnsToDraft` and `accounts` as shown. `input` is the text as shown, and `requestId` a new one for each press of the button. Makes the pull request a draft if it is not. 409 `input_changed` or `pull_changed` if things are no longer as shown, and `nothing_to_do` without any part or note |
 | `GET /agents/reviews?pullRequestId=<id>` | What a pull request's page shows: whether an agent can be asked now (`canAsk`), and the `run` of its latest [review by an agent](agents-reviews.md) |
 | `POST /agents/reviews/preview` | Whose `account` a review of this pull request (`pullRequestId`) would be posted with, and the exact `accounts`. Starts nothing |

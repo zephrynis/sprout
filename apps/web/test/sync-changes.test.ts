@@ -67,6 +67,21 @@ function open(rows: Record<string, unknown[]> = {}) {
 const wire = (id: string, more = {}) => ({ ...issue(id), description: '', assignee: null, project: null, labels: [], parent: null, subIssueCount: 0, subIssueDoneCount: 0, activity: [], ...more })
 
 describe('a change', () => {
+  test('to the theme shows at once, and goes back if it is refused', async () => {
+    const [nord, ayu] = ['nord', 'ayu'].map((id) => ({ id, name: id, type: 'dark' }))
+    const { copy, changes, requests, outcome } = open()
+    const own = () => copy.get('preferences', 'ada')
+    void changes.setPreferences({ theme: nord, importedTheme: nord })
+    assert.deepEqual(own(), { id: 'ada', theme: nord, importedTheme: nord })
+    const second = outcome(changes.setPreferences({ theme: ayu }))
+    assert.deepEqual(own(), { id: 'ada', theme: ayu, importedTheme: nord })
+    await settle()
+    await requests[0].answer(null)
+    await requests[1].refuse()
+    assert.equal((await second)[0], 'refused')
+    assert.deepEqual(own(), { id: 'ada', theme: nord, importedTheme: nord })
+  })
+
   test('shows at once, and stays until the copy has it, without the old value coming back', async () => {
     const { copy, changes, requests, show, waits } = open({ issue: [issue('1')] })
     const seen: string[] = []
@@ -491,6 +506,22 @@ describe('other changes', () => {
     assert.deepEqual(ids(), ['todo', 'later', 'soon'])
     await requests[1].answer({})
     assert.deepEqual([ids(), show('1', 'statusId', 'statusName')], [['later', 'soon'], ['later', 'Later']])
+  })
+
+  test('labels: renamed at once and deleted once the API says so, on their issues as well', async () => {
+    const { changes, requests, views, outcome } = open({ label: [label('bug'), label('docs'), label('idea')], issue: [issue('1', { labelIds: ['bug', 'docs', 'idea'] })] })
+    const shown = () => [views.labels(), views.issue('1').labels].map((labels) => labels.map(({ name }: any) => name))
+    const before = shown()
+    const renamed = outcome(changes.renameLabel({ id: 'bug', name: 'Defect' }))
+    assert.deepEqual(shown(), before.map((names) => ['Defect', ...names.slice(1)]))
+    await settle()
+    await requests[0].refuse(refusal('name_taken', 409))
+    assert.deepEqual([(await renamed)[1].code, shown()], ['name_taken', before])
+    void changes.deleteLabels(['bug', 'docs'])
+    await settle()
+    assert.deepEqual([requests[1].path, requests[1].body, shown()], ['POST /labels/delete', { ids: ['bug', 'docs'] }, before])
+    await requests[1].answer({})
+    assert.deepEqual(shown(), before.map((names) => [names[2]]))
   })
 
   test('a new issue without a status gets the first one that is for new issues', () => {

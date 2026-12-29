@@ -330,6 +330,9 @@ async function requireLabels(database: Database, workspaceId: string, labelIds: 
     .select({ id: labels.id, name: labels.name })
     .from(labels)
     .where(and(eq(labels.workspaceId, workspaceId), inArray(labels.id, unique)))
+    // Nobody deletes them before the issue has them.
+    .orderBy(labels.id)
+    .for('key share')
   if (found.length !== unique.length) {
     throw new ApiError(400, 'invalid_request', 'labelIds: one or more labels do not exist.')
   }

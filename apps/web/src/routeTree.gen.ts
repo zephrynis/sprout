@@ -44,6 +44,7 @@ import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings.ind
 import { Route as AppSettingsAgentsRouteImport } from './routes/_app/settings.agents'
 import { Route as AppSettingsIntegrationsRouteImport } from './routes/_app/settings.integrations'
 import { Route as AppSettingsInvitesRouteImport } from './routes/_app/settings.invites'
+import { Route as AppSettingsLabelsRouteImport } from './routes/_app/settings.labels'
 import { Route as AppSettingsMembersRouteImport } from './routes/_app/settings.members'
 import { Route as AppSettingsStatusesRouteImport } from './routes/_app/settings.statuses'
 import { Route as AppTeamsTeamKeyRouteImport } from './routes/_app/teams.$teamKey'
@@ -232,6 +233,11 @@ const AppSettingsInvitesRoute = AppSettingsInvitesRouteImport.update({
   path: '/invites',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsLabelsRoute = AppSettingsLabelsRouteImport.update({
+  id: '/labels',
+  path: '/labels',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppSettingsMembersRoute = AppSettingsMembersRouteImport.update({
   id: '/members',
   path: '/members',
@@ -317,6 +323,7 @@ export interface FileRoutesByFullPath {
   '/settings/agents': typeof AppSettingsAgentsRoute
   '/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/settings/invites': typeof AppSettingsInvitesRoute
+  '/settings/labels': typeof AppSettingsLabelsRoute
   '/settings/members': typeof AppSettingsMembersRoute
   '/settings/statuses': typeof AppSettingsStatusesRoute
   '/teams/$teamKey': typeof AppTeamsTeamKeyRouteWithChildren
@@ -361,6 +368,7 @@ export interface FileRoutesByTo {
   '/settings/agents': typeof AppSettingsAgentsRoute
   '/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/settings/invites': typeof AppSettingsInvitesRoute
+  '/settings/labels': typeof AppSettingsLabelsRoute
   '/settings/members': typeof AppSettingsMembersRoute
   '/settings/statuses': typeof AppSettingsStatusesRoute
   '/public/$projectId/$issueKey': typeof PublicProjectIdIssueKeyRoute
@@ -409,6 +417,7 @@ export interface FileRoutesById {
   '/_app/settings/agents': typeof AppSettingsAgentsRoute
   '/_app/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/_app/settings/invites': typeof AppSettingsInvitesRoute
+  '/_app/settings/labels': typeof AppSettingsLabelsRoute
   '/_app/settings/members': typeof AppSettingsMembersRoute
   '/_app/settings/statuses': typeof AppSettingsStatusesRoute
   '/_app/teams/$teamKey': typeof AppTeamsTeamKeyRouteWithChildren
@@ -458,6 +467,7 @@ export interface FileRouteTypes {
     | '/settings/agents'
     | '/settings/integrations'
     | '/settings/invites'
+    | '/settings/labels'
     | '/settings/members'
     | '/settings/statuses'
     | '/teams/$teamKey'
@@ -502,6 +512,7 @@ export interface FileRouteTypes {
     | '/settings/agents'
     | '/settings/integrations'
     | '/settings/invites'
+    | '/settings/labels'
     | '/settings/members'
     | '/settings/statuses'
     | '/public/$projectId/$issueKey'
@@ -549,6 +560,7 @@ export interface FileRouteTypes {
     | '/_app/settings/agents'
     | '/_app/settings/integrations'
     | '/_app/settings/invites'
+    | '/_app/settings/labels'
     | '/_app/settings/members'
     | '/_app/settings/statuses'
     | '/_app/teams/$teamKey'
@@ -825,6 +837,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsInvitesRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/labels': {
+      id: '/_app/settings/labels'
+      path: '/labels'
+      fullPath: '/settings/labels'
+      preLoaderRoute: typeof AppSettingsLabelsRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/members': {
       id: '/_app/settings/members'
       path: '/members'
@@ -957,6 +976,7 @@ interface AppSettingsRouteChildren {
   AppSettingsAgentsRoute: typeof AppSettingsAgentsRoute
   AppSettingsIntegrationsRoute: typeof AppSettingsIntegrationsRoute
   AppSettingsInvitesRoute: typeof AppSettingsInvitesRoute
+  AppSettingsLabelsRoute: typeof AppSettingsLabelsRoute
   AppSettingsMembersRoute: typeof AppSettingsMembersRoute
   AppSettingsStatusesRoute: typeof AppSettingsStatusesRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
@@ -966,6 +986,7 @@ const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsAgentsRoute: AppSettingsAgentsRoute,
   AppSettingsIntegrationsRoute: AppSettingsIntegrationsRoute,
   AppSettingsInvitesRoute: AppSettingsInvitesRoute,
+  AppSettingsLabelsRoute: AppSettingsLabelsRoute,
   AppSettingsMembersRoute: AppSettingsMembersRoute,
   AppSettingsStatusesRoute: AppSettingsStatusesRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,

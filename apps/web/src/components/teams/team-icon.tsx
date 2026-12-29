@@ -40,5 +40,5 @@ export function TeamIcon({ team }: { team: Pick<Team, 'icon' | 'color'> }) {
   }
   // Fall back to the flag for an icon name this version of the app does not know.
   const Symbol = SYMBOLS[team.icon] ?? IconFlagFilled
-  return <Symbol aria-hidden="true" style={{ color: team.color }} className="size-4 shrink-0" />
+  return <Symbol aria-hidden="true" style={{ color: `color-mix(in oklab, ${team.color} var(--team-color), var(--foreground))` }} className="size-4 shrink-0" />
 }

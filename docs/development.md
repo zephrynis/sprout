@@ -100,7 +100,7 @@ apps/web                 React single-page app
   src/lib/shortcuts.ts   Every keyboard shortcut. The hints in menus and the list behind "?" come from here too
 apps/api                 HTTP API
   src/routes             Endpoints: auth, teams, issues, statuses, labels, API tokens
-  src/mcp.ts             MCP server at /api/mcp, built on those endpoints
+  src/mcp.ts             MCP server at /api/mcp, built on those endpoints and, for starting agents, on agents/app-starts.ts
   src/routes/oauth.ts    OAuth sign-in for apps that connect to the MCP server
   src/routes/oidc.ts     Single sign-on through OpenID Connect providers
   src/routes/admin.ts    Installation-wide settings, for administrators

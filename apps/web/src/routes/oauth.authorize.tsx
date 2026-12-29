@@ -4,6 +4,7 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useState } from 'react'
 import { AuthButton, AuthLink } from '@/components/auth/auth-button'
 import { AuthLayout } from '@/components/auth/auth-layout'
+import { Checkbox } from '@/components/ui/checkbox/checkbox'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
 import { ApiError, api, type ConnectRequest } from '@/lib/api/client'
 import { sessionQuery, workspacesQuery } from '@/lib/api/queries'
@@ -54,6 +55,8 @@ function AuthorizePage() {
   const workspaces = useQuery(workspacesQuery)
   const [chosen, setChosen] = useState<string | null>(null)
   const workspaceId = chosen ?? session?.workspace.id ?? ''
+  /** Never ticked for them: it lets the app spend their Claude plan. */
+  const [mayStartRuns, setMayStartRuns] = useState(false)
   /** Set once we start leaving for the app, so the buttons stay disabled while the browser goes. */
   const [leaving, setLeaving] = useState(false)
 
@@ -63,7 +66,7 @@ function AuthorizePage() {
   }
 
   const approve = useMutation({
-    mutationFn: () => api.approveConnectRequest({ ...request, workspaceId, state }),
+    mutationFn: () => api.approveConnectRequest({ ...request, workspaceId, mayStartRuns, state }),
     onSuccess: ({ redirectTo }) => leave(redirectTo),
   })
 
@@ -144,6 +147,14 @@ function AuthorizePage() {
             </select>
           </div>
         )}
+
+        <Checkbox
+          label="Also let it start Sprout’s agents"
+          description="Agents use your Claude and code host accounts. Sprout asks you before each one starts. You can change this later."
+          checked={mayStartRuns}
+          disabled={approve.isPending || leaving}
+          onCheckedChange={(checked) => setMayStartRuns(checked === true)}
+        />
 
         {approve.isError && (
           <p role="alert" className="text-sm text-destructive">

@@ -1,0 +1,4 @@
+/* The font sits a pixel high in its line. */
+.name,
+:root .newName.newName { max-width: 360px; min-height: 30px; margin: 0 -7px; padding: 5px 6px 3px; font-weight: 500; }
+:root .newName.newName { flex: 1; }

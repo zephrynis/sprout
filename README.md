@@ -24,21 +24,22 @@
 </p>
 
 > [!NOTE]
-> Sprout is in early development. Accounts, workspaces, teams, issues, projects and notifications work end to end and are saved in Postgres. Some pages, such as docs and triage, are still placeholders, and the app is dark-only for now. See the [roadmap](https://plan.zephrynis.me/public/58c08d56-24b4-4ac3-a0b1-2013168c5c01) for what's done and what's planned.
+> Sprout is in early development. Accounts, workspaces, teams, issues, projects and notifications work end to end and are saved in Postgres. Some pages, such as docs and triage, are still placeholders. See the [roadmap](https://plan.zephrynis.me/public/58c08d56-24b4-4ac3-a0b1-2013168c5c01) for what's done and what's planned.
 
 ## Features
 
 **Working today**
 
-- **Issues** — create, edit, filter and delete issues with status, priority, assignee, deadline, labels and project, and split them into sub-issues. Each workspace decides which statuses there are.
+- **Issues** — create, edit, filter and delete issues with status, priority, assignee, deadline, labels and project, as a list or on a board with a column per status, and split them into sub-issues. Each workspace decides which statuses there are.
 - **Teams** — organise work by team, each with its own issue list and issue keys such as `ENG-142`.
 - **Projects** — group issues into projects with a status, lead and target date, and follow their progress across teams. Share one with a link that anyone can read, if your administrator allows it.
 - **Activity and discussion** — every issue has a timeline of changes, with comments, threaded replies, @mentions and file attachments.
 - **Keyboard and command menu** — work through lists, issues and the inbox without the mouse, change several issues at once, and undo it. Press `?` for the shortcuts, or `Ctrl`/`⌘` `K` to search and run commands.
 - **Inbox** — notifications when you are assigned an issue, when someone mentions you, comments or replies, and when an issue you are involved in changes status.
+- **Themes** — dark and light themes to choose from, and any Visual Studio Code theme on [Open VSX](https://open-vsx.org), which also colours the code in pull requests.
 - **Workspaces and invites** — invite people with a link, manage members, and switch between the workspaces you belong to. Make a team private to the people in it, or invite guests who only see the teams you give them.
 - **Single sign-on** — sign in through any OpenID Connect provider, set up from the admin settings, with controls for open sign-up and password sign-in.
-- **MCP server** — connect AI assistants such as Claude to your workspace to work with your issues and projects, signing in through the browser or with an API token.
+- **MCP server** — connect AI assistants such as Claude to your workspace to work with your issues and projects, signing in through the browser or with an API token. If you allow it, they can also start Sprout’s own agents, and Sprout asks you before each run.
 - **Self-hosted** — runs with Docker Compose or on Kubernetes with the included Helm chart.
 
 <p align="center">
@@ -47,7 +48,7 @@
 
 **Planned**
 
-Docs, triage, a light theme and more. The [roadmap](https://plan.zephrynis.me/public/58c08d56-24b4-4ac3-a0b1-2013168c5c01) tracks all of it.
+Docs, triage and more. The [roadmap](https://plan.zephrynis.me/public/58c08d56-24b4-4ac3-a0b1-2013168c5c01) tracks all of it.
 
 ## Quick start
 

@@ -254,6 +254,7 @@ export const oauthPublicRoutes = new Hono()
         clientId: code.clientId,
         userId: code.userId,
         workspaceId: code.workspaceId,
+        mayStartRuns: code.mayStartRuns,
         ...tokens.row,
       })
       return tokenResponse(c, tokens)
@@ -307,7 +308,11 @@ const authorizeRequest = z.object({
 const approveBody = authorizeRequest.extend({
   workspaceId: z.uuid(),
   state: z.string().max(2000).optional(),
+  /** Whether the app may also start runs of agents. No scope, so an app cannot ask for it: the user has to think of it. */
+  mayStartRuns: z.boolean().default(false),
 })
+
+const grantBody = z.object({ mayStartRuns: z.boolean() })
 
 /** Checks an app's request to be connected. Problems are shown to the user, not sent to the app. */
 async function checkAuthorizeRequest(request: z.infer<typeof authorizeRequest>) {
@@ -370,6 +375,7 @@ export const oauthSessionRoutes = new Hono<AppEnv>()
       workspaceId: request.workspaceId,
       redirectUri: request.redirectUri,
       codeChallenge: request.codeChallenge,
+      mayStartRuns: request.mayStartRuns,
       expiresAt: new Date(Date.now() + CODE_SECONDS * 1000),
     })
     // Codes nobody collected. Cheap to do here, and keeps the table from growing.
@@ -389,6 +395,7 @@ export const oauthSessionRoutes = new Hono<AppEnv>()
         id: oauthGrants.id,
         app: oauthClients.name,
         workspace: workspaces.name,
+        mayStartRuns: oauthGrants.mayStartRuns,
         createdAt: oauthGrants.createdAt,
         lastUsedAt: oauthGrants.lastUsedAt,
       })
@@ -398,6 +405,20 @@ export const oauthSessionRoutes = new Hono<AppEnv>()
       .where(and(eq(oauthGrants.userId, c.var.auth.user.id), gt(oauthGrants.refreshExpiresAt, new Date())))
       .orderBy(desc(oauthGrants.createdAt))
     return c.json(rows)
+  })
+
+  /** Allows an app to start runs of agents, or no longer. Holds from its next request on. */
+  .patch('/grants/:id', jsonBody(grantBody), async (c) => {
+    const id = c.req.param('id')
+    if (!z.uuid().safeParse(id).success) throw notFound('Connected app')
+    const { mayStartRuns } = c.req.valid('json')
+    const changed = await db
+      .update(oauthGrants)
+      .set({ mayStartRuns })
+      .where(and(eq(oauthGrants.id, id), eq(oauthGrants.userId, c.var.auth.user.id)))
+      .returning({ id: oauthGrants.id, mayStartRuns: oauthGrants.mayStartRuns })
+    if (changed.length === 0) throw notFound('Connected app')
+    return c.json(changed[0])
   })
 
   /** Disconnects an app: its tokens stop working at once. */

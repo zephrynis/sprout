@@ -4,6 +4,7 @@ import { ApiError, ConnectionError, request } from '@/lib/api/client'
 import { issueQuery, sessionQuery } from '@/lib/api/queries'
 import { queryClient } from '@/lib/query-client'
 import { randomId } from '@/lib/random-id'
+import { SPROUT_DARK, currentTheme, showTheme } from '@/lib/theme'
 import { type Details, type Send, createChanges } from './changes'
 import { createCopy } from './copy'
 import { type Outside, createEngine } from './engine'
@@ -76,7 +77,7 @@ const details: Details = {
 
 let raiseDoubt = () => {}
 
-function create(viewer: string, onChange: () => void): Running {
+function create(viewer: string, tell: () => void): Running {
   const headers = { 'X-Sprout-Viewer': viewer }
   const [me] = viewer.split('.')
   const at = ({ version, epoch }: Position) => ({ since: String(version), epoch, schema: String(SCHEMA) })
@@ -85,6 +86,19 @@ function create(viewer: string, onChange: () => void): Running {
 
   const copy = createCopy()
   const views = createViews(copy)
+  let wasSaving = false
+  let lastTheme: unknown
+  function onChange() {
+    const isSaving = copy.isSaving()
+    const theme = copy.get('preferences', me)?.theme ?? SPROUT_DARK
+    // The copy can be older than what the page shows, unless its theme is being changed here, or goes back because that was refused.
+    const isSettled = !engine.isBehind() || ((isSaving || wasSaving) && theme !== lastTheme)
+    // Requests of whoever was signed in before can still end, and in the background another tab may know better.
+    if (isSettled && !document.hidden && sync.running()?.copy === copy && theme !== currentTheme.get()) showTheme(theme)
+    wasSaving = isSaving
+    lastTheme = theme
+    tell()
+  }
   copy.subscribe(onChange)
   const saved = openSaved(viewer, { factory: findStorage(), now: Date.now, mayKeep: () => lastSession.recall()?.user.id === me })
   const engine = createEngine(copy, saved, {

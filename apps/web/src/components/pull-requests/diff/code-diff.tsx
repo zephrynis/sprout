@@ -1,21 +1,42 @@
-import type { DiffLineAnnotation, FileDiffMetadata, SelectedLineRange } from '@pierre/diffs'
-import { FileDiff, WorkerPoolContextProvider } from '@pierre/diffs/react'
+import { type DiffLineAnnotation, type FileDiffMetadata, type SelectedLineRange, registerCustomTheme } from '@pierre/diffs'
+import { FileDiff, WorkerPoolContextProvider, useWorkerPool } from '@pierre/diffs/react'
 import DiffWorker from '@pierre/diffs/worker/worker.js?worker'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Side } from '@/lib/api/pull-requests'
+import { useStore } from '@/lib/store'
+import { type Theme, currentTheme } from '@/lib/theme'
 import styles from './code-diff.module.css'
 
-const THEME = { dark: 'pierre-dark', light: 'pierre-light' } as const
 const POOL = { workerFactory: () => new DiffWorker() }
-const HIGHLIGHTER = { theme: THEME }
+
+const registered = new Set<string>()
+
+/** What the viewer calls a theme. It loads each one once, by name. */
+function viewerTheme({ id, type, colors, tokenColors }: Theme) {
+  if (!tokenColors?.length) return `pierre-${type}`
+  if (!registered.has(id)) {
+    registered.add(id)
+    registerCustomTheme(id, async () => ({ name: id, type, colors, tokenColors }))
+  }
+  return id
+}
 
 /** Colours code in the background, so that scrolling a large diff stays smooth. */
 export function HighlightingProvider({ children }: { children: ReactNode }) {
+  const theme = useStore(currentTheme, viewerTheme)
   return (
-    <WorkerPoolContextProvider poolOptions={POOL} highlighterOptions={HIGHLIGHTER}>
+    <WorkerPoolContextProvider poolOptions={POOL} highlighterOptions={{ theme: { dark: theme, light: theme } }}>
+      <PoolTheme theme={theme} />
       {children}
     </WorkerPoolContextProvider>
   )
+}
+
+/** The pool only looks at its options when it starts. The theme can change later, in another tab. */
+function PoolTheme({ theme }: { theme: string }) {
+  const pool = useWorkerPool()
+  useEffect(() => void pool?.setRenderOptions({ theme: { dark: theme, light: theme } }), [pool, theme])
+  return null
 }
 
 export interface LineRange {
@@ -64,10 +85,12 @@ export function CodeDiff({
 }) {
   const [problem, setProblem] = useState(false)
   const canSelect = onSelect !== undefined
+  const theme = useStore(currentTheme, viewerTheme)
+  const themeType = useStore(currentTheme, ({ type }) => type)
   const options = useMemo(
     () => ({
-      theme: THEME,
-      themeType: 'dark' as const,
+      theme: { dark: theme, light: theme },
+      themeType,
       diffStyle: isSplit ? ('split' as const) : ('unified' as const),
       disableFileHeader: true,
       // A sign as well as a colour, for those who cannot tell the colours apart.
@@ -96,7 +119,7 @@ export function CodeDiff({
           }
         : {}),
     }),
-    [isSplit, canSelect, onSelect, loadWhole],
+    [theme, themeType, isSplit, canSelect, onSelect, loadWhole],
   )
   const annotations = useMemo(
     (): DiffLineAnnotation<LineNote>[] => notes.map((note) => ({ side: fromSide(note.side), lineNumber: note.line, metadata: note })),

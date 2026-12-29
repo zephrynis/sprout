@@ -1,5 +1,5 @@
 {
-  "id": "90d536ab-6d76-4c5f-a638-173ecad2cdfb",
+  "id": "f185cf2b-27d7-42e9-aad6-0c28e72c71a9",
   "prevId": "99c7ae9e-c23e-4775-8a2e-08dd7fe14ac7",
   "version": "7",
   "dialect": "postgresql",
@@ -5133,13 +5133,6 @@
           "notNull": true,
           "default": false
         },
-        "is_private": {
-          "name": "is_private",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -5350,6 +5343,51 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.user_preferences": {
+      "name": "user_preferences",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "theme": {
+          "name": "theme",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "imported_theme": {
+          "name": "imported_theme",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "user_preferences_user_id_users_id_fk": {
+          "name": "user_preferences_user_id_users_id_fk",
+          "tableFrom": "user_preferences",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.users": {
       "name": "users",
       "schema": "",
@@ -5435,66 +5473,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.workspace_invite_teams": {
-      "name": "workspace_invite_teams",
-      "schema": "",
-      "columns": {
-        "invite_id": {
-          "name": "invite_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "team_id": {
-          "name": "team_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "workspace_invite_teams_invite_id_workspace_invites_id_fk": {
-          "name": "workspace_invite_teams_invite_id_workspace_invites_id_fk",
-          "tableFrom": "workspace_invite_teams",
-          "tableTo": "workspace_invites",
-          "columnsFrom": [
-            "invite_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "workspace_invite_teams_team_id_teams_id_fk": {
-          "name": "workspace_invite_teams_team_id_teams_id_fk",
-          "tableFrom": "workspace_invite_teams",
-          "tableTo": "teams",
-          "columnsFrom": [
-            "team_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "workspace_invite_teams_invite_id_team_id_pk": {
-          "name": "workspace_invite_teams_invite_id_team_id_pk",
-          "columns": [
-            "invite_id",
-            "team_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.workspace_invites": {
       "name": "workspace_invites",
       "schema": "",
@@ -5523,14 +5501,6 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
-        },
-        "role": {
-          "name": "role",
-          "type": "workspace_role",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'member'"
         },
         "expires_at": {
           "name": "expires_at",
@@ -5820,8 +5790,7 @@
       "schema": "public",
       "values": [
         "owner",
-        "member",
-        "guest"
+        "member"
       ]
     }
   },

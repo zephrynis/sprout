@@ -46,14 +46,14 @@ What someone cannot see **does not seem to exist**: a 404, or the same 400 as fo
 | **Notifications** | Only people who see the issue get any. The inbox checks again when it is read, because access can end later. Mentions only reach those who see the issue. |
 | **Activity history** | Entries that name a parent or a related issue in a hidden team are left out. |
 | **Linked pull requests** | An issue shows its pull requests (title, state and address) to everyone who sees the issue, guests too, who are sent to the code host for the rest. A pull request does not show links to hidden issues, and they cannot be linked or unlinked. |
-| **API, MCP and tokens** | A token acts as its person, with the role and teams they have at that moment. MCP calls the same API. |
-| **Agent runs and reviews** | A run is visible to those who see its issue's team, also once the issue is deleted. If its starter stops seeing the team, or becomes a guest, the run is ended, and its requests about the issue are refused at once. Reviews belong to a pull request and are visible to everyone except guests. |
+| **API, MCP and tokens** | A token acts as its person, with the role and teams they have at that moment. MCP calls the same API, and what it does with agents beside that goes by the same rules. |
+| **Agent runs and reviews** | A run is visible to those who see its issue's team, also once the issue is deleted. If its starter stops seeing the team, or becomes a guest, the run is ended, and its requests about the issue are refused at once. Reviews belong to a pull request and are visible to everyone except guests. The same holds for connected apps that may start agents: they show and start only what their person could, a preview is checked again when it is used, and an app of a guest gets nothing. |
 | **Public sharing** | The public page never shows a private team, its issues, or how many there are. A project whose teams are all private cannot be shared, and one that was stops being shared for good: showing a team again or giving the project another one does not bring it back. An owner has to share it anew. |
 | **The copy in browsers** | The same rules in `sync/entities.ts`. When someone's access changes, their copy is thrown away and read anew. If their role changed, so is their session, which says what the page offers them. |
 
 ## What stays visible, on purpose
 
-- **Names of people, labels and statuses** belong to the whole workspace. Guests see everyone's name and picture, because issues carry them, but nobody's email address except their own.
+- **Names of people, labels and statuses** belong to the whole workspace. An owner who deletes a label also takes it off issues they cannot see, and the count they are shown leaves those out. Guests see everyone's name and picture, because issues carry them, but nobody's email address except their own.
 - **Pull requests follow repositories, not teams.** A pull request for an issue of a private team can have its key and title in its own title or branch. Whoever can see the repository in Sprout can read that, as they can at the code host.
 - **A pull request can close an issue its author cannot see** if the team has turned that on. It says nothing to them.
 - **Unique names.** Creating a team or project with a name or ID that is taken says so, even if the other one is hidden.
