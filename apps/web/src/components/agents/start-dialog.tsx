@@ -1,5 +1,5 @@
 import { ArrowRight01Icon } from '@hugeicons/core-free-icons'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type { LinkProps } from '@tanstack/react-router'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import noteStyles from '@/components/connections/connections.module.css'
@@ -15,6 +15,7 @@ import { type AgentRun, type IssueAgents, type RunPreview, agentsApi, useStartRu
 import { ApiError, messageOf } from '@/lib/api/client'
 import { randomId } from '@/lib/random-id'
 import { useSession, useViewer } from '@/lib/session'
+import { AgentAccountName, type AgentChoice, AgentFields, useAgentChoice } from './agent-choice'
 import { ProtectionNote } from './protection-note'
 import styles from './runs.module.css'
 
@@ -60,10 +61,13 @@ function Content({ issueKey, repositories: current, onClose, onStarted }: Conten
   // Those of the moment it was opened. The page behind it goes on reading, and nothing here may follow that.
   const [viewer] = useState(useViewer())
   const [hasAny] = useState(current.length > 0)
+  const choice = useAgentChoice()
   const preview = useQuery({
-    queryKey: ['agent-preview', viewer, issueKey],
-    queryFn: () => agentsApi.preview({ issueKey }, viewer),
+    queryKey: ['agent-preview', viewer, issueKey, choice.agent],
+    queryFn: () => agentsApi.preview({ issueKey, agent: choice.agent }, viewer),
     enabled: hasAny,
+    // What is typed stays while it is read for another agent. It cannot be started until then.
+    placeholderData: keepPreviousData,
     // What someone is reading must not change by itself: they agree to the text they saw.
     staleTime: Infinity,
     gcTime: 0,
@@ -86,6 +90,7 @@ function Content({ issueKey, repositories: current, onClose, onStarted }: Conten
         issueKey={issueKey}
         viewer={viewer}
         preview={preview.data}
+        choice={choice}
         isReading={preview.isFetching}
         readError={preview.isError ? messageOf(preview.error, 'The issue could not be read again. Try again.') : null}
         onRead={() => void preview.refetch()}
@@ -107,11 +112,12 @@ export function Refused({ error, onRetry, onClose }: { error: Error; onRetry: ()
   if (SIGN_IN.includes(code)) {
     return (
       <Blocked
-        title={code === 'expires_soon' ? 'Your sign-in to Claude Code ends soon' : 'Claude Code is not connected'}
-        action={{ to: '/account/agents', label: 'Connect Claude Code' }}
+        title={code === 'expires_soon' ? 'Your sign-in ends soon' : 'Your agent account is needed'}
+        action={{ to: '/account/agents', label: 'Agent accounts' }}
         onClose={onClose}
       >
-        {code === 'expires_soon' ? error.message : 'Agents work with your own Claude account. Connect it once, then start from here.'}
+        {code === 'not_signed_in' && 'Agents work with your own account. '}
+        {error.message}
       </Blocked>
     )
   }
@@ -191,7 +197,7 @@ const ISSUE_CHANGED = 'The issue has changed'
 function whatChanged({ preview: before, code }: { preview: RunPreview; code: string }, now: RunPreview) {
   const isIssue = code === 'input_changed' || before.input !== now.input
   const isAccounts =
-    ACCOUNTS_CHANGED.includes(code) || before.accounts.claude !== now.accounts.claude || before.accounts.connectionId !== now.accounts.connectionId
+    ACCOUNTS_CHANGED.includes(code) || before.accounts.agent !== now.accounts.agent || before.accounts.connectionId !== now.accounts.connectionId
   if (code === 'reviews_changed' || before.reviewsDrafts !== now.reviewsDrafts) {
     return isIssue || isAccounts ? 'Several things have changed' : 'Whether another agent reviews its drafts has changed'
   }
@@ -202,19 +208,20 @@ function whatChanged({ preview: before, code }: { preview: RunPreview; code: str
 const names = new Intl.ListFormat('en', { type: 'conjunction' })
 
 /** That its drafts are reviewed, which uses the same accounts once more. Starting agrees to it. */
-function ReviewNote({ preview: { account, reviewsDrafts, usualMinutes } }: { preview: RunPreview }) {
+function ReviewNote({ preview }: { preview: RunPreview }) {
+  const { account, reviewsDrafts, usualMinutes } = preview
   if (!reviewsDrafts) return null
   return (
     <>
       {' '}
-      When it has finished, <strong>another agent reviews each draft</strong>. That also uses your Claude account, for up to {usualMinutes} minutes each, and comments as{' '}
+      When it has finished, <strong>another agent reviews each draft</strong>. That also uses <AgentAccountName preview={preview} />, with the same model, for up to {usualMinutes} minutes each, and comments as{' '}
       <strong>{account}</strong>.
     </>
   )
 }
 
 /** It opens the ones it needs by itself, so this is about all of them. */
-function MayUseSeveral({ preview, claude }: { preview: RunPreview; claude: ReactNode }) {
+function MayUseSeveral({ preview }: { preview: RunPreview }) {
   const { repositories, account, usualMinutes, keepsPrivateApart } = preview
   const publishable = repositories.filter(({ canPublish }) => canPublish)
   const where = publishable.length === repositories.length ? 'them' : publishable.length === 1 ? publishable[0].name : `${publishable.length} of them`
@@ -231,7 +238,7 @@ function MayUseSeveral({ preview, claude }: { preview: RunPreview; claude: React
           and work in a copy, as <strong>{account}</strong>.
         </>
       )}{' '}
-      It uses {claude}, for up to {usualMinutes} minutes.{' '}
+      It uses <AgentAccountName preview={preview} />, for up to {usualMinutes} minutes.{' '}
       {publishable.length > 0 ? (
         <>
           Sprout never merges for it.
@@ -285,6 +292,7 @@ function Form({
   issueKey,
   viewer,
   preview,
+  choice,
   isReading,
   readError,
   onRead,
@@ -294,6 +302,7 @@ function Form({
   issueKey: string
   viewer: string
   preview: RunPreview
+  choice: AgentChoice
   isReading: boolean
   readError: string | null
   onRead: () => void
@@ -325,7 +334,7 @@ function Form({
     event.preventDefault()
     if (start.isPending || isReading || readError) return
     start.mutate(
-      { viewer, issueKey, note: trimmed, input: text, requestId, accounts: preview.accounts, reviewsDrafts: preview.reviewsDrafts },
+      { viewer, issueKey, note: trimmed, input: text, requestId, agent: preview.agent, model: choice.modelFor(preview), accounts: preview.accounts, reviewsDrafts: preview.reviewsDrafts },
       {
         onSuccess: onStarted,
         onError: (error) => {
@@ -338,11 +347,6 @@ function Form({
   }
   const isChange = isOutdated(start.error)
   const only = preview.repositories.length === 1 ? preview.repositories[0] : null
-  const claude = (
-    <>
-      your Claude account{preview.claudeKind && <> (<strong>{preview.claudeKind}</strong>)</>}
-    </>
-  )
   const protection = <ProtectionNote repositories={preview.repositories} />
 
   return (
@@ -355,7 +359,7 @@ function Form({
             {changed !== ISSUE_CHANGED && !isReading && !readError && (
               // Here too, because on a phone the text about it is further down than the button.
               <>
-                It would now use <strong>{preview.account}</strong> and {claude}.{' '}
+                It would now use <strong>{preview.account}</strong> and <AgentAccountName preview={preview} />.{' '}
               </>
             )}
             {changed === ISSUE_CHANGED ? 'Look at what will be sent again' : 'Look at everything below again'}, then start it.
@@ -363,6 +367,15 @@ function Form({
           {protection}
         </div>
       )}
+      <AgentFields
+        preview={preview}
+        choice={choice}
+        onChoose={() => {
+          // Whatever was refused was about the other one.
+          setRefused(null)
+          start.reset()
+        }}
+      />
       <Textarea
         label="Note for the agent (optional)"
         rows={2}
@@ -385,16 +398,16 @@ function Form({
           <h3>What it may do</h3>
         </div>
         {!only ? (
-          <MayUseSeveral preview={preview} claude={claude} />
+          <MayUseSeveral preview={preview} />
         ) : only.canPublish ? (
           <p className={styles.may}>
             Can work in <strong>{only.name}</strong>, push to its own branches and open draft pull requests as{' '}
-            <strong>{preview.account}</strong>, without asking again. It uses {claude}, for up to {preview.usualMinutes} minutes. Sprout never merges for it.
+            <strong>{preview.account}</strong>, without asking again. It uses <AgentAccountName preview={preview} />, for up to {preview.usualMinutes} minutes. Sprout never merges for it.
             <ReviewNote preview={preview} />
           </p>
         ) : (
           <p className={styles.may}>
-            Can work in a copy of <strong>{only.name}</strong>, which you can change as <strong>{preview.account}</strong>. It uses {claude}, for up to{' '}
+            Can work in a copy of <strong>{only.name}</strong>, which you can change as <strong>{preview.account}</strong>. It uses <AgentAccountName preview={preview} />, for up to{' '}
             {preview.usualMinutes} minutes.{' '}
             <strong>It can’t push or open pull requests here</strong>, so you can read what it did in its log, but the changes themselves are deleted. {only.publishProblem}
           </p>

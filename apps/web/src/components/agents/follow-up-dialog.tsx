@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import noteStyles from '@/components/connections/connections.module.css'
 import { Button } from '@/components/ui/button/button'
@@ -11,6 +11,7 @@ import { type AgentRun, type FollowUpPreview, type RunPull, agentsApi, useSendBa
 import { ApiError, messageOf } from '@/lib/api/client'
 import { randomId } from '@/lib/random-id'
 import { useViewer } from '@/lib/session'
+import { AgentAccountName, type AgentChoice, AgentFields, useAgentChoice } from './agent-choice'
 import { type Choices, isChosen, whatIsSent } from './follow-up'
 import { ProtectionNote } from './protection-note'
 import styles from './runs.module.css'
@@ -55,9 +56,12 @@ interface ContentProps {
 function Content({ pullRequestId, onClose, onStarted }: ContentProps) {
   // Whom the page showed when it was opened. See `StartDialog`.
   const [viewer] = useState(useViewer())
+  const choice = useAgentChoice()
   const preview = useQuery({
-    queryKey: ['agent-preview', viewer, 'follow-up', pullRequestId],
-    queryFn: () => agentsApi.previewFollowUp(pullRequestId, viewer),
+    queryKey: ['agent-preview', viewer, 'follow-up', pullRequestId, choice.agent],
+    queryFn: () => agentsApi.previewFollowUp({ pullRequestId, agent: choice.agent }, viewer),
+    // See `StartDialog`.
+    placeholderData: keepPreviousData,
     // What someone is reading must not change by itself: they agree to the text they saw.
     staleTime: Infinity,
     gcTime: 0,
@@ -74,6 +78,7 @@ function Content({ pullRequestId, onClose, onStarted }: ContentProps) {
       pullRequestId={pullRequestId}
       viewer={viewer}
       preview={preview.data}
+      choice={choice}
       isReading={preview.isFetching}
       readError={preview.isError ? messageOf(preview.error, 'The pull request could not be read again. Try again.') : null}
       onRead={() => void preview.refetch()}
@@ -89,12 +94,13 @@ function Form({
   pullRequestId,
   viewer,
   preview,
+  choice,
   isReading,
   readError,
   onRead,
   onClose,
   onStarted,
-}: ContentProps & { viewer: string; preview: FollowUpPreview; isReading: boolean; readError: string | null; onRead: () => void }) {
+}: ContentProps & { viewer: string; preview: FollowUpPreview; choice: AgentChoice; isReading: boolean; readError: string | null; onRead: () => void }) {
   const start = useSendBack()
   // The same for as long as the dialog is open, so that a press whose answer was lost does not start a second run.
   const [requestId] = useState(randomId)
@@ -104,7 +110,7 @@ function Form({
   const [changed, setChanged] = useState<string | null>(null)
   const top = useRef<HTMLParagraphElement>(null)
   const { input, leftOut, hasSomethingToDo } = whatIsSent(preview, choices, note.trim())
-  const { number, repository, account, claudeKind, returnsToDraft } = preview
+  const { number, repository, account, returnsToDraft } = preview
   const said = preview.parts.filter(({ id }) => id !== null)
 
   useEffect(() => {
@@ -115,7 +121,7 @@ function Form({
     event.preventDefault()
     if (start.isPending || isReading || readError || !hasSomethingToDo) return
     start.mutate(
-      { viewer, pullRequestId, note: note.trim(), leftOut, input, requestId, accounts: preview.accounts, returnsToDraft },
+      { viewer, pullRequestId, note: note.trim(), leftOut, input, requestId, agent: preview.agent, model: choice.modelFor(preview), accounts: preview.accounts, returnsToDraft },
       {
         onSuccess: onStarted,
         onError: (error) => {
@@ -142,6 +148,14 @@ function Form({
           looked at what is new.
         </p>
       )}
+      <AgentFields
+        preview={preview}
+        choice={choice}
+        onChoose={() => {
+          setChanged(null)
+          start.reset()
+        }}
+      />
       <Textarea
         label="Note for the agent (optional)"
         rows={2}
@@ -191,14 +205,7 @@ function Form({
         </div>
         <p className={styles.may}>
           Can work in <strong>{repository}</strong> and add commits to <strong>{preview.branch}</strong> as <strong>{account}</strong>, without asking again. It can’t
-          overwrite commits that are there, or push to any other branch. It uses your Claude account
-          {claudeKind && (
-            <>
-              {' '}
-              (<strong>{claudeKind}</strong>)
-            </>
-          )}
-          , for up to {preview.usualMinutes} minutes. Sprout never merges for it.
+          overwrite commits that are there, or push to any other branch. It uses <AgentAccountName preview={preview} />, for up to {preview.usualMinutes} minutes. Sprout never merges for it.
         </p>
         <p className={styles.may}>
           If a pull request in another repository, such as a fork, also uses <strong>{preview.branch}</strong>, it gets these commits too, even if it is ready for review

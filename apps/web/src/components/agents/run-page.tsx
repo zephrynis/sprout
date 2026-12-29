@@ -36,7 +36,7 @@ import { NotFoundError, messageOf } from '@/lib/api/client'
 import { ago } from '@/lib/dates'
 import { useSession, useViewer } from '@/lib/session'
 import { useIssue } from '@/lib/sync'
-import { ConnectClaude, useNeedsSignIn } from './connect-claude'
+import { ConnectAgent, useNeedsSignIn } from './connect-agent'
 import { HowToProtect, isWarned } from './protection-note'
 import { RunLog } from './run-log'
 import { RunPullLink } from './run-pull-link'
@@ -215,7 +215,7 @@ function ReviewOutcome({ run, review }: { run: AgentRun; review: RunReview }) {
       {!isActive(run) && (needsSignIn || pullRequest) && (
         <div className={boxStyles.buttons}>
           {needsSignIn ? (
-            <ConnectClaude isPrimary />
+            <ConnectAgent agent={run.agent} isPrimary />
           ) : (
             <ButtonLink to="/pull-requests/$pullRequestId" params={{ pullRequestId: pullRequest!.id }} data-primary="" className={styles.button}>
               Open pull request
@@ -314,7 +314,7 @@ function Outcome({ run, log }: { run: AgentRun; log: Log | undefined }) {
       {isUnfinished &&
         (needsSignIn ? (
           <div className={boxStyles.buttons}>
-            <ConnectClaude isPrimary />
+            <ConnectAgent agent={run.agent} isPrimary />
           </div>
         ) : (
           <>
@@ -402,7 +402,12 @@ function Side({ run, log }: { run: AgentRun; log: Log | undefined }) {
           <Property label="Time">
             {run.startedAt === null ? 'Not started' : active ? `${elapsed(run, now)} of at most ${run.usualMinutes}` : elapsed(run, now)}
           </Property>
-          <Property label="Program">Claude Code</Property>
+          <Property label="Program">{run.agent.title}</Property>
+          {run.agent.model && (
+            <Property label="Model">
+              <span className={styles.anywhere}>{run.agent.model}</span>
+            </Property>
+          )}
           {run.review && (
             <Property label="Pull request">
               {run.review.pullRequest ? (

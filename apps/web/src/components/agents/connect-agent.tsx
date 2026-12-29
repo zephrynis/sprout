@@ -4,17 +4,20 @@ import type { AgentRun } from '@/lib/api/agents'
 import { agentAccountsQuery } from '@/lib/api/queries'
 import styles from './runs.module.css'
 
-/** Whether a run ended because of the sign-in, and that is still so. */
+/**
+ * Whether a run ended because of the sign-in, and nothing can be started until that is mended. Someone who is
+ * signed in to another program can go on with that one.
+ */
 export function useNeedsSignIn(run: AgentRun) {
   const ended = run.needs === 'sign_in'
-  const accounts = useQuery({ ...agentAccountsQuery, enabled: ended })
-  return ended && accounts.data?.claude?.status !== 'connected'
+  const { data } = useQuery({ ...agentAccountsQuery, enabled: ended })
+  return ended && ![data?.claude, data?.codex].some((account) => account?.status === 'connected')
 }
 
-export function ConnectClaude({ isPrimary = false }: { isPrimary?: boolean }) {
+export function ConnectAgent({ agent, isPrimary = false }: { agent: AgentRun['agent']; isPrimary?: boolean }) {
   return (
     <ButtonLink to="/account/agents" className={styles.button} {...(isPrimary ? { 'data-primary': '' } : {})}>
-      Connect Claude Code
+      Connect {agent.title}
     </ButtonLink>
   )
 }
