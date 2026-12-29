@@ -8,7 +8,7 @@ import { db } from '../db/client.ts'
 import { agentRuns, agentRunsAtRunner } from '../db/schema.ts'
 import { RunnerRefusal, runner } from './runner.ts'
 
-const REASON = 'The sign-in to Claude Code was being changed just as this run was about to use it.'
+const REASON = 'The sign-in was being changed just as this run was about to use it.'
 
 /** Whether the agent works or has worked. Then the runner starts it no second time, and itself protects the account meanwhile. */
 const hasStarted = (id: string) =>

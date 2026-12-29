@@ -5,6 +5,7 @@
 import { and, asc, eq } from 'drizzle-orm'
 import type { Database } from '../db/client.ts'
 import { issueEvents, issues, users } from '../db/schema.ts'
+import type { AgentName } from './programs.ts'
 
 /** The runner takes 200,000 characters. An issue's description can have 50,000. */
 const MAX_COMMENTS = 100_000
@@ -42,9 +43,15 @@ type Issue = typeof issues.$inferSelect
 /** What comes between the rest and the starter's own note, so that the page can show the whole text while they type. */
 export const BEFORE_NOTE = '\n\nNote from the person who started this:\n\n'
 
+/** Codex has no file tools of its own here: see `apps/runner/src/codex/config.ts`. */
+const WITH_WHAT: Record<AgentName, string> = {
+  claude: 'Use your file tools to read and change files, and the tool `run` for commands, including git and the tests.',
+  codex: 'Use the tool `run` to read and change files and for all other commands, including git and the tests.',
+}
+
 /** What holds for every run, whatever it is about. */
-export const HOW_TO_WORK = [
-  'Use your file tools to read and change files, and the tool `run` for commands, including git and the tests.',
+export const howToWork = (agent: AgentName) => [
+  WITH_WHAT[agent],
   'Commands can usually reach the internet, for example to install packages or read documentation, but nothing on a private network. Never send code or anything else from here to anyone, except by publishing your work.',
   'If there is an AGENTS.md or CLAUDE.md, read it first and follow its conventions.',
   'Commit your work with clear messages. Do not wait for answers to questions while you work: decide yourself and say at the end what you decided.',
@@ -90,11 +97,11 @@ export async function issueText(database: Database, issue: Issue, maxComments = 
 }
 
 /** `authors`: who wrote the parts that are not Sprout's, each once. */
-export async function promptFor(database: Database, issue: Issue, repositories: Repository[], note: string) {
+export async function promptFor(database: Database, issue: Issue, repositories: Repository[], note: string, agent: AgentName) {
   const { text, authors } = await issueText(database, issue)
   const input = [
     aboutCode(repositories),
-    [...HOW_TO_WORK, ...HOW_TO_USE_THE_ISSUE].join('\n'),
+    [...howToWork(agent), ...HOW_TO_USE_THE_ISSUE].join('\n'),
     text,
   ].join('\n\n')
   return { input: note ? input + BEFORE_NOTE + note : input, authors }

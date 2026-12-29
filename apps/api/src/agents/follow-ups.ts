@@ -25,13 +25,14 @@ import { isUniqueViolation } from '../routes/auth.ts'
 import { ProviderError } from '../connections/client.ts'
 import type { Run } from './claim.ts'
 import { feedbackParts, introduction, pullPart, quote } from './feedback.ts'
-import { BEFORE_NOTE, HOW_TO_USE_THE_ISSUE, HOW_TO_WORK, issueText } from './prompt.ts'
+import { BEFORE_NOTE, HOW_TO_USE_THE_ISSUE, howToWork, issueText } from './prompt.ts'
+import { type AgentName, agentName } from './programs.ts'
 import { unknownIfRefused } from './protection.ts'
 import { publishProblem } from './publish-preview.ts'
 import { PublishRefusal, findFrozen, refuseGuarded } from './publishing.ts'
 import { hasUnclearPush } from './run-publishing.ts'
 import { runner, runnerInstalled } from './runner.ts'
-import { ACTIVE, type RunAccounts, USUAL_RUN_MS, accountsShown, findByRequest, isActive, prepareIn, refuse, requireRunner, saveRun, showRun } from './runs.ts'
+import { ACTIVE, type Choice, type RunAccounts, USUAL_RUN_MS, accountsShown, findByRequest, isActive, prepareIn, refuse, requireRunner, saveRun, showRun } from './runs.ts'
 
 /** Leaves room for what was said about the pull request, which matters more by now. */
 const MAX_ISSUE_COMMENTS = 30_000
@@ -71,12 +72,14 @@ interface Wanted {
   note: string
   /** The parts of what was said that the person does not want sent. */
   leftOut: string[]
+  /** Without one, it is that of the last run if the person is signed in to it. */
+  agent?: AgentName
 }
 
 /** Another run has the branches. Only one can at a time. */
 const taken = () => refuse('already_running', 'An agent is still working on these branches. Wait until it is done, or stop it first.')
 
-async function prepare(auth: Auth, { pullRequestId, note, leftOut }: Wanted, shown?: RunAccounts) {
+async function prepare(auth: Auth, { pullRequestId, note, leftOut, agent }: Wanted, shown?: RunAccounts) {
   requireRunner(auth)
   const found = await findPull(auth, pullRequestId)
   const [last] = await runsOn(found)
@@ -91,7 +94,7 @@ async function prepare(auth: Auth, { pullRequestId, note, leftOut }: Wanted, sho
     throw refuse('unclear_push', 'It is not known whether a push of the last run arrived. Open that run and look at its branches first.')
   }
 
-  const prepared = await prepareIn(auth, found.repository.id, shown)
+  const prepared = await prepareIn(auth, found.repository.id, { wanted: agent, usual: agentName.safeParse(before.agent).data }, shown)
   const { repository, integration, acting, host, seen } = prepared
   const code = findProvider(integration.provider).code!
   const problem = await publishProblem(auth, integration, repository)
@@ -156,7 +159,7 @@ async function prepare(auth: Auth, { pullRequestId, note, leftOut }: Wanted, sho
   const { parts: said, note: missing } = feedbackParts(conversation, checks)
   const always = (text: string) => ({ id: null, label: null, author: null, isOutsider: false, text })
   const parts = [
-    always([introduction(seen.name, pull, baseBranch, issue ? [...HOW_TO_WORK, ...HOW_TO_USE_THE_ISSUE] : HOW_TO_WORK), ...(about ? [`The pull request is for this issue:\n\n${quote(about.text, 90_000)}`] : []), pullPart(pull)].join('\n\n')),
+    always([introduction(seen.name, pull, baseBranch, [...howToWork(prepared.agent), ...(issue ? HOW_TO_USE_THE_ISSUE : [])]), ...(about ? [`The pull request is for this issue:\n\n${quote(about.text, 90_000)}`] : []), pullPart(pull)].join('\n\n')),
     ...said,
     ...(missing ? [always(`(${missing})`)] : []),
   ]
@@ -173,8 +176,8 @@ async function prepare(auth: Auth, { pullRequestId, note, leftOut }: Wanted, sho
 }
 
 /** What an agent would be sent back with, in parts that the person can leave out, and everything else they agree to. */
-export async function previewFollowUp(auth: Auth, pullRequestId: string) {
-  const { parts, seen, pull, isDraft, hasIssue, baseBranch, host, repository, integration, account, acting } = await prepare(auth, { pullRequestId, note: '', leftOut: [] })
+export async function previewFollowUp(auth: Auth, pullRequestId: string, wanted?: AgentName) {
+  const { parts, seen, pull, isDraft, hasIssue, baseBranch, host, repository, integration, before, agent, account, acting } = await prepare(auth, { pullRequestId, note: '', leftOut: [], agent: wanted })
   // While the person reads, as for a first run.
   void runner.prepare().catch(() => {})
   const protection = await actAs(auth, integration, repository.id, (actor) => host.protection(actor, repository, baseBranch)).catch(unknownIfRefused)
@@ -192,7 +195,9 @@ export async function previewFollowUp(auth: Auth, pullRequestId: string) {
     /** The issue it is for is still there, so the agent can comment on it. */
     hasIssue,
     host: integration.name,
-    ...accountsShown(auth, account, acting),
+    ...(await accountsShown(auth, agent, account, acting)),
+    /** That of the last run, unless another program goes on. */
+    model: agent === before.agent ? before.model : null,
     protection,
     usualMinutes: USUAL_RUN_MS / 60_000,
   }
@@ -204,7 +209,7 @@ export async function previewFollowUp(auth: Auth, pullRequestId: string) {
  */
 export async function startFollowUp(
   auth: Auth,
-  { input, requestId, accounts, returnsToDraft, ...wanted }: Wanted & { input: string; requestId: string; accounts: RunAccounts; returnsToDraft: boolean },
+  { input, requestId, accounts, returnsToDraft, model, ...wanted }: Wanted & Choice & { input: string; requestId: string; accounts: RunAccounts; returnsToDraft: boolean },
 ): Promise<Run> {
   requireRunner(auth)
   const earlier = await findByRequest(auth, requestId)
@@ -224,7 +229,7 @@ export async function startFollowUp(
       auth,
       ready,
       {
-        ...{ issueId: before.issueId, issueKey: before.issueKey, input, branchPrefix: before.branchPrefix, requestId },
+        ...{ issueId: before.issueId, issueKey: before.issueKey, input, branchPrefix: before.branchPrefix, requestId, agent: wanted.agent, model },
         offeredPrivate: before.offeredPrivate || ready.seen.visibility !== 'public',
         ...{ followsId: before.id, followsPullNumber: pull.number, openedPrivateAt: before.openedPrivateAt },
       },

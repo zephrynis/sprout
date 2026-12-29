@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { requireShownViewer } from '../agents/identity.ts'
 import { previewFollowUp, showForPull, startFollowUp } from '../agents/follow-ups.ts'
+import { agentName, modelName } from '../agents/programs.ts'
 import { readLog } from '../agents/run-log.ts'
 import { previewRun, settleUnclearPush, showForIssue, showProtection, showRun, showUnclearPush, startRun, stopRun } from '../agents/runs.ts'
 import { type AppEnv, requireSession } from '../auth.ts'
@@ -14,20 +15,24 @@ const wanted = {
   /** Something to add for the agent. */
   note: z.string().trim().max(10_000).default(''),
 }
-const previewBody = z.object(wanted)
+/** Which program does the work, and with which model. Without a model the program chooses. */
+const choice = { agent: agentName.default('claude'), model: modelName }
+const previewBody = z.object({ ...wanted, agent: agentName.optional() })
 const startBody = z.object({
   ...wanted,
+  ...choice,
   /** The text that was shown, exactly. */
   input: z.string().min(1).max(200_000),
   /** Made anew for each press of the button. */
   requestId: z.uuid(),
   /** The accounts it would use, as the preview named them. */
-  accounts: z.object({ claude: z.string().min(1).max(100), connectionId: z.uuid() }),
+  accounts: z.object({ agent: z.string().min(1).max(100), connectionId: z.uuid() }),
   /** Whether the preview said that another agent reviews its drafts with these accounts. */
   reviewsDrafts: z.boolean().default(false),
 })
 
 const followUpBody = z.object({
+  ...choice,
   pullRequestId: z.uuid(),
   note: wanted.note,
   /** The parts of the preview that are not to be sent. */
@@ -74,9 +79,10 @@ export const agentRunRoutes = new Hono<AppEnv>()
   .get('/follow-up', async (c) => c.json(await showForPull(c.var.auth, c.req.query('pullRequestId') ?? '')))
 
   /** What an agent that is sent back to a pull request would be told. Starts nothing. */
-  .post('/follow-up/preview', jsonBody(z.object({ pullRequestId: z.uuid() })), async (c) => {
+  .post('/follow-up/preview', jsonBody(z.object({ pullRequestId: z.uuid(), agent: agentName.optional() })), async (c) => {
     countAttempt(c, LIMITS.agentRunPerUser, c.var.auth.user.id)
-    return c.json(await previewFollowUp(c.var.auth, c.req.valid('json').pullRequestId))
+    const { pullRequestId, agent } = c.req.valid('json')
+    return c.json(await previewFollowUp(c.var.auth, pullRequestId, agent))
   })
 
   .post('/follow-up', jsonBody(followUpBody), async (c) => {

@@ -116,11 +116,11 @@ function signInAtHostAs(who: Client, person: typeof ada) {
   return signInAtHost(who, { owner: 'personal' })
 }
 
-async function connectClaude(who: Client) {
-  const { revision } = (await who.get('/account/agents')).body.claude
-  const started = await who.post('/account/agents/claude/sign-in', { method: 'subscription', revision })
-  await who.post('/account/agents/claude/sign-in/code', { code: fakeSignInCode, revision: started.body.claude.revision })
-  assert.equal((await who.get('/account/agents')).body.claude.status, 'connected')
+async function connect(who: Client, agent = 'claude') {
+  const { revision } = (await who.get('/account/agents')).body[agent]
+  const started = await who.post(`/account/agents/${agent}/sign-in`, { method: 'subscription', revision })
+  await who.post(`/account/agents/${agent}/sign-in/code`, { code: fakeSignInCode, revision: started.body[agent].revision })
+  assert.equal((await who.get('/account/agents')).body[agent].status, 'connected')
 }
 
 before(async () => {
@@ -153,7 +153,7 @@ before(async () => {
   for (const [i, person] of [ada, ben].entries()) {
     host.state.visitor = person
     assert.ok((await signInAtHost(people[i].client, { owner: 'personal' })).get('connected'))
-    await connectClaude(people[i].client)
+    await connect(people[i].client)
   }
   teamId = (await createTeam(owner)).id
   await owner.patch('/agents/settings', { enabled: true })
@@ -239,6 +239,49 @@ describe('starting', () => {
     await becomes(started.body.id, 'done')
   })
 
+  test('works with Codex if that is chosen, which is told what it works with', async () => {
+    const key = await createIssue()
+    assert.equal((await preview(adaClient, key, { agent: 'codex' })).body.error.code, 'not_signed_in')
+    await connect(adaClient, 'codex')
+    const claude = (await preview(adaClient, key)).body
+    const codex = (await preview(adaClient, key, { agent: 'codex' })).body
+    assert.deepEqual([claude.agent, codex.agent], ['claude', 'codex'])
+    assert.deepEqual(codex.agents, [
+      { name: 'claude', title: 'Claude Code', isConnected: true, models: ['opus'] },
+      { name: 'codex', title: 'Codex', isConnected: true, models: ['gpt-6'] },
+    ])
+    assert.ok(claude.input.includes('Use your file tools') && !codex.input.includes('Use your file tools'))
+    const press = (given: object) => adaClient.post('/agents/runs', { issueKey: key, requestId: randomUUID(), input: codex.input, accounts: codex.accounts, ...given })
+    // One that does not say so means Claude Code, and nobody agreed to that.
+    assert.equal((await press({})).body.error.code, 'accounts_changed')
+    const { status, body } = await press({ agent: 'codex', model: 'gpt-6' })
+    assert.equal(status, 201, JSON.stringify(body))
+    assert.deepEqual(body.agent, { name: 'codex', title: 'Codex', model: 'gpt-6' })
+    await becomes(body.id, 'done')
+    const [{ volumeId }] = await db.select().from(agentAccounts).where(and(eq(agentAccounts.userId, adaId), eq(agentAccounts.provider, 'codex')))
+    const given = world.work.get(body.id)!
+    assert.deepEqual([given.account, given.model, given.prompt], [volumeId, 'gpt-6', codex.input])
+
+    // Without a model the runner is not told of any, because one from before does not know them.
+    const other = (await start(adaClient, await createIssue())).body.id
+    await becomes(other, 'done')
+    assert.ok(!('model' in world.work.get(other)!))
+  })
+
+  test('is told about a sign-in that has ended by the name of its program, and only that one ends', async () => {
+    const key = await createIssue()
+    const message = 'OpenAI no longer accepts this sign-in to Codex.'
+    steps[key] = [{ do: 'fail', end: { outcome: 'failed', reason: 'signed_out', message } }]
+    const { input, accounts } = (await preview(adaClient, key, { agent: 'codex' })).body
+    const { id } = (await adaClient.post('/agents/runs', { issueKey: key, requestId: randomUUID(), input, accounts, agent: 'codex' })).body
+    assert.equal((await becomes(id, 'failed')).endReason, `${message} Connect it again.`)
+    const { claude, codex } = (await adaClient.get('/account/agents')).body
+    assert.deepEqual([claude.status, codex.status], ['connected', 'expired'])
+    assert.equal((await adaClient.get(`/agents/runs/${id}`)).body.needs, 'sign_in')
+    // One that failed keeps its files.
+    await new FakeRunner(world).remove(id)
+  })
+
   test('reads what it can at the same time, and has the runner get ready meanwhile', async (t) => {
     const key = await createIssue()
     const asked: string[] = []
@@ -306,12 +349,12 @@ describe('starting', () => {
       const { status, body } = await press(who, given)
       assert.deepEqual([status, body.error?.code], [409, 'accounts_changed'])
     }
-    assert.deepEqual([shown.account, shown.accounts.claude.startsWith(adaId)], ['ada', true])
+    assert.deepEqual([shown.account, shown.accounts.agent.startsWith(adaId)], ['ada', true])
     assert.equal((await adaClient.post('/agents/runs', { issueKey: key, requestId: randomUUID(), input: shown.input })).status, 400)
 
     // Someone else, whose sign-in to Claude Code has changed just as often.
     const [{ revision }] = await db.select().from(agentAccounts).where(eq(agentAccounts.userId, adaId))
-    const theirs = (await preview(benClient, key)).body.accounts.claude
+    const theirs = (await preview(benClient, key)).body.accounts.agent
     await db.update(agentAccounts).set({ revision }).where(eq(agentAccounts.userId, theirs.split('.')[0]))
     await refused(benClient)
 
@@ -357,7 +400,7 @@ describe('starting', () => {
     // Signed in to neither Claude Code nor the code host.
     const newcomer = (await addMember(setup, 'New')).client
     assert.equal(await code(newcomer), 'not_signed_in')
-    await connectClaude(newcomer)
+    await connect(newcomer)
     assert.equal(await code(newcomer), 'no_account')
 
     await setup.owner.patch('/agents/settings', { enabled: false })
@@ -441,7 +484,7 @@ describe('a run', () => {
     steps[key] = [{ do: 'fail', end: { outcome: 'failed', reason: 'signed_out', message: 'Signed out.' } }]
     await becomes((await start(adaClient, key)).body.id, 'failed')
     assert.equal((await adaClient.get('/account/agents')).body.claude.status, 'expired')
-    await connectClaude(adaClient)
+    await connect(adaClient)
   })
 
   test('one that was signed out does not end a newer sign-in, if that is only heard later', async () => {
@@ -488,7 +531,7 @@ describe('a run', () => {
     const { client, id: userId } = await addMember(setup, 'Leaver')
     setup.host.state.visitor = ada
     await signInAtHost(client, { owner: 'personal' })
-    await connectClaude(client)
+    await connect(client)
     const endings: [() => Promise<unknown>, RegExp, () => Promise<unknown>][] = [
       [() => setup.owner.patch('/agents/settings', { enabled: false }), /turned off/, () => setup.owner.patch('/agents/settings', { enabled: true })],
       [
@@ -799,7 +842,7 @@ describe('the queue', () => {
     const { client: third } = await addMember(setup, 'Third')
     setup.host.state.visitor = ada
     await signInAtHost(third, { owner: 'personal' })
-    await connectClaude(third)
+    await connect(third)
     const states = async (...ids: string[]) => Promise.all(ids.map(async (id) => (await row(id)).state))
 
     await becomes(first, 'working')
@@ -854,7 +897,7 @@ describe('stopping', () => {
     const push = { id: randomUUID(), isOurs: false, branches: [{ name: 'x', commit: null }] }
     const changes: [string, string, unknown?][] = [
       ['POST', '/agents/runs/preview', { issueKey: key }],
-      ['POST', '/agents/runs', { issueKey: key, requestId: randomUUID(), input: 'x', accounts: { claude: 'x', connectionId: randomUUID() } }],
+      ['POST', '/agents/runs', { issueKey: key, requestId: randomUUID(), input: 'x', accounts: { agent: 'x', connectionId: randomUUID() } }],
       ['POST', `/agents/runs/${id}/stop`, {}],
       ['POST', `/agents/runs/${id}/unclear-push`, push],
       ['PATCH', '/agents/settings', { enabled: false }],
@@ -1118,7 +1161,7 @@ describe('the screens', () => {
     assert.equal((await adaClient.get(`/agents/runs/${signedOut.run.id}`)).body.needs, 'sign_in')
     // An owner sees why, but cannot sign in for them.
     assert.equal((await setup.owner.get(`/agents/runs/${signedOut.run.id}`)).body.needs, null)
-    await connectClaude(adaClient)
+    await connect(adaClient)
 
     const stopped = await startHanging(adaClient)
     await becomes(stopped, 'working')
@@ -1317,7 +1360,7 @@ describe('recovery', () => {
       if (isReplaced) await db.update(agentRuns).set({ claimId: randomUUID() }).where(eq(agentRuns.id, id))
       const { status, body } = await disconnect()
       assert.equal(status, 200, JSON.stringify(body))
-      await connectClaude(adaClient)
+      await connect(adaClient)
 
       release()
       await looking
@@ -1330,7 +1373,7 @@ describe('recovery', () => {
 
   test('nor if it was signed in anew without disconnecting first', async () => {
     const { id, release, looking } = await holdUpWork()
-    await connectClaude(adaClient)
+    await connect(adaClient)
     release()
     await looking
     assert.equal(world.runs.get(id)!.status.work.state, 'not_started')

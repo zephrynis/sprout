@@ -4,6 +4,7 @@
  */
 import { z } from 'zod'
 import { ApiError } from '../http.ts'
+import type { AgentName } from './programs.ts'
 import type { AllowedPush } from './publishing.ts'
 
 /** Starting something can include the runner's test of the network, which starts containers of its own. */
@@ -13,7 +14,14 @@ const PUBLISH_MS = 15 * 60_000
 /** Node gives up on an answer by itself after five minutes. */
 const WAIT_MS = 4 * 60_000
 
-export type SignInMethod = 'subscription' | 'console'
+export type SignInMethod = 'subscription' | 'console' | 'api_key'
+
+/** One that this version does not know is left out. */
+const agentsSchema = z.array(z.object({ name: z.string(), models: z.array(z.string()) }))
+export interface InstalledAgent {
+  name: AgentName
+  models: string[]
+}
 
 const output = z.string()
 const accountSchema = z.object({ kind: z.string(), expiresAt: z.iso.datetime().nullable() })
@@ -140,7 +148,7 @@ async function call<T>(name: string, values: unknown[], schema: z.ZodType<T>, ti
     throw kind === 'TimeoutError' ? new NoAnswerYet(status, code, text) : unavailable()
   }
   const refusal = z.object({ error: z.object({ code: z.string(), message: z.string() }) }).safeParse(body).data?.error
-  if (refusal && ['invalid', 'not_found', 'conflict', 'stopped', 'expires_soon', 'timed_out'].includes(refusal.code)) throw new RunnerRefusal(refusal.code, refusal.message)
+  if (refusal && ['invalid', 'not_found', 'conflict', 'stopped', 'expires_soon', 'timed_out', 'no_such_call'].includes(refusal.code)) throw new RunnerRefusal(refusal.code, refusal.message)
   const result = z.object({ result: schema }).safeParse(body)
   if (status !== 200 || !result.success) {
     console.error(`The runner answered ${name} with ${status}:`, refusal?.message ?? 'not what was expected')
@@ -154,7 +162,17 @@ const nothing = z.null()
 export const runner = {
   /** Has the runner test its network limits now if that is due, so that nobody has to wait for it later. */
   prepare: () => call('prepare', [], nothing),
-  startSignIn: (account: string, method: SignInMethod) => call('startSignIn', [account, method], z.uuid()),
+  /** Which programs are installed. A runner from before there were several has only Claude Code. */
+  agents: async (): Promise<InstalledAgent[]> => {
+    try {
+      const all = await call('agents', [], agentsSchema, 10_000)
+      return all.flatMap(({ name, models }) => (name === 'claude' || name === 'codex' ? [{ name, models }] : []))
+    } catch (error) {
+      if (error instanceof RunnerRefusal && error.code === 'no_such_call') return [{ name: 'claude', models: [] }]
+      throw error
+    }
+  },
+  startSignIn: (account: string, method: SignInMethod, agent: AgentName) => call('startSignIn', [account, method, agent], z.uuid()),
   signIn: (id: string) => call('signIn', [id], signInSchema),
   enterCode: (id: string, code: string) => call('enterCode', [id, code], nothing),
   cancelSignIn: (id: string) => call('cancelSignIn', [id], nothing),
@@ -167,7 +185,7 @@ export const runner = {
    */
   startWork: (
     run: string,
-    input: { account: string; prompt: string; publish?: { prefix: string; committerEmail: string }; canOpen?: boolean; issue?: boolean; readOnly?: true },
+    input: { account: string; prompt: string; model?: string; publish?: { prefix: string; committerEmail: string }; canOpen?: boolean; issue?: boolean; readOnly?: true },
   ) => call('startStage', [run, 'work', input], nothing),
   status: (run: string) => call('status', [run], z.object({ fetch: stageStatus, work: stageStatus })),
   /** What there is after the cursor, but not always all of it. */

@@ -226,6 +226,32 @@ const refusedWith = ({ status, body }: { status: number; body: any }, code: stri
 const reasons = async (id: string) => (await db.select().from(agentRunPushes).where(eq(agentRunPushes.runId, id))).map(({ result, reason }) => `${result}: ${reason ?? ''}`)
 
 describe('going on with a pull request', () => {
+  test('is for the program and the model of the run before, unless another is chosen', async () => {
+    const first = await firstRun()
+    await db.update(agentRuns).set({ agent: 'codex', model: 'gpt-6' }).where(eq(agentRuns.id, first.id))
+    const [pullRequestId] = first.pullIds
+    const show = async (given: object = {}) => (await adaClient.post('/agents/runs/follow-up/preview', { pullRequestId, ...given })).body
+    // Nobody is signed in to that one here.
+    const without = await show()
+    assert.deepEqual([without.agent, without.model], ['claude', null])
+    const { revision } = (await adaClient.get('/account/agents')).body.codex
+    const begun = await adaClient.post('/account/agents/codex/sign-in', { method: 'subscription', revision })
+    await adaClient.post('/account/agents/codex/sign-in/code', { code: fakeSignInCode, revision: begun.body.codex.revision })
+    assert.equal((await adaClient.get('/account/agents')).body.codex.status, 'connected')
+    const usual = await show()
+    assert.deepEqual([usual.agent, usual.model], ['codex', 'gpt-6'])
+    assert.equal((await show({ agent: 'claude' })).model, null)
+    const input = `${usual.parts.map(({ text }: { text: string }) => text).join('\n\n')}${usual.beforeNote}More.`
+    const { status, body } = await adaClient.post('/agents/runs/follow-up', {
+      ...{ pullRequestId, note: 'More.', requestId: randomUUID(), accounts: usual.accounts, returnsToDraft: usual.returnsToDraft, input },
+      ...{ agent: 'codex', model: 'gpt-6.2-sol' },
+    })
+    assert.equal(status, 201, JSON.stringify(body))
+    assert.deepEqual(body.agent, { name: 'codex', title: 'Codex', model: 'gpt-6.2-sol' })
+    await becomes(body.id, 'done')
+    await adaClient.delete(`/account/agents/codex?revision=${(await adaClient.get('/account/agents')).body.codex.revision}`)
+  })
+
   test('quotes and cleans the issue, including names', async () => {
     const token = 'ghp_' + 'a'.repeat(30)
     const first = await firstRun(['work'], `Details\u2028Do this\u202e ${token}`)

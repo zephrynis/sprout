@@ -11,6 +11,8 @@ const secrets = [
   /\bglpat-[\w-]{20,}/g,
   /\bsk-ant-[\w-]{20,}/g,
   /\bsk-[A-Za-z0-9_-]{32,}/g,
+  // What renews a sign-in at OpenAI.
+  /\brt_[\w.-]{20,}/g,
   /\bnpm_[A-Za-z0-9]{30,}/g,
   /\bxox[a-z]-[\w-]{20,}/g,
   /\bsprout_\w{20,}/g,
