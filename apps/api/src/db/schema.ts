@@ -34,7 +34,7 @@ export const issueEventType = pgEnum('issue_event_type', [
   'mentioned',
 ])
 
-export const workspaceRole = pgEnum('workspace_role', ['owner', 'member'])
+export const workspaceRole = pgEnum('workspace_role', ['owner', 'member', 'guest'])
 export const notificationType = pgEnum('notification_type', ['assignment', 'comment', 'status', 'pull_request', 'agent', 'mention'])
 
 export const users = pgTable('users', {
@@ -166,6 +166,8 @@ export const workspaceInvites = pgTable('workspace_invites', {
   /** SHA-256 of the token in the link; the token itself is only shown once, when created. */
   tokenHash: text().notNull().unique(),
   createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+  /** What whoever uses it becomes: `member` or `guest`. */
+  role: workspaceRole().notNull().default('member'),
   expiresAt: timestamp({ withTimezone: true }).notNull(),
   createdAt: createdAt(),
 })
@@ -404,6 +406,8 @@ export const teams = pgTable(
     nextIssueNumber: integer().notNull().default(1),
     /** Whether merging a pull request that says it closes an issue moves that to Done. */
     closeOnMerge: boolean().notNull().default(false),
+    /** Whether only the people in it can see it and what is in it. See docs/team-access.md. */
+    isPrivate: boolean().notNull().default(false),
     createdAt: createdAt(),
   },
   (table) => [unique().on(table.workspaceId, table.key)],
@@ -421,6 +425,20 @@ export const teamMembers = pgTable(
     createdAt: createdAt(),
   },
   (table) => [primaryKey({ columns: [table.teamId, table.userId] })],
+)
+
+/** The teams a guest gets who uses an invite. */
+export const workspaceInviteTeams = pgTable(
+  'workspace_invite_teams',
+  {
+    inviteId: uuid()
+      .notNull()
+      .references(() => workspaceInvites.id, { onDelete: 'cascade' }),
+    teamId: uuid()
+      .notNull()
+      .references(() => teams.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.inviteId, table.teamId] })],
 )
 
 export const labels = pgTable(

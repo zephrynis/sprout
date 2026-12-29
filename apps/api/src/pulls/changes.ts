@@ -6,7 +6,8 @@
  * People are recognised by the accounts they have connected. Nobody is told about what they did
  * themselves, whether at the host or from Sprout.
  */
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, ne } from 'drizzle-orm'
+import { whoSees } from '../access.ts'
 import type { Conversation, HostUser, PullDetail } from '../connections/code-host.ts'
 import type { Transaction } from '../connections/lock.ts'
 import {
@@ -75,22 +76,19 @@ async function usersOf(tx: Transaction, repository: RepositoryRow, accountIds: s
   return rows.map(({ userId }) => userId)
 }
 
-/** Those responsible for the issues this pull request is about. */
-async function peopleOfIssues(tx: Transaction, repository: RepositoryRow, pullRequestId: string) {
+/** Those responsible for the issues this pull request is about, if they still see them. */
+async function peopleOfIssues(tx: Transaction, pullRequestId: string) {
   const rows = await tx
-    .select({ issueId: issues.id, assigneeId: issues.assigneeId, createdById: issues.createdById })
+    .select({ issueId: issues.id, teamId: issues.teamId, assigneeId: issues.assigneeId, createdById: issues.createdById })
     .from(pullRequestIssues)
     .innerJoin(issues, eq(issues.id, pullRequestIssues.issueId))
     .where(and(eq(pullRequestIssues.pullRequestId, pullRequestId), eq(pullRequestIssues.removed, false)))
-  const ids = rows.flatMap(({ assigneeId, createdById }) => [assigneeId, createdById]).filter((id) => id !== null)
-  // Someone may have left the workspace since they filed the issue.
-  const members = ids.length
-    ? await tx
-        .select({ userId: workspaceMembers.userId })
-        .from(workspaceMembers)
-        .where(and(eq(workspaceMembers.workspaceId, repository.workspaceId), inArray(workspaceMembers.userId, ids)))
-    : []
-  return { issueIds: rows.map(({ issueId }) => issueId), userIds: members.map(({ userId }) => userId) }
+  const userIds = new Set<string>()
+  for (const { teamId, assigneeId, createdById } of rows) {
+    // Someone may have left the workspace or the team since they filed the issue.
+    for (const id of await whoSees(tx, { id: teamId }, [assigneeId, createdById].filter((id) => id !== null))) userIds.add(id)
+  }
+  return { issueIds: rows.map(({ issueId }) => issueId), userIds: [...userIds] }
 }
 
 async function tell(tx: Transaction, repository: RepositoryRow, event: { id: string; type: PullEventType; actor: HostUser | null }, userIds: string[]) {
@@ -103,7 +101,13 @@ async function tell(tx: Transaction, repository: RepositoryRow, event: { id: str
     .from(notificationSettings)
     .where(and(inArray(notificationSettings.userId, wanted), eq(notificationSettings[setting], false)))
   const muted = new Set(off.map(({ userId }) => userId))
-  const rows = wanted
+  // Pull requests are not for guests, who may have connected an account all the same.
+  const members = await tx
+    .select({ userId: workspaceMembers.userId })
+    .from(workspaceMembers)
+    .where(and(eq(workspaceMembers.workspaceId, repository.workspaceId), inArray(workspaceMembers.userId, wanted), ne(workspaceMembers.role, 'guest')))
+  const rows = members
+    .map(({ userId }) => userId)
     .filter((id) => !muted.has(id))
     .map((userId) => ({ workspaceId: repository.workspaceId, userId, pullRequestEventId: event.id, type: 'pull_request' as const }))
   if (rows.length > 0) await tx.insert(notifications).values(rows)
@@ -121,7 +125,7 @@ async function closeIssues(tx: Transaction, repository: RepositoryRow, pullReque
     .for('no key update', { of: issues })
   if (locked.length === 0) return
   // Asked once they are locked, so that of two merged at the same time the later one sees the other as merged.
-  const closing = (await issuesOf(tx, [pullRequestId])).filter(({ closes }) => closes)
+  const closing = (await issuesOf(tx, [pullRequestId], null)).filter(({ closes }) => closes)
   const [userId = null] = mergedBy ? await usersOf(tx, repository, [mergedBy.id]) : []
   for (const issue of locked) {
     if (closing.some(({ id }) => id === issue.id)) await changeStatus(tx, issue, done, { userId, pullRequestId })
@@ -154,7 +158,7 @@ export async function noteChanges(
   /** Changes without a time of their own are news if Sprout has known the pull request, and it changed lately. */
   const isRecent = (before.syncedAt !== null || isNew) && after.hostUpdatedAt > since
   const author = after.authorId ? await usersOf(tx, repository, [after.authorId]) : []
-  const linked = await peopleOfIssues(tx, repository, after.id)
+  const linked = await peopleOfIssues(tx, after.id)
 
   await noteChecks(tx, repository, before, after)
 

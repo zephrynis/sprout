@@ -97,7 +97,7 @@ async function factsOf(run: Claimed, repository: string): Promise<RunFacts> {
   }
   if (!now.committerEmail) throw new PublishRefusal('This run cannot publish.')
   const [problem, [settings], branches, unclear] = await Promise.all([
-    problemWith(db, { workspaceId: now.workspaceId, userId: now.starterId }, [opened.repositoryId]),
+    problemWith(db, { workspaceId: now.workspaceId, userId: now.starterId, issueKey: now.issueKey }, [opened.repositoryId]),
     db.select().from(agentSettings).where(eq(agentSettings.workspaceId, now.workspaceId)),
     db.select().from(agentRunBranches).where(eq(agentRunBranches.runRepositoryId, opened.id)).orderBy(asc(agentRunBranches.createdAt), asc(agentRunBranches.id)),
     pushesOf(db, run.id, ...UNCLEAR),

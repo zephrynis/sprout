@@ -5,6 +5,7 @@
 import { randomInt } from 'node:crypto'
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { type Person, personOf, seesRun } from '../access.ts'
 import { type Auth, requireSession } from '../auth.ts'
 import { type ActingAccount, actAs, actingAccounts } from '../connections/actor.ts'
 import type { Transaction } from '../connections/lock.ts'
@@ -54,21 +55,24 @@ export const refuse = (code: string, message: string) => new ApiError(409, code,
 
 /**
  * Why the starter may not have an agent work in all of these repositories, as far as Sprout itself knows, or
- * null. Asked when a run starts and again and again while it goes on, about those it has opened.
+ * null. Asked when a run starts and again and again while it goes on, about those it has opened and with its
+ * `issueKey`, whose team the starter has to see.
  */
 export async function problemWith(
   database: Database,
-  who: { workspaceId: string; userId: string | null },
+  who: { workspaceId: string; userId: string | null; issueKey?: string },
   /** Null: the workspace no longer shows it. */
   repositoryIds: (string | null)[],
 ): Promise<string | null> {
   const [member] = who.userId
     ? await database
-        .select({ userId: workspaceMembers.userId })
+        .select({ role: workspaceMembers.role, seesIssue: who.issueKey === undefined ? sql<boolean>`true` : sql<boolean>`${seesRun(who as Person, sql`${who.issueKey}::text`)}` })
         .from(workspaceMembers)
         .where(and(eq(workspaceMembers.workspaceId, who.workspaceId), eq(workspaceMembers.userId, who.userId)))
     : []
   if (!member) return 'The person who started it is no longer in this workspace.'
+  if (member.role === 'guest') return 'Guests of a workspace cannot use agents.'
+  if (!member.seesIssue) return 'The person who started it can no longer see the issue.'
   const [settings] = await database
     .select({ enabled: agentSettings.enabled })
     .from(agentSettings)
@@ -183,7 +187,7 @@ export function requireRunner(auth: Auth) {
 async function prepare(auth: Auth, { issueKey, note }: Wanted, shown?: RunAccounts) {
   requireSession(auth)
   if (!runnerInstalled()) throw new ApiError(404, 'agents_not_installed', 'Agents are not installed here.')
-  const [issue] = await db.select().from(issues).where(isIssue(auth.workspace.id, issueKey))
+  const [issue] = await db.select().from(issues).where(isIssue(personOf(auth), issueKey))
   if (!issue) throw notFound('Issue')
   const problem = await problemWith(db, { workspaceId: auth.workspace.id, userId: auth.user.id }, [])
   if (problem) throw refuse('agents_off', problem)
@@ -405,6 +409,7 @@ export const saveRun = (
 // ---------------------------------------------------------------------------
 // Looking and stopping
 
+/** A run about an issue in a team that the person does not see does not seem to exist. */
 export async function findRun(auth: Auth, id: string) {
   requireSession(auth)
   const [found] = z.uuid().safeParse(id).success
@@ -412,7 +417,7 @@ export async function findRun(auth: Auth, id: string) {
         .select({ run: agentRuns, starterName: users.name })
         .from(agentRuns)
         .leftJoin(users, eq(users.id, agentRuns.starterId))
-        .where(and(eq(agentRuns.id, id), eq(agentRuns.workspaceId, auth.workspace.id)))
+        .where(and(eq(agentRuns.id, id), eq(agentRuns.workspaceId, auth.workspace.id), seesRun(personOf(auth), agentRuns.issueKey)))
     : []
   if (!found) throw notFound('Run')
   return found
@@ -507,7 +512,7 @@ async function aboutReview(run: Run) {
 }
 
 /**
- * What any member may see. Nothing of the log, which can quote code: reading that takes access to
+ * What any member may see who sees the issue's team. Nothing of the log, which can quote code: reading that takes access to
  * every repository the run opened, and comes with its page.
  */
 export async function showRun(auth: Auth, id: string) {
@@ -544,7 +549,7 @@ export async function showRun(auth: Auth, id: string) {
 /** For the issue's page: whether an agent can work on it, and the run that matters most now. */
 export async function showForIssue(auth: Auth, issueKey: string) {
   requireSession(auth)
-  const [issue] = await db.select({ id: issues.id }).from(issues).where(isIssue(auth.workspace.id, issueKey))
+  const [issue] = await db.select({ id: issues.id }).from(issues).where(isIssue(personOf(auth), issueKey))
   if (!issue) throw notFound('Issue')
   const [settings] = await db.select({ enabled: agentSettings.enabled }).from(agentSettings).where(eq(agentSettings.workspaceId, auth.workspace.id))
   if (!runnerInstalled() || !settings?.enabled) return { isOn: false, repositories: [], run: null }

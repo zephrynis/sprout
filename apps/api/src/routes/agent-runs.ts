@@ -5,7 +5,7 @@ import { requireShownViewer } from '../agents/identity.ts'
 import { previewFollowUp, showForPull, startFollowUp } from '../agents/follow-ups.ts'
 import { readLog } from '../agents/run-log.ts'
 import { previewRun, settleUnclearPush, showForIssue, showProtection, showRun, showUnclearPush, startRun, stopRun } from '../agents/runs.ts'
-import { type AppEnv, requireSession } from '../auth.ts'
+import { type AppEnv, refuseGuests, requireSession } from '../auth.ts'
 import { jsonBody } from '../http.ts'
 import { LIMITS, countAttempt } from '../rate-limit.ts'
 
@@ -53,6 +53,7 @@ export const agentRunRoutes = new Hono<AppEnv>()
     requireSession(c.var.auth)
     await next()
   })
+  .use(refuseGuests)
   .use(requireShownViewer)
 
   /** What an issue's page shows about agents. */

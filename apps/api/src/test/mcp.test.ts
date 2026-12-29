@@ -144,7 +144,7 @@ describe('MCP endpoint', () => {
 
     const workspace = await mcp.call('get_workspace')
     assert.equal(workspace.data.you.email, email)
-    assert.deepEqual(workspace.data.teams, [{ id: 'ENG', name: 'Engineering', joined: true }])
+    assert.deepEqual(workspace.data.teams, [{ id: 'ENG', name: 'Engineering', joined: true, isPrivate: false }])
     // Every workspace starts with a few labels.
     assert.ok(workspace.data.labels.includes('Bug'))
 

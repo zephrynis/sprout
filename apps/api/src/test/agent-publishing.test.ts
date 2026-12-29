@@ -12,7 +12,7 @@ import { asc, eq, sql } from 'drizzle-orm'
 import { type AgentStep, FakeRunner, FakeWorld } from '../../../runner/src/fake.ts'
 import type { AllowedPush, Answer, PublishResult, RequestId, RunId, Stage, StageInput, WorkInput } from '../../../runner/src/runner.ts'
 import { createRunnerServer } from '../../../runner/src/server.ts'
-import { type Client, closeDatabase, signUpInvited, signUpOwner } from './helpers.ts'
+import { type Client, closeDatabase, createTeam, signUpInvited, signUpOwner } from './helpers.ts'
 import { client as app, personToken, startPublishingHost } from './publishing-host.ts'
 
 const { db } = await import('../db/client.ts')
@@ -103,6 +103,8 @@ before(async () => {
   process.env.SPROUT_SECRET_KEY ??= randomBytes(32).toString('base64')
   github = await startPublishingHost()
   const first = await signUpOwner('Olga')
+  // Whose issues the runs are for.
+  await createTeam(first.client, 'Sprout', 'SPR')
   owner = first.client
   ownerId = first.session.user.id
   const members = [await signUpInvited(owner, 'Ada'), await signUpInvited(owner, 'Ben')]

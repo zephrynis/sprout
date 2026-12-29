@@ -1,6 +1,7 @@
 /** Changes to an issue that people, agents and merged pull requests can make, with their timeline entry and news in inboxes. */
 import { and, asc, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { type Person, seesTeam } from './access.ts'
 import type { Transaction } from './connections/lock.ts'
 import { type Attachment, issueEvents, issueStatuses, issues } from './db/schema.ts'
 import { ApiError } from './http.ts'
@@ -18,9 +19,9 @@ export interface Author {
   pullRequestId?: string
 }
 
-/** Matches the issue of a workspace that a client names, by its key or by its id. No key looks like an id. */
-export const isIssue = (workspaceId: string, keyOrId: string) =>
-  and(eq(issues.workspaceId, workspaceId), eq(z.uuid().safeParse(keyOrId).success ? issues.id : issues.key, keyOrId))
+/** Matches the issue that someone names, by its key or by its id, if they see its team. No key looks like an id. */
+export const isIssue = (who: Person, keyOrId: string) =>
+  and(eq(issues.workspaceId, who.workspaceId), seesTeam(who, issues.teamId), eq(z.uuid().safeParse(keyOrId).success ? issues.id : issues.key, keyOrId))
 
 type Issue = Pick<typeof issues.$inferSelect, 'id' | 'workspaceId' | 'assigneeId' | 'createdById'>
 
@@ -44,7 +45,7 @@ export async function addComment(
     .returning({ id: issueEvents.id })
   await tx.update(issues).set({ updatedAt: new Date() }).where(eq(issues.id, issue.id))
   const news = { workspaceId: issue.workspaceId, issueId: issue.id, eventId: comment.id, actorId: by.agent ? null : by.userId }
-  const mentioned = (await newlyMentioned(tx, issue.workspaceId, body)).map(({ id }) => id)
+  const mentioned = (await newlyMentioned(tx, issue.id, body)).map(({ id }) => id)
   await notify(tx, { ...news, type: 'mention', recipients: mentioned })
   await notify(tx, {
     ...news,
@@ -64,7 +65,7 @@ export async function announceMentions(
   { description, before, assigneeId }: { description: string; before?: string; assigneeId?: string },
   actorId: string,
 ) {
-  const mentioned = (await newlyMentioned(tx, issue.workspaceId, description, before)).filter(({ id }) => id !== actorId && id !== assigneeId)
+  const mentioned = (await newlyMentioned(tx, issue.id, description, before)).filter(({ id }) => id !== actorId && id !== assigneeId)
   if (mentioned.length === 0) return
   const [event] = await tx
     .insert(issueEvents)
@@ -131,12 +132,12 @@ export async function lockHierarchy(tx: Transaction, workspaceId: string) {
  * Finds the issue that is to be the parent of `child`, or of a new issue if that is null. Refuses it if either has
  * no place for the other. Needs `lockHierarchy`.
  */
-export async function requireParent(tx: Transaction, workspaceId: string, parentKey: string, child: { id: string } | null) {
+export async function requireParent(tx: Transaction, who: Person, parentKey: string, child: { id: string } | null) {
   const refuse = (reason: string) => new ApiError(400, 'invalid_request', `parentKey: ${reason}`)
   const [parent] = await tx
     .select({ id: issues.id, key: issues.key, parentId: issues.parentId })
     .from(issues)
-    .where(isIssue(workspaceId, parentKey))
+    .where(isIssue(who, parentKey))
   if (!parent) throw refuse('issue does not exist.')
   if (parent.id === child?.id) throw refuse('an issue cannot be its own parent.')
   if (parent.parentId) throw refuse(`${parent.key} is a sub-issue, and cannot have sub-issues itself.`)
@@ -151,12 +152,12 @@ export async function requireParent(tx: Transaction, workspaceId: string, parent
  * Deletes an issue. Its sub-issues stay, and their history says that they have lost their parent. Returns the
  * attachments it had, whose files are to be removed once this is committed, or null if there is no such issue.
  */
-export async function deleteIssue(tx: Transaction, workspaceId: string, key: string, by: Author) {
-  await lockHierarchy(tx, workspaceId)
+export async function deleteIssue(tx: Transaction, who: Person, key: string, by: Author) {
+  await lockHierarchy(tx, who.workspaceId)
   const [issue] = await tx
     .select({ id: issues.id, key: issues.key })
     .from(issues)
-    .where(isIssue(workspaceId, key))
+    .where(isIssue(who, key))
     // From here on nobody can comment, so no attachment is missed.
     .for('update')
   if (!issue) return null

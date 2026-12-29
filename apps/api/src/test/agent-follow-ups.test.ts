@@ -283,6 +283,22 @@ describe('going on with a pull request', () => {
     assert.equal((await adaClient.get(`/agents/runs/follow-up?pullRequestId=${first.pullIds[0]}`)).body.run.id, id)
   })
 
+  test('is not possible for someone who does not see the issue, who is not told of the run either', async () => {
+    const first = await firstRun()
+    const shown = async (who: Client) => (await who.get(`/agents/runs/follow-up?pullRequestId=${first.pullIds[0]}`)).body.run?.id
+    assert.equal(await shown(adaClient), first.id)
+    const { teamId } = (await setup.owner.get(`/issues/${first.issue}`)).body
+    await setup.owner.post(`/teams/${teamId}/join`)
+    await setup.owner.patch(`/teams/${teamId}`, { isPrivate: true })
+    try {
+      assert.deepEqual([await shown(adaClient), await shown(setup.owner)], [undefined, first.id])
+      const refused = await adaClient.post('/agents/runs/follow-up/preview', { pullRequestId: first.pullIds[0] })
+      assert.deepEqual([refused.status, refused.body.error.code], [409, 'not_ours'])
+    } finally {
+      await setup.owner.patch(`/teams/${teamId}`, { isPrivate: false })
+    }
+  })
+
   test('works on an original with forks, also for more than one push', async () => {
     const first = await firstRun()
     setup.host.state.forksCount = 2

@@ -30,12 +30,14 @@ interface Named {
 interface Team extends Named {
   key: string
   joined: boolean
+  isPrivate: boolean
 }
 interface Status extends Named {
   category: string
 }
 interface Member extends Named {
-  email: string
+  /** Null for guests, who do not learn those of others. */
+  email: string | null
   username: string
   role: string
 }
@@ -167,10 +169,10 @@ function buildServer(auth: Auth, api: CallApi) {
   async function memberId(who: string) {
     if (same(who, 'me')) return auth.user.id
     const all = await api<Member[]>('GET', '/members')
-    const matches = all.filter((m) => m.id === who || same(m.email, who) || same(m.name, who))
+    const matches = all.filter((m) => m.id === who || (m.email !== null && same(m.email, who)) || same(m.name, who))
     if (matches.length === 1) return matches[0].id
     if (matches.length > 1) throw new ToolError(`Several members are named "${who}". Use their email instead.`)
-    throw new ToolError(`No member "${who}". Members: ${all.map((m) => `${m.name} <${m.email}>`).join(', ')}.`)
+    throw new ToolError(`No member "${who}". Members: ${all.map((m) => (m.email === null ? m.name : `${m.name} <${m.email}>`)).join(', ')}.`)
   }
 
   async function labelIds(names: string[]) {
@@ -233,7 +235,7 @@ function buildServer(auth: Auth, api: CallApi) {
         return {
           workspace: auth.workspace.name,
           you: { name: auth.user.name, email: auth.user.email, role: auth.role },
-          teams: allTeams.map(({ key, name, joined }) => ({ id: key, name, joined })),
+          teams: allTeams.map(({ key, name, joined, isPrivate }) => ({ id: key, name, joined, isPrivate })),
           members: members.map(({ name, email, username, role }) => ({ name, email, username, role })),
           statuses: statuses.map(({ name, category }) => ({ name, category })),
           labels: labels.map((label) => label.name),

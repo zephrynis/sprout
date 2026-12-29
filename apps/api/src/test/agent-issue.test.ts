@@ -320,6 +320,24 @@ test('removing the starter after claim blocks reads and both writes', async () =
   assert.equal((await read(issue.key)).activity.length, 1)
 })
 
+test('a starter who no longer sees the issue ends the run, and cannot reach the issue even before that', async () => {
+  const hidden = (await owner.post('/teams', { name: 'Hidden', key: 'HID', isPrivate: true })).body
+  await owner.request('PUT', `/teams/${hidden.id}/members/${adaId}`)
+  const { body: issue } = await owner.post('/issues', { teamId: hidden.id, title: 'A title', status: 'in_progress' })
+  const run = await claim(issue)
+  const asks = () => [{ id: randomUUID(), kind: 'set_status', status: 'todo' }, { id: randomUUID(), kind: 'read_comments' }, { id: randomUUID(), kind: 'comment', body: 'No' }] as const
+  for (const ask of asks()) assert.equal((await answerAboutIssue(run, ask)).ok, true)
+  const before = (await read(issue.key)).activity.length
+  await owner.delete(`/teams/${hidden.id}/members/${adaId}`)
+  for (const ask of asks()) assert.deepEqual(await answerAboutIssue(run, ask), { ok: false, message: 'The starter can no longer see this issue.' })
+  assert.equal((await read(issue.key)).activity.length, before)
+
+  await db.update(agentRuns).set({ claimId: null }).where(eq(agentRuns.id, run.id))
+  await ends(run.id, 'stopped')
+  const [{ endReason }] = await db.select().from(agentRuns).where(eq(agentRuns.id, run.id))
+  assert.equal(endReason, 'The person who started it can no longer see the issue.')
+})
+
 test('private, unknown and previously private runs cannot post workspace comments', async () => {
   const issue = await createIssue()
   const run = await claim(issue)

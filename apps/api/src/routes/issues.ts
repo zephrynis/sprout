@@ -1,10 +1,11 @@
-import { type SQL, and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { type SQL, and, asc, eq, inArray, notInArray, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { getMimeType } from 'hono/utils/mime'
 import { z } from 'zod'
 import { MAX_ATTACHMENT_BYTES, claimUploads, removeFiles, startUpload, storage } from '../attachments.ts'
+import { type Person, type Reader, personOf, seesKey, seesProject, seesTeam, whoSees } from '../access.ts'
 import type { AppEnv, Auth } from '../auth.ts'
 import type { Transaction } from '../connections/lock.ts'
 import { type Database, db } from '../db/client.ts'
@@ -120,15 +121,17 @@ const issueColumns = {
   parentStatus: parents.status,
 }
 
-async function loadIssues(database: Database, where: SQL | undefined) {
+/** Of the issues that match, those the person sees. */
+async function loadIssues(database: Database, who: Person, matches: SQL | undefined) {
+  const where = and(eq(issues.workspaceId, who.workspaceId), seesTeam(who, issues.teamId), matches)
   const rows = await database
     .select(issueColumns)
     .from(issues)
     .innerJoin(issueStatuses, eq(issueStatuses.id, issues.statusId))
     .leftJoin(users, eq(users.id, issues.assigneeId))
-    .leftJoin(projects, eq(projects.id, issues.projectId))
-    // The workspace is compared as well, so that nothing could ever show an issue from another one.
-    .leftJoin(parents, and(eq(parents.id, issues.parentId), eq(parents.workspaceId, issues.workspaceId)))
+    .leftJoin(projects, and(eq(projects.id, issues.projectId), seesProject(who)))
+    // It can be in a team that they do not see.
+    .leftJoin(parents, and(eq(parents.id, issues.parentId), eq(parents.workspaceId, issues.workspaceId), seesTeam(who, parents.teamId)))
     .where(where)
     .orderBy(asc(issues.createdAt))
   if (rows.length === 0) return []
@@ -141,7 +144,7 @@ async function loadIssues(database: Database, where: SQL | undefined) {
     })
     .from(subIssues)
     .innerJoin(issues, and(eq(issues.id, subIssues.parentId), eq(issues.workspaceId, subIssues.workspaceId)))
-    .where(where)
+    .where(and(where, seesTeam(who, subIssues.teamId)))
     .groupBy(subIssues.parentId)
   const progressOf = new Map(progress.map((row) => [row.parentId, row]))
 
@@ -173,8 +176,9 @@ async function loadIssues(database: Database, where: SQL | undefined) {
   }))
 }
 
-/** An issue's timeline, oldest first, with replies nested under the comment they answer. */
-export async function loadActivity(database: Database, issueId: string, key: string) {
+/** An issue's timeline, oldest first and without what names an issue that the reader does not see, with replies nested under the comment they answer. */
+export async function loadActivity(database: Database, who: Reader, issueId: string, key: string) {
+  const namesNoIssue = notInArray(issueEvents.type, ['parent_set', 'parent_removed'])
   const rows = await database
     .select({
       id: issueEvents.id,
@@ -194,7 +198,7 @@ export async function loadActivity(database: Database, issueId: string, key: str
     .from(issueEvents)
     .leftJoin(users, eq(users.id, issueEvents.actorId))
     .leftJoin(pullRequests, eq(pullRequests.id, issueEvents.pullRequestId))
-    .where(eq(issueEvents.issueId, issueId))
+    .where(and(eq(issueEvents.issueId, issueId), who === 'public' ? namesNoIssue : or(namesNoIssue, seesKey(who, issueEvents.target))))
     // What is recorded along with the creation has the same time.
     .orderBy(asc(issueEvents.createdAt), sql`${issueEvents.type} <> 'created'`, asc(issueEvents.id))
 
@@ -216,8 +220,8 @@ export async function loadActivity(database: Database, issueId: string, key: str
     }))
 }
 
-/** The sub-issues of an issue, oldest first. */
-async function loadSubIssues(database: Database, workspaceId: string, parentId: string) {
+/** The sub-issues of an issue that someone sees, oldest first. */
+async function loadSubIssues(database: Database, who: Person, parentId: string) {
   const rows = await database
     .select({
       id: issues.id,
@@ -232,7 +236,7 @@ async function loadSubIssues(database: Database, workspaceId: string, parentId: 
     .from(issues)
     .innerJoin(issueStatuses, eq(issueStatuses.id, issues.statusId))
     .leftJoin(users, eq(users.id, issues.assigneeId))
-    .where(and(eq(issues.workspaceId, workspaceId), eq(issues.parentId, parentId)))
+    .where(and(eq(issues.workspaceId, who.workspaceId), seesTeam(who, issues.teamId), eq(issues.parentId, parentId)))
     .orderBy(asc(issues.createdAt), asc(issues.id))
   return rows.map(({ assigneeId, assigneeName, ...issue }) => ({
     ...issue,
@@ -241,18 +245,19 @@ async function loadSubIssues(database: Database, workspaceId: string, parentId: 
 }
 
 async function loadIssueDetail(database: Database, auth: Auth, key: string) {
-  const [issue] = await loadIssues(database, isIssue(auth.workspace.id, key))
+  const who = personOf(auth)
+  const [issue] = await loadIssues(database, who, isIssue(who, key))
   if (!issue) throw notFound('Issue')
   return {
     ...issue,
-    subIssues: await loadSubIssues(database, auth.workspace.id, issue.id),
-    activity: await loadActivity(database, issue.id, issue.key),
+    subIssues: await loadSubIssues(database, who, issue.id),
+    activity: await loadActivity(database, who, issue.id, issue.key),
     pullRequests: await pullRequestsOf(database, issue.id),
   }
 }
 
 // ---------------------------------------------------------------------------
-// Checks that ids sent by the client belong to the caller's workspace
+// Checks that ids sent by the client are of something the caller sees
 
 /**
  * The issue this person has already created with an id, or null if the id is free. Refuses one that anything else has.
@@ -276,18 +281,22 @@ async function requireIssue(auth: Auth, keyOrId: string) {
   const [issue] = await db
     .select({ id: issues.id, workspaceId: issues.workspaceId, assigneeId: issues.assigneeId, createdById: issues.createdById })
     .from(issues)
-    .where(isIssue(auth.workspace.id, keyOrId))
+    .where(isIssue(personOf(auth), keyOrId))
   if (!issue) throw notFound('Issue')
   return issue
 }
 
-async function requireMember(database: Database, workspaceId: string, userId: string) {
+/** Someone who can be given an issue of this team. */
+async function requireMember(database: Database, workspaceId: string, teamId: string, userId: string) {
   const [member] = await database
     .select({ id: users.id, name: users.name })
     .from(workspaceMembers)
     .innerJoin(users, eq(users.id, workspaceMembers.userId))
     .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId)))
   if (!member) throw new ApiError(400, 'invalid_request', 'assigneeId: not a member of this workspace.')
+  if (!(await whoSees(database, { id: teamId }, [userId])).has(userId)) {
+    throw new ApiError(400, 'invalid_request', `assigneeId: ${member.name} cannot see the team of this issue. Add them to the team first.`)
+  }
   return member
 }
 
@@ -304,11 +313,11 @@ async function requireLabels(database: Database, workspaceId: string, labelIds: 
   return found
 }
 
-async function requireProject(database: Database, workspaceId: string, projectId: string) {
+async function requireProject(database: Database, who: Person, projectId: string) {
   const [project] = await database
     .select({ publicSince: projects.publicSince })
     .from(projects)
-    .where(and(eq(projects.workspaceId, workspaceId), eq(projects.id, projectId)))
+    .where(and(eq(projects.workspaceId, who.workspaceId), eq(projects.id, projectId), seesProject(who)))
   if (!project) throw new ApiError(400, 'invalid_request', 'projectId: project does not exist.')
   return project
 }
@@ -331,7 +340,7 @@ function requireConsentToPublish(auth: Auth, isConfirmed: boolean | undefined) {
 // Routes
 
 export const issueRoutes = new Hono<AppEnv>()
-  /** Issues in the workspace, optionally for one team, one project or one parent. List items carry no activity. */
+  /** Issues in the teams the caller sees, optionally for one team, one project or one parent. List items carry no activity. */
   .get('/', async (c) => {
     const teamId = c.req.query('teamId')
     const projectId = c.req.query('projectId')
@@ -347,14 +356,14 @@ export const issueRoutes = new Hono<AppEnv>()
       const [parent] = await db
         .select({ id: issues.id })
         .from(issues)
-        .where(isIssue(c.var.auth.workspace.id, parentKey))
+        .where(isIssue(personOf(c.var.auth), parentKey))
       if (!parent) throw new ApiError(400, 'invalid_request', 'parentKey: issue does not exist.')
       parentId = parent.id
     }
     const rows = await loadIssues(
       db,
+      personOf(c.var.auth),
       and(
-        eq(issues.workspaceId, c.var.auth.workspace.id),
         teamId ? eq(issues.teamId, teamId) : undefined,
         projectId ? eq(issues.projectId, projectId) : undefined,
         parentId ? eq(issues.parentId, parentId) : undefined,
@@ -374,24 +383,24 @@ export const issueRoutes = new Hono<AppEnv>()
       if (earlier) return { key: earlier.key, isNew: false }
 
       if (input.parentKey) await lockHierarchy(tx, auth.workspace.id)
-      const parent = input.parentKey ? await requireParent(tx, auth.workspace.id, input.parentKey, null) : null
+      const parent = input.parentKey ? await requireParent(tx, personOf(auth), input.parentKey, null) : null
 
       // Claim the next number and read the key prefix in one statement, so two
       // issues created at once can never get the same number.
       const [team] = await tx
         .update(teams)
         .set({ nextIssueNumber: sql`${teams.nextIssueNumber} + 1` })
-        .where(and(eq(teams.id, input.teamId), eq(teams.workspaceId, auth.workspace.id)))
+        .where(and(eq(teams.id, input.teamId), seesTeam(personOf(auth), teams.id)))
         .returning({ key: teams.key, next: teams.nextIssueNumber })
       if (!team) throw new ApiError(400, 'invalid_request', 'teamId: team does not exist.')
 
       const assignee = input.assigneeId
-        ? await requireMember(tx, auth.workspace.id, input.assigneeId)
+        ? await requireMember(tx, auth.workspace.id, input.teamId, input.assigneeId)
         : null
       const chosenLabels = await requireLabels(tx, auth.workspace.id, input.labelIds ?? [])
       const status = await requireStatus(tx, auth.workspace.id, input.statusId ? { id: input.statusId } : { category: input.status ?? 'todo' })
       if (input.projectId) {
-        await requireProject(tx, auth.workspace.id, input.projectId)
+        await requireProject(tx, personOf(auth), input.projectId)
         // The project now has work in this team, so it shows under the team too.
         await linkProjectToTeam(tx, input.projectId, input.teamId)
       }
@@ -474,7 +483,7 @@ export const issueRoutes = new Hono<AppEnv>()
           parentId: issues.parentId,
         })
         .from(issues)
-        .where(isIssue(auth.workspace.id, key))
+        .where(isIssue(personOf(auth), key))
         .for('update')
       if (!current) throw notFound('Issue')
 
@@ -486,12 +495,12 @@ export const issueRoutes = new Hono<AppEnv>()
       const isMoved = status && (input.statusId ? status.id !== current.statusId : status.category !== current.status)
       if (isMoved) record('status_changed', status.name)
       if (input.assigneeId && input.assigneeId !== current.assigneeId) {
-        const member = await requireMember(tx, auth.workspace.id, input.assigneeId)
+        const member = await requireMember(tx, auth.workspace.id, current.teamId, input.assigneeId)
         record('assigned', member.name)
       }
-      if (input.projectId) {
-        const project = await requireProject(tx, auth.workspace.id, input.projectId)
-        if (project.publicSince && input.projectId !== current.projectId) requireConsentToPublish(auth, input.confirmPublic)
+      if (input.projectId && input.projectId !== current.projectId) {
+        const project = await requireProject(tx, personOf(auth), input.projectId)
+        if (project.publicSince) requireConsentToPublish(auth, input.confirmPublic)
         await linkProjectToTeam(tx, input.projectId, current.teamId)
       }
 
@@ -514,16 +523,20 @@ export const issueRoutes = new Hono<AppEnv>()
 
       // `undefined` means the request did not touch the parent.
       let parentId: string | null | undefined
+      const [before] =
+        input.parentKey !== undefined && current.parentId
+          ? await tx.select({ key: issues.key, isSeen: sql<boolean>`${seesTeam(personOf(auth), issues.teamId)}` }).from(issues).where(eq(issues.id, current.parentId))
+          : []
+      if (before && !before.isSeen) {
+        throw new ApiError(400, 'invalid_request', 'parentKey: this issue is part of one in a team you cannot see. Only someone who sees it can change that.')
+      }
       if (input.parentKey) {
-        const parent = await requireParent(tx, auth.workspace.id, input.parentKey, current)
+        const parent = await requireParent(tx, personOf(auth), input.parentKey, current)
         parentId = parent.id
         if (parent.id !== current.parentId) record('parent_set', parent.key)
       } else if (input.parentKey === null) {
         parentId = null
-        if (current.parentId) {
-          const [before] = await tx.select({ key: issues.key }).from(issues).where(eq(issues.id, current.parentId))
-          record('parent_removed', before.key)
-        }
+        if (before) record('parent_removed', before.key)
       }
 
       const { status: _status, statusId: _statusId, labelIds: _labelIds, parentKey: _parentKey, confirmPublic: _confirmPublic, ...columns } = input
@@ -560,8 +573,7 @@ export const issueRoutes = new Hono<AppEnv>()
   })
 
   .delete('/:key', async (c) => {
-    const { workspace, user } = c.var.auth
-    const attachments = await db.transaction((tx) => deleteIssue(tx, workspace.id, c.req.param('key'), { userId: user.id }))
+    const attachments = await db.transaction((tx) => deleteIssue(tx, personOf(c.var.auth), c.req.param('key'), { userId: c.var.auth.user.id }))
     if (!attachments) throw notFound('Issue')
     await removeFiles(attachments)
     return c.body(null, 204)

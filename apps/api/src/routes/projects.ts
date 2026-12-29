@@ -1,8 +1,10 @@
 import { and, eq, exists, inArray, or, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { type AppEnv, type Auth, requireOwner, requireSession } from '../auth.ts'
-import { type Database, db } from '../db/client.ts'
+import { personOf, seesProject, seesTeam } from '../access.ts'
+import { type AppEnv, type Auth, refuseGuests, requireOwner, requireSession } from '../auth.ts'
+import type { Transaction } from '../connections/lock.ts'
+import { db } from '../db/client.ts'
 import { instanceSettings, issues, projectTeams, projects, teams, users, workspaceMembers } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
 import { isUniqueViolation } from './auth.ts'
@@ -31,11 +33,14 @@ const publicBody = z.object({ isPublic: z.boolean() })
 
 /**
  * Projects with their lead, teams and how far along they are. With `teamId`, only projects
- * that belong to that team or have issues in it, counting only that team's issues.
+ * that belong to that team or have issues in it, counting only that team's issues. What is in teams that the
+ * person does not see is left out everywhere.
  */
 async function loadProjects(auth: Auth, options: { id?: string; teamId?: string } = {}) {
+  const who = personOf(auth)
   const inScope = and(
     eq(issues.projectId, projects.id),
+    seesTeam(who, issues.teamId),
     options.teamId ? eq(issues.teamId, options.teamId) : undefined,
   )
   const rows = await db
@@ -57,6 +62,7 @@ async function loadProjects(auth: Auth, options: { id?: string; teamId?: string 
     .where(
       and(
         eq(projects.workspaceId, auth.workspace.id),
+        seesProject(who),
         options.id ? eq(projects.id, options.id) : undefined,
         options.teamId
           ? or(
@@ -64,7 +70,7 @@ async function loadProjects(auth: Auth, options: { id?: string; teamId?: string 
                 db
                   .select({ one: sql`1` })
                   .from(projectTeams)
-                  .where(and(eq(projectTeams.projectId, projects.id), eq(projectTeams.teamId, options.teamId))),
+                  .where(and(eq(projectTeams.projectId, projects.id), eq(projectTeams.teamId, options.teamId), seesTeam(who, projectTeams.teamId))),
               ),
               exists(db.select({ one: sql`1` }).from(issues).where(inScope)),
             )
@@ -79,9 +85,12 @@ async function loadProjects(auth: Auth, options: { id?: string; teamId?: string 
     .from(projectTeams)
     .innerJoin(teams, eq(teams.id, projectTeams.teamId))
     .where(
-      inArray(
-        projectTeams.projectId,
-        rows.map((row) => row.id),
+      and(
+        seesTeam(who, teams.id),
+        inArray(
+          projectTeams.projectId,
+          rows.map((row) => row.id),
+        ),
       ),
     )
     .orderBy(teams.name)
@@ -95,7 +104,7 @@ async function loadProjects(auth: Auth, options: { id?: string; teamId?: string 
   }))
 }
 
-/** Checks the teams exist in the workspace and returns their ids without repeats. */
+/** Checks that these are teams the person sees and returns their ids without repeats. */
 async function requireTeams(auth: Auth, teamIds: string[] | undefined) {
   if (teamIds === undefined) return undefined
   const unique = [...new Set(teamIds)]
@@ -103,16 +112,24 @@ async function requireTeams(auth: Auth, teamIds: string[] | undefined) {
   const found = await db
     .select({ id: teams.id })
     .from(teams)
-    .where(and(eq(teams.workspaceId, auth.workspace.id), inArray(teams.id, unique)))
+    .where(and(seesTeam(personOf(auth), teams.id), inArray(teams.id, unique)))
   if (found.length !== unique.length) {
     throw new ApiError(400, 'invalid_request', 'teamIds: one or more teams do not exist.')
   }
   return unique
 }
 
-/** Records that a project belongs to a team. Does nothing if it already does. */
-export async function linkProjectToTeam(database: Database, projectId: string, teamId: string) {
-  await database.insert(projectTeams).values({ projectId, teamId }).onConflictDoNothing()
+/**
+ * Records that a project belongs to a team, because one of the team's issues is in it now. Does nothing if it
+ * already does. A project of no team is for everyone, and a private team must not take it away from them this way.
+ */
+export async function linkProjectToTeam(database: Transaction, projectId: string, teamId: string) {
+  await database.execute(sql`
+    insert into ${projectTeams} (project_id, team_id)
+    select ${projectId}::uuid, id from ${teams}
+      where id = ${teamId} and (not is_private or exists (select 1 from ${projectTeams} where ${projectTeams.projectId} = ${projectId}))
+    on conflict do nothing
+  `)
 }
 
 async function requireLead(auth: Auth, leadId: string | null | undefined) {
@@ -143,7 +160,7 @@ export const projectRoutes = new Hono<AppEnv>()
     return c.json(project)
   })
 
-  .post('/', jsonBody(createBody), async (c) => {
+  .post('/', refuseGuests, jsonBody(createBody), async (c) => {
     const auth = c.var.auth
     const { teamIds, ...input } = c.req.valid('json')
     await requireLead(auth, input.leadId)
@@ -165,7 +182,7 @@ export const projectRoutes = new Hono<AppEnv>()
     return c.json(project, 201)
   })
 
-  .patch('/:id', jsonBody(updateBody), async (c) => {
+  .patch('/:id', refuseGuests, jsonBody(updateBody), async (c) => {
     const auth = c.var.auth
     const id = c.req.param('id')
     const { teamIds, ...changes } = c.req.valid('json')
@@ -173,7 +190,7 @@ export const projectRoutes = new Hono<AppEnv>()
     const [existing] = await db
       .select({ id: projects.id })
       .from(projects)
-      .where(and(eq(projects.id, id), eq(projects.workspaceId, auth.workspace.id)))
+      .where(and(eq(projects.id, id), eq(projects.workspaceId, auth.workspace.id), seesProject(personOf(auth))))
     if (!existing) throw notFound('Project')
     await requireLead(auth, changes.leadId)
     const linked = await requireTeams(auth, teamIds)
@@ -184,10 +201,13 @@ export const projectRoutes = new Hono<AppEnv>()
           await tx.update(projects).set(changes).where(eq(projects.id, id))
         }
         if (linked !== undefined) {
-          await tx.delete(projectTeams).where(eq(projectTeams.projectId, id))
+          // The teams they cannot see stay, and are not mentioned.
+          await tx.delete(projectTeams).where(and(eq(projectTeams.projectId, id), seesTeam(personOf(auth), projectTeams.teamId)))
           if (linked.length) {
-            await tx.insert(projectTeams).values(linked.map((teamId) => ({ projectId: id, teamId })))
+            await tx.insert(projectTeams).values(linked.map((teamId) => ({ projectId: id, teamId }))).onConflictDoNothing()
           }
+          const [seen] = await tx.select({ id: projects.id }).from(projects).where(and(eq(projects.id, id), seesProject(personOf(auth))))
+          if (!seen) throw new ApiError(400, 'invalid_request', 'teamIds: you could no longer see the project then. Keep one of your teams.')
         }
       })
     } catch (error) {
@@ -213,6 +233,11 @@ export const projectRoutes = new Hono<AppEnv>()
           throw new ApiError(403, 'public_projects_off', 'An administrator has to allow public projects first.')
         }
       }
+      if (isPublic) {
+        const [shown] = await tx.select({ id: projects.id }).from(projects).where(and(eq(projects.id, id), seesProject(personOf(auth)), seesProject('public')))
+        const [seen] = await tx.select({ id: projects.id }).from(projects).where(and(eq(projects.id, id), seesProject(personOf(auth))))
+        if (seen && !shown) throw new ApiError(409, 'private_teams', 'All teams of this project are private, so it cannot be shared.')
+      }
       const [changed] = await tx
         .update(projects)
         .set(
@@ -223,7 +248,7 @@ export const projectRoutes = new Hono<AppEnv>()
               }
             : { publicSince: null, publishedById: null },
         )
-        .where(and(eq(projects.id, id), eq(projects.workspaceId, auth.workspace.id)))
+        .where(and(eq(projects.id, id), eq(projects.workspaceId, auth.workspace.id), seesProject(personOf(auth))))
         .returning({ id: projects.id })
       if (!changed) throw notFound('Project')
     })

@@ -4,8 +4,10 @@ import { and, eq, gt, sql } from 'drizzle-orm'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import type { Context, MiddlewareHandler } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
+import { seesTeam } from './access.ts'
+import type { Transaction } from './connections/lock.ts'
 import { type Database, db } from './db/client.ts'
-import { apiTokens, oauthGrants, sessions, users, workspaceInvites, workspaceMembers, workspaces } from './db/schema.ts'
+import { apiTokens, oauthGrants, sessions, teamMembers, users, workspaceInviteTeams, workspaceInvites, workspaceMembers, workspaces } from './db/schema.ts'
 import { ApiError } from './http.ts'
 
 const scryptAsync = promisify(scrypt)
@@ -21,7 +23,7 @@ export interface Auth {
   user: { id: string; name: string; email: string }
   workspace: { id: string; name: string; slug: string }
   /** The user's role in `workspace`. */
-  role: 'owner' | 'member'
+  role: 'owner' | 'member' | 'guest'
   /** Whether the user administers the whole Sprout instance. */
   isAdmin: boolean
   /** False for accounts that only sign in through a single sign-on provider. */
@@ -258,15 +260,48 @@ export const requireOwner: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next()
 }
 
+/** Rejects guests, who only work with the issues of their teams. Use after `requireAuth`. */
+export const refuseGuests: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (c.var.auth.role === 'guest') throw new ApiError(403, 'forbidden', 'Guests of a workspace cannot do this.')
+  await next()
+}
+
 /** Finds a usable invite by the token from its link. Returns null if unknown, revoked or expired. */
 export async function findInvite(database: Database, token: string) {
   const [invite] = await database
     .select({
       id: workspaceInvites.id,
+      role: workspaceInvites.role,
+      createdById: workspaceInvites.createdById,
       workspace: { id: workspaces.id, name: workspaces.name, slug: workspaces.slug },
     })
     .from(workspaceInvites)
     .innerJoin(workspaces, eq(workspaces.id, workspaceInvites.workspaceId))
     .where(and(eq(workspaceInvites.tokenHash, hashToken(token)), gt(workspaceInvites.expiresAt, new Date())))
   return invite ?? null
+}
+
+/**
+ * Makes someone a member of an invite's workspace, or a guest with the invite's teams. Nothing changes for someone
+ * who is in it already. Returns the role they have there.
+ */
+export async function joinThrough(tx: Transaction, invite: NonNullable<Awaited<ReturnType<typeof findInvite>>>, userId: string): Promise<Auth['role']> {
+  const workspaceId = invite.workspace.id
+  const [joined] = await tx.insert(workspaceMembers).values({ workspaceId, userId, role: invite.role }).onConflictDoNothing().returning({ role: workspaceMembers.role })
+  if (!joined) {
+    const [member] = await tx
+      .select({ role: workspaceMembers.role })
+      .from(workspaceMembers)
+      .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId)))
+    return member.role
+  }
+  if (joined.role === 'guest' && invite.createdById) {
+    const given = await tx
+      .select({ teamId: workspaceInviteTeams.teamId })
+      .from(workspaceInviteTeams)
+      // Whoever wrote the invite can have lost a team since.
+      .where(and(eq(workspaceInviteTeams.inviteId, invite.id), seesTeam({ userId: invite.createdById, workspaceId }, workspaceInviteTeams.teamId)))
+    if (given.length > 0) await tx.insert(teamMembers).values(given.map(({ teamId }) => ({ teamId, userId }))).onConflictDoNothing()
+  }
+  return joined.role
 }

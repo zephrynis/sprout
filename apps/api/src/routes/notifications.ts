@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { isNotGuest, personOf, seesRun, seesTeam } from '../access.ts'
 import type { AppEnv, Auth } from '../auth.ts'
 import { db } from '../db/client.ts'
 import {
@@ -21,7 +22,7 @@ import { ApiError, jsonBody, notFound } from '../http.ts'
 
 const readBody = z.object({ read: z.boolean() })
 
-/** Notifications are always scoped to the signed-in user in their current workspace. */
+/** Notifications are always scoped to the signed-in user in their current workspace. What they are about can be hidden from them since. */
 const mine = (auth: Auth) =>
   and(eq(notifications.userId, auth.user.id), eq(notifications.workspaceId, auth.workspace.id))
 
@@ -49,7 +50,7 @@ async function aboutPullRequests(auth: Auth) {
     .innerJoin(pullRequestEvents, eq(pullRequestEvents.id, notifications.pullRequestEventId))
     .innerJoin(pullRequests, eq(pullRequests.id, pullRequestEvents.pullRequestId))
     .innerJoin(repositories, eq(repositories.id, pullRequests.repositoryId))
-    .where(mine(auth))
+    .where(and(mine(auth), isNotGuest(personOf(auth))))
     .orderBy(desc(notifications.createdAt), desc(notifications.id))
     .limit(INBOX_LIMIT)
   return rows.map(({ actorName, ...row }) => ({ ...row, actor: actorName === null ? null : { id: null, name: actorName } }))
@@ -87,7 +88,7 @@ async function aboutRuns(auth: Auth) {
     .innerJoin(agentRuns, eq(agentRuns.id, notifications.agentRunId))
     .leftJoin(issues, eq(issues.id, agentRuns.issueId))
     .leftJoin(agentReviews, eq(agentReviews.runId, agentRuns.id))
-    .where(mine(auth))
+    .where(and(mine(auth), seesRun(personOf(auth), agentRuns.issueKey)))
     .orderBy(desc(notifications.createdAt), desc(notifications.id))
     .limit(INBOX_LIMIT)
   if (rows.length === 0) return []
@@ -141,7 +142,7 @@ export const notificationRoutes = new Hono<AppEnv>()
       .innerJoin(issues, eq(issues.id, notifications.issueId))
       .innerJoin(issueEvents, eq(issueEvents.id, notifications.eventId))
       .leftJoin(users, eq(users.id, issueEvents.actorId))
-      .where(mine(c.var.auth))
+      .where(and(mine(c.var.auth), seesTeam(personOf(c.var.auth), issues.teamId)))
       .orderBy(desc(notifications.createdAt), desc(notifications.id))
       .limit(INBOX_LIMIT)
 
