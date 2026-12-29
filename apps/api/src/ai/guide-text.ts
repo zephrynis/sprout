@@ -16,6 +16,9 @@ const MAX_FILE = 30_000
 /** Less than this of a file says nothing about it. */
 const MIN_PART = 1_000
 const MAX_DESCRIPTION = 10_000
+const MAX_TITLE = 1_000
+/** How much more than what is kept gets searched for keys, so that one at the end is still found. */
+const MARGIN = 10_000
 /** The most files that are named without their changes. */
 const MAX_NAMES = 300
 /** And the most characters of that list, because whoever opens a pull request chooses how long a path is. */
@@ -55,7 +58,19 @@ function partOf(patch: string, room: number) {
 }
 
 /** The first `most` characters, or one less where that would leave half an emoji. */
-const startOf = (text: string, most: number) => text.slice(0, most).replace(/[\uD800-\uDBFF]$/, '')
+const startOf = (text: string, most: number) => (text.length > most ? text.slice(0, most).replace(/[\uD800-\uDBFF]$/, '') : text)
+
+/**
+ * The first `most` characters without keys, and whether that is all. Others choose how long a text is, and searching
+ * it holds up the whole process, so it is cut first. Not within a word: half a key does not look like one.
+ */
+function cleanStart(text: string, most: number) {
+  let end = Math.min(text.length, most + MARGIN)
+  const isWord = (at: number) => /[!-~]/.test(text.charAt(at))
+  if (end < text.length && isWord(end)) while (end > 0 && isWord(end - 1)) end--
+  const cleaned = clean(startOf(text, end))
+  return { text: startOf(cleaned, most), isWhole: end === text.length && cleaned.length <= most }
+}
 
 /** The question, and which files the model does not get to see in full. */
 export function askForGuide(pull: Described) {
@@ -71,13 +86,18 @@ export function askForGuide(pull: Described) {
       if (!isOnlyRenamed) notSeen.add(file.path)
       continue
     }
-    // One file at a time: a key without an end hides everything after it.
-    const patch = clean(file.patch)
     const head = `File ${headOf(file)}:\n`
-    const part = partOf(patch, Math.min(MAX_FILE, left - head.length - REST.length))
+    const room = Math.min(MAX_FILE, left - head.length - REST.length)
+    // Cut before it is searched for keys, because a patch can be megabytes long. It ends with a line, so no key is
+    // cut in half but one of several lines, and that is hidden without its end too.
+    const start = partOf(file.patch, room)
+    // One file at a time: a key without an end hides everything after it.
+    const patch = start === null ? null : clean(start)
+    // Again, because what is put in place of a short password is longer.
+    const part = patch === null ? null : partOf(patch, room)
     if (part === null) unshown.push(file)
     else {
-      const block = `${head}${part}${part === patch ? '' : REST}`
+      const block = `${head}${part}${start === file.patch && part === patch ? '' : REST}`
       left -= block.length + BETWEEN.length
       shown.push(block)
     }
@@ -93,7 +113,7 @@ export function askForGuide(pull: Described) {
     } else notSeen.add(file.path) // Also if it was only renamed: the model is not even told that.
   }
   const unnamed = unshown.length - named.length
-  const description = clean(pull.description)
+  const description = cleanStart(pull.description, MAX_DESCRIPTION)
   // Nobody who wrote the text in between can know it, so nothing in there can seem to be outside.
   const mark = `pull-request-${randomBytes(9).toString('hex')}`
   const system = [
@@ -121,8 +141,8 @@ export function askForGuide(pull: Described) {
   const text = [
     `<${mark}>`,
     `Pull request #${pull.number} in ${pull.repository}, from ${pull.sourceBranch} into ${pull.targetBranch}`,
-    `Title: ${clean(pull.title)}`,
-    `Description:\n${description.length > MAX_DESCRIPTION ? `${startOf(description, MAX_DESCRIPTION)}\n(The rest is left out.)` : description.trim() || '(None.)'}`,
+    `Title: ${cleanStart(pull.title, MAX_TITLE).text}`,
+    `Description:\n${description.isWhole ? description.text.trim() || '(None.)' : `${description.text}\n(The rest is left out.)`}`,
     ...shown,
     ...(unshown.length > 0
       ? [`Also changed, but not shown, because they are generated, too large, not text, or only renamed:\n${[...named, ...(unnamed > 0 ? [`and ${unnamed} more`] : [])].join('\n')}`]
@@ -162,8 +182,11 @@ function parse(said: string) {
   return null
 }
 
-/** Without halves of emoji, wherever they come from: Postgres does not store them. */
-const cut = (text: string, most: number) => (text.length > most ? `${startOf(text, most)}…` : text).toWellFormed()
+/** Without keys, and without halves of emoji, wherever they come from: Postgres does not store them. */
+function cut(given: string, most: number) {
+  const { text, isWhole } = cleanStart(given, most)
+  return (isWhole ? text : `${text}…`).toWellFormed()
+}
 
 /** The guide in a model's answer, or null if there is none that makes sense. Only files that the pull request changes are kept. */
 export function readGuide(said: string, { files, truncated, notSeen }: Pick<Described, 'files' | 'truncated'> & { notSeen: string[] }): GuideContent | null {
@@ -172,13 +195,13 @@ export function readGuide(said: string, { files, truncated, notSeen }: Pick<Desc
   const paths = new Map(files.flatMap(({ path, previousPath }) => (previousPath ? [[previousPath, path] as const] : [])))
   for (const { path } of files) paths.set(path, path)
   const steps = given.steps.slice(0, MAX_STEPS).map((step) => ({
-    title: cut(clean(step.title).replace(/\s+/g, ' '), 200),
-    body: cut(clean(step.body), 6_000),
+    title: cut(step.title.replace(/\s+/g, ' '), 200),
+    body: cut(step.body, 6_000),
     files: [...new Set(step.files.flatMap((path) => paths.get(path.trim()) ?? []))],
   }))
   const mentioned = new Set(steps.flatMap((step) => step.files))
   return {
-    summary: cut(clean(given.summary), 4_000),
+    summary: cut(given.summary, 4_000),
     steps,
     notSeen,
     notMentioned: files.flatMap(({ path }) => (mentioned.has(path) ? [] : [path])),

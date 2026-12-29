@@ -445,6 +445,33 @@ describe('what the model is sent', () => {
     assert.deepEqual(notSeen, ['src/a.ts', 'src/b.ts'])
   })
 
+  test('a crafted text does not hold up the process', () => {
+    const crafted = '-eyJ'.repeat(500_000)
+    const lines = `@@ -1 +1 @@\n${`+${crafted.slice(0, 9_000)}\n`.repeat(200)}`
+    const started = performance.now()
+    const { text, notSeen } = ask([file('src/one-line.ts', crafted), file('src/lines.ts', lines)], { title: crafted, description: crafted })
+    const guide = readGuide(aGuide([{ title: crafted, body: crafted }], crafted), { files: [], truncated: false, notSeen: [] })
+    // Milliseconds. Searching all of it with a pattern that starts again at each of them takes minutes.
+    assert.ok(performance.now() - started < 5_000)
+    assert.deepEqual(notSeen.sort(), ['src/lines.ts', 'src/one-line.ts'])
+    assert.ok(text.length < 60_000, String(text.length))
+    assert.ok(guide)
+  })
+
+  test('a key where a text is cut is not sent in part', () => {
+    const jwt = `eyJ${'a'.repeat(40)}.${'b'.repeat(3_000)}.${'c'.repeat(40)}`
+    // Keys before it make the text shorter, so that what was behind the end moves up.
+    const hidden = `ghp_${'d'.repeat(2_000)} `.repeat(9)
+    for (let before = 0; before < 4_000; before += 97) {
+      const { text } = ask([file('src/a.ts', `${`+${hidden}\n${'+code\n'.repeat(100)}`}${'+x\n'.repeat(before)}-${jwt}\n${'+y\n'.repeat(12_000)}`)], {
+        description: `${hidden}${'x '.repeat(before / 2)}${jwt} ${'y '.repeat(20_000)}`,
+      })
+      assert.ok(!text.includes('bbbb') && !text.includes('eyJ'), String(before))
+      const guide = readGuide(aGuide([{ title: 'T', body: `${hidden}${'x '.repeat(before)}${jwt} ${'y '.repeat(20_000)}` }]), { files: [], truncated: false, notSeen: [] })!
+      assert.ok(!guide.steps[0].body.includes('eyJ'), String(before))
+    }
+  })
+
   test('no half of an emoji is sent', () => {
     const { text } = ask([file('src/a.ts')], { title: 'Half \ud83d', description: `${'x'.repeat(9_999)}😀` })
     assert.ok(text.isWellFormed())
