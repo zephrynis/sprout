@@ -7,6 +7,7 @@ import { clientSecretColumns } from '../client-secrets.ts'
 import { db } from '../db/client.ts'
 import { oidcProviders, users } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
+import { newRelease } from '../releases.ts'
 import { getSettings, updateSettings } from '../settings.ts'
 import { slugify } from './auth.ts'
 import { callbackUrl, discover, issuerProblem } from './oidc.ts'
@@ -105,6 +106,9 @@ export const adminRoutes = new Hono<AppEnv>()
     }
     return c.json(await updateSettings(changes))
   })
+
+  /** The release that this installation can be updated to, or null. */
+  .get('/release', async (c) => c.json({ release: await newRelease() }))
 
   .get('/providers', async (c) => {
     const rows = await db.select().from(oidcProviders).orderBy(oidcProviders.createdAt)

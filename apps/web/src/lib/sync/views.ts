@@ -49,7 +49,7 @@ export interface ShownPulls {
 const FINISHED_LIMIT = 500
 
 /** The order in which the API puts what happened at the same moment. */
-const KIND = { assignment: 0, mention: 0, comment: 0, status: 0, pull_request: 1, agent: 2, release: 3 }
+const KIND = { assignment: 0, mention: 0, comment: 0, status: 0, pull_request: 1, agent: 2 }
 
 export type Views = ReturnType<typeof createViews>
 
@@ -292,7 +292,6 @@ export function createViews(copy: Copy) {
 
   function describe(row: Rows['notification'], now: number): SyncedNotification | null {
     const common = { id: row.id, read: row.read, time: relativeTime(row.createdAt, now) }
-    if (row.type === 'release') return { ...common, type: row.type, release: row.release }
     if (row.type === 'agent') {
       const { repositoryIds, pulls: opened, ...run } = row.run
       const names = new Set(repositoryIds.flatMap((id) => copy.get('repository', id)?.name ?? []))

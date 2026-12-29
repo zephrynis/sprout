@@ -26,7 +26,6 @@ import {
   pullRequestEvents,
   pullRequestIssues,
   pullRequests,
-  releases,
   repositories,
   teamMembers,
   teams,
@@ -35,7 +34,7 @@ import {
 } from '../db/schema.ts'
 
 /** Raise this when rows change their shape or `show` leaves out more or less, so that copies are read anew. The web app has the same number. */
-export const SYNC_SCHEMA = 3
+export const SYNC_SCHEMA = 2
 
 export interface Person {
   userId: string
@@ -301,13 +300,11 @@ const notification = kind({
         pullEvent: pullRequestEvents.type,
         pullActor: pullRequestEvents.actorName,
         runId: notifications.agentRunId,
-        release: { version: releases.version, url: releases.url },
       })
       .from(notifications)
       .leftJoin(issueEvents, eq(issueEvents.id, notifications.eventId))
       .leftJoin(users, eq(users.id, issueEvents.actorId))
       .leftJoin(pullRequestEvents, eq(pullRequestEvents.id, notifications.pullRequestEventId))
-      .leftJoin(releases, eq(releases.id, notifications.releaseId))
       .where(and(eq(notifications.workspaceId, workspaceId), ids ? inArray(notifications.id, ids) : undefined))
     const runs = await readRuns(database, rows.flatMap(({ runId }) => runId ?? []))
     return rows.map((row) => ({ ...row, run: row.runId ? runs.get(row.runId) : undefined }))
@@ -327,7 +324,6 @@ const notification = kind({
     if (type === 'pull_request') {
       return { ...common, event: row.pullEvent, actor: row.pullActor === null ? null : { id: null, name: row.pullActor }, pullRequestId: row.pullRequestId }
     }
-    if (type === 'release') return { ...common, release: row.release }
     if (type === 'agent') {
       if (!run) return null
       const { needs, issueId, ...about } = run

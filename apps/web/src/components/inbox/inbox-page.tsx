@@ -40,7 +40,6 @@ import {
 import styles from './inbox-page.module.css'
 import { NotificationList, NotificationListLoading } from './notification-list'
 import { NOTIFICATION_TYPES, toItem, type InboxItem } from './notifications'
-import { ReleasePreview } from './release-preview'
 import { RunPreview } from './run-preview'
 
 // These bring what is needed to show Markdown, which is a third of this page and not needed for the list.
@@ -151,7 +150,6 @@ export function InboxPage() {
 
   function openIssue(item: InboxItem) {
     markOpened(item)
-    if (item.releaseUrl) return void window.open(item.releaseUrl, '_blank', 'noopener,noreferrer')
     if (item.runId) return void navigate({ to: '/runs/$runId', params: { runId: item.runId } })
     if (item.pull) return void navigate({ to: '/pull-requests/$pullRequestId', params: { pullRequestId: item.pull.id } })
     void navigate({
@@ -208,7 +206,7 @@ export function InboxPage() {
   })
   useShortcut('back', () => (current ? moveTo() : false))
 
-  const openedIssue = useIssue(selected && 'issue' in selected && selected.type !== 'agent' ? selected.issue.key : '')
+  const openedIssue = useIssue(selected && selected.type !== 'pull_request' && selected.type !== 'agent' ? selected.issue.key : '')
   useIssueShortcuts(
     () => (openedIssue ? [openedIssue] : []),
     (field) => previewFrame.current?.querySelector(`[data-field="${field}"]`) ?? previewFrame.current?.querySelector('dl > div'),
@@ -296,16 +294,6 @@ export function InboxPage() {
   if (selected?.type === 'agent') {
     preview = (
       <RunPreview
-        key={selected.id}
-        notification={selected}
-        onBack={() => moveTo()}
-        onMarkUnread={() => setUnread(selected.id, true)}
-        onDelete={() => remove(selected.id)}
-      />
-    )
-  } else if (selected?.type === 'release') {
-    preview = (
-      <ReleasePreview
         key={selected.id}
         notification={selected}
         onBack={() => moveTo()}

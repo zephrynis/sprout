@@ -19,7 +19,7 @@ export function UpdateSettings() {
         <div className="flex flex-col gap-4 rounded-lg border p-4">
           <Toggle
             label="Check for new releases"
-            description="Asks GitHub about once a day, and puts a notification in the inbox of every administrator when there is a new release. Nothing is installed by itself."
+            description="Asks GitHub about once a day, and shows administrators a banner when there is a new release. Nothing is installed by itself."
             checked={settings.data.checkForReleases}
             disabled={update.isPending}
             onChange={(checkForReleases) => update.mutate({ checkForReleases })}

@@ -31,13 +31,6 @@ test('pull requests and runs lead to their own pages', () => {
   assert.deepEqual([item.runId, item.ref, item.title, item.excerpt], ['r', 'ENG-1', 'Deleted issue', 'Opened draft pull request #7.'])
 })
 
-test('a release of Sprout leads to its page on GitHub', () => {
-  const url = 'https://github.com/zephrynis/sprout/releases/tag/v0.2.0'
-  assert.deepEqual(toItem({ ...common, type: 'release', release: { version: '0.2.0', url } }), {
-    id: 'n', type: 'release', time: '5m', unread: true, actor: 'Sprout', verb: 'has a new release', ref: '0.2.0', title: 'Ready to install', releaseUrl: url,
-  })
-})
-
 test('the comment a notification is about is found, unless it has no text', () => {
   const activity = [
     { id: '1', type: 'commented', body: 'First', replies: [] },

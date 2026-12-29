@@ -135,6 +135,12 @@ export interface InstanceSettings {
   checkForReleases: boolean
 }
 
+/** A release of Sprout that is newer than this installation. `url` is its page on GitHub. */
+export interface NewRelease {
+  version: string
+  url: string
+}
+
 /** A single sign-on provider as an administrator sees it. The client secret is never sent back. */
 export interface OidcProvider {
   id: string
@@ -572,17 +578,7 @@ export interface AgentNotification {
   issue: { key: string; title: string; status: IssueStatus } | null
 }
 
-/** One entry in the inbox about a new release of Sprout. Only administrators get them. */
-export interface ReleaseNotification {
-  id: string
-  type: 'release'
-  read: boolean
-  time: string
-  /** `url` is its page on GitHub. */
-  release: { version: string; url: string }
-}
-
-export type InboxNotification = IssueNotification | PullRequestNotification | AgentNotification | ReleaseNotification
+export type InboxNotification = IssueNotification | PullRequestNotification | AgentNotification
 
 /** Which news about pull requests reaches someone's inbox. */
 export interface NotificationSettings {
@@ -896,6 +892,7 @@ export const api = {
   getSettings: () => request<InstanceSettings>('GET', '/admin/settings'),
   updateSettings: (changes: Partial<InstanceSettings>) =>
     request<InstanceSettings>('PATCH', '/admin/settings', changes),
+  getNewRelease: async () => (await request<{ release: NewRelease | null }>('GET', '/admin/release')).release,
   listProviders: () => request<OidcProvider[]>('GET', '/admin/providers'),
   createProvider: (input: OidcProviderInput) => request<OidcProvider>('POST', '/admin/providers', input),
   /** Fields left out are unchanged; leave out `clientSecret` to keep the stored one. */

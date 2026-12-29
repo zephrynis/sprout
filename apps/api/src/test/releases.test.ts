@@ -1,11 +1,11 @@
-/** Telling administrators of new releases of Sprout. */
+/** Looking for new releases of Sprout, and telling administrators. */
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, describe, test } from 'node:test'
-import { type Client, closeDatabase, signUpInvited, signUpOwner } from './helpers.ts'
+import { type Client, closeDatabase, createClient, signUpInvited, signUpOwner } from './helpers.ts'
 
 const { db } = await import('../db/client.ts')
-const { instanceSettings, notifications, releases } = await import('../db/schema.ts')
-const { checkForRelease, isNewer, parseVersion } = await import('../releases.ts')
+const { instanceSettings } = await import('../db/schema.ts')
+const { checkForRelease, isNewer, newRelease, parseVersion } = await import('../releases.ts')
 
 let admin: Client
 let member: Client
@@ -16,7 +16,6 @@ before(async () => {
   member = (await signUpInvited(admin, 'Ben')).client
 })
 beforeEach(async () => {
-  await db.delete(releases)
   await db.delete(instanceSettings)
 })
 after(closeDatabase)
@@ -26,8 +25,17 @@ const latest = (tag: string) => async () => ({ status: 200, body: Buffer.from(JS
 const noRelease = async () => ({ status: 404, body: Buffer.from('{}') })
 const unexpected = async () => assert.fail('GitHub was asked.')
 const aDayLater = () => db.update(instanceSettings).set({ releasesCheckedAt: new Date(Date.now() - 25 * 60 * 60_000) })
-const inbox = async (client: Client) => (await client.get('/notifications?include=releases')).body as { type: string; read: boolean; release: { version: string; url: string } }[]
-const versions = async (client: Client) => (await inbox(client)).map(({ release }) => release.version)
+
+/** What an installation of this version is told after each of these was the latest release, a day apart. */
+async function toldAfter(running: string, ...answers: Parameters<typeof checkForRelease>[0][]) {
+  const told: (string | null)[] = []
+  for (const answer of answers) {
+    await aDayLater()
+    assert.equal(await checkForRelease(answer), true)
+    told.push((await newRelease(running))?.version ?? null)
+  }
+  return told
+}
 
 test('versions are compared by their numbers', () => {
   const newer = (a: string, b: string) => isNewer(parseVersion(a)!, parseVersion(b)!)
@@ -36,87 +44,56 @@ test('versions are compared by their numbers', () => {
   for (const other of ['', 'main', 'sha-1234567', 'pr-5', '1.2', 'v1']) assert.equal(parseVersion(other), null, other)
 })
 
-describe('a new release', () => {
-  test('is news to administrators only, once', async () => {
-    assert.equal(await checkForRelease(latest('v0.2.0'), '0.1.0'), 1)
-    const [notice, ...others] = await inbox(admin)
-    assert.deepEqual(
-      [notice.type, notice.read, notice.release, others],
-      ['release', false, { version: '0.2.0', url: 'https://github.com/zephrynis/sprout/releases/tag/v0.2.0' }, []],
-    )
-    assert.deepEqual(await inbox(member), [])
-    // The web app reads its inbox from its copy of the workspace.
-    const { user, workspace } = (await admin.get('/auth/session')).body
-    const { rows } = (await admin.request('GET', '/sync/bootstrap', undefined, { 'X-Sprout-Viewer': `${user.id}.${workspace.id}` })).body
-    assert.deepEqual(rows.notification.map(({ type, release }: any) => ({ type, release })), [{ type: 'release', release: notice.release }])
-    // Clients that do not say they expect these do not get them.
-    assert.deepEqual((await admin.get('/notifications')).body, [])
-
-    await aDayLater()
-    assert.equal(await checkForRelease(latest('v0.2.0'), '0.1.0'), 0)
-    await aDayLater()
-    assert.equal(await checkForRelease(latest('v0.3.0'), '0.1.0'), 1)
-    assert.deepEqual((await versions(admin)).sort(), ['0.2.0', '0.3.0'])
+describe('an installation that knows its version', () => {
+  test('hears of a newer release until it is updated', async () => {
+    assert.equal(await newRelease('0.1.0'), null)
+    await checkForRelease(latest('v0.2.0'))
+    assert.deepEqual(await newRelease('0.1.0'), { version: '0.2.0', url: 'https://github.com/zephrynis/sprout/releases/tag/v0.2.0' })
+    assert.deepEqual([await newRelease('0.2.0'), await newRelease('0.3.0')], [null, null])
   })
 
-  test('is told in one workspace, the one they used last', async () => {
-    const home = (await admin.get('/auth/session')).body.workspace.id
-    const { client: other } = await signUpOwner('Cleo', 'Second')
-    const { token } = (await other.post('/invites')).body
-    assert.equal((await admin.post('/invites/accept', { token })).status, 200)
-    const current = (await admin.get('/auth/session')).body.workspace.id
-    assert.notEqual(current, home)
-    assert.equal(await checkForRelease(latest('v0.2.0'), '0.1.0'), 1)
-    assert.deepEqual((await db.select().from(notifications)).map(({ workspaceId }) => workspaceId), [current])
+  test('hears of no release that is withdrawn, a prerelease or no version', async () => {
+    assert.deepEqual(await toldAfter('0.1.0', latest('v0.2.0'), noRelease, latest('v0.3.0-rc.1'), latest('nightly')), ['0.2.0', null, null, null])
+  })
+})
+
+describe('an installation that does not know its version', () => {
+  test('only hears of releases that come out after its first check', async () => {
+    assert.deepEqual(await toldAfter('main', latest('v0.2.0'), latest('v0.2.0'), latest('v0.3.0'), latest('v0.3.0')), [null, null, '0.3.0', '0.3.0'])
   })
 
-  test('is no news to an installation that runs it, or a newer one', async () => {
-    assert.equal(await checkForRelease(latest('v0.2.0'), '0.2.0'), 0)
-    await aDayLater()
-    assert.equal(await checkForRelease(latest('v0.3.0'), '0.4.0'), 0)
-    assert.deepEqual(await inbox(admin), [])
+  test('hears of the very first one', async () => {
+    assert.deepEqual(await toldAfter('', noRelease, latest('v0.1.0')), [null, '0.1.0'])
   })
 
-  test('is only told of when it comes out after the first check, where the version is not known', async () => {
-    assert.equal(await checkForRelease(latest('v0.2.0'), 'main'), 0)
-    await aDayLater()
-    assert.equal(await checkForRelease(latest('v0.3.0'), 'main'), 1)
-    assert.deepEqual(await versions(admin), ['0.3.0'])
-  })
-
-  test('is told of when it is the very first one', async () => {
-    assert.equal(await checkForRelease(noRelease, ''), 0)
-    await aDayLater()
-    assert.equal(await checkForRelease(latest('v0.1.0'), ''), 1)
-  })
-
-  test('is not told of when it is a fix for an older version, or no version', async () => {
-    assert.equal(await checkForRelease(latest('v0.3.0'), '0.1.0'), 1)
-    for (const tag of ['v0.2.9', 'nightly', 'v0.4.0-rc.1']) {
-      await aDayLater()
-      assert.equal(await checkForRelease(latest(tag), '0.1.0'), 0, tag)
-    }
-    assert.deepEqual(await versions(admin), ['0.3.0'])
+  test('hears of no older one that takes the place of a newer', async () => {
+    assert.deepEqual(await toldAfter('', latest('v0.2.0'), latest('v0.3.0'), latest('v0.2.0')), [null, '0.3.0', null])
   })
 })
 
 describe('asking GitHub', () => {
   test('happens once a day, and again soon after a failure', async () => {
-    await assert.rejects(checkForRelease(async () => ({ status: 403, body: Buffer.from('') }), '0.1.0'), /status 403/)
-    assert.equal(await checkForRelease(latest('v0.2.0'), '0.1.0'), 1)
-    assert.equal(await checkForRelease(unexpected, '0.1.0'), null)
+    await assert.rejects(checkForRelease(async () => ({ status: 403, body: Buffer.from('') })), /status 403/)
+    assert.equal(await checkForRelease(latest('v0.2.0')), true)
+    assert.equal(await checkForRelease(unexpected), false)
   })
 
   test('does not happen twice at the same time', async () => {
-    const told = await Promise.all([checkForRelease(latest('v0.2.0'), '0.1.0'), checkForRelease(latest('v0.2.0'), '0.1.0')])
-    assert.deepEqual(told.filter((count) => count === 1).length, 1)
-    assert.deepEqual(await versions(admin), ['0.2.0'])
+    const asked = await Promise.all([checkForRelease(latest('v0.2.0')), checkForRelease(latest('v0.2.0'))])
+    assert.deepEqual(asked.sort(), [false, true])
   })
+})
 
-  test('can be turned off by an administrator', async () => {
-    assert.equal((await admin.get('/admin/settings')).body.checkForReleases, true)
-    assert.equal((await admin.patch('/admin/settings', { checkForReleases: false })).body.checkForReleases, false)
-    assert.equal(await checkForRelease(unexpected, '0.1.0'), null)
-    assert.equal((await member.patch('/admin/settings', { checkForReleases: true })).status, 403)
-  })
+test('only administrators are told, and can turn it off', async () => {
+  await checkForRelease(noRelease)
+  await aDayLater()
+  await checkForRelease(latest('v0.2.0'))
+  assert.equal((await admin.get('/admin/release')).body.release.version, '0.2.0')
+  assert.deepEqual([(await member.get('/admin/release')).status, (await createClient().get('/admin/release')).status], [403, 401])
+
+  assert.equal((await member.patch('/admin/settings', { checkForReleases: false })).status, 403)
+  assert.equal((await admin.patch('/admin/settings', { checkForReleases: false })).body.checkForReleases, false)
+  assert.deepEqual((await admin.get('/admin/release')).body, { release: null })
+  await aDayLater()
+  assert.equal(await checkForRelease(unexpected), false)
 })

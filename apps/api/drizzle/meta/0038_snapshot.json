@@ -1,5 +1,5 @@
 {
-  "id": "e626d9b2-17b9-410a-9bd7-e59b117f0cb4",
+  "id": "c02b4345-ac7a-453c-893e-c8e0856996ad",
   "prevId": "99c7ae9e-c23e-4775-8a2e-08dd7fe14ac7",
   "version": "7",
   "dialect": "postgresql",
@@ -1974,6 +1974,19 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "latest_release": {
+          "name": "latest_release",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "latest_release_is_news": {
+          "name": "latest_release_is_news",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {},
@@ -2930,12 +2943,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "release_id": {
-          "name": "release_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "type": {
           "name": "type",
           "type": "notification_type",
@@ -3088,19 +3095,6 @@
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
-        },
-        "notifications_release_id_releases_id_fk": {
-          "name": "notifications_release_id_releases_id_fk",
-          "tableFrom": "notifications",
-          "tableTo": "releases",
-          "columnsFrom": [
-            "release_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -3109,7 +3103,7 @@
       "checkConstraints": {
         "notifications_subject_check": {
           "name": "notifications_subject_check",
-          "value": "case when \"notifications\".\"pull_request_event_id\" is null and \"notifications\".\"agent_run_id\" is null and \"notifications\".\"release_id\" is null\n        then \"notifications\".\"issue_id\" is not null and \"notifications\".\"event_id\" is not null\n        else \"notifications\".\"issue_id\" is null and \"notifications\".\"event_id\" is null and num_nonnulls(\"notifications\".\"pull_request_event_id\", \"notifications\".\"agent_run_id\", \"notifications\".\"release_id\") = 1\n      end"
+          "value": "case when \"notifications\".\"pull_request_event_id\" is null and \"notifications\".\"agent_run_id\" is null\n        then \"notifications\".\"issue_id\" is not null and \"notifications\".\"event_id\" is not null\n        else \"notifications\".\"issue_id\" is null and \"notifications\".\"event_id\" is null and num_nonnulls(\"notifications\".\"pull_request_event_id\", \"notifications\".\"agent_run_id\") = 1\n      end"
         }
       },
       "isRLSEnabled": false
@@ -4522,53 +4516,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.releases": {
-      "name": "releases",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "version": {
-          "name": "version",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "url": {
-          "name": "url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "releases_version_unique": {
-          "name": "releases_version_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "version"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.repositories": {
       "name": "repositories",
       "schema": "",
@@ -5806,8 +5753,7 @@
         "status",
         "pull_request",
         "agent",
-        "mention",
-        "release"
+        "mention"
       ]
     },
     "public.pull_state": {
