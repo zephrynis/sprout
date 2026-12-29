@@ -39,7 +39,7 @@ claude mcp add --transport http sprout https://sprout.example.com/api/mcp \
   --header "Authorization: Bearer sprout_..."
 ```
 
-The token is shown once. It can do what you can do in that workspace, so treat it like a password.
+The token is shown once. It can do what you can do in that workspace, so treat it like a password. It also sees only what you see: nothing of [private teams](team-access.md) you are not in, and for a guest only their teams.
 
 ## Tools
 

@@ -19,9 +19,10 @@ AI assistants can use the same data through the [MCP server](mcp.md) at `/api/mc
 | --- | --- |
 | `GET /workspaces` | Workspaces the user belongs to |
 | `POST /workspaces/switch` | Point the session at another of them |
-| `GET /members` | People in the current workspace |
-| `DELETE /members/:userId` | Remove a member (owners only) |
-| `GET /invites`, `POST /invites`, `DELETE /invites/:id` | List, create and revoke invite links (owners only) |
+| `GET /members` | People in the current workspace, with their `role`: `owner`, `member` or `guest`. The `email` of others is null for [guests](#private-teams-and-guests) |
+| `PATCH /members/:userId` | Make a member a guest, or a guest a member (`role`). Owners only, and not for owners |
+| `DELETE /members/:userId` | Remove a member or guest (owners only) |
+| `GET /invites`, `POST /invites`, `DELETE /invites/:id` | List, create and revoke invite links (owners only). To invite guests, send the `role` `guest` and the `teamIds` they get, at least one. Without a body, the link is for members |
 | `POST /invites/accept` | Join an invite's workspace as the signed-in user |
 
 ### Admin settings
@@ -98,15 +99,21 @@ Apps such as MCP clients sign in through OAuth 2.1 with PKCE; see the [MCP serve
 
 A token acts as its owner in the workspace it was created in. Requests made with a token cannot manage tokens or switch workspace; those need a browser session.
 
+### Private teams and guests
+
+A team that `isPrivate` can only be seen by the people in it, and a guest sees only the teams they are in. **Whatever someone cannot see does not seem to exist, for owners too.** Lists and counts leave it out, and asking for it answers `404`, or `400` where it is named in a body. That holds for everything below: issues, projects, notifications, pull requests' links and runs of agents.
+
+Guests can work with the issues of their teams. Anything about repositories, pull requests and agents, and creating or changing teams, projects and labels, answers `403`. See [Private teams and guests](team-access.md) for every rule.
+
 ### Teams, statuses, labels and projects
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /teams`, `POST /teams`, `POST /teams/:id/join` | List, create and join teams. Creating takes a `name` and a `key`: the team's ID, 2 to 10 letters and digits, unique in the workspace |
-| `POST /teams/:id/leave` | Leave a team. Its issues, projects and assignments stay as they are. A team whose last member leaves stays too, and can be joined again. Leaving a team you are not in changes nothing |
-| `PATCH /teams/:id` | Change a team's `name`, `icon`, `color` (a hex colour, such as `#22d3ee`) or `closeOnMerge` (whether merging a pull request moves [the issues it closes](pull-requests.md#closing-issues) to Done). The icon is `terminal`, `palette`, `flame`, `lifebuoy`, `coin`, `settings` or `flag`, one emoji, or a `data:` URL (PNG, JPEG or WebP, up to 40 KB). Its `key` cannot be changed |
+| `GET /teams`, `POST /teams`, `POST /teams/:id/join` | List, create and join teams. Creating takes a `name` and a `key`: the team's ID, 2 to 10 letters and digits, unique in the workspace. With `isPrivate`, only the people in it can see it |
+| `POST /teams/:id/leave` | Leave a team. Its issues, projects and assignments stay as they are. A team whose last member leaves stays too, and can be joined again. Leaving a team you are not in changes nothing. A private team keeps its last person who is not a guest: 409 `last_member` |
+| `PATCH /teams/:id` | Change a team's `name`, `icon`, `color` (a hex colour, such as `#22d3ee`), `isPrivate` (only if you are in it) or `closeOnMerge` (whether merging a pull request moves [the issues it closes](pull-requests.md#closing-issues) to Done). The icon is `terminal`, `palette`, `flame`, `lifebuoy`, `coin`, `settings` or `flag`, one emoji, or a `data:` URL (PNG, JPEG or WebP, up to 40 KB). Its `key` cannot be changed. Showing a private team to the workspace needs a browser session, and `confirmPublic: true` if it has issues in a public project: 409 `confirm_public` |
 | `GET /teams/:id/members` | Who is in a team |
-| `PUT /teams/:id/members/:userId`, `DELETE /teams/:id/members/:userId` | Add someone from the workspace to a team, or take them out. With your own ID, `DELETE` leaves the team. Issues stay assigned to whoever leaves |
+| `PUT /teams/:id/members/:userId`, `DELETE /teams/:id/members/:userId` | Add someone from the workspace to a team, or take them out. With your own ID, `DELETE` leaves the team. Issues stay assigned to whoever leaves. The last person of a private team who is not a guest cannot be taken out: 409 `last_member` |
 | `GET /statuses`, `POST /statuses` | List the [statuses](#statuses) of the workspace, in order, and add one (`name` and `category`) at the end of its category. Changing them is for owners only |
 | `PATCH /statuses/:id` | Rename a status (`name`), or move it to another `category` or `position` (its place in the list of the category, counted from 0; at the end if it is left out). The `position` that the API returns only gives the order, and can have gaps |
 | `DELETE /statuses/:id` | Delete a status. Its issues move to the first other one of the category. The last one of a category is refused with 409 |
@@ -114,7 +121,7 @@ A token acts as its owner in the workspace it was created in. Requests made with
 | `GET /projects?teamId=` | List projects with their lead, teams and progress (`issueCount`, `doneCount`). With `teamId`: only projects that belong to that team or have issues in it, counting only its issues |
 | `POST /projects` | Create a project: `name`, and optionally `description`, `status`, `leadId`, `targetDate`, `teamIds` |
 | `GET /projects/:id`, `PATCH /projects/:id` | Read and change one project. `status` is `planned`, `in_progress`, `completed` or `cancelled`. `publicSince` is null unless the project is public |
-| `PUT /projects/:id/public` | Make a project public or private (`isPublic`). Owners only, from a browser session, and only while an administrator allows public projects |
+| `PUT /projects/:id/public` | Make a project public or private (`isPublic`). Owners only, from a browser session, and only while an administrator allows public projects. One whose teams are all private is refused with 409 `private_teams` |
 
 ### Issues
 
@@ -152,7 +159,7 @@ Deleting a parent keeps its sub-issues, without a parent. Finishing all of them 
 
 ### Public projects
 
-Anyone can read these, without a session. They are the only thing that a visitor sees of a workspace, and an issue is there exactly as long as it is in the project. Whatever is not public answers `404`.
+Anyone can read these, without a session. They are the only thing that a visitor sees of a workspace, and an issue is there exactly as long as it is in the project and its team is not private. Whatever is not public answers `404`.
 
 | Method and path | Purpose |
 | --- | --- |
@@ -163,7 +170,7 @@ People are shown by name only. Parents and sub-issues are left out, also from th
 
 ### Pull requests
 
-See [Pull requests](pull-requests.md). Members can read those of the repositories the workspace shows. Whatever acts at the host needs a browser session and the person's own connected account.
+See [Pull requests](pull-requests.md). Everyone but guests can read those of the repositories the workspace shows. Whatever acts at the host needs a browser session and the person's own connected account.
 
 | Method and path | Purpose |
 | --- | --- |

@@ -8,10 +8,11 @@ An open tab can be read without a connection. Changing something needs one: with
 
 | Entity | Who gets it | Notes |
 | --- | --- | --- |
-| `team`, `status`, `label`, `member`, `project`, `issue` | Everyone in the workspace | Issues come without their description |
-| `repository`, `pull` | Everyone in the workspace | What lists show. Every open pull request, the 500 finished ones that changed last, and those your inbox is about |
+| `status`, `label`, `member` | Everyone in the workspace | Guests get no email addresses but their own |
+| `team`, `project`, `issue` | Whoever [sees the team](team-access.md), or one of the project's | Issues come without their description |
+| `repository`, `pull` | Everyone in the workspace except guests | What lists show. Every open pull request, the 500 finished ones that changed last, and those your inbox is about |
 | `notification` | Only the person it is for | The latest 1000 |
-| `run` | Everyone in the workspace | Only that it changed. Pages about agents read it again from its own endpoint |
+| `run` | Everyone except guests who sees the team of its issue | Only that it changed. That one is gone is told to everyone except guests, as its issue is no longer known. Pages about agents read it again from its own endpoint |
 
 An issue's description and timeline, and the top of a pull request's page, are read when someone opens them, and again when their row changes. The rest of that page, such as the conversation, the changes and the checks, and agents' logs are never synced: whether someone may read those is asked at the code host each time. Settings, apart from the list of members, and [public pages](api.md) do not use any of this.
 
@@ -19,7 +20,7 @@ An issue's description and timeline, and the top of a pull request's page, are r
 
 ## How a change is noticed
 
-`apps/api/drizzle/0034_sync.sql` adds two tables and the triggers that fill them. `0035_sync_access.sql` replaces some of them.
+`apps/api/drizzle/0034_sync.sql` adds two tables and the triggers that fill them. `0035_sync_access.sql` and `0037_private_teams.sql` replace some of them.
 
 - `sync_heads` has one row for each workspace, with its `version`. Every transaction that changes something synced raises it by one.
 - `sync_changes` has one row for each item that ever changed, with the version of its latest change. It points at the item and holds nothing of it, so it does not grow with every edit. A deleted item keeps its row for 30 days, marked as deleted. `pruned_to` in `sync_heads` is the highest version that was removed.
@@ -48,9 +49,9 @@ Forgetting this, apart from the lock, fails the API's tests. While they run, a s
 
 - `show` in `entities.ts` decides what of a row a viewer gets, or that they get none of it. It goes by the `Viewer`, which `readViewers` reads in the same snapshot as the rows, and never by what the request was signed in with.
 - A row that changed and is not shown is sent as deleted, so it leaves the copies of those who could see it before. Everyone else hears its id and when it changed, but nothing of it. A row with a `user_id` in `sync_changes` is only mentioned to that person.
-- When what a person may see changes, but the rows do not, a trigger touches `access` for them: `sync_touch(workspace, 'access', person, false, person)`, or `sync_touch(workspace, 'access', workspace, false)` for everyone in it. Whoever has a copy from before that is sent a `reset`, and reads everything again. Today that is a new role, and joining the workspace again.
+- When what a person may see changes, but the rows do not, a trigger touches `access` for them: `sync_touch(workspace, 'access', person, false, person)`, or `sync_touch(workspace, 'access', workspace, false)` for everyone in it. Whoever has a copy from before that is sent a `reset`, and reads everything again. Today that is a new role, joining the workspace again, a team that becomes private or stops being it, and for one person that they are put in a private team or taken out of it, or for a guest any team.
 
-A new rule, such as teams that only some can see, needs all of these:
+[Private teams and guests](team-access.md) are such a rule. The API's own is in `access.ts`, and the `Viewer` has the teams that it lets someone see. Another rule needs all of these:
 
 1. What it goes by in `Viewer` and `readViewers`, such as the ids of the teams someone may see.
 2. The check in `show` of every kind it affects, for the row and for the ids in it, such as a project's `teamIds`. `first` has to leave out the same rows, so that they do not take up its limit.
@@ -71,10 +72,10 @@ All of them need a browser session, and say whom the page shows: `X-Sprout-Viewe
 Everything, read at one moment.
 
 ```json
-{ "schema": 1, "epoch": "…", "version": 41, "rows": { "team": [], "label": [], "member": [], "project": [], "issue": [], "repository": [], "pull": [], "notification": [] } }
+{ "schema": 2, "epoch": "…", "version": 41, "rows": { "team": [], "label": [], "member": [], "project": [], "issue": [], "repository": [], "pull": [], "notification": [] } }
 ```
 
-### `GET /api/sync/changes?since=41&epoch=…&schema=1`
+### `GET /api/sync/changes?since=41&epoch=…&schema=2`
 
 What changed after that version.
 
@@ -84,9 +85,9 @@ What changed after that version.
 
 Entities without changes are left out. Rows are whole and as they are at version `to`, so applying an answer twice does no harm. A client applies one only if `from` is not above the version it has.
 
-It answers `{ "reset": true, "schema": 1 }` if it cannot tell: `since` is older than what was removed or newer than the workspace, too much has changed, the person may see something else than they could then, or `epoch` or `schema` is another one. The client then reads everything again.
+It answers `{ "reset": true, "schema": 2 }` if it cannot tell: `since` is older than what was removed or newer than the workspace, too much has changed, the person may see something else than they could then, or `epoch` or `schema` is another one. The client then reads everything again.
 
-### `GET /api/sync/stream?since=41&epoch=…&schema=1&viewer=…`
+### `GET /api/sync/stream?since=41&epoch=…&schema=2&viewer=…`
 
 The same as server-sent events, for as long as the page is visible.
 

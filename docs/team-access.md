@@ -44,7 +44,7 @@ What someone cannot see **does not seem to exist**: a 404, or the same 400 as fo
 | **Projects of several teams** | A project is visible to whoever sees one of its teams. One with no teams is for everyone except guests. Hidden teams are not named, their issues are not listed or counted, and someone who replaces a project's teams keeps the hidden ones without being told. |
 | **Notifications** | Only people who see the issue get any. The inbox checks again when it is read, because access can end later. Mentions only reach those who see the issue. |
 | **Activity history** | Entries that name a parent in a hidden team are left out. |
-| **Linked pull requests** | An issue shows its pull requests to everyone who sees the issue, guests too. A pull request does not show links to hidden issues, and they cannot be linked or unlinked. |
+| **Linked pull requests** | An issue shows its pull requests (title, state and address) to everyone who sees the issue, guests too, who are sent to the code host for the rest. A pull request does not show links to hidden issues, and they cannot be linked or unlinked. |
 | **API, MCP and tokens** | A token acts as its person, with the role and teams they have at that moment. MCP calls the same API. |
 | **Agent runs and reviews** | A run is visible to those who see its issue's team, also once the issue is deleted. If its starter stops seeing the team, or becomes a guest, the run is ended, and its requests about the issue are refused at once. Reviews belong to a pull request and are visible to everyone except guests. |
 | **Public sharing** | The public page never shows a private team, its issues, or how many there are. A project whose teams are all private cannot be shared, and stops being readable if it was. |

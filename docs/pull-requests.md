@@ -10,7 +10,7 @@ Two kinds of access are kept apart:
 ## Setting it up
 
 1. An administrator adds the service, and an owner connects the workspace to it: see [Integrations](integrations.md).
-2. An owner opens **Workspace settings → Integrations**, chooses **Pull requests** beside the connection, and ticks repositories. Nothing is shown until then. **Every member can then read their pull requests, comments and code, including private ones.**
+2. An owner opens **Workspace settings → Integrations**, chooses **Pull requests** beside the connection, and ticks repositories. Nothing is shown until then. **Every member, but no [guest](team-access.md), can then read their pull requests, comments and code, including private ones.**
 3. Everyone who wants to act connects their own account under **Account settings → Connected accounts**, with **Read and act**. **Only say who I am** is enough for the *To review* and *Created* lists and for notifications.
 
 The first time, Sprout reads open pull requests and those finished in the last 90 days, at most 500 per repository.
