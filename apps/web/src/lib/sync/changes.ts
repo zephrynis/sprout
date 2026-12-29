@@ -5,6 +5,9 @@
 import {
   type CommentBody,
   ConnectionError,
+  type Doc,
+  type DocDraft,
+  type DocPatch,
   type IssueDraft,
   type IssuePatch,
   type Project,
@@ -161,7 +164,7 @@ export function createChanges(copy: Copy, { send, details, findIssue, me, isOnli
   const parentIn = (parent: IssuePatch['parent']) => parent && (findIssue(parent.id ?? parent.key) ?? parent.id ?? parent.key)
 
   /** Shows something under an id made here until the API has given it one. */
-  function create<E extends 'team' | 'label' | 'project', T extends { id: string }>(entity: E, path: string, row: Rows[E], request: { needs?: string[]; body: () => unknown }) {
+  function create<E extends 'team' | 'label' | 'project' | 'doc', T extends { id: string }>(entity: E, path: string, row: Rows[E], request: { needs?: string[]; body: () => unknown }) {
     return change<T, T>({
       about: [row.id],
       creates: row.id,
@@ -322,6 +325,30 @@ export function createChanges(copy: Copy, { send, details, findIssue, me, isOnli
         made: (result) => ({ result }),
       })
     },
+
+    createDoc({ teamId, title }: DocDraft): Promise<Doc> {
+      const at = today()
+      const row = { id: newId(), teamId: copy.real(teamId), title, createdById: me, updatedById: me, createdAt: at, updatedAt: at }
+      return create('doc', '/docs', row, { needs: [teamId], body: () => ({ teamId: copy.real(teamId), title }) })
+    },
+
+    updateDoc(id: string, input: DocPatch): Promise<Doc> {
+      const at = today()
+      return change<Doc, Doc>({
+        about: [id],
+        shows: { effects: [patch('doc', id, () => ({ ...('title' in input ? { title: input.title } : {}), updatedById: me, updatedAt: at }))] },
+        request: () => send<Doc>('PATCH', `/docs/${segment(copy.real(id))}`, input),
+        made: (result) => ({ result }),
+      })
+    },
+
+    deleteDoc: (id: string) =>
+      change<void, void>({
+        about: [id],
+        shows: { effects: [effect('doc', id, () => undefined)] },
+        request: () => send('DELETE', `/docs/${segment(copy.real(id))}`),
+        made: () => ({ result: undefined }),
+      }),
 
     createTeam(input: { name: string; key: string }): Promise<Team> {
       const color = TEAM_COLORS[[...copy.all('team')].length % TEAM_COLORS.length]

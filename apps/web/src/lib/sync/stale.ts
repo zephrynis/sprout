@@ -27,11 +27,13 @@ export function staleAfter({ changed, hasRuns }: Applied, viewer: string, keyOf:
       moved.add(issueId)
     }
   }
+  const docs = new Set(changed.doc.map(({ id }) => id))
   const teams = changed.team as { before?: Rows['team']; after?: Rows['team'] }[]
   const isAnyMoved = teams.some(({ before, after }) => before?.closeOnMerge !== after?.closeOnMerge)
   const isAboutMoved = (pull: Partial<PullRequest> | undefined) => pull?.issues?.some(({ id }) => isAnyMoved || moved.has(id)) ?? false
   return ([kind, part, id]: QueryKey, data?: unknown): boolean =>
     (kind === 'issues' && part === 'detail' && issues.has(id as string)) ||
+    (kind === 'docs' && part === 'detail' && docs.has(id as string)) ||
     (kind === 'pull-requests' && part === 'detail' && (pulls.has(id as string) || isAboutMoved(data as Partial<PullRequest> | undefined))) ||
     (kind === 'agents' && part === viewer && ABOUT_RUNS.includes(id as string) && (hasRuns || pulls.size > 0))
 }

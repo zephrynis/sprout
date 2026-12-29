@@ -1,9 +1,9 @@
 /** What pages use. See `index.ts`. */
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useMemo, useSyncExternalStore } from 'react'
-import { type CommentBody, ConnectionError, type IssueDraft, type IssuePatch, type ProjectInput, type TeamChanges } from '@/lib/api/client'
+import { ApiError, type CommentBody, ConnectionError, type Doc, type DocDraft, type DocPatch, type IssueDraft, type IssuePatch, type ProjectInput, type TeamChanges } from '@/lib/api/client'
 import { type ListedPullRequest, hostAccountQuery } from '@/lib/api/pull-requests'
-import { issueQuery } from '@/lib/api/queries'
+import { docQuery, issueQuery } from '@/lib/api/queries'
 import { queryClient } from '@/lib/query-client'
 import { useSession } from '@/lib/session'
 import type { Issue, WorkspaceStatus } from '@/lib/types'
@@ -12,7 +12,7 @@ import type { SyncChanges } from './changes'
 import { withDetail } from './detail'
 import type { SyncStatus } from './engine'
 import type { Running } from './follow'
-import type { IssueFilter, PullFilter, SyncedIssue } from './views'
+import type { IssueFilter, PullFilter, SyncedDoc, SyncedIssue } from './views'
 
 // ---------------------------------------------------------------------------
 // Reading
@@ -117,6 +117,29 @@ export const useLabels = () => useCopy(({ views }) => views.labels())
 export const useProjects = (teamId?: string) => useCopy(({ views }) => views.projects(teamId))
 /** One project. Null if there is none, and undefined until that is certain. */
 export const useProject = (id: string) => useOne(({ views }) => views.project(id))
+/** The documents of a team, the one that changed last first. Without their text. */
+export const useDocs = (teamId: string) => useCopy(({ views }) => views.docs(teamId))
+
+export interface DocDetail {
+  /** Null if there is none, and undefined until that is certain. */
+  doc: SyncedDoc | null | undefined
+  /** Its text and the revision that is of, once they are read. */
+  text: Pick<Doc, 'content' | 'revision'> | undefined
+  /** Why something is missing that could not be read. */
+  error: Error | null
+  retry: () => void
+}
+
+/** A document for its own page. Its text is read from the API, and again when the document changes. */
+export function useDocDetail(id: string): DocDetail {
+  const status = useSyncStatus()
+  const doc = useOne(({ views }) => views.doc(id))
+  const query = useQuery({ ...docQuery(id), enabled: Boolean(doc) })
+  return doc
+    ? { doc, text: query.data, error: failureOf(query), retry: () => void query.refetch() }
+    : { doc, text: undefined, error: doc === null ? null : status.error, retry }
+}
+
 /** The repositories whose pull requests the workspace shows, by name. */
 export const useRepositories = () => useCopy(({ views }) => views.repositories())
 
@@ -227,6 +250,27 @@ export const useUpdateProject = (id: string) =>
   useChange((changes, input: Partial<ProjectInput>) => changes.updateProject(id, input), 'The project could not be saved. Try again.')
 /** Shows a project to anyone on the internet, or stops that. */
 export const useSetProjectPublic = (id: string) => useChange((changes, isPublic: boolean) => changes.setProjectPublic(id, isPublic))
+
+export const useCreateDoc = () => useChange((changes, draft: DocDraft) => changes.createDoc(draft))
+/** Changes the title or the text of a document. The new text is where pages read it once this is done. */
+export const useUpdateDoc = (id: string) =>
+  useChange(async (changes, input: DocPatch) => {
+    const { queryKey } = docQuery(id)
+    try {
+      const doc = await changes.updateDoc(id, input)
+      // What is on its way may be from before this, or already have what someone else saved after it.
+      const wasReading = queryClient.isFetching({ queryKey }) > 0
+      await queryClient.cancelQueries({ queryKey })
+      queryClient.setQueryData(queryKey, (known) => (known && known.revision > doc.revision ? known : doc))
+      if (wasReading) void queryClient.invalidateQueries({ queryKey })
+      return doc
+    } catch (error) {
+      // Whoever is writing then sees that there is a newer version, and can decide.
+      if (error instanceof ApiError && error.code === 'doc_changed') await queryClient.invalidateQueries({ queryKey })
+      throw error
+    }
+  }, 'The document could not be saved. Try again.')
+export const useDeleteDoc = (id: string) => useChange((changes, _input: void) => changes.deleteDoc(id))
 
 export const useCreateTeam = () => useChange((changes, team: { name: string; key: string }) => changes.createTeam(team))
 export const useJoinTeam = () => useChange((changes, id: string) => changes.joinTeam(id), 'You could not be added to that team. Try again.')

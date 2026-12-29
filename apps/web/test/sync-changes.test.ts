@@ -1,7 +1,7 @@
 /** Changing things: what shows before the API has answered, what stays when it refuses, and what it is sent. */
 import assert from 'node:assert/strict'
 import { after, describe, test } from 'node:test'
-import { everything, issue, label, member, news, openModules, promise, project, settle, status, team } from './sync-helpers.ts'
+import { day, doc, everything, issue, label, member, news, openModules, promise, project, settle, status, team } from './sync-helpers.ts'
 
 const modules = await openModules()
 after(() => modules.close())
@@ -494,5 +494,44 @@ describe('other changes', () => {
     assert.equal(requests[0].path, 'DELETE /issues/1')
     await requests[0].refuse()
     assert.deepEqual([(await change)[0], views.issues()[1], views.notifications(0).length], ['refused', second, 1])
+  })
+})
+
+describe('documents', () => {
+  test('a new one shows in its team at once, and goes by its real id once it has one', async () => {
+    const { views, changes, requests } = open({ member: [member('ada')] })
+    const created = changes.createDoc({ teamId: 'eng', title: 'Handbook' })
+    await settle()
+    assert.deepEqual(views.docs('eng').map(({ id, title, createdBy }: any) => [id, title, createdBy.name]), [['new1', 'Handbook', 'Member ada']])
+    assert.deepEqual([requests[0].path, requests[0].body], ['POST /docs', { teamId: 'eng', title: 'Handbook' }])
+    await requests[0].answer(doc('real', { title: 'Handbook' }))
+    assert.equal((await created).id, 'real')
+    assert.deepEqual(views.docs('eng').map(({ id }: any) => id), ['real'])
+    assert.equal(views.doc('new1').id, 'real')
+  })
+
+  test('one that is changed moves to the top, and back if that is refused', async () => {
+    const { views, changes, requests, outcome } = open({ member: [member('ada'), member('ben')], doc: [doc('a', { updatedById: 'ben' }), doc('b', { updatedAt: day(2) }), doc('c', { teamId: 'des' })] })
+    const order = () => views.docs('eng').map(({ id }: any) => id)
+    assert.deepEqual(order(), ['b', 'a'])
+    const result = outcome(changes.updateDoc('a', { content: 'Text', baseRevision: 3 }))
+    await settle()
+    assert.deepEqual(order(), ['a', 'b'])
+    assert.equal(views.doc('a').updatedBy.id, 'ada')
+    assert.deepEqual([requests[0].path, requests[0].body], ['PATCH /docs/a', { content: 'Text', baseRevision: 3 }])
+    await requests[0].refuse(refusal('doc_changed', 409))
+    assert.equal((await result)[0], 'refused')
+    assert.deepEqual(order(), ['b', 'a'])
+    assert.equal(views.doc('a').updatedBy.id, 'ben')
+  })
+
+  test('one that is deleted is gone at once, and there again if that fails', async () => {
+    const { views, changes, requests, outcome } = open({ doc: [doc('a')] })
+    const result = outcome(changes.deleteDoc('a'))
+    await settle()
+    assert.equal(views.doc('a'), null)
+    await requests[0].refuse()
+    await result
+    assert.equal(views.doc('a').title, 'Doc a')
   })
 })

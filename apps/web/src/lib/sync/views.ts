@@ -31,6 +31,13 @@ export interface IssueFilter {
   projectId?: string
 }
 
+/** A document without its text. */
+export interface SyncedDoc extends Omit<Rows['doc'], 'createdById' | 'updatedById'> {
+  /** Null if they are no longer in the workspace. */
+  createdBy: Named | null
+  updatedBy: Named | null
+}
+
 export interface PullFilter {
   view: PullView
   states: PullRequestState[]
@@ -228,6 +235,14 @@ export function createViews(copy: Copy) {
     })
   }
 
+  /** The one that changed last first. */
+  const docs = () =>
+    list<SyncedDoc>('docs', ['doc', 'member'], () =>
+      [...copy.all('doc')]
+        .sort((a, b) => compareText(b.updatedAt, a.updatedAt) || compareText(b.id, a.id))
+        .map(({ createdById, updatedById, ...doc }) => ({ ...doc, createdBy: nameOf('member', createdById), updatedBy: nameOf('member', updatedById) })),
+    )
+
   const keysOf = (ids: string[]) => ids.flatMap((id) => rows.get(id)?.key ?? []).sort(compareText)
 
   /** Every pull request whose repository is shown, last changed first. */
@@ -373,6 +388,8 @@ export function createViews(copy: Copy) {
     labels: (): Named[] => list('labels', ['label'], () => [...copy.all('label')].sort(byName)),
     projects,
     project: (id: string): Project | null => projects().find((project) => project.id === copy.real(id)) ?? null,
+    docs: (teamId: string): SyncedDoc[] => list(`docs ${teamId}`, ['doc', 'member'], () => docs().filter((doc) => doc.teamId === copy.real(teamId))),
+    doc: (id: string): SyncedDoc | null => docs().find((doc) => doc.id === copy.real(id)) ?? null,
     repositories: (): Rows['repository'][] => list('repositories', ['repository'], () => [...copy.all('repository')].sort(byName)),
     pullRequests,
     pullRequest: (id: string): ListedPullRequest | undefined => pulls().find((pull) => pull.id === id),

@@ -447,6 +447,29 @@ export interface Project extends ProjectOverview {
   teams: (Named & { key: string })[]
 }
 
+/** What a team has written down. Its text is only read when it is opened. */
+export interface Doc {
+  id: string
+  teamId: string
+  title: string
+  createdById: string | null
+  updatedById: string | null
+  createdAt: string
+  updatedAt: string
+  /** Markdown. */
+  content: string
+  /** Goes up whenever the content changes. */
+  revision: number
+}
+
+export interface DocDraft {
+  teamId: string
+  title: string
+}
+
+/** New content goes with the revision it was written on top of, and is refused with `doc_changed` if there is a newer one. */
+export type DocPatch = { title: string } | { content: string; baseRevision: number }
+
 export type PublicTeam = Omit<Team, 'joined' | 'closeOnMerge'>
 export type TeamChanges = Partial<Pick<Team, 'name' | 'icon' | 'color' | 'closeOnMerge'>>
 
@@ -921,6 +944,8 @@ export const api = {
   },
 
   getIssue: async (key: string) => toIssue(await request<WireIssue>('GET', `/issues/${segment(key)}`)),
+
+  getDoc: (id: string) => request<Doc>('GET', `/docs/${segment(id)}`),
 
   getNotificationSettings: () => request<NotificationSettings>('GET', '/account/notifications'),
   updateNotificationSettings: (changes: Partial<NotificationSettings>) =>
