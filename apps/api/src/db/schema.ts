@@ -1141,7 +1141,7 @@ export const agentRunPreviews = pgTable(
     wanted: jsonb().$type<WantedRun>().notNull(),
     /** A hash of everything that starting it agrees to. With another one by now, it has to be looked at again. */
     fingerprint: text().notNull(),
-    /** Goes to the app with the question to its user, and comes back with the answer. The assistant never sees it. */
+    /** No longer used. The version before still reads it while an upgrade is going on, so a later release can drop it. */
     confirmation: uuid().notNull().defaultRandom(),
     expiresAt: timestamp({ withTimezone: true }).notNull(),
     createdAt: createdAt(),

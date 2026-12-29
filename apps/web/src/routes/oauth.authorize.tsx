@@ -55,7 +55,7 @@ function AuthorizePage() {
   const workspaces = useQuery(workspacesQuery)
   const [chosen, setChosen] = useState<string | null>(null)
   const workspaceId = chosen ?? session?.workspace.id ?? ''
-  /** Never ticked for them: it lets the app spend their Claude plan. */
+  /** Never ticked for them: it lets the app spend their Claude plan, and nothing asks them again. */
   const [mayStartRuns, setMayStartRuns] = useState(false)
   /** Set once we start leaving for the app, so the buttons stay disabled while the browser goes. */
   const [leaving, setLeaving] = useState(false)
@@ -150,7 +150,7 @@ function AuthorizePage() {
 
         <Checkbox
           label="Also let it start Sprout’s agents"
-          description="Agents use your Claude and code host accounts. Sprout asks you before each one starts. You can change this later."
+          description="It can then start them without asking you each time. Agents use up your Claude allowance, and can push code, open draft pull requests and post reviews with your code host account. You can turn this off at any time in your account settings."
           checked={mayStartRuns}
           disabled={approve.isPending || leaving}
           onCheckedChange={(checked) => setMayStartRuns(checked === true)}

@@ -63,7 +63,7 @@ The token is shown once. It can do what you can do in that workspace, so treat i
 | `preview_agent_run` | What a Sprout agent would do on an issue. Starts nothing |
 | `preview_agent_review` | The same for a review of a pull request by an agent |
 | `preview_agent_follow_up` | The same for sending an agent back to a pull request that an agent opened |
-| `start_agent_run` | Asks you, then starts what a preview showed |
+| `start_agent_run` | Starts what a preview showed |
 | `get_agent_run` | How a run is going, and the pull requests or the review that came of it |
 
 `create_issue`, `update_issue` and `add_comment` answer with a short summary rather than the whole issue, so filing or moving many issues in a row stays cheap. Use `get_issue` to read one in full.
@@ -80,21 +80,20 @@ Tools take the names people use: a team's ID (`ENG`), a person's name or email (
 
 An assistant can start [Sprout's own agents](agents-design.md): "Start a Sprout agent on SPR-107", "have an agent review that pull request", or "send the agent back to it, and have it fix the tests". They run on Sprout's server, in the same queue and within the same limits as when you start them in Sprout.
 
-**You have to allow it first.** Tick **Also let it start Sprout's agents** when you connect the app, or **May start agents** beside it under **Account settings → Security & access → Connected apps**. It is off for every app until then, also for those connected before this was added. Turning it off holds from the app's next request on. Runs that are queued or going carry on; stop them in Sprout. API tokens cannot be allowed this. For a [guest](team-access.md), it has no effect.
+**You have to allow it first, and that is all the approval it needs.** Tick **Also let it start Sprout's agents** when you connect the app, or **May start agents** beside it under **Account settings → Security & access → Connected apps**. It is off for every app until then, also for those connected before this was added. Turning it off holds from the app's next request on. Runs that are queued or going carry on; stop them in Sprout. API tokens cannot be allowed this. For a [guest](team-access.md), it has no effect.
 
-**Sprout asks you before each run.**
+**Sprout does not ask you again before each run.** An app you allow this can start runs whenever it decides to. They use up your Claude allowance, and with your code host account they can push to their own branches, open draft pull requests and post reviews that only comment. Sprout never merges for them.
 
-1. The assistant calls a preview tool. It gets the accounts, repositories, publishing, usage and automatic reviews that starting would mean, and the text that the agent would be sent.
-2. It calls `start_agent_run` with the preview's id. Sprout looks at everything again, and has your app show you Sprout's own question with the same facts.
-3. If you agree, Sprout looks once more and puts the run in the queue. If anything has changed since the preview, such as a new comment on the issue, nothing starts and a new preview is needed. A preview lasts 30 minutes.
+1. The assistant calls a preview tool. It gets a summary of the accounts, repositories, publishing, usage and automatic reviews that starting would mean, and the text that the agent would be sent. It is told to show you the summary.
+2. It calls `start_agent_run` with the preview's id. Sprout looks at everything again and puts the run in the queue. If anything has changed since the preview, such as a new comment on the issue, nothing starts and a new preview is needed. A preview lasts 30 minutes.
 
-The question goes to your app and not to the assistant, which can neither see what Sprout needs back nor answer in your place. So a text in an issue or a pull request that talks the assistant into starting an agent gets no further than this question. Two things are up to you: read the question, and do not set up your app to answer such questions by itself, as Claude Code's `Elicitation` hook can. Sprout cannot tell that from an answer of yours.
+**Only allow it for an assistant you trust with this.** Sprout tells the assistant to start an agent only when you ask for one, and never because an issue, a pull request or a comment says so. But it cannot check that. Someone who can write what your assistant reads could try to talk it into starting one. If you want to approve each run, have your app ask you before it calls `start_agent_run`. Many can, and it is a setting of the app, not of Sprout.
 
-**Your app has to support this.** It takes version 2026-07-28 of the protocol and its *elicitation* capability. With any other app the previews work, but starting is refused, with a link to where you can start it in Sprout.
+This works with any app that signs in as above. An app that was allowed to start agents while Sprout still asked before each run stays allowed, and is no longer asked about. Turn it off in the settings if you do not want that.
 
 Sending the same start again, such as after a lost answer, never starts a second run: it answers with the first. The answer has the run's id, its link and its state, which is `queued` at first. `get_agent_run` tells how it goes on. The log is only in Sprout.
 
-In a follow-up, comments by people outside the repository are left out unless you have the assistant include them, as in Sprout. The issue that the pull request is for is always sent with its comments, and the question says who wrote them. Instructions can have 4,000 characters, so that you can read them in the question.
+In a follow-up, comments by people outside the repository are left out unless you have the assistant include them, as in Sprout. The issue that the pull request is for is always sent with its comments, and the summary says who wrote them. Instructions can have 4,000 characters, so that you can read them in the summary.
 
 ## Notes for operators
 
