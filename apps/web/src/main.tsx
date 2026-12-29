@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { ViewerGate } from '@/components/shell/viewer-gate'
 import { queryClient } from '@/lib/query-client'
 import { onDoubt, showLastSession } from '@/lib/sync/browser'
+import { startTheme } from '@/lib/theme'
 import { createDoubt, watchViewer } from '@/lib/viewer-change'
 import { routeTree } from './routeTree.gen'
 import './index.css'
@@ -25,6 +26,8 @@ declare module '@tanstack/react-router' {
     router: typeof router
   }
 }
+
+startTheme()
 
 const opened = router.matchRoutes(router.latestLocation)
 if (opened.some(({ routeId }) => routeId === '/_app')) showLastSession()

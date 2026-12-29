@@ -1,5 +1,5 @@
 /** Reads a whole workspace for one viewer, or what changed in it since a version. Each read is of one moment. */
-import { and, asc, eq, gt, inArray } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, isNull, or } from 'drizzle-orm'
 import { db } from '../db/client.ts'
 import { sessions, syncChanges, syncHeads } from '../db/schema.ts'
 import { ENTITIES, type Entity, KINDS, type Person, type Reader, SYNC_SCHEMA, type Viewer, readViewer, readViewers } from './entities.ts'
@@ -59,7 +59,7 @@ export async function readAll(tx: Reader, person: Person) {
 }
 
 /** Null if it cannot be told: the version is older than what was removed or newer than the workspace, or too much changed. */
-export async function readBatch(tx: Reader, workspaceId: string, since: number): Promise<Batch | null> {
+export async function readBatch(tx: Reader, workspaceId: string, since: number, onlyFor?: string): Promise<Batch | null> {
   const head = await readHead(tx, workspaceId)
   if (!head || since < head.prunedTo || since > head.version) return null
   const batch: Batch = { from: since, to: head.version, epoch: head.epoch, changes: [], loaded: {} }
@@ -67,7 +67,7 @@ export async function readBatch(tx: Reader, workspaceId: string, since: number):
   const changes = await tx
     .select({ entity: syncChanges.entity, id: syncChanges.entityId, userId: syncChanges.userId, version: syncChanges.version, deleted: syncChanges.deleted })
     .from(syncChanges)
-    .where(and(eq(syncChanges.workspaceId, workspaceId), gt(syncChanges.version, since)))
+    .where(and(eq(syncChanges.workspaceId, workspaceId), gt(syncChanges.version, since), onlyFor === undefined ? undefined : or(isNull(syncChanges.userId), eq(syncChanges.userId, onlyFor))))
     .orderBy(asc(syncChanges.version))
     .limit(MAX_CHANGES + 1)
   if (changes.length > MAX_CHANGES) return null
@@ -108,7 +108,7 @@ export function showBatch({ from: start, to, changes, loaded }: Batch, viewer: V
 export async function readChange(tx: Reader, person: Person, since: Point): Promise<Change | Reset | null> {
   const viewer = await readViewer(tx, person)
   if (!viewer) return null
-  const batch = await readBatch(tx, viewer.workspaceId, since.version)
+  const batch = await readBatch(tx, viewer.workspaceId, since.version, viewer.userId)
   return batch && batch.epoch === since.epoch ? showBatch(batch, viewer) : RESET
 }
 

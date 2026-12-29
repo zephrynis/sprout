@@ -1,5 +1,5 @@
 {
-  "id": "c02b4345-ac7a-453c-893e-c8e0856996ad",
+  "id": "f185cf2b-27d7-42e9-aad6-0c28e72c71a9",
   "prevId": "99c7ae9e-c23e-4775-8a2e-08dd7fe14ac7",
   "version": "7",
   "dialect": "postgresql",
@@ -1957,32 +1957,6 @@
         },
         "allow_public_projects": {
           "name": "allow_public_projects",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "check_for_releases": {
-          "name": "check_for_releases",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        },
-        "releases_checked_at": {
-          "name": "releases_checked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "latest_release": {
-          "name": "latest_release",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "latest_release_is_news": {
-          "name": "latest_release_is_news",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,
@@ -5365,6 +5339,51 @@
           ]
         }
       },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.user_preferences": {
+      "name": "user_preferences",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "theme": {
+          "name": "theme",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "imported_theme": {
+          "name": "imported_theme",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "user_preferences_user_id_users_id_fk": {
+          "name": "user_preferences_user_id_users_id_fk",
+          "tableFrom": "user_preferences",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false

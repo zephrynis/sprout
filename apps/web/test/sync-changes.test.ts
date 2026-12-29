@@ -67,6 +67,21 @@ function open(rows: Record<string, unknown[]> = {}) {
 const wire = (id: string, more = {}) => ({ ...issue(id), description: '', assignee: null, project: null, labels: [], parent: null, subIssueCount: 0, subIssueDoneCount: 0, activity: [], ...more })
 
 describe('a change', () => {
+  test('to the theme shows at once, and goes back if it is refused', async () => {
+    const [nord, ayu] = ['nord', 'ayu'].map((id) => ({ id, name: id, type: 'dark' }))
+    const { copy, changes, requests, outcome } = open()
+    const own = () => copy.get('preferences', 'ada')
+    void changes.setPreferences({ theme: nord, importedTheme: nord })
+    assert.deepEqual(own(), { id: 'ada', theme: nord, importedTheme: nord })
+    const second = outcome(changes.setPreferences({ theme: ayu }))
+    assert.deepEqual(own(), { id: 'ada', theme: ayu, importedTheme: nord })
+    await settle()
+    await requests[0].answer(null)
+    await requests[1].refuse()
+    assert.equal((await second)[0], 'refused')
+    assert.deepEqual(own(), { id: 'ada', theme: nord, importedTheme: nord })
+  })
+
   test('shows at once, and stays until the copy has it, without the old value coming back', async () => {
     const { copy, changes, requests, show, waits } = open({ issue: [issue('1')] })
     const seen: string[] = []

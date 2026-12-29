@@ -294,7 +294,7 @@ describe('what is read again', () => {
 test('after any changes in any order, the copy is what the API has, and pages see the same as if they had just loaded', () => {
   for (let seed = 1; seed <= 25; seed++) {
     const random = createRandom(seed)
-    const tables: Record<string, Map<string, any>> = Object.fromEntries(Object.keys(everything().rows).map((name) => [name, new Map()]))
+    const tables: Record<string, Map<string, any>> = Object.fromEntries(Object.keys(everything().rows).filter((name) => name !== 'preferences').map((name) => [name, new Map()]))
     /** For each version, what it changed. */
     const log: { entity: string; id: string }[] = []
     const known = (entity: string) => [...tables[entity].keys()]

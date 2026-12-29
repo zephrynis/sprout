@@ -117,12 +117,14 @@
 }
 
 .page {
-  /* These pages keep the foundation's own accent; the deeper one is for white labels on solid fills, which they lack. */
-  --accent: oklch(60% .19 258);
-  --accent-subtle: color-mix(in oklab, oklch(60% .19 258) 22%, transparent);
   --field-height: 38px;
   --field-surface: var(--surface-raised);
   overflow-wrap: anywhere;
+}
+/* These pages keep the foundation's own accent; the deeper one is for white labels on solid fills, which they lack. */
+:where(:global(:root[data-theme="dark"]:not([data-accent]))) .page {
+  --accent: oklch(60% .19 258);
+  --accent-subtle: color-mix(in oklab, oklch(60% .19 258) 22%, transparent);
 }
 .page select {
   width: 100%;

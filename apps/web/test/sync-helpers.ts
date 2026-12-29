@@ -38,8 +38,8 @@ export const pull = (id: string, more = {}) => ({
 })
 export const news = (id: string, more = {}) => ({ id, type: 'assignment', read: false, createdAt: day(1), issueId: '1', eventId: 'event', actor: { id: 'ada', name: 'Ada' }, agentRunId: null, isReply: false, target: null, excerpt: null, ...more })
 
-const NONE = { team: [], status: ['backlog', 'todo', 'in_progress', 'done'].map((id) => status(id)), label: [], member: [], project: [], issue: [], repository: [], pull: [], notification: [] }
-export const everything = (rows: Record<string, unknown[]> = {}, { version = 10, epoch = 'first', schema = 2 } = {}) => ({ schema, epoch, version, rows: { ...NONE, ...rows } })
+const NONE = { team: [], status: ['backlog', 'todo', 'in_progress', 'done'].map((id) => status(id)), label: [], member: [], project: [], issue: [], repository: [], pull: [], notification: [], preferences: [] }
+export const everything = (rows: Record<string, unknown[]> = {}, { version = 10, epoch = 'first', schema = 3 } = {}) => ({ schema, epoch, version, rows: { ...NONE, ...rows } })
 
 /** Lets everything run that does not wait for time to pass. */
 export const settle = async () => {

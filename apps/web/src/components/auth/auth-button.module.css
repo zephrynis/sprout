@@ -14,12 +14,20 @@
   background: color-mix(in oklab, var(--accent) 32%, var(--surface));
   color: color-mix(in oklab, var(--link-accent) 70%, var(--foreground));
 }
+:root[data-accent="theme"] .button.button.button[data-main] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
 .button:disabled {
   opacity: 0.5;
 }
 @media (hover: hover) and (pointer: fine) {
   .button:hover:not(:disabled) {
     filter: brightness(1.2);
+  }
+  :root[data-theme="light"] .button:hover:not(:disabled) {
+    filter: brightness(.95);
   }
 }
 @media (max-width: 479px) {
