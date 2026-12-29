@@ -11,7 +11,7 @@ import { type Running, followSession } from './follow'
 import { createLastSession } from './last-session'
 import { type Changes, type Everything, type Position, type Reset, SCHEMA } from './rows'
 import { deleteSaved, openSaved } from './saved'
-import { readAgain } from './stale'
+import { hasNewRole, readAgain } from './stale'
 import { createViews } from './views'
 
 const PATIENCE = 30_000
@@ -106,7 +106,13 @@ function create(viewer: string, onChange: () => void): Running {
     loadAnew,
     onLost: () => raiseDoubt(),
     onLeft: () => void deleteSaved(findStorage(), (one) => one === viewer),
-    onApplied: (applied) => void readAgain(queryClient, viewer, applied, (id) => copy.get('issue', id)?.key),
+    onApplied(applied) {
+      void readAgain(queryClient, viewer, applied, (id) => copy.get('issue', id)?.key)
+      // What the page offers goes by the role in the session.
+      if (hasNewRole(applied, queryClient.getQueryData(sessionQuery.queryKey))) {
+        void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, refetchType: 'all' })
+      }
+    },
     onStatus: onChange,
   })
 

@@ -77,7 +77,7 @@ test('hooks have nothing until the copy is there, and then need no request', asy
   assert.equal(draw(hooks.useSyncStatus).state, 'loading')
   answers.set('GET /auth/session', session)
   answers.set('GET /sync/bootstrap', everything({
-    team: [team('eng', { nextIssueNumber: 3 })], member: [member('ada')], issue: [issue('1', { assigneeId: 'ada' }), issue('2', { parentId: '1' })],
+    team: [team('eng', { nextIssueNumber: 3 })], member: [member('ada', { role: 'owner' })], issue: [issue('1', { assigneeId: 'ada' }), issue('2', { parentId: '1' })],
     repository: [repository('web')], pull: [pull('a', { issueIds: ['1'], author: { id: '7', name: 'ada-l' } })],
   }))
   await queryClient.fetchQuery(sessionQuery)
@@ -164,10 +164,20 @@ test('a new issue is there by its own id before it is saved, with its descriptio
   assert.equal(sync.running().copy.isWaiting(), false)
 })
 
+test('the session is read again when whoever is signed in gets another role, and not for anyone else', async () => {
+  const { useIsGuest } = await modules.load('session.ts')
+  assert.equal(draw(useIsGuest), false)
+  answers.set('GET /auth/session', { ...session, role: 'guest' })
+  streams.at(-1)!.send('change', { from: 13, to: 14, rows: { member: [member('ada', { role: 'guest' }), member('ben')] } })
+  await settle()
+  assert.deepEqual(asked.map(({ path }) => path), ['GET /auth/session'])
+  assert.equal(draw(useIsGuest), true)
+})
+
 test('what was saved is there after a reload, and gone after signing out', async () => {
   await settle()
   assert.deepEqual(storage.names(), ['sprout.sync.ada.team'])
-  assert.deepEqual(storage.rows('sprout.sync.ada.team', 'state')[0].version, 13)
+  assert.deepEqual(storage.rows('sprout.sync.ada.team', 'state')[0].version, 14)
   assert.equal(JSON.parse(stored.get('sprout.session')!).user.id, 'ada')
   await sync.leave()
   await settle()

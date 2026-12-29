@@ -1,5 +1,6 @@
 /** What is not in the copy and still has to be read again when something in it changes. */
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
+import type { Session } from '@/lib/api/client'
 import type { PullRequest } from '@/lib/api/pull-requests'
 import type { Applied } from './copy'
 import type { Rows } from './rows'
@@ -34,6 +35,13 @@ export function staleAfter({ changed, hasRuns }: Applied, viewer: string, keyOf:
     (kind === 'issues' && part === 'detail' && issues.has(id as string)) ||
     (kind === 'pull-requests' && part === 'detail' && (pulls.has(id as string) || isAboutMoved(data as Partial<PullRequest> | undefined))) ||
     (kind === 'agents' && part === viewer && ABOUT_RUNS.includes(id as string) && (hasRuns || pulls.size > 0))
+}
+
+/** Whether whoever is signed in has another role by now than their session says. */
+export function hasNewRole({ changed }: Applied, session: Session | null | undefined) {
+  const members = changed.member as { id: string; after?: Rows['member'] }[]
+  const role = members.find(({ id }) => id === session?.user.id)?.after?.role
+  return role !== undefined && role !== session?.role
 }
 
 export async function readAgain(client: QueryClient, viewer: string, applied: Applied, keyOf: (issueId: string) => string | undefined) {

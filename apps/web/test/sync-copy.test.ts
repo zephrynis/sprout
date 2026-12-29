@@ -9,7 +9,7 @@ after(() => modules.close())
 const { createCopy } = await modules.load('sync/copy.ts')
 const { createViews } = await modules.load('sync/views.ts')
 const { compareText } = await modules.load('sync/order.ts')
-const { readAgain, staleAfter } = await modules.load('sync/stale.ts')
+const { hasNewRole, readAgain, staleAfter } = await modules.load('sync/stale.ts')
 const { withDetail } = await modules.load('sync/detail.ts')
 
 function open(rows: Record<string, unknown[]> = {}) {
@@ -279,6 +279,17 @@ describe('what is read again', () => {
     assert.deepEqual([answers.length, observer.getCurrentResult().data], [2, 'after'])
     stop()
     client.clear()
+  })
+  test('the session, once whoever is signed in has another role than it says', () => {
+    const { copy } = open({ member: [member('ada', { role: 'member' }), member('ben', { role: 'member' })] })
+    const session = (role: string) => ({ user: { id: 'ada' }, role })
+    const others = copy.apply({ from: 10, to: 11, rows: { member: [member('ben', { role: 'guest' })] } })
+    assert.equal(hasNewRole(others, session('member')), false)
+    const own = copy.apply({ from: 11, to: 12, rows: { member: [member('ada', { role: 'guest' })] } })
+    assert.deepEqual([session('member'), session('guest'), null].map((one) => hasNewRole(own, one)), [true, false, false])
+    // As after a change of access, when everything is read anew.
+    const all = copy.replace(everything({ member: [member('ada', { role: 'member' })] }))
+    assert.deepEqual([session('member'), session('guest')].map((one) => hasNewRole(all, one)), [false, true])
   })
   test('not what a code host is asked, or the log', () => {
     const isStale = staleAfter(open(rows).copy.apply({ from: 10, to: 11, touched: { run: ['x'] } }), 'ada.team', () => undefined)
