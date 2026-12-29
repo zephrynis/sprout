@@ -43,15 +43,22 @@ export function IssuesPage({
   const [creating, setCreating] = useState<{ status?: IssueStatus } | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const { mutateAsync: updateIssue } = useUpdateListedIssue()
-  /** The issues whose last change on the board could not be saved. */
+  /** The issues with a change on the board that could not be saved, and that no newer change has replaced. */
   const [failed, setFailed] = useState<string[]>([])
+  /** The newest change to each field of each issue. */
+  const newest = useRef(new Map<string, IssuePatch>())
 
   // Kept here, not in the board, which goes away when a change leaves no issue that matches the filters. Each change
   // has its own promise, as the mutation itself only tells about the latest one.
   function change(key: string, patch: IssuePatch) {
     const others = (keys: string[]) => keys.filter((other) => other !== key)
+    const fields = Object.keys(patch).map((field) => `${key} ${field}`)
+    for (const field of fields) newest.current.set(field, patch)
     setFailed(others)
-    updateIssue({ key, patch }).catch(() => setFailed((keys) => [...others(keys), key]))
+    updateIssue({ key, patch }).catch(() => {
+      // A failure matters only if it is seen: not if the same field was changed again in the meantime.
+      if (fields.some((field) => newest.current.get(field) === patch)) setFailed((keys) => [...others(keys), key])
+    })
   }
 
   // "/" jumps to search, as on Projects.

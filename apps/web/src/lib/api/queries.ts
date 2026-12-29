@@ -1,5 +1,4 @@
-import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { Issue } from '@/lib/types'
+import { type QueryClient, mutationOptions, queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   type AgentAccounts,
   type CommentBody,
@@ -14,6 +13,14 @@ import {
   type ProjectInput,
   api,
 } from './client'
+import {
+  ISSUE_LISTS,
+  type ListedIssueChange,
+  finishChange,
+  hasPendingChanges,
+  startChange,
+  waitForTurn,
+} from './listed-issue-changes'
 
 export const sessionQuery = queryOptions({
   queryKey: ['session'],
@@ -501,45 +508,35 @@ export function useUpdateIssue(key: string) {
 
 /**
  * Changes an issue from a list, where many issues are on screen at once. The change shows
- * in every loaded list straight away, and is undone if saving fails.
+ * in every loaded list straight away, and is undone if saving fails. Changes to the same
+ * issue are saved one after another.
  */
 export function useUpdateListedIssue() {
   const queryClient = useQueryClient()
-  const lists = { queryKey: ['issues', 'list'] }
-  return useMutation({
-    mutationFn: ({ key, patch }: { key: string; patch: IssuePatch }) => api.updateIssue(key, patch),
-    onMutate: async ({ key, patch }) => {
-      await queryClient.cancelQueries(lists)
-      const previous = queryClient.getQueriesData<Issue[]>(lists)
-      queryClient.setQueriesData<Issue[]>(lists, (issues) =>
-        issues?.map((issue) => (issue.key === key ? { ...issue, ...patch } : issue)),
-      )
-      return { previous }
+  return useMutation(listedIssueMutation(queryClient, api.updateIssue))
+}
+
+/** Apart from the hook for the tests. */
+export const listedIssueMutation = (queryClient: QueryClient, save: typeof api.updateIssue) =>
+  mutationOptions({
+    mutationFn: async (change: ListedIssueChange) => {
+      await waitForTurn(queryClient, change)
+      return save(change.key, change.patch)
     },
-    // Puts back only what this change touched, as other changes can have been made since.
-    onError: (_error, { key, patch }, context) => {
-      for (const [queryKey, before] of context?.previous ?? []) {
-        const was = before?.find((issue) => issue.key === key)
-        if (!was) continue
-        const undo: Partial<Issue> = Object.fromEntries(
-          Object.keys(patch).map((field) => [field, was[field as keyof Issue]]),
-        )
-        queryClient.setQueryData<Issue[]>(queryKey, (issues) =>
-          issues?.map((issue) => (issue.key === key ? { ...issue, ...undo } : issue)),
-        )
-      }
-    },
-    onSuccess: (issue) => {
+    onMutate: (change) => startChange(queryClient, change),
+    onError: (_error, change) => finishChange(queryClient, change, false),
+    onSuccess: (issue, change) => {
+      finishChange(queryClient, change, true)
       queryClient.setQueryData(issueQuery(issue.key).queryKey, issue)
       void refreshOtherIssues(queryClient, issue.key)
     },
     // Not waited for: a failure should be known at once, not after a refetch that may well fail too.
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ['projects'] })
-      void queryClient.invalidateQueries(lists)
+      // The last change to be saved does this for all of them, as the answer would hide the others until then.
+      if (!hasPendingChanges(queryClient)) void queryClient.invalidateQueries(ISSUE_LISTS)
     },
   })
-}
 
 export function useDeleteIssue(key: string) {
   const queryClient = useQueryClient()
