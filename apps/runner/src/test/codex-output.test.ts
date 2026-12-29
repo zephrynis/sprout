@@ -1,8 +1,10 @@
 /** Lines as Codex 0.180.0 printed them, cut to the fields that matter. codex.test.ts runs the program itself. */
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import { codexReader } from '../codex/output.ts'
-import { turnCounter } from '../codex/work.ts'
+import { eachLine, turnCounter } from '../codex/work.ts'
 import { withoutColors } from '../docker/docker.ts'
 import { maxEventText } from '../runner.ts'
 
@@ -41,6 +43,23 @@ test('reads what was said and which commands ran', () => {
       { event: { kind: 'command', command: 'x', exitCode: 1, output: 'timed out' } },
     ],
   )
+})
+
+test('keeps an event whole, whatever it quotes and however it arrives', async () => {
+  const printed = [say('One\u2028two\u2029three é'), use('run', { command: 'cat a' }, 'Exit code: 0\nx\u2028y')].map((entry) => JSON.stringify(entry))
+  const bytes = Buffer.from(`${printed[0]}\n\n${printed[1]}`)
+  for (const size of [1, 7, bytes.length]) {
+    const chunks = Array.from({ length: Math.ceil(bytes.length / size) }, (_, i) => bytes.subarray(i * size, (i + 1) * size))
+    const lines: string[] = []
+    const stream = Readable.from(chunks, { objectMode: false })
+    eachLine(stream, (line) => lines.push(line))
+    await once(stream, 'close')
+    assert.deepEqual(lines, [printed[0], '', printed[1]])
+    assert.deepEqual(read(...lines), [
+      { event: { kind: 'message', text: 'One\u2028two\u2029three é' } },
+      { event: { kind: 'command', command: 'cat a', exitCode: 0, output: 'x\u2028y' } },
+    ])
+  }
 })
 
 test('hides what looks like a key, and splits a long message', () => {

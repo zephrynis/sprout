@@ -37,6 +37,7 @@ import {
   signInCodeSchema,
   signInMethodSchema,
   stageSchema,
+  toLine,
   workInputSchema,
 } from '../input.ts'
 import {
@@ -508,7 +509,7 @@ export class DockerRunner implements Runner {
     parse(signInCodeSchema, code)
     const container = await this.#signInContainer(id)
     if ((await this.#signInState(container)) !== 'waiting') throw new RunnerError('conflict', 'This sign-in has ended.')
-    await this.#write(container.Id, code)
+    await this.#write(container.Id, `${code}\n`)
   }
 
   async cancelSignIn(id: SignInId) {
@@ -1100,7 +1101,7 @@ export class DockerRunner implements Runner {
   }
 
   async #deliver(gateway: string, answer: GatewayAnswer) {
-    await ifThere(this.#write(gateway, JSON.stringify(answer)))
+    await ifThere(this.#write(gateway, toLine(answer)))
   }
 
   /** Turns down what makes no sense, so that it never reaches the API. */
@@ -1577,7 +1578,7 @@ export class DockerRunner implements Runner {
       await this.#engine.startContainer(id)
       // Starting can take long, too. Without its input it has done nothing yet.
       mustBeInTime(deadline)
-      stream.end(`${JSON.stringify(input)}\n`)
+      stream.end(toLine(input))
       return id
     } catch (error) {
       // First, or it would see its input end and could go on without any.
@@ -1589,7 +1590,7 @@ export class DockerRunner implements Runner {
 
   async #write(id: string, line: string) {
     const stream = await this.#engine.attach(id)
-    await new Promise<void>((resolve) => stream.end(`${line}\n`, resolve))
+    await new Promise<void>((resolve) => stream.end(line, resolve))
   }
 
   /** Runs a small job without a network to its end. */

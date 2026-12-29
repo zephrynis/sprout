@@ -88,6 +88,7 @@ import {
   signInCodeSchema,
   signInMethodSchema,
   stageSchema,
+  toLine,
   workInputSchema,
 } from '../input.ts'
 import {
@@ -946,7 +947,7 @@ export class KubernetesRunner implements Runner {
 
   async #deliver(gateway: string, answer: GatewayAnswer) {
     try {
-      await this.#cluster.write(gateway, `${JSON.stringify(answer)}\n`)
+      await this.#cluster.write(gateway, toLine(answer))
     } catch (error) {
       // If it has ended, there is nobody left to tell.
       const pod = await this.#cluster.find('pods', gateway)
@@ -1503,7 +1504,7 @@ export class KubernetesRunner implements Runner {
       if (input) {
         mustBeInTime(deadline)
         await input.before?.(name)
-        await this.#handOver(name, metadata.uid, labels, { line: `${JSON.stringify(input.value)}\n` })
+        await this.#handOver(name, metadata.uid, labels, { line: toLine(input.value) })
       }
       await this.#started(name)
     } catch (error) {
@@ -1878,5 +1879,5 @@ export class KubernetesRunner implements Runner {
 }
 
 function mustFit(input: object) {
-  if (Buffer.byteLength(JSON.stringify(input)) > maxInputBytes) throw new RunnerError('invalid', 'This is too long.')
+  if (Buffer.byteLength(toLine(input)) > maxInputBytes) throw new RunnerError('invalid', 'This is too long.')
 }

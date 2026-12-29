@@ -197,6 +197,12 @@ describe('the pods of the Kubernetes runner', () => {
     assert.deepEqual(cluster.inputs.get(nameOf(only(cluster.pods('agent')))), { prompt: 'Do it', turns: 7 })
   })
 
+  test('that work get the whole prompt, also with characters that end a line for some', async () => {
+    const prompt = 'one\u2028two\u2029three'
+    await runner.startStage(run, 'work', { account, prompt })
+    assert.deepEqual(cluster.inputs.get(nameOf(only(cluster.pods('agent')))), { prompt, turns: 7 })
+  })
+
   test('that only read are told so', async () => {
     await runner.startStage(run, 'work', { account, prompt: 'Look at it', readOnly: true })
     assert.deepEqual(cluster.inputs.get(nameOf(only(cluster.pods('agent')))), { prompt: 'Look at it', turns: 7, readOnly: true })

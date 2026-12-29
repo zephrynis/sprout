@@ -6,6 +6,7 @@
 import { spawn } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
+import type { Readable } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { codexArguments, codexEnv, configFor, toolsUrl } from './config.ts'
 
@@ -29,7 +30,27 @@ export function turnCounter() {
   }
 }
 
+/**
+ * Reads what Codex prints, line by line. `readline` also ends a line at U+2028 and U+2029, which JSON leaves as
+ * they are, so an event that quotes one would arrive in pieces that nobody can read.
+ */
+export function eachLine(stream: Readable, use: (line: string) => void) {
+  let begun = ''
+  stream.setEncoding('utf8').on('data', (text: string) => {
+    const [end, ...more] = text.split('\n')
+    begun += end
+    for (const next of more) {
+      use(begun)
+      begun = next
+    }
+  })
+  stream.on('end', () => {
+    if (begun) use(begun)
+  })
+}
+
 async function work() {
+  // The runner escapes in it what `readline` would take for the end of a line.
   const line = await new Promise<string>((resolve) => createInterface({ input: process.stdin }).once('line', resolve))
   const { prompt, turns, model, readOnly = false } = JSON.parse(line) as { prompt: string; turns: number; model?: string; readOnly?: boolean }
 
@@ -49,14 +70,14 @@ async function work() {
 
   let ownEnd: OwnEnd | null = null
   const count = turnCounter()
-  createInterface({ input: child.stdout }).on('line', (printed) => {
+  eachLine(child.stdout, (printed) => {
     console.log(printed)
     if (ownEnd === 'turns' || count(printed) < turns) return
     ownEnd = 'turns'
     child.kill('SIGINT')
     setTimeout(() => child.kill('SIGKILL'), 10_000).unref()
   })
-  createInterface({ input: child.stderr }).on('line', (printed) => {
+  eachLine(child.stderr, (printed) => {
     console.error(printed)
     if (signedOut.test(printed)) ownEnd ??= 'signed_out'
   })

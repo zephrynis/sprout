@@ -210,6 +210,13 @@ export const answerSchema = z.strictObject({ ok: z.boolean(), message: z.string(
 /** The reply to an agent's request, passed on to it as text. */
 export type Answer = z.infer<typeof answerSchema>
 
+/**
+ * How a container is given a value on standard input: as JSON on one line. The programs there read it with
+ * `readline`, which also ends a line at U+2028 and U+2029, and JSON leaves those as they are. Any text that
+ * people write can have them.
+ */
+export const toLine = (value: object) => `${JSON.stringify(value).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029')}\n`
+
 /** The checked value, or a RunnerError that says which field is wrong but never repeats a value. */
 export function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value)
