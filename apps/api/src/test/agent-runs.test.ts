@@ -199,6 +199,9 @@ const row = async (id: string) => (await db.select().from(agentRuns).where(eq(ag
 const logOf = async (id: string) =>
   (await db.select().from(agentRunEvents).where(eq(agentRunEvents.runId, id)).orderBy(asc(agentRunEvents.sequence))).map(({ text }) => text)
 
+/** Ada's sign-in to one program. There is one to Codex as well, so without the program it could be either. */
+const adasAccount = (agent = 'claude') => and(eq(agentAccounts.userId, adaId), eq(agentAccounts.provider, agent))
+
 /** As if the time until the next look had passed, and that of any claim. */
 const skipAhead = () => db.update(agentRuns).set({ dueAt: new Date(0) }).where(inArray(agentRuns.state, ['preparing', 'working']))
 async function becomes(id: string, state: string, look = true) {
@@ -258,7 +261,7 @@ describe('starting', () => {
     assert.equal(status, 201, JSON.stringify(body))
     assert.deepEqual(body.agent, { name: 'codex', title: 'Codex', model: 'gpt-6' })
     await becomes(body.id, 'done')
-    const [{ volumeId }] = await db.select().from(agentAccounts).where(and(eq(agentAccounts.userId, adaId), eq(agentAccounts.provider, 'codex')))
+    const [{ volumeId }] = await db.select().from(agentAccounts).where(adasAccount('codex'))
     const given = world.work.get(body.id)!
     assert.deepEqual([given.account, given.model, given.prompt], [volumeId, 'gpt-6', codex.input])
 
@@ -270,7 +273,7 @@ describe('starting', () => {
 
   test('uses the sign-in that can be used if another one cannot, and offers only that', async () => {
     const key = await createIssue()
-    const claude = and(eq(agentAccounts.userId, adaId), eq(agentAccounts.provider, 'claude'))
+    const claude = adasAccount()
     const soon = { expiresAt: new Date(Date.now() + 10 * 60_000) }
     for (const [given, code] of [[soon, 'expires_soon'], [{ expiresAt: new Date(Date.now() - 60_000) }, 'expires_soon'], [{ signInId: randomUUID() }, 'not_signed_in']] as const) {
       await db.update(agentAccounts).set(given).where(claude)
@@ -285,7 +288,7 @@ describe('starting', () => {
     assert.equal((await preview(adaClient, key)).body.agent, 'claude')
 
     // With none that can be used, it says what is wrong with the one there is.
-    const codex = and(eq(agentAccounts.userId, adaId), eq(agentAccounts.provider, 'codex'))
+    const codex = adasAccount('codex')
     await db.update(agentAccounts).set(soon).where(claude)
     await db.update(agentAccounts).set({ status: 'expired' }).where(codex)
     assert.equal((await preview(adaClient, key)).body.error.code, 'expires_soon')
@@ -378,10 +381,14 @@ describe('starting', () => {
     assert.equal((await adaClient.post('/agents/runs', { issueKey: key, requestId: randomUUID(), input: shown.input })).status, 400)
 
     // Someone else, whose sign-in to Claude Code has changed just as often.
-    const [{ revision }] = await db.select().from(agentAccounts).where(eq(agentAccounts.userId, adaId))
-    const theirs = (await preview(benClient, key)).body.accounts.agent
-    await db.update(agentAccounts).set({ revision }).where(eq(agentAccounts.userId, theirs.split('.')[0]))
+    const [{ revision }] = await db.select().from(agentAccounts).where(adasAccount())
+    const [benId] = (await preview(benClient, key)).body.accounts.agent.split('.')
+    await db.update(agentAccounts).set({ revision }).where(and(eq(agentAccounts.userId, benId), eq(agentAccounts.provider, 'claude')))
+    const theirs = (await preview(benClient, key)).body
+    assert.deepEqual([shown.accounts.agent, theirs.accounts.agent], [`${adaId}.${revision}`, `${benId}.${revision}`])
     await refused(benClient)
+    // Also if nothing but whose sign-in it is differs.
+    await refused(benClient, { ...theirs, accounts: { ...theirs.accounts, agent: shown.accounts.agent } })
 
     // Another account at the code host, and then the same one connected anew.
     const other = await connectAccount(setup, adaClient, ben)
@@ -396,7 +403,7 @@ describe('starting', () => {
     setup.host.state.beforeAnswer = async () => {
       if (isAsked) return
       isAsked = true
-      await db.update(agentAccounts).set({ revision: revision + 1 }).where(eq(agentAccounts.userId, adaId))
+      await db.update(agentAccounts).set({ revision: revision + 1 }).where(adasAccount())
     }
     await refused()
     setup.host.state.beforeAnswer = null
@@ -438,6 +445,7 @@ describe('starting', () => {
     setup.host.state.repos[0].writers = ['ben']
     assert.equal(await code(), 'read_only')
     setup.host.state.repos[0].writers = ['ada', 'ben']
+    // To either program, or the other one would be used.
     const mine = eq(agentAccounts.userId, adaId)
     await db.update(agentAccounts).set({ expiresAt: new Date(Date.now() + 10 * 60_000) }).where(mine)
     assert.equal(await code(), 'expires_soon')
@@ -522,7 +530,7 @@ describe('a run', () => {
       const [account] = await db
         .update(agentAccounts)
         .set({ revision: sql`${agentAccounts.revision} + 1` })
-        .where(eq(agentAccounts.userId, adaId))
+        .where(adasAccount())
         .returning({ revision: agentAccounts.revision })
       renewed = account.revision
     }
@@ -535,7 +543,7 @@ describe('a run', () => {
 
   test('one that waited does not use a sign-in that was replaced meanwhile', async () => {
     const id = (await start(adaClient, await createIssue())).body.id
-    await db.update(agentAccounts).set({ revision: sql`${agentAccounts.revision} + 1` }).where(eq(agentAccounts.userId, adaId))
+    await db.update(agentAccounts).set({ revision: sql`${agentAccounts.revision} + 1` }).where(adasAccount())
     const run = await becomes(id, 'failed')
     assert.match(run.endReason!, /has changed since this run was started, so it was not used/)
     assert.deepEqual(await logOf(id), [])
@@ -1345,7 +1353,7 @@ describe('recovery', () => {
     await skipAhead()
     const stale = lookAtRuns()
     await arrived
-    const mine = eq(agentAccounts.userId, adaId)
+    const mine = adasAccount()
     await db.update(agentAccounts).set({ status: 'expired' }).where(mine)
     try {
       await becomes(id, 'failed')
@@ -1407,12 +1415,12 @@ describe('recovery', () => {
 
   test('the sign-in stays as it is while the runner cannot be told to forget a start', async () => {
     const { id, release, looking } = await holdUpWork()
-    const [before] = await db.select().from(agentAccounts).where(eq(agentAccounts.userId, adaId))
+    const [before] = await db.select().from(agentAccounts).where(adasAccount())
     beforeStop = () => {
       throw new Error('Lost.')
     }
     assert.equal((await disconnect()).status, 503)
-    const [after] = await db.select().from(agentAccounts).where(eq(agentAccounts.userId, adaId))
+    const [after] = await db.select().from(agentAccounts).where(adasAccount())
     assert.deepEqual([after.status, after.revision, after.busyUntil], ['connected', before.revision, null])
     assert.ok(world.accounts.has(after.volumeId))
     beforeStop = null
@@ -1493,7 +1501,7 @@ describe('recovery', () => {
     await skipAhead()
     const stale = lookAtRuns()
     await arrived
-    const mine = eq(agentAccounts.userId, adaId)
+    const mine = adasAccount()
     await db.update(agentAccounts).set({ status: 'expired' }).where(mine)
     try {
       await becomes(id, 'failed')
