@@ -224,12 +224,18 @@ export async function setRelation(tx: Transaction, workspaceId: string, key: str
  */
 export async function deleteIssue(tx: Transaction, workspaceId: string, key: string, by: Author) {
   await lockHierarchy(tx, workspaceId)
-  const [issue] = await tx
+  const [found] = await tx.select({ id: issues.id }).from(issues).where(isIssue(workspaceId, key))
+  if (!found) return null
+  const related = (await relationsOf(tx, workspaceId, found.id)).map((relation) => relation.issue.id)
+  // Everything that changes below, at once and in a fixed order, as when a merged pull request closes several.
+  // From here on nobody can comment, so no attachment is missed.
+  const locked = await tx
     .select({ id: issues.id, key: issues.key })
     .from(issues)
-    .where(isIssue(workspaceId, key))
-    // From here on nobody can comment, so no attachment is missed.
+    .where(or(inArray(issues.id, [found.id, ...related]), eq(issues.parentId, found.id)))
+    .orderBy(issues.id)
     .for('update')
+  const issue = locked.find(({ id }) => id === found.id)
   if (!issue) return null
   const comments = await tx.select({ attachments: issueEvents.attachments }).from(issueEvents).where(eq(issueEvents.issueId, issue.id))
   const orphans = await tx

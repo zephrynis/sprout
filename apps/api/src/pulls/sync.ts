@@ -12,7 +12,7 @@ import { pullRequestActions, pullRequests, repositories } from '../db/schema.ts'
 import { agentReviewsOf } from './agent-reviews.ts'
 import { countLines } from './categories.ts'
 import { noteChanges, noteChecks } from './changes.ts'
-import { closingKeys, mentionedKeys, updateLinks } from './links.ts'
+import { closingKeys, lockMentioned, mentionedKeys, updateLinks } from './links.ts'
 import { forgetPages } from './pages-cache.ts'
 import { enqueue } from './queue.ts'
 import type { RepositoryRow } from './repositories.ts'
@@ -97,7 +97,9 @@ export async function syncRepository(repository: RepositoryRow): Promise<void> {
         .onConflictDoNothing()
         .returning({ id: pullRequests.id, title: pullRequests.title, sourceBranch: pullRequests.sourceBranch })
       // Finished ones are not read in full, so what the list says has to do. It leaves out descriptions.
-      for (const row of inserted) await updateLinks(tx, repository.workspaceId, row.id, mentionedKeys({ ...row, description: '' }))
+      const mentions = inserted.map((row) => ({ id: row.id, keys: mentionedKeys({ ...row, description: '' }) }))
+      await lockMentioned(tx, repository.workspaceId, [...new Set(mentions.flatMap(({ keys }) => keys))])
+      for (const { id, keys } of mentions) await updateLinks(tx, repository.workspaceId, id, keys)
     }
     // Only the details say what changed, so a known one is left as it is until they have been read.
     const isOpen = ({ state }: PullSummary) => state === 'open' || state === 'draft'

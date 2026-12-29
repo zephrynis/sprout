@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { after, describe, test } from 'node:test'
+import { setTimeout } from 'node:timers/promises'
+import { eq, sql } from 'drizzle-orm'
 import { type Client, closeDatabase, createTeam, signUpInvited, signUpOwner } from './helpers.ts'
+
+const { db } = await import('../db/client.ts')
+const { issues } = await import('../db/schema.ts')
 
 after(closeDatabase)
 
@@ -110,6 +115,43 @@ describe('relations between issues', () => {
       assert.deepEqual(await history(owner, key), [[`${type}_added`, 'ENG-1'], [`${type}_removed`, 'ENG-1']])
       assert.equal((await owner.get(`/issues/${key}`)).body.activity.at(-1).actor.name, 'Max')
     }
+  })
+
+  test('deleting one waits its turn while a merged pull request closes it and those around it', async () => {
+    /** Creates issues, and returns their keys in the order in which they are locked. */
+    const create = async (count: number) => {
+      const { client } = await setUp(count)
+      const all = await Promise.all(Array.from({ length: count }, async (_, n) => (await client.get(`/issues/ENG-${n + 1}`)).body as Ref))
+      return { client, sorted: all.sort((a, b) => (a.id < b.id ? -1 : 1)) }
+    }
+    /** Deletes an issue while others are locked one after the other, as `closeIssues` does. */
+    const deleteDuring = async (client: Client, key: string, [first, ...rest]: Ref[]) => {
+      const lock = (tx: Pick<typeof db, 'select'>, { id }: Ref) => tx.select({ id: issues.id }).from(issues).where(eq(issues.id, id)).for('no key update')
+      const { answer } = await db.transaction(async (tx) => {
+        await lock(tx, first)
+        const answer = client.delete(`/issues/${key}`)
+        const waiting = sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`
+        while (!(await db.execute(waiting)).rowCount) await setTimeout(5)
+        for (const other of rest) await lock(tx, other)
+        return { answer }
+      })
+      assert.equal((await answer).status, 204)
+    }
+
+    const pair = await create(2)
+    await relate(pair.client, pair.sorted[0].key, pair.sorted[1].key, 'related')
+    await deleteDuring(pair.client, pair.sorted[1].key, pair.sorted)
+
+    const parent = await create(2)
+    await parent.client.patch(`/issues/${parent.sorted[0].key}`, { parentKey: parent.sorted[1].key })
+    await deleteDuring(parent.client, parent.sorted[1].key, parent.sorted)
+
+    // Only its relations are closed. They are added from the last to the first, so that no order is right by chance.
+    const around = await create(5)
+    const [deleted, ...others] = around.sorted
+    for (const other of others.toReversed()) await relate(around.client, deleted.key, other.key, 'blocking')
+    await deleteDuring(around.client, deleted.key, others)
+    for (const { key } of others) assert.deepEqual(await relations(around.client, key), [[], [], []])
   })
 
   test('an issue of another workspace is as good as none', async () => {

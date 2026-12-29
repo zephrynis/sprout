@@ -36,8 +36,23 @@ export const closingKeys = (description: string) => (proseOf(description).match(
 
 type Links = Pick<Database, 'select' | 'insert' | 'update' | 'delete'>
 
+/**
+ * Linking issues locks them until the transaction ends. This does it in a fixed order, as when one is deleted, which
+ * locks those around it too. Whoever updates the links of several pull requests takes it first, for all their keys.
+ */
+export async function lockMentioned(tx: Links, workspaceId: string, keys: string[]) {
+  if (keys.length === 0) return
+  await tx
+    .select({ id: issues.id })
+    .from(issues)
+    .where(and(eq(issues.workspaceId, workspaceId), inArray(issues.key, keys)))
+    .orderBy(issues.id)
+    .for('key share')
+}
+
 /** Brings the links in line with what is mentioned now. Links made or removed by hand stay as they are. */
 export async function updateLinks(tx: Links, workspaceId: string, pullRequestId: string, keys: string[], closing: string[] = []) {
+  await lockMentioned(tx, workspaceId, keys)
   const found = keys.length
     ? await tx
         .select({ id: issues.id, key: issues.key })
