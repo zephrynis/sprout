@@ -12,6 +12,7 @@ import { useSession, useViewer } from '@/lib/session'
 import { FormFooter } from './form-footer'
 import { SettingsButton } from './settings-button'
 import { Section, SettingsPlaceholder } from './settings-layout'
+import { carriesOver, keyToSend } from './stored-key'
 import { Toggle } from './toggle'
 
 const DEFAULT_MODEL = 'claude-opus-5-6'
@@ -53,10 +54,13 @@ function Connection({ settings }: { settings: AiSettings }) {
   const [baseUrl, setBaseUrl] = useState(connection?.baseUrl ?? '')
   const [model, setModel] = useState(connection?.model ?? DEFAULT_MODEL)
   const [apiKey, setApiKey] = useState('')
+  const [dropKey, setDropKey] = useState(false)
   const [allowPrivateNetwork, setAllowPrivateNetwork] = useState(connection?.allowPrivateNetwork ?? false)
   const [submitted, setSubmitted] = useState(false)
   const isOwn = provider === 'openai'
-  const keepsKey = connection?.hasKey === true && connection.provider === provider
+  const server = { provider, baseUrl: isOwn ? baseUrl : null }
+  const keepsKey = carriesOver(connection, server)
+  const isDropping = isOwn && dropKey && !apiKey.trim()
   const errors = {
     baseUrl: isOwn && !/^https?:\/\/\S+$/.test(baseUrl.trim()) ? 'Enter a full address, such as https://api.openai.com/v1.' : undefined,
     model: model.trim() ? undefined : 'Enter the name of a model.',
@@ -72,6 +76,7 @@ function Connection({ settings }: { settings: AiSettings }) {
     setProvider(next as AiProvider)
     setModel(next === connection?.provider ? connection.model : next === 'anthropic' ? DEFAULT_MODEL : '')
     setApiKey('')
+    setDropKey(false)
     setSubmitted(false)
   }
 
@@ -80,11 +85,12 @@ function Connection({ settings }: { settings: AiSettings }) {
     setSubmitted(true)
     if (Object.values(errors).some(Boolean)) return
     connect.mutate(
-      { provider, model: model.trim(), allowPrivateNetwork: isOwn && allowPrivateNetwork, ...(isOwn ? { baseUrl: baseUrl.trim() } : {}), ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}) },
+      { provider, model: model.trim(), allowPrivateNetwork: isOwn && allowPrivateNetwork, ...(isOwn ? { baseUrl: baseUrl.trim() } : {}), apiKey: keyToSend(connection, server, apiKey, dropKey) },
       {
         onSuccess: (saved) => {
           setBaseUrl(saved.connection?.baseUrl ?? '')
           setApiKey('')
+          setDropKey(false)
           setSubmitted(false)
         },
       },
@@ -138,10 +144,22 @@ function Connection({ settings }: { settings: AiSettings }) {
           onChange={edit(setApiKey)}
           maxLength={1000}
           autoComplete="off"
-          placeholder={keepsKey ? 'Stored. Leave empty to keep it' : undefined}
+          placeholder={keepsKey && !isDropping ? 'Stored. Leave empty to keep it' : undefined}
           hint={isOwn ? 'Stored encrypted and never shown again. Leave it out if the endpoint needs none.' : 'Stored encrypted and never shown again. A Claude subscription cannot be used, because guides are shared.'}
           error={submitted ? errors.apiKey : undefined}
         />
+        {isOwn && keepsKey && (
+          <Toggle
+            label="Remove the stored key"
+            description="For an endpoint that needs none. The guides stay."
+            checked={isDropping}
+            disabled={apiKey.trim() !== ''}
+            onChange={(drop) => {
+              setDropKey(drop)
+              connect.reset()
+            }}
+          />
+        )}
         {isOwn && (settings.mayAllowPrivateNetwork || allowPrivateNetwork) && (
           <Toggle
             label="Allow a private network address"

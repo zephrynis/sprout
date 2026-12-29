@@ -28,8 +28,8 @@ export interface AiConnectionInput {
   provider: AiProvider
   baseUrl?: string
   model: string
-  /** Left out, the one that is stored stays. */
-  apiKey?: string
+  /** Left out, the one that is stored stays. Null: none, for an endpoint that needs none. */
+  apiKey?: string | null
   allowPrivateNetwork: boolean
 }
 

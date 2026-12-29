@@ -12,6 +12,8 @@ The **Guide** page of a pull request has a model lead you through the change: a 
 | Anthropic | An API key |
 | OpenAI, or an endpoint that works like it | Its address up to `/chat/completions`, the name of a model, and a key if it wants one |
 
+A stored key only goes to the server it was entered for. To change to an endpoint that needs none, leave the key empty. To stop sending one to the same server, tick **Remove the stored key**. Neither deletes a guide.
+
 The model has to take long texts, up to about 50,000 tokens. Some local servers cut off what is too long without saying so, and the guide is then about a part of the changes only.
 
 For a model on your own network, tick **Allow a private network address**. Only an owner who is also an administrator of the installation can, because the address could otherwise be used to look around in that network.
