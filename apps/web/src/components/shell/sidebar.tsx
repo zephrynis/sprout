@@ -30,6 +30,7 @@ import { api, type Project, type Team } from '@/lib/api/client'
 import { sessionQuery, workspacesQuery } from '@/lib/api/queries'
 import { commands } from '@/components/commands/commands'
 import { KeyHint, Keys } from '@/components/ui/keys'
+import { mayLeave } from '@/lib/may-leave'
 import { pressToOpen } from '@/lib/press-to-open'
 import { useSession } from '@/lib/session'
 import type { ShortcutId } from '@/lib/shortcuts'
@@ -138,6 +139,10 @@ function WorkspaceSwitcher() {
     },
   })
 
+  async function open(workspaceId: string) {
+    if (await mayLeave()) switchWorkspace.mutate(workspaceId)
+  }
+
   return (
     <SidebarMenu
       trigger={
@@ -157,7 +162,7 @@ function WorkspaceSwitcher() {
           <MenuItem
             key={workspace.id}
             disabled={switchWorkspace.isPending}
-            onSelect={() => !current && switchWorkspace.mutate(workspace.id)}
+            onSelect={() => !current && void open(workspace.id)}
             trailing={current ? <Icon icon={Tick02Icon} size={16} className={styles.menuCheck} /> : null}
           >
             {workspace.name}
@@ -183,6 +188,7 @@ function AccountMenu() {
   if (!session) return null
 
   async function logOut() {
+    if (!(await mayLeave())) return
     void sync.leave()
     // Even if the request fails, carry on: the visitor asked to leave this account.
     await api.signOut().catch(() => {})

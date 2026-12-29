@@ -31,6 +31,10 @@ function useCopy<T>(read: (running: Running) => T): T | undefined {
   return useSyncExternalStore(sync.subscribe, snapshot, snapshot)
 }
 
+const readViewer = () => sync.running()?.viewer ?? ''
+/** Whose copy hooks answer from, and of which workspace. Empty if there is none. It changes together with what they answer. */
+export const useCopyViewer = () => useSyncExternalStore(sync.subscribe, readViewer, readViewer)
+
 const LOADING: SyncStatus = { state: 'loading', error: null, isLive: false }
 const readStatus = () => sync.running()?.engine.status() ?? LOADING
 const retry = () => sync.running()?.engine.retry()

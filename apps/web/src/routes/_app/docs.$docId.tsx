@@ -9,7 +9,5 @@ export const Route = createFileRoute('/_app/docs/$docId')({
 })
 
 function Page() {
-  const { docId } = Route.useParams()
-  // Keyed so a half-typed edit never carries over to another document.
-  return <DocPage key={docId} docId={docId} />
+  return <DocPage docId={Route.useParams().docId} />
 }

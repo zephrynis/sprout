@@ -1,6 +1,6 @@
 import { Delete02Icon, PencilEdit01Icon, Search01Icon } from '@hugeicons/core-free-icons'
 import { useBlocker, useNavigate } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Markdown } from '@/components/markdown/markdown'
 import { TextComposer } from '@/components/markdown/text-composer'
 import {
@@ -30,7 +30,10 @@ import propertyStyles from '@/components/ui/property.module.css'
 import type { Doc, Team } from '@/lib/api/client'
 import { ago, fullDate } from '@/lib/dates'
 import { hasDraft } from '@/lib/has-draft'
-import { type DocDetail, type SyncedDoc, useDeleteDoc, useDocDetail, useTeams, useUpdateDoc } from '@/lib/sync'
+import { askBeforeLeaving } from '@/lib/may-leave'
+import { queryClient } from '@/lib/query-client'
+import { viewerIn } from '@/lib/session'
+import { type DocDetail, type SyncedDoc, useCopyViewer, useDeleteDoc, useDocDetail, useTeams, useUpdateDoc } from '@/lib/sync'
 import styles from './doc-page.module.css'
 
 const MAX_LENGTH = 100_000
@@ -149,8 +152,17 @@ function LoadedDoc({
   )
 }
 
-/** A document's page, to read and to edit. Draw another one for each document. */
+/**
+ * A document's page, to read and to edit. It starts anew for each document, and once someone else is signed in,
+ * nobody is, or another workspace is open: nothing of the one before may stay, and that it is missing there does
+ * not mean that it was deleted.
+ */
 export function DocPage({ docId }: { docId: string }) {
+  const viewer = useCopyViewer()
+  return <ViewedDoc key={`${viewer} ${docId}`} docId={docId} viewer={viewer} />
+}
+
+function ViewedDoc({ docId, viewer }: { docId: string; viewer: string }) {
   const navigate = useNavigate()
   const detail = useDocDetail(docId)
   const deleteDoc = useDeleteDoc(docId)
@@ -166,8 +178,19 @@ export function DocPage({ docId }: { docId: string }) {
   const { doc, text, error, retry } = deleted ?? (isKept ? { ...detail, ...seen } : detail)
   const team = useTeams()?.find(({ id }) => id === doc?.teamId)
   // With nothing left to save it to, this may be the only copy of the text.
-  const hasUnsaved = () => isGone || hasDraft()
+  // Once the session is another one, it is too late to ask, and this must not hold up what comes next.
+  const hasUnsaved = () => viewerIn(queryClient) === viewer && (isGone || hasDraft())
   const blocker = useBlocker({ shouldBlockFn: () => !deleted && hasUnsaved(), enableBeforeUnload: hasUnsaved, withResolver: true })
+
+  /** Tells whoever wants to log out or open another workspace what was decided. */
+  const [answer, setAnswer] = useState<{ give: (mayLeave: boolean) => void } | null>(null)
+  useEffect(() => askBeforeLeaving(async () => !hasUnsaved() || new Promise((give) => setAnswer({ give }))))
+  function decide(mayLeave: boolean) {
+    answer?.give(mayLeave)
+    setAnswer(null)
+    if (mayLeave) blocker.proceed?.()
+    else blocker.reset?.()
+  }
 
   function confirmDelete() {
     setDeleted(detail)
@@ -245,8 +268,8 @@ export function DocPage({ docId }: { docId: string }) {
         onConfirm={confirmDelete}
       />
       <ConfirmDialog
-        open={blocker.status === 'blocked'}
-        onClose={() => blocker.reset?.()}
+        open={answer !== null || blocker.status === 'blocked'}
+        onClose={() => decide(false)}
         title="Discard what you wrote?"
         description={
           isGone
@@ -255,7 +278,7 @@ export function DocPage({ docId }: { docId: string }) {
         }
         cancelLabel="Keep writing"
         confirmLabel="Discard"
-        onConfirm={() => blocker.proceed?.()}
+        onConfirm={() => decide(true)}
       />
     </DetailPage>
   )

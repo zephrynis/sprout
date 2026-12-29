@@ -11,6 +11,7 @@ export {
   type PullRequests,
   readIssue,
   useAddComment,
+  useCopyViewer,
   useCreateDoc,
   useCreateIssue,
   useCreateLabel,
