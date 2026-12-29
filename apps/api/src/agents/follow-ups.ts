@@ -166,7 +166,7 @@ async function prepare(auth: Auth, { pullRequestId, note, leftOut }: Wanted, sho
   return {
     ...{ ...prepared, found, before, opened, pull, branches, below, baseBranch, parts },
     isDraft: own.isDraft,
-    hasIssue: issue !== undefined,
+    issue: issue && about ? { key: issue.key, authors: about.authors } : null,
     hasSomethingToDo: note !== '' || chosen.some(({ id }) => id !== null),
     input: note ? text + BEFORE_NOTE + note : text,
   }
@@ -174,7 +174,7 @@ async function prepare(auth: Auth, { pullRequestId, note, leftOut }: Wanted, sho
 
 /** What an agent would be sent back with, in parts that the person can leave out, and everything else they agree to. */
 export async function previewFollowUp(auth: Auth, pullRequestId: string) {
-  const { parts, seen, pull, isDraft, hasIssue, baseBranch, host, repository, integration, account, acting } = await prepare(auth, { pullRequestId, note: '', leftOut: [] })
+  const { parts, seen, pull, isDraft, issue, baseBranch, host, repository, integration, account, acting } = await prepare(auth, { pullRequestId, note: '', leftOut: [] })
   // While the person reads, as for a first run.
   void runner.prepare().catch(() => {})
   const protection = await actAs(auth, integration, repository.id, (actor) => host.protection(actor, repository, baseBranch)).catch(unknownIfRefused)
@@ -190,7 +190,9 @@ export async function previewFollowUp(auth: Auth, pullRequestId: string) {
     /** It is ready for review, and starting makes it a draft again. */
     returnsToDraft: !isDraft,
     /** The issue it is for is still there, so the agent can comment on it. */
-    hasIssue,
+    hasIssue: issue !== null,
+    /** That issue, and who wrote what is sent of it. It is in the first part, so it cannot be left out. */
+    issue,
     host: integration.name,
     ...accountsShown(auth, account, acting),
     protection,

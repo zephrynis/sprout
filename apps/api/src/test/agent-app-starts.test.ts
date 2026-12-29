@@ -562,6 +562,29 @@ describe('pull requests', () => {
     assert.equal((await mcp.call('start_agent_run', { previewId: shown.previewId })).data.runId, data.runId)
   })
 
+  test('say that the issue is sent too, and who wrote it', async () => {
+    const mcp = await adasApp()
+    const made = await firstPull(mcp)
+    const { issueKey } = await row(made.runId)
+    assert.equal((await benClient.post(`/issues/${issueKey}/comments`, { body: 'Greet them in French.' })).status, 201)
+
+    const shown = await previewed(mcp, 'preview_agent_follow_up', { id: made.id, instructions: 'Go on.' })
+    assert.deepEqual(shown.details.issue, { key: issueKey, writtenBy: ['Olga Owner', 'Ben'] })
+    const { error, data } = await mcp.call('start_agent_run', { previewId: shown.previewId })
+    assert.equal(error, null)
+    const question = mcp.questions.at(-1)!
+    assert.match(question, /none of its comments or checks/)
+    assert.ok(question.includes(`It is also sent the issue ${issueKey} with its comments, written by Olga Owner and Ben, and may comment on it and change its status.`), question)
+    assert.ok((await row(data.runId)).input.includes('Greet them in French.'))
+
+    // Not once the issue is gone.
+    await becomes(data.runId, 'done')
+    assert.equal((await setup.owner.delete(`/issues/${issueKey}`)).status, 204)
+    const without = await previewed(mcp, 'preview_agent_follow_up', { id: made.id, instructions: 'Go on.' })
+    assert.equal(without.details.issue, null)
+    assert.ok(!without.summary.includes('sent the issue'))
+  })
+
   test('need something to do, and parts that are there', async () => {
     const mcp = await adasApp()
     const made = await firstPull(mcp)

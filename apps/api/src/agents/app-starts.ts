@@ -93,7 +93,7 @@ async function offerWork(auth: Auth, wanted: Extract<WantedRun, { kind: 'work' }
       reviewsDrafts
         ? `Automatic review: when it has finished, another agent reviews each draft. That uses the same accounts, for up to ${usualMinutes} minutes each.`
         : 'Automatic review: off.',
-      `The issue moves to In progress. The agent is sent its text and comments, written by ${list(authors.map(name))}, and may comment on it.`,
+      `The issue moves to In progress. The agent is sent its text and comments, written by ${list(authors.map(name))}, and may comment on it and change its status.`,
       instructions(wanted.note),
     ].join('\n\n'),
     ...{ input, accounts, page: `/issues/${issue.key}` },
@@ -125,7 +125,7 @@ async function offerReview(auth: Auth, { pullRequestId }: Extract<WantedRun, { k
 async function offerFollowUp(auth: Auth, { pullRequestId, note, include, leaveOut }: Extract<WantedRun, { kind: 'follow_up' }>): Promise<Offer> {
   const { pull } = await findPull(auth, pullRequestId)
   const preview = await previewFollowUp(auth, pullRequestId)
-  const { repository, number, branch, baseBranch, returnsToDraft, hasIssue, account, claudeKind, protection, usualMinutes, accounts } = preview
+  const { repository, number, branch, baseBranch, returnsToDraft, issue, account, claudeKind, protection, usualMinutes, accounts } = preview
   const unknown = [...include, ...leaveOut].find((id) => !preview.parts.some((part) => part.id === id))
   if (unknown !== undefined) throw new ApiError(400, 'invalid_request', `There is no part "${unknown}". Preview it without include and leaveOut to see which there are.`)
   // As in the web app: what people outside the repository wrote is left out unless the person wants it.
@@ -142,7 +142,7 @@ async function offerFollowUp(auth: Auth, { pullRequestId, note, include, leaveOu
     shown: {
       pullRequest: { repository, number, title: pull.title, branch, baseBranch },
       ...{ instructions: note, account, claudeAccount: claudeKind, usualMinutes, protection },
-      ...{ becomesDraftAgain: returnsToDraft, canCommentOnIssue: hasIssue, reviewsDraftsAutomatically: false },
+      ...{ becomesDraftAgain: returnsToDraft, issue: issue && { key: issue.key, writtenBy: issue.authors }, canCommentOnIssue: issue !== null, reviewsDraftsAutomatically: false },
       parts: said.map(({ id, label, author, isOutsider }, i) => ({ id, label, author, isOutsider, isSent: isSent(said[i]) })),
     },
     question: [
@@ -153,7 +153,8 @@ async function offerFollowUp(auth: Auth, { pullRequestId, note, include, leaveOu
       ...(returnsToDraft ? [`#${number} is ready for review. Starting turns it back into a draft.`] : []),
       ...(danger ? [`${name(baseBranch)} ${danger}.`] : []),
       'Automatic review: none after a follow-up.',
-      sent.length > 0 ? `It is sent the title and description, and ${sent.length} of ${said.length} comments and checks:\n${sent.map((part) => `- ${named(part)}`).join('\n')}` : 'It is sent the title and description, and no comments or checks.',
+      sent.length > 0 ? `It is sent the pull request’s title and description, and ${sent.length} of ${said.length} comments and checks:\n${sent.map((part) => `- ${named(part)}`).join('\n')}` : 'It is sent the pull request’s title and description, and none of its comments or checks.',
+      ...(issue ? [`It is also sent the issue ${issue.key} with its comments, written by ${list(issue.authors.map(name))}, and may comment on it and change its status.`] : []),
       instructions(note),
     ].join('\n\n'),
     ...{ input, accounts, page: `/pull-requests/${pull.id}` },
