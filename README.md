@@ -94,6 +94,7 @@ Serve Sprout over HTTPS: sign-in does not work over plain HTTP anywhere except l
 | [Admin settings](docs/admin.md) | Administrators, sign-in rules and single sign-on (OpenID Connect) |
 | [Integrations](docs/integrations.md) | Connecting GitHub, GitLab and Forgejo |
 | [Pull requests](docs/pull-requests.md) | Reading, reviewing and merging them from Sprout |
+| [Guides to pull requests](docs/guides.md) | Having a model lead through a change: setting it up, what is sent, and who pays |
 | [MCP server](docs/mcp.md) | Connecting AI assistants, and the tools they get |
 | [Roadmap](https://plan.zephrynis.me/public/58c08d56-24b4-4ac3-a0b1-2013168c5c01) | What is built, what is not, and known gaps |
 

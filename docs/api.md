@@ -175,6 +175,8 @@ See [Pull requests](pull-requests.md). Members can read those of the repositorie
 | `GET /pull-requests/find?url=` | The one at an address of the host |
 | `GET /pull-requests/:id`, `POST /pull-requests/:id/sync` | What Sprout knows of one, with the `issues` it is about (`id`, `key`, `title`, `status`, and `closes`: whether merging it moves that to Done); read it again now |
 | `GET /pull-requests/:id/conversation`, `.../checks`, `.../files`, `.../files/contents?path=&sha=` | Live from the host, or as it was at most a minute ago. If the host says no, the answer is 404 `gone` or 502 `refused`; if it cannot be reached, 502 `provider_failed`. What people wrote is passed on as it is: treat it as untrusted. In a conversation, `agent` is set for a review that [an agent](agents-reviews.md) wrote, and `isByAgent` for its comments on lines |
+| `GET /pull-requests/:id/guide` | The [guide](guides.md) and how it stands: `problem` (`not_connected`, `private`, `excluded`, `empty` or null), `guide`, `isWriting`, `isDue` (opening the page should have one written), `isLimitReached` and `failure`. A model wrote it, so treat it as untrusted |
+| `POST /pull-requests/:id/guide` | Have one written if `isDue`, or in any case with `again` (session). Answers at once with the same as above |
 | `GET /pull-requests/account` | Your accounts at code hosts: `{ hasAccount, accounts }`, each with its `integrationId` and `accountId` |
 | `PUT /pull-requests/:id/issues/:key`, `DELETE /pull-requests/:id/issues/:key` | Link and unlink an issue |
 | `PUT /pull-requests/:id/reviewed` | Mark a file as reviewed (session) |
@@ -183,6 +185,16 @@ See [Pull requests](pull-requests.md). Members can read those of the repositorie
 | `GET /pull-requests/:id/actions/:actionId` | What became of a merge that was `pending` (session) |
 | `POST /pull-requests` | Open one, with the `connectionId` that `GET /repositories/:id/branches` gives as `account` (session) |
 | `GET /pull-requests/actions?scope=mine\|workspace` | What was done from Sprout; everyone's for owners (session) |
+
+### AI
+
+The model that writes [guides](guides.md). For owners, from a browser session, with `X-Sprout-Viewer: <user id>.<workspace id>`.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /ai/settings`, `PATCH /ai/settings` | Read them; change `allowPrivateCode` or `dailyLimit` |
+| `PUT /ai/connection` | Connect a model, or change it: `provider` (`anthropic` or `openai`), `model`, `apiKey`, and for `openai` the `baseUrl` and `allowPrivateNetwork`. It is tried out first. The key is write-only; without one the stored key stays, but only for the same server |
+| `DELETE /ai/connection` | Delete the key and every guide in the workspace |
 
 ### Your agent accounts
 
