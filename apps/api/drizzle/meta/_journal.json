@@ -274,6 +274,13 @@
       "when": 1798558429855,
       "tag": "0038_preferences",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1798582975437,
+      "tag": "0039_release_check",
+      "breakpoints": true
     }
   ]
 }

@@ -91,6 +91,8 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # Tells the API which release it is, so that it can say when there is a newer one.
+          build-args: ${{ matrix.image == 'sprout-api' && format('SPROUT_VERSION={0}', steps.meta.outputs.version) || '' }}
           # Reuse layers between runs; each image keeps its own cache.
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,scope=${{ matrix.image }},mode=max

@@ -11,6 +11,7 @@ import { Toasts } from '@/components/ui/toasts'
 import { useShortcut } from '@/lib/shortcuts'
 import { NavigationProvider } from './navigation'
 import { Sidebar, type NavKey } from './sidebar'
+import { UpdateBanner } from './update-banner'
 import styles from './app-shell.module.css'
 
 const COLLAPSED_KEY = 'sprout.sidebar.collapsed'
@@ -58,6 +59,7 @@ export function AppShell({
         <Sidebar onCreateTeam={createTeam} active={active} collapsed={collapsed} onToggleCollapsed={() => setCollapsed((value) => !value)} />
       </aside>
       <main className={styles.panel}>
+        <UpdateBanner />
         <NavigationProvider value={() => setNavOpen(true)}>
           <MotionConfig reducedMotion="user">
             <div className={styles.screen} key={issue.address ? issue.screen : active ? shownPath : shownPath.split('/')[1]}>{children}</div>

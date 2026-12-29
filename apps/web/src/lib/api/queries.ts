@@ -25,6 +25,8 @@ export const connectedAppsQuery = queryOptions({
 })
 export const authConfigQuery = queryOptions({ queryKey: ['auth-config'], queryFn: api.getAuthConfig })
 export const settingsQuery = queryOptions({ queryKey: ['admin', 'settings'], queryFn: api.getSettings })
+/** For administrators only. The API itself looks for one about once a day. */
+export const newReleaseQuery = queryOptions({ queryKey: ['admin', 'release'], queryFn: api.getNewRelease, staleTime: 60 * 60_000, retry: false })
 export const providersQuery = queryOptions({ queryKey: ['admin', 'providers'], queryFn: api.listProviders })
 export const usersQuery = queryOptions({ queryKey: ['admin', 'users'], queryFn: api.listUsers })
 export const profileQuery = queryOptions({ queryKey: ['profile'], queryFn: api.getProfile })
@@ -280,6 +282,7 @@ export function useUpdateSettings() {
     mutationFn: api.updateSettings,
     onSuccess: (settings) => {
       queryClient.setQueryData(settingsQuery.queryKey, settings)
+      void queryClient.invalidateQueries({ queryKey: newReleaseQuery.queryKey })
       return queryClient.invalidateQueries({ queryKey: authConfigQuery.queryKey })
     },
   })

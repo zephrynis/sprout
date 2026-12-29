@@ -32,7 +32,8 @@ For administrators of the installation, from a browser session; see [Admin setti
 | --- | --- |
 | `GET /auth/config` | What sign-in pages need: whether sign-up and passwords are allowed, and the single sign-on providers. Needs no session |
 | `GET /auth/oidc/:slug/start`, `GET /auth/oidc/:slug/callback` | Browser redirects that sign someone in through a provider |
-| `GET /admin/settings`, `PATCH /admin/settings` | Read and change `allowSignUp`, `allowPasswordSignIn` and `allowPublicProjects`. Turning the last one off makes every project private again |
+| `GET /admin/settings`, `PATCH /admin/settings` | Read and change `allowSignUp`, `allowPasswordSignIn`, `allowPublicProjects` and `checkForReleases`. Turning `allowPublicProjects` off makes every project private again |
+| `GET /admin/release` | The `release` of Sprout that this installation can be updated to, with its `version` and `url`, or null |
 | `GET /admin/providers`, `POST /admin/providers`, `PATCH /admin/providers/:id`, `DELETE /admin/providers/:id` | Manage OpenID Connect providers. The client secret is write-only |
 | `POST /admin/providers/:id/test` | Check the provider's settings can be read from its issuer |
 | `GET /admin/users`, `PATCH /admin/users/:id` | List accounts; grant or remove administrator access |

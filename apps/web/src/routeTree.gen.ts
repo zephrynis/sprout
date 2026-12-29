@@ -33,6 +33,7 @@ import { Route as AppAdminPeopleRouteImport } from './routes/_app/admin.people'
 import { Route as AppAdminPublicProjectsRouteImport } from './routes/_app/admin.public-projects'
 import { Route as AppAdminSignInRouteImport } from './routes/_app/admin.sign-in'
 import { Route as AppAdminSingleSignOnRouteImport } from './routes/_app/admin.single-sign-on'
+import { Route as AppAdminUpdatesRouteImport } from './routes/_app/admin.updates'
 import { Route as AppIssuesIndexRouteImport } from './routes/_app/issues.index'
 import { Route as AppIssuesIssueKeyRouteImport } from './routes/_app/issues.$issueKey'
 import { Route as AppProjectsIndexRouteImport } from './routes/_app/projects.index'
@@ -176,6 +177,11 @@ const AppAdminSingleSignOnRoute = AppAdminSingleSignOnRouteImport.update({
   path: '/single-sign-on',
   getParentRoute: () => AppAdminRoute,
 } as any)
+const AppAdminUpdatesRoute = AppAdminUpdatesRouteImport.update({
+  id: '/updates',
+  path: '/updates',
+  getParentRoute: () => AppAdminRoute,
+} as any)
 const AppIssuesIndexRoute = AppIssuesIndexRouteImport.update({
   id: '/issues/',
   path: '/issues/',
@@ -310,6 +316,7 @@ export interface FileRoutesByFullPath {
   '/admin/public-projects': typeof AppAdminPublicProjectsRoute
   '/admin/sign-in': typeof AppAdminSignInRoute
   '/admin/single-sign-on': typeof AppAdminSingleSignOnRoute
+  '/admin/updates': typeof AppAdminUpdatesRoute
   '/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/projects/$projectId': typeof AppProjectsProjectIdRoute
   '/pull-requests/$pullRequestId': typeof AppPullRequestsPullRequestIdRoute
@@ -354,6 +361,7 @@ export interface FileRoutesByTo {
   '/admin/public-projects': typeof AppAdminPublicProjectsRoute
   '/admin/sign-in': typeof AppAdminSignInRoute
   '/admin/single-sign-on': typeof AppAdminSingleSignOnRoute
+  '/admin/updates': typeof AppAdminUpdatesRoute
   '/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/projects/$projectId': typeof AppProjectsProjectIdRoute
   '/pull-requests/$pullRequestId': typeof AppPullRequestsPullRequestIdRoute
@@ -402,6 +410,7 @@ export interface FileRoutesById {
   '/_app/admin/public-projects': typeof AppAdminPublicProjectsRoute
   '/_app/admin/sign-in': typeof AppAdminSignInRoute
   '/_app/admin/single-sign-on': typeof AppAdminSingleSignOnRoute
+  '/_app/admin/updates': typeof AppAdminUpdatesRoute
   '/_app/issues/$issueKey': typeof AppIssuesIssueKeyRoute
   '/_app/projects/$projectId': typeof AppProjectsProjectIdRoute
   '/_app/pull-requests/$pullRequestId': typeof AppPullRequestsPullRequestIdRoute
@@ -451,6 +460,7 @@ export interface FileRouteTypes {
     | '/admin/public-projects'
     | '/admin/sign-in'
     | '/admin/single-sign-on'
+    | '/admin/updates'
     | '/issues/$issueKey'
     | '/projects/$projectId'
     | '/pull-requests/$pullRequestId'
@@ -495,6 +505,7 @@ export interface FileRouteTypes {
     | '/admin/public-projects'
     | '/admin/sign-in'
     | '/admin/single-sign-on'
+    | '/admin/updates'
     | '/issues/$issueKey'
     | '/projects/$projectId'
     | '/pull-requests/$pullRequestId'
@@ -542,6 +553,7 @@ export interface FileRouteTypes {
     | '/_app/admin/public-projects'
     | '/_app/admin/sign-in'
     | '/_app/admin/single-sign-on'
+    | '/_app/admin/updates'
     | '/_app/issues/$issueKey'
     | '/_app/projects/$projectId'
     | '/_app/pull-requests/$pullRequestId'
@@ -748,6 +760,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAdminSingleSignOnRouteImport
       parentRoute: typeof AppAdminRoute
     }
+    '/_app/admin/updates': {
+      id: '/_app/admin/updates'
+      path: '/updates'
+      fullPath: '/admin/updates'
+      preLoaderRoute: typeof AppAdminUpdatesRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
     '/_app/issues/': {
       id: '/_app/issues/'
       path: '/issues'
@@ -937,6 +956,7 @@ interface AppAdminRouteChildren {
   AppAdminPublicProjectsRoute: typeof AppAdminPublicProjectsRoute
   AppAdminSignInRoute: typeof AppAdminSignInRoute
   AppAdminSingleSignOnRoute: typeof AppAdminSingleSignOnRoute
+  AppAdminUpdatesRoute: typeof AppAdminUpdatesRoute
   AppAdminIndexRoute: typeof AppAdminIndexRoute
 }
 
@@ -946,6 +966,7 @@ const AppAdminRouteChildren: AppAdminRouteChildren = {
   AppAdminPublicProjectsRoute: AppAdminPublicProjectsRoute,
   AppAdminSignInRoute: AppAdminSignInRoute,
   AppAdminSingleSignOnRoute: AppAdminSingleSignOnRoute,
+  AppAdminUpdatesRoute: AppAdminUpdatesRoute,
   AppAdminIndexRoute: AppAdminIndexRoute,
 }
 

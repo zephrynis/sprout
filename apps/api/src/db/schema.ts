@@ -84,6 +84,14 @@ export const instanceSettings = pgTable('instance_settings', {
   allowPasswordSignIn: boolean().notNull().default(true),
   /** Whether workspace owners may show a project to anyone on the internet. */
   allowPublicProjects: boolean().notNull().default(false),
+  /** Whether to ask GitHub about new releases of Sprout, and tell administrators of them. */
+  checkForReleases: boolean().notNull().default(true),
+  /** When that was last asked. Null: never. */
+  releasesCheckedAt: timestamp({ withTimezone: true }),
+  /** The tag of the latest release, as of then. Null: there was none. */
+  latestRelease: text(),
+  /** Whether it came out after the first check, for installations that do not know their own version. */
+  latestReleaseIsNews: boolean().notNull().default(false),
 })
 
 /** Single sign-on providers that speak OpenID Connect, set up by an administrator. */

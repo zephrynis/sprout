@@ -1,0 +1,38 @@
+/* A quiet strip across the top of the panel. */
+.banner {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px 8px 24px;
+  border-bottom: 1px solid var(--border);
+  background: var(--accent-soft);
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  line-height: 20px;
+}
+.icon { flex: none; color: var(--link-accent); }
+.text { min-width: 0; flex: 1; margin: 0; }
+.text strong { font-weight: 500; }
+.detail { color: var(--text-secondary); }
+.link { flex: none; padding: 4px; border-radius: 4px; color: var(--link-accent); font-weight: 500; }
+.dismiss {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .link:hover { text-decoration: underline; }
+  .dismiss:hover { background: color-mix(in oklab, currentColor 10%, transparent); color: var(--foreground); }
+}
+/* The page below keeps its room. */
+@media (max-width: 767px) {
+  .banner { padding-left: 16px; }
+  .detail { display: none; }
+  .dismiss { width: 40px; height: 40px; }
+}

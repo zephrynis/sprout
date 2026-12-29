@@ -131,6 +131,14 @@ export interface InstanceSettings {
   allowPasswordSignIn: boolean
   /** Turning this off makes every public project private again. */
   allowPublicProjects: boolean
+  /** Whether administrators are told of new releases of Sprout. */
+  checkForReleases: boolean
+}
+
+/** A release of Sprout that is newer than this installation. `url` is its page on GitHub. */
+export interface NewRelease {
+  version: string
+  url: string
 }
 
 /** A single sign-on provider as an administrator sees it. The client secret is never sent back. */
@@ -884,6 +892,7 @@ export const api = {
   getSettings: () => request<InstanceSettings>('GET', '/admin/settings'),
   updateSettings: (changes: Partial<InstanceSettings>) =>
     request<InstanceSettings>('PATCH', '/admin/settings', changes),
+  getNewRelease: async () => (await request<{ release: NewRelease | null }>('GET', '/admin/release')).release,
   listProviders: () => request<OidcProvider[]>('GET', '/admin/providers'),
   createProvider: (input: OidcProviderInput) => request<OidcProvider>('POST', '/admin/providers', input),
   /** Fields left out are unchanged; leave out `clientSecret` to keep the stored one. */

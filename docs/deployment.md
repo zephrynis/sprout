@@ -80,6 +80,8 @@ Keep the old key for as long as you keep database backups made with it.
 
 Run the new version. The API applies any database migrations as it starts, before it accepts requests, and several API instances starting together take turns. Migrations only ever add to the database, so the previous version keeps working while the new one rolls out. There is nothing to run by hand.
 
+Administrators see a [banner](admin.md#updates) in Sprout when there is a new release.
+
 > **This release needs every account to have a username**, and the API does not start while one has none. Before upgrading, find them with `select email from users where username is null` and give each one, in their profile or in the database. The previous version cannot create accounts once the new one has started.
 
 Take a database backup before upgrading: a migration cannot be undone by starting the old version again.

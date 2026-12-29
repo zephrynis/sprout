@@ -7,14 +7,16 @@ export interface Settings {
   allowSignUp: boolean
   allowPasswordSignIn: boolean
   allowPublicProjects: boolean
+  checkForReleases: boolean
 }
 
-const DEFAULTS: Settings = { allowSignUp: true, allowPasswordSignIn: true, allowPublicProjects: false }
+const DEFAULTS: Settings = { allowSignUp: true, allowPasswordSignIn: true, allowPublicProjects: false, checkForReleases: true }
 
 const columns = {
   allowSignUp: instanceSettings.allowSignUp,
   allowPasswordSignIn: instanceSettings.allowPasswordSignIn,
   allowPublicProjects: instanceSettings.allowPublicProjects,
+  checkForReleases: instanceSettings.checkForReleases,
 }
 
 /** The instance's settings. The row only exists once an administrator has changed something. */

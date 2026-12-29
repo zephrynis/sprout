@@ -76,3 +76,11 @@ Choose which outside services people and workspaces can connect to: GitHub, GitL
 - The page shows how many connections each service has, but not whose they are.
 - Removing a service removes every connection to it. Turning it off keeps them, unused.
 - It also shows whether an [encryption key](deployment.md#encryption-key) is set, and when a previous key can be removed.
+
+## Updates
+
+When there is a new release of Sprout, administrators see a banner above every page, in every workspace, with a link to the release notes. It goes away once the installation is updated. **Dismiss** hides it in that browser until the next release. Nothing is installed by itself: see [Upgrading](deployment.md#upgrading).
+
+- The API asks GitHub (`api.github.com`) about once a day for the latest [release](https://github.com/zephrynis/sprout/releases). It sends nothing about your installation, though GitHub sees its address, as with any request. Prereleases do not count.
+- The published images of a release know their version, so the banner only shows for newer ones. Other images, such as `main` and those built from source, do not. The banner then shows for a release that comes out after their first check, until it is dismissed.
+- Turn off **Check for new releases** to stop asking, for example where the API cannot reach the internet. That hides the banner too.
