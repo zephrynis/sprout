@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { type Kind, defaultDockerLimits } from '../docker/docker.ts'
 import type { GatewayConfig } from '../gateway/gateway.ts'
 import { type KubernetesConfig, KubernetesRunner } from '../kubernetes/kubernetes.ts'
-import { programs } from '../programs.ts'
+import { claudeAgent, codexAgent, programs } from '../programs.ts'
 import { type AllowedPush, defaultLimits } from '../runner.ts'
 import { Memory, type StoredPod } from './kubernetes/memory.ts'
 
@@ -44,9 +44,12 @@ const config: KubernetesConfig = {
   storage: { work: '3Gi', clean: '2Gi', account: '1Gi' },
   pods: {},
   gatewayImage: 'gateway',
-  programs: programs({ claude: 'claude', git: 'git', tools: 'tools' }),
-  agentReader: () => () => [],
-  hosts: { agent: ['agent.test:443'], tools: [] },
+  agents: {
+    claude: { ...claudeAgent('claude'), reader: () => () => [], hosts: ['agent.test:443'] },
+    codex: { ...codexAgent('codex'), reader: () => () => [], hosts: ['other-agent.test:443'] },
+  },
+  programs: programs({ git: 'git', tools: 'tools' }),
+  hosts: { tools: [] },
   privateHosts: [],
   openInternet: true,
   blockedAddresses: ['8.8.4.4'],
@@ -197,6 +200,47 @@ describe('the pods of the Kubernetes runner', () => {
   test('that only read are told so', async () => {
     await runner.startStage(run, 'work', { account, prompt: 'Look at it', readOnly: true })
     assert.deepEqual(cluster.inputs.get(nameOf(only(cluster.pods('agent')))), { prompt: 'Look at it', turns: 7, readOnly: true })
+  })
+
+  test('of Codex have its account and nothing else, not even the files, and never what Claude Code may reach', async () => {
+    const codexAccount = randomUUID()
+    await runner.startSignIn(codexAccount, 'subscription', 'codex')
+    const signingIn = only(cluster.pods('signIn'))
+    assert.deepEqual(mounts(signingIn), [`${name}-account-${codexAccount}:/codex:rw`])
+    cluster.end(nameOf(signingIn), 0)
+    await until('the account to be free', () => runner.account(codexAccount).catch(() => null))
+
+    const model = 'gpt-6.2-sol'
+    await runner.startStage(run, 'work', { account: codexAccount, prompt: 'Look at it', model, readOnly: true })
+    const agent = only(cluster.pods('agent'))
+    assert.deepEqual(mounts(agent), [`${name}-account-${codexAccount}:/codex:rw`])
+    assert.deepEqual(cluster.inputs.get(nameOf(agent)), { prompt: 'Look at it', turns: 7, model, readOnly: true })
+    const env = (pod: StoredPod) => pod.spec.containers[0].env
+    // So the command server offers it reading, and nothing that runs a command.
+    const tools = env(only(cluster.pods('tools')))
+    assert.deepEqual(tools.filter(({ name }) => name === 'READ_ONLY' || name === 'NO_FILE_TOOLS').map(({ value }) => value), ['1', '1'])
+    for (const kind of ['signIn', 'agent']) {
+      const grants = madeOf('gateway').flatMap((pod) => (JSON.parse(env(pod).find(({ name }) => name === 'GATEWAY')!.value) as GatewayConfig).grants)
+      const own = grants.filter((grant) => grant.name === kind && grant.hosts.includes('other-agent.test:443'))
+      assert.deepEqual(own.map(({ hosts }) => hosts), [['other-agent.test:443']], kind)
+    }
+  })
+
+  test('are of the program that the account is for', async () => {
+    assert.deepEqual((await runner.agents()).map((one) => one.name), ['claude', 'codex'])
+    await assert.rejects(runner.startSignIn(account, 'subscription', 'codex'), { code: 'conflict' })
+    await assert.rejects(runner.startSignIn(randomUUID(), 'console', 'codex'), { code: 'invalid' })
+    await assert.rejects(runner.startSignIn(randomUUID(), 'api_key'), { code: 'invalid' })
+    // Taken away by the operator, with an account that is still there.
+    const codexAccount = randomUUID()
+    await runner.startSignIn(codexAccount, 'subscription', 'codex')
+    cluster.end(nameOf(only(cluster.pods('signIn'))), 0)
+    await runner.close()
+    runner = await KubernetesRunner.open({ ...config, agents: { claude: config.agents.claude } })
+    await assert.rejects(runner.startSignIn(randomUUID(), 'subscription', 'codex'), { code: 'not_ready' })
+    await until('the account to be free', () => runner.account(codexAccount).then(() => false, (error: { code?: string }) => error.code === 'not_ready'))
+    assert.match((await runner.removeAccount(codexAccount)).output, /Codex could not sign out/)
+    assert.equal(cluster.names('persistentvolumeclaims').some((one) => one.includes(codexAccount)), false)
   })
 
   describe('starting work', () => {

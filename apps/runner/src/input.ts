@@ -70,11 +70,21 @@ export const fetchInputSchema = z.strictObject({
 })
 export type FetchInput = z.infer<typeof fetchInputSchema>
 
+/** The programs that can do the work. An account belongs to one of them. */
+export const agentNameSchema = z.enum(['claude', 'codex'])
+export type AgentName = z.infer<typeof agentNameSchema>
+
 export const workInputSchema = z.strictObject({
-  /** Whose Claude sign-in to use: `volume_id` of their account. */
+  /** Whose sign-in to use: `volume_id` of their account. It also decides which program does the work. */
   account: idSchema,
   /** The exact text the starter saw. */
   prompt: z.string().min(1).max(200_000),
+  /** As the program calls it. Without one, the program chooses. It ends up in a command, so it cannot look like an option. */
+  model: z
+    .string()
+    .max(100)
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/, 'Not the name of a model')
+    .optional(),
   /** What the agent needs in order to publish. Without it, publishing is not offered to it. */
   publish: z
     .strictObject({
@@ -90,7 +100,7 @@ export const workInputSchema = z.strictObject({
   canOpen: z.boolean().optional(),
   /**
    * The agent can only read files. It gets no tool that runs a command, so nothing of the repository's
-   * code ever runs, and nothing it reads can be sent anywhere but to Anthropic.
+   * code ever runs, and nothing it reads can be sent anywhere but to the maker of the program.
    */
   readOnly: z.literal(true).optional(),
 }).refine(({ publish, issue, canOpen, readOnly }) => !(readOnly && (publish || issue || canOpen)), {
@@ -106,8 +116,11 @@ export interface StageInput {
 
 export const signInCodeSchema = oneLine(5000)
 
-/** What pays for the work: a Claude plan, or API billing through Anthropic's Console. */
-export const signInMethodSchema = z.enum(['subscription', 'console'])
+/**
+ * What pays for the work: a plan, or API billing. For the latter Claude Code signs in to Anthropic's
+ * Console, and Codex takes a key of OpenAI's API, which is entered like a code.
+ */
+export const signInMethodSchema = z.enum(['subscription', 'console', 'api_key'])
 export type SignInMethod = z.infer<typeof signInMethodSchema>
 
 /**

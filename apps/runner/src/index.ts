@@ -3,10 +3,8 @@
  * docs/agents-design.md.
  */
 import { networkInterfaces } from 'node:os'
-import { claudeHosts } from './claude/programs.ts'
-import { claudeReader } from './claude/output.ts'
 import { DockerRunner, type Resources, defaultDockerLimits } from './docker/docker.ts'
-import { programs } from './programs.ts'
+import { agents, programs } from './programs.ts'
 import { defaultLimits } from './runner.ts'
 import { createRunnerServer } from './server.ts'
 
@@ -34,15 +32,15 @@ const runner = await DockerRunner.open({
   name: env.SPROUT_RUNNER_NAME || 'sprout-agents',
   socketPath: env.DOCKER_SOCKET || '/var/run/docker.sock',
   gatewayImage: env.GATEWAY_IMAGE || 'sprout-agents-gateway',
+  // Codex is optional, so its image has no name of its own accord.
+  agents: agents({ claude: env.CLAUDE_IMAGE || 'sprout-agents-claude', codex: env.CODEX_IMAGE }),
   programs: programs({
-    claude: env.CLAUDE_IMAGE || 'sprout-agents-claude',
     git: env.GIT_IMAGE || 'sprout-agents-git',
     tools: env.TOOLS_IMAGE || 'sprout-agents-tools',
   }),
-  agentReader: claudeReader,
   // Whatever the tools can reach can also receive data. See section 10 of docs/agents-design.md.
   openInternet: env.TOOLS_NETWORK !== 'listed',
-  hosts: { agent: claudeHosts, tools: hosts('TOOLS_HOSTS', ['registry.npmjs.org:443']) },
+  hosts: { tools: hosts('TOOLS_HOSTS', ['registry.npmjs.org:443']) },
   privateHosts: hosts('PRIVATE_HOSTS', []),
   blockedAddresses: [...hosts('BLOCKED_ADDRESSES', []), ...ownAddresses],
   ...defaultDockerLimits,

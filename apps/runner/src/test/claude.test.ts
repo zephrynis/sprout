@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { claudePrograms } from '../claude/programs.ts'
 import { readFlags, workFlags } from '../claude/work.ts'
 import type { DockerRunner } from '../docker/docker.ts'
+import { withAgentPrograms } from './agents.ts'
 import { type World, claudeCredentials, createWorld, docker, skip, standInImage, until } from './docker/world.ts'
 
 const image = 'sprout-agents-claude:test'
@@ -38,7 +39,7 @@ describe('Claude Code', { skip }, () => {
   before(async () => {
     world = await createWorld()
     await docker('build', '-q', '-t', image, '--target', 'claude', fileURLToPath(new URL('../..', import.meta.url)))
-    runner = await world.open({ programs: { ...world.config.programs, ...claudePrograms(image) } })
+    runner = await world.open(withAgentPrograms(world.config, claudePrograms(image)))
   })
   after(async () => {
     await runner?.close()

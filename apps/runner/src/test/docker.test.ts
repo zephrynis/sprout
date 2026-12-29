@@ -5,6 +5,7 @@ import type { DockerRunner } from '../docker/docker.ts'
 import { Engine } from '../docker/engine.ts'
 import { type AllowedPush, type RunId, defaultLimits, maxEventText } from '../runner.ts'
 import { testRunner } from './contract.ts'
+import { withAgentPrograms } from './agents.ts'
 import { type World, commit, connect, createWorld, docker, ended, readAll, say, signInCode, skip, standIn, until, work } from './docker/world.ts'
 
 describe('Docker', { skip }, () => {
@@ -91,8 +92,7 @@ describe('Docker', { skip }, () => {
     })
 
     test('ends an agent that prints without ever ending the line', async () => {
-      const { programs } = world.config
-      runner = await world.open({ maxOutputBytes: 2_000_000, programs: { ...programs, agent: standIn('flood') } })
+      runner = await world.open({ maxOutputBytes: 2_000_000, ...withAgentPrograms(world.config, { agent: standIn('flood') }) })
       const run = await work(runner, [])
       const end = await ended(runner, run)
       assert.ok(end.outcome === 'failed' && end.message.includes('too much'), JSON.stringify(end))
@@ -147,8 +147,7 @@ describe('Docker', { skip }, () => {
       // Nothing starts beside what could not be cleared.
       await leave()
       await runner.close()
-      const { programs } = world.config
-      runner = await world.open({ programs: { ...programs, clear: standIn('accountBroken') } })
+      runner = await world.open(withAgentPrograms(world.config, { clear: standIn('accountBroken') }))
       await assert.rejects(work(runner, [], account), /clear container/)
       await runner.close()
       runner = await world.open()
@@ -174,9 +173,8 @@ describe('Docker', { skip }, () => {
     })
 
     test('ends a sign-in that prints without end', async () => {
-      const { programs } = world.config
       const flood = standIn('flood')
-      runner = await world.open({ programs: { ...programs, signIn: { subscription: flood, console: flood } } })
+      runner = await world.open(withAgentPrograms(world.config, { signIn: { subscription: flood, console: flood } }))
       const account = randomUUID()
       const id = await runner.startSignIn(account, 'subscription')
       const status = await until('the end', async () => {
@@ -195,7 +193,7 @@ describe('Docker', { skip }, () => {
 
     const signInWith = (name: string) => {
       const program = standIn(name)
-      return { ...world.config.programs, signIn: { subscription: program, console: program } }
+      return withAgentPrograms(world.config, { signIn: { subscription: program, console: program } })
     }
     const over = (id: string) =>
       until('the end', async () => {
@@ -204,9 +202,9 @@ describe('Docker', { skip }, () => {
       })
 
     test('finds a sign-in that was saved before the attempt failed, was cancelled or ran out of time', async () => {
-      const programs = signInWith('signInSaved')
+      const agents = signInWith('signInSaved')
       for (const how of ['fail', 'cancel', 'time out']) {
-        runner = await world.open({ programs, limits: { ...defaultLimits, signInMs: how === 'time out' ? 8000 : 600_000 } })
+        runner = await world.open({ ...agents, limits: { ...defaultLimits, signInMs: how === 'time out' ? 8000 : 600_000 } })
         const account = randomUUID()
         const id = await runner.startSignIn(account, 'subscription')
         await runner.enterCode(id, how)
@@ -223,7 +221,7 @@ describe('Docker', { skip }, () => {
     })
 
     test('does not report the end of an attempt before the program can no longer save a sign-in', async () => {
-      runner = await world.open({ programs: signInWith('signInLate') })
+      runner = await world.open(signInWith('signInLate'))
       const id = await runner.startSignIn(randomUUID(), 'subscription')
       await until('the address', async () => (await runner.signIn(id)).output.includes('https://'))
       const cancelling = runner.cancelSignIn(id)
@@ -232,8 +230,7 @@ describe('Docker', { skip }, () => {
     })
 
     test('says so if it cannot tell whether a sign-in succeeded, and asks again', async () => {
-      const { programs } = world.config
-      runner = await world.open({ programs: { ...programs, account: standIn('accountBroken') } })
+      runner = await world.open(withAgentPrograms(world.config, { account: standIn('accountBroken') }))
       const account = randomUUID()
       const id = await runner.startSignIn(account, 'subscription')
       await runner.enterCode(id, signInCode)
@@ -258,7 +255,7 @@ describe('Docker', { skip }, () => {
     })
 
     test('does not report a sign-in from memory if removing it fails halfway', async () => {
-      runner = await world.open({ programs: signInWith('signInSaved') })
+      runner = await world.open(signInWith('signInSaved'))
       const account = randomUUID()
       const id = await runner.startSignIn(account, 'subscription')
       await runner.enterCode(id, 'cancel')
@@ -288,8 +285,7 @@ describe('Docker', { skip }, () => {
       runner = await world.open()
       const account = await connect(runner)
       await runner.close()
-      const { programs } = world.config
-      runner = await world.open({ programs: { ...programs, signOut: { ...programs.signOut, image: 'sprout-agents-missing:test' } } })
+      runner = await world.open(withAgentPrograms(world.config, { signOut: { ...standIn('signOut'), image: 'sprout-agents-missing:test' } }))
       assert.match((await runner.removeAccount(account)).output, /could not sign out/)
       assert.equal(await docker('volume', 'ls', '-q', '--filter', `name=${account}`), '')
       assert.equal(await docker('ps', '-aq', '--filter', `label=sprout.account=${account}`), '')

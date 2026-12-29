@@ -3,9 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { getServers } from 'node:dns'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
-import { claudeHosts } from '../claude/programs.ts'
-import { programs } from '../programs.ts'
-import { claudeReader } from '../claude/output.ts'
+import { agents, programs } from '../programs.ts'
 import { defaultDockerLimits } from '../docker/docker.ts'
 import { defaultLimits } from '../runner.ts'
 import { createRunnerServer } from '../server.ts'
@@ -23,6 +21,8 @@ const settings = z
     gitImage: z.string().min(1),
     toolsImage: z.string().min(1),
     claudeImage: z.string().min(1),
+    /** Empty or left out: without Codex. */
+    codexImage: z.string().optional(),
     allowUnrestrictedNetwork: z.boolean(),
     allowSharedProcessLimit: z.boolean(),
     control: z.record(z.string(), z.string()),
@@ -64,10 +64,10 @@ const runner = await KubernetesRunner.open({
   allowUnrestrictedNetwork: settings.allowUnrestrictedNetwork,
   allowSharedProcessLimit: settings.allowSharedProcessLimit,
   gatewayImage: settings.gatewayImage,
-  programs: programs({ claude: settings.claudeImage, git: settings.gitImage, tools: settings.toolsImage }),
-  agentReader: claudeReader,
+  agents: agents({ claude: settings.claudeImage, codex: settings.codexImage }),
+  programs: programs({ git: settings.gitImage, tools: settings.toolsImage }),
   openInternet: settings.openInternet,
-  hosts: { agent: claudeHosts, tools: settings.toolsHosts },
+  hosts: { tools: settings.toolsHosts },
   privateHosts: settings.privateHosts,
   blockedAddresses: settings.blockedAddresses,
   storage: settings.storage,

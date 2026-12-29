@@ -5,10 +5,10 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { type DockerConfig, DockerRunner, type Program, defaultDockerLimits } from '../../docker/docker.ts'
 import { Engine } from '../../docker/engine.ts'
-import { claudeReader } from '../../claude/output.ts'
 import type { AgentStep } from '../../fake.ts'
-import { programs } from '../../programs.ts'
+import { claudeAgent, programs } from '../../programs.ts'
 import { type FetchInput, type RunId, type RunnerEvent, defaultLimits } from '../../runner.ts'
+import { standInAgent, withAgentPrograms } from '../agents.ts'
 import type { ApiStep } from './stand-in.mts'
 
 const run = promisify(execFile)
@@ -65,27 +65,16 @@ export async function createWorld() {
     name,
     socketPath,
     gatewayImage,
+    agents: { claude: standInAgent(standIn) },
     programs: {
-      signIn: { subscription: standIn('signIn'), console: standIn('signIn') },
-      account: standIn('account'),
-      signOut: standIn('signOut'),
-      clear: standIn('clear'),
       changes: standIn('changes'),
       fetch: standIn('fetch'),
       check: standIn('check'),
       push: standIn('push'),
-      agent: standIn('agent'),
       tools: standIn('tools'),
     },
-    agentReader: () => (line) => {
-      try {
-        return [JSON.parse(line)]
-      } catch {
-        return []
-      }
-    },
     // Everything here has a private address, but only `private.test` is not expected to.
-    hosts: { agent: ['agent.test:443'], tools: ['tools.test:443', 'private.test:443', 'localhost:8080'] },
+    hosts: { tools: ['tools.test:443', 'private.test:443', 'localhost:8080'] },
     privateHosts: ['agent.test:443', 'tools.test:443', 'code.test:443'],
     openInternet: true,
     blockedAddresses: [],
@@ -173,9 +162,12 @@ export async function useRealPrograms(world: World) {
   await until('the stand-in hosts', async () => (await docker('logs', host)).includes('ready'))
 
   const config: Partial<DockerConfig> = {
-    programs: { ...programs(images), signIn: world.config.programs.signIn },
-    agentReader: claudeReader,
-    hosts: { agent: [`anthropic.test:${tlsPort}`], tools: ['tools.test:443'] },
+    ...withAgentPrograms(
+      { agents: { claude: { ...claudeAgent(images.claude), hosts: [`anthropic.test:${tlsPort}`] } } },
+      { signIn: world.config.agents.claude.programs.signIn },
+    ),
+    programs: programs(images),
+    hosts: { tools: ['tools.test:443'] },
     privateHosts: [`anthropic.test:${tlsPort}`, `code.test:${tlsPort}`],
   }
   const secret = 'dummy-credential-value'

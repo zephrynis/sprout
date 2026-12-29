@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, openAsBlob, readdirSync, rmSync, writeFileSync }
 import { type IncomingMessage, createServer } from 'node:http'
 import { dirname, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { type Outcome, no, reading } from './reading.ts'
 
 const maxBodyBytes = 1_000_000
 /** What the agent gets to read of a command's output: its end. */
@@ -20,7 +21,7 @@ const maxOutput = 30_000
 // The agent is another user in the same group, and has to be able to change what is made here.
 process.umask(0o002)
 
-const { TOOLS_TOKEN_SHA256 = '', COMMAND_SECONDS, DROP_BOX, BRANCH_PREFIX, COMMITTER_EMAIL, ISSUE_TOOLS, CAN_OPEN, ...commandEnv } = process.env
+const { TOOLS_TOKEN_SHA256 = '', COMMAND_SECONDS, DROP_BOX, BRANCH_PREFIX, COMMITTER_EMAIL, ISSUE_TOOLS, CAN_OPEN, READ_ONLY, NO_FILE_TOOLS, ...commandEnv } = process.env
 const maxSeconds = Number(COMMAND_SECONDS) || 300
 
 interface Copy {
@@ -107,14 +108,6 @@ function run(command: string, folder: string, seconds: number) {
 }
 
 // Asking Sprout
-
-interface Outcome {
-  exitCode: number
-  output: string
-  freshBranchesOnly?: true
-}
-
-const no = (output: string): Outcome => ({ exitCode: 1, output })
 
 function askGateway(path: string, init: RequestInit = {}) {
   const { origin, username, password } = new URL(DROP_BOX!)
@@ -259,8 +252,9 @@ async function publishRest() {
 const tool = {
   name: 'run',
   description:
-    'Runs a shell command where the code is, with git and the tools of the project. The files are the same ones that ' +
-    'your file tools see. Returns the exit code and the end of the output. Nothing can be typed into it.',
+    'Runs a shell command where the code is, with git and the tools of the project. ' +
+    (NO_FILE_TOOLS ? 'It is also how you read, search and change files: you have no other way to. ' : 'The files are the same ones that your file tools see. ') +
+    'Returns the exit code and the end of the output. Nothing can be typed into it.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -353,7 +347,11 @@ const issueTools = [
     },
   },
 ]
-const tools = [tool, ...(CAN_OPEN && DROP_BOX ? [openTool] : []), ...(BRANCH_PREFIX && DROP_BOX ? [publishTool] : []), ...(ISSUE_TOOLS && DROP_BOX ? issueTools : [])]
+
+const reader = reading('/work', home, maxOutput, commandEnv)
+
+/** For work that only reads, nothing else is there: not even something to ask Sprout for. */
+const tools = READ_ONLY ? reader.tools : [tool, ...(CAN_OPEN && DROP_BOX ? [openTool] : []), ...(BRANCH_PREFIX && DROP_BOX ? [publishTool] : []), ...(ISSUE_TOOLS && DROP_BOX ? issueTools : [])]
 
 const isId = (value: unknown) => typeof value === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
 
@@ -395,12 +393,13 @@ async function answer({ method, params }: Message): Promise<{ result: object } |
   }
   if (method === 'ping') return { result: {} }
   if (method === 'tools/list') return { result: { tools } }
-  // Not a tool, so Claude Code never calls it. `src/claude/work.ts` does, once that has ended.
+  // Not a tool, so no agent ever calls it. `work.ts` of each does, once it has ended.
   if (method === 'sprout/finish') return { result: { output: await publishRest() } }
   if (method !== 'tools/call' || !tools.some(({ name }) => name === params?.name)) return { error: { code: -32601, message: 'No such method or tool.' } }
-  // `src/claude/output.ts` reads the code from here.
+  // `src/events.ts` reads the code from here.
   const say = ({ exitCode, output }: Outcome) => ({ result: { content: [{ type: 'text', text: `Exit code: ${exitCode}\n${output}` }], isError: exitCode !== 0 } })
 
+  if (READ_ONLY) return say(reader.read(params!.name!, params!.arguments ?? {}))
   if (params!.name === openTool.name) {
     const { repository } = params!.arguments ?? {}
     if (typeof repository !== 'string') return { error: { code: -32602, message: 'The repository must be text.' } }

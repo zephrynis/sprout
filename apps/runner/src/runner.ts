@@ -4,9 +4,9 @@
  *
  * Refusals are RunnerErrors. Times are ISO strings, because all of this will cross a network.
  */
-import type { AgentAsk, AllowedPush, Answer, SignInMethod, StageInput } from './input.ts'
+import type { AgentAsk, AgentName, AllowedPush, Answer, SignInMethod, StageInput } from './input.ts'
 
-export type { AgentAsk, AllowedPush, Answer, FetchInput, SignInMethod, StageInput, WorkInput } from './input.ts'
+export type { AgentAsk, AgentName, AllowedPush, Answer, FetchInput, SignInMethod, StageInput, WorkInput } from './input.ts'
 
 export type RunId = string
 /** The random `volume_id` of an account, not the person's own id. */
@@ -25,9 +25,14 @@ export interface Runner {
    * not wait for it. Whatever then starts still waits until it has ended well.
    */
   prepare(): Promise<void>
+  /** Which programs the operator has installed. */
+  agents(): Promise<InstalledAgent[]>
 
-  /** Lets a person sign in to Claude Code's own program. One attempt at a time for each account. */
-  startSignIn(account: AccountId, method: SignInMethod): Promise<SignInId>
+  /**
+   * Lets a person sign in to the agent's own program. One attempt at a time for each account. The first
+   * one decides which program the account is for, until it is removed.
+   */
+  startSignIn(account: AccountId, method: SignInMethod, agent?: AgentName): Promise<SignInId>
   signIn(id: SignInId): Promise<SignInStatus>
   /** Passes the code straight to the program. It is not kept, logged or shown. */
   enterCode(id: SignInId, code: string): Promise<void>
@@ -37,7 +42,7 @@ export interface Runner {
   account(account: AccountId): Promise<AccountDetails | null>
   /**
    * Signs out and deletes the volume, also if signing out fails. Refused while a run uses it. Does
-   * nothing if there is none. Returns what the program printed, which says whether Anthropic
+   * nothing if there is none. Returns what the program printed, which can say whether its maker
    * confirmed that the sign-in has ended.
    */
   removeAccount(account: AccountId): Promise<{ output: string }>
@@ -83,6 +88,12 @@ export interface Runner {
   remove(run: RunId): Promise<void>
   /** Every run that has not been removed, for tidying up after a restart. */
   list(): Promise<RunId[]>
+}
+
+export interface InstalledAgent {
+  name: AgentName
+  /** Models to suggest. The program takes others, too. */
+  models: string[]
 }
 
 export type SignInStatus = {
@@ -140,7 +151,7 @@ export type RunnerEventBody =
   | { kind: 'command'; command: string; exitCode: number; output: string }
   /**
    * Every file that differs from the starting commit, once the work has ended. This comes from git,
-   * not from Claude's edit events, because commands change files too. `total` counts those left out.
+   * not from what the agent says it edited, because commands change files too. `total` counts those left out.
    */
   | { kind: 'files'; repository: string; files: string[]; total: number }
 
@@ -148,7 +159,7 @@ export type RunnerEventBody =
 export interface Limits {
   /** For the whole run, from the start of its first stage, whatever happens in between. */
   totalMs: number
-  /** One command may take nine tenths of this. That needs its own end, because Claude Code is not silent while it waits. */
+  /** One command may take nine tenths of this. That needs its own end, because an agent is not silent while it waits. */
   silenceMs: number
   signInMs: number
   /** How often the agent may ask the model. The in-memory runner does not count them. */

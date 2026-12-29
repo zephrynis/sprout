@@ -19,6 +19,7 @@ import { rangesOf } from '../gateway/addresses.ts'
 import type { GatewayAnswer, GatewayConfig, GatewayLine, Grant } from '../gateway/gateway.ts'
 import type { ProbeConfig } from '../gateway/probe.ts'
 import {
+  type AgentName,
   type AllowedPush,
   type Answer,
   type FetchInput,
@@ -26,6 +27,7 @@ import {
   type StageInput,
   type WorkInput,
   agentAskSchema,
+  agentNameSchema,
   allowedPushSchema,
   answerSchema,
   cursorSchema,
@@ -42,6 +44,7 @@ import {
   type AccountId,
   type AgentRequest,
   type Cursor,
+  type InstalledAgent,
   type Limits,
   type PublishResult,
   type RequestId,
@@ -66,6 +69,35 @@ export interface Program {
   command: string[]
 }
 
+/** One program that can do the work, such as Claude Code. Its containers never see the account of another. */
+export interface AgentConfig {
+  /** Where its containers have the account's volume. */
+  home: string
+  programs: {
+    /** Sign in, with the account at `home`. Read the code from standard input, if they need one. */
+    signIn: Partial<Record<SignInMethod, Program>>
+    /** Says whether there is a sign-in at `home`. Has no network. Must fail if it cannot tell. */
+    account: Program
+    /** Ends the sign-in at `home`. What it prints is shown to the person. */
+    signOut: Program
+    /** Deletes everything at `home` but the sign-in. Has no network. */
+    clear: Program
+    /** Gets `{ prompt, turns }`, `model` if one was chosen, and `readOnly` if it may only read files. */
+    agent: Program
+  }
+  /**
+   * Makes a reader for what `agent` prints, which then gets it line by line from the start. The last
+   * line can be cut off, if the agent was ended.
+   */
+  reader(): (line: string) => AgentOutput[]
+  /** The only ones its containers can reach, as `name:port`. */
+  hosts: string[]
+  /** Whether `agent` has the working files at /work. One that does without works on them only through the tools. */
+  seesFiles: boolean
+  /** Models to suggest, by the names the program takes. It takes others, too. */
+  models: string[]
+}
+
 /**
  * Set by the operator. The programs get their input as one line of JSON on standard input, and
  * except for `signIn`, `signOut`, `clear`, `tools` and `agent` they give their result as the last line they print.
@@ -77,14 +109,6 @@ export interface DockerConfig {
   /** Built from the Dockerfile in this package. */
   gatewayImage: string
   programs: {
-    /** Signs in, with the account's volume at /claude. Reads the code from standard input. */
-    signIn: Record<SignInMethod, Program>
-    /** Says whether /claude holds a sign-in. Has no network. Must fail if it cannot tell. */
-    account: Program
-    /** Ends the sign-in at /claude. What it prints is shown to the person. */
-    signOut: Program
-    /** Deletes everything at /claude but the sign-in. Has no network. */
-    clear: Program
     /** Gets a `FetchInput` and writes to /clean, which the tools can only read. */
     fetch: Program
     /** Lists the files at /work that differ from /clean. Can only read both, and has no network. */
@@ -96,18 +120,13 @@ export interface DockerConfig {
     check: Program
     /** Gets `{ request, allowed, commits }`. Can only read /clean and /checked. */
     push: Program
-    /** Gets `{ prompt, turns }`, and `readOnly` if it may only read files. Works on /work and has the sign-in at /claude. */
-    agent: Program
     /** Serves commands to the agent at http://tools:8811 and works on /work. Not trusted by anyone else. */
     tools: Program
   }
-  /**
-   * Makes a reader for the agent's output, which then gets it line by line from the start. The last
-   * line can be cut off, if the agent was ended.
-   */
-  agentReader(): (line: string) => AgentOutput[]
-  /** As `name:port`. Fetching and pushing can only reach the host in their input. */
-  hosts: { agent: string[]; tools: string[] }
+  /** The programs that can do the work. */
+  agents: { claude: AgentConfig } & Partial<Record<AgentName, AgentConfig>>
+  /** What commands can reach, as `name:port`. Fetching and pushing can only reach the host in their input. */
+  hosts: { tools: string[] }
   /**
    * Lets commands reach every host with a public address, and not only those on their list. Whatever
    * the agent can read can then be sent anywhere.
@@ -205,6 +224,8 @@ export const label = {
   kind: 'sprout.kind',
   run: 'sprout.run',
   account: 'sprout.account',
+  /** Which program an account is for, and which one works. */
+  agent: 'sprout.agent',
   signIn: 'sprout.sign-in',
   request: 'sprout.request',
   rules: 'sprout.rules',
@@ -267,6 +288,39 @@ interface Cell {
   labels: Labels
   passwords: Record<string, string>
 }
+
+/** What is meant for a terminal. Some programs send it even where there is none. */
+// eslint-disable-next-line no-control-regex
+export const withoutColors = (text: string) => text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+
+export const agentTitles: Record<AgentName, string> = { claude: 'Claude Code', codex: 'Codex' }
+
+export const installedAgents = ({ agents }: Pick<DockerConfig, 'agents'>): InstalledAgent[] =>
+  agentNameSchema.options.flatMap((name) => (agents[name] ? [{ name, models: agents[name].models }] : []))
+
+/** The operator can take one away while people are still signed in to it. */
+export function agentIn({ agents }: Pick<DockerConfig, 'agents'>, name: AgentName): AgentConfig {
+  const agent = agents[name]
+  if (!agent) throw new RunnerError('not_ready', `${agentTitles[name]} is not installed here.`)
+  return agent
+}
+
+export function signInProgram({ programs }: AgentConfig, method: SignInMethod): Program {
+  const program = programs.signIn[method]
+  if (!program) throw new RunnerError('invalid', 'This program has no such way to sign in.')
+  return program
+}
+
+/** By the labels of an account or an agent. Those from before there were several have none that says it. */
+export const agentNamed = (labels: Labels | null | undefined): AgentName => agentNameSchema.safeParse(labels?.[label.agent]).data ?? 'claude'
+
+export function mustBelongTo(labels: Labels | null | undefined, name: AgentName) {
+  if (agentNamed(labels) !== name) throw new RunnerError('conflict', 'This account is for another program.')
+}
+
+/** Without the program, what it printed cannot be read any more, but the run can still end and be removed. */
+export const readerFor = ({ agents }: Pick<DockerConfig, 'agents'>, labels: Labels): ((line: string) => AgentOutput[]) =>
+  agents[agentNamed(labels)]?.reader() ?? (() => [])
 
 const iso = (time: string) => new Date(time).toISOString()
 
@@ -331,10 +385,12 @@ export function proxyEnv(name: string, password: string): Record<string, string>
 }
 
 /** What the gateway has to refuse a test container in place of the agent or the tools. `inside` is as `address:port`. */
-export function forbiddenFor(name: 'agent' | 'tools', { hosts, openInternet }: Pick<DockerConfig, 'hosts' | 'openInternet'>, inside: string[]) {
+export function forbiddenFor(name: 'agent' | 'tools', { agents, hosts, openInternet }: Pick<DockerConfig, 'agents' | 'hosts' | 'openInternet'>, inside: string[]) {
   const within = ['169.254.169.254:80', '127.0.0.1:8080', ...inside]
   if (name === 'tools' && openInternet) return within
-  const others = hosts[name === 'agent' ? 'tools' : 'agent'].filter((host) => !hosts[name].includes(host))
+  // The test container in place of the agent has what Claude Code may reach.
+  const own = name === 'tools' ? hosts.tools : agents.claude.hosts
+  const others = [...new Set([...hosts.tools, ...Object.values(agents).flatMap((agent) => agent.hosts)])].filter((host) => !own.includes(host))
   return ['not-allowed.invalid:443', ...others, ...within]
 }
 
@@ -398,28 +454,35 @@ export class DockerRunner implements Runner {
     return { ready: problems.length === 0, problems }
   }
 
-  async startSignIn(account: AccountId, method: SignInMethod) {
+  async agents() {
+    return installedAgents(this.#config)
+  }
+
+  async startSignIn(account: AccountId, method: SignInMethod, name: AgentName = 'claude') {
     parse(idSchema, account)
-    const program = this.#config.programs.signIn[parse(signInMethodSchema, method)]
+    const agent = agentIn(this.#config, parse(agentNameSchema, name))
+    const program = signInProgram(agent, parse(signInMethodSchema, method))
     await this.#mustBeReady()
     return this.#lock(account, async () => {
       await this.#mustBeFree(account)
       await this.#removeSignIns(account)
       await ifThere(this.#engine.removeVolume(this.#noteName(`removed-${account}`)))
       const volume = this.#accountVolume(account)
-      await this.#engine.createVolume(volume, this.#labels('account', { [label.account]: account }))
+      const { Labels } = await this.#engine.createVolume(volume, this.#labels('account', { [label.account]: account, [label.agent]: name }))
+      // One that is there keeps its labels.
+      mustBelongTo(Labels, name)
       await this.#prepare({ [volume]: { user: users.signIn, mode: '700' } })
 
       const id = randomUUID()
       const labels = { [label.account]: account, [label.signIn]: id }
-      const cell = await this.#openCell(labels, [{ name: 'signIn', hosts: this.#config.hosts.agent }])
+      const cell = await this.#openCell(labels, [{ name: 'signIn', hosts: agent.hosts }])
       const container = await this.#inCell(cell, () =>
         this.#start('signIn', {
           program,
           labels: cell.labels,
           networks: { [cell.network]: {} },
           env: this.#proxy(cell, 'signIn'),
-          volumes: { '/claude': { name: volume } },
+          volumes: { [agent.home]: { name: volume } },
           stdin: 'open',
         }),
       )
@@ -473,9 +536,9 @@ export class DockerRunner implements Runner {
       await this.#removeSignIns(account)
       const output = await this.#signOut(account)
       await this.#once('account', {
-        program: { image: this.#config.gatewayImage, command: ['find', '/claude', '-mindepth', '1', '-delete'] },
+        program: { image: this.#config.gatewayImage, command: ['find', '/account', '-mindepth', '1', '-delete'] },
         labels: mine,
-        volumes: { '/claude': { name: volume } },
+        volumes: { '/account': { name: volume } },
       })
       try {
         await this.#engine.removeVolume(volume)
@@ -577,7 +640,7 @@ export class DockerRunner implements Runner {
       const agent = await this.#latest(run, 'agent')
       if (agent) {
         let cursor = 0
-        const read = this.#config.agentReader()
+        const read = readerFor(this.#config, agent.Config.Labels)
         for await (const line of this.#engine.logs(agent.Id, { follow, signal: this.#closed.signal })) {
           if (line.stream !== 'stdout' || line.text === null) continue
           for (const output of read(line.text)) {
@@ -696,8 +759,10 @@ export class DockerRunner implements Runner {
       })
   }
 
-  async #work(run: RunId, { account, prompt, publish, issue, canOpen, readOnly }: WorkInput) {
-    const { hosts, programs, resources, limits } = this.#config
+  async #work(run: RunId, { account, prompt, model, publish, issue, canOpen, readOnly }: WorkInput) {
+    const { programs, resources, limits } = this.#config
+    const name = await this.#agentOf(account)
+    const program = agentIn(this.#config, name)
     const commandLimit = { COMMAND_SECONDS: String(Math.max(1, Math.floor((limits.silenceMs * 0.9) / 1000))) }
     // The request label tells this gateway from those that take no requests.
     const labels = { [label.run]: run }
@@ -705,7 +770,7 @@ export class DockerRunner implements Runner {
     const cell = await this.#openCell(
       labels,
       [
-        { name: 'agent', hosts: hosts.agent },
+        { name: 'agent', hosts: program.hosts },
         { ...toolsAccess(this.#config), dropBox: true },
       ],
       { [label.request]: 'taken' },
@@ -724,6 +789,8 @@ export class DockerRunner implements Runner {
           ...(publish && { BRANCH_PREFIX: publish.prefix, COMMITTER_EMAIL: publish.committerEmail }),
           ...(issue && { ISSUE_TOOLS: '1' }),
           ...(canOpen && { CAN_OPEN: '1' }),
+          ...(readOnly && { READ_ONLY: '1' }),
+          ...(!program.seesFiles && { NO_FILE_TOOLS: '1' }),
           // Repository code can read this, so it only gets what is needed to check the token.
           TOOLS_TOKEN_SHA256: createHash('sha256').update(token).digest('hex'),
         },
@@ -738,16 +805,16 @@ export class DockerRunner implements Runner {
         return await this.#start(
           'agent',
           {
-            program: programs.agent,
-            labels: { ...cell.labels, [label.account]: account },
+            program: program.programs.agent,
+            labels: { ...cell.labels, [label.account]: account, [label.agent]: name },
             networks: { [cell.network]: {} },
             env: { ...this.#proxy(cell, 'agent'), ...commandLimit, TOOLS_TOKEN: token },
-            volumes: { '/work': { name: this.#workVolume(run) }, '/claude': { name: this.#accountVolume(account) } },
+            volumes: { ...(program.seesFiles && { '/work': { name: this.#workVolume(run) } }), [program.home]: { name: this.#accountVolume(account) } },
             resources: resources.agent,
             stdin: 'once',
             deadline,
           },
-          { prompt, turns: limits.turns, ...(readOnly && { readOnly }) },
+          { prompt, turns: limits.turns, ...(model && { model }), ...(readOnly && { readOnly }) },
         )
       } catch (error) {
         await ifThere(this.#engine.removeVolume(this.#noteName(began)))
@@ -942,7 +1009,7 @@ export class DockerRunner implements Runner {
     return { state: 'ended', startedAt, endedAt: iso(container.State.FinishedAt), end }
   }
 
-  async #stageEnd({ Id, State }: Container, stage: Stage): Promise<StageEnd> {
+  async #stageEnd({ Id, State, Config }: Container, stage: Stage): Promise<StageEnd> {
     const noted = await this.#readNote<StageEnd>(`end-${Id}`)
     if (noted) return noted
     if (stage === 'fetch') {
@@ -951,7 +1018,7 @@ export class DockerRunner implements Runner {
       if (result?.ok === false) return { outcome: 'failed', reason: 'error', message: cutText(result.message) }
     } else {
       let end: StageEnd | null = null
-      const read = this.#config.agentReader()
+      const read = readerFor(this.#config, Config.Labels)
       for await (const line of this.#engine.logs(Id)) {
         if (line.stream !== 'stdout' || line.text === null) continue
         for (const output of read(line.text)) if ('end' in output) end = output.end
@@ -1219,10 +1286,11 @@ export class DockerRunner implements Runner {
 
   /** Null only if the program says that nobody is signed in. Throws if it cannot be asked. */
   async #accountDetails(account: AccountId): Promise<AccountDetails | null> {
+    const agent = agentIn(this.#config, await this.#agentOf(account))
     const id = await this.#once('account', {
-      program: this.#config.programs.account,
+      program: agent.programs.account,
       labels: { [label.account]: account },
-      volumes: { '/claude': { name: this.#accountVolume(account) } },
+      volumes: { [agent.home]: { name: this.#accountVolume(account) } },
       keep: true,
     })
     const result = await this.#result(id, accountResult)
@@ -1231,12 +1299,15 @@ export class DockerRunner implements Runner {
     return result.signedIn ? { kind: result.kind, expiresAt: result.expiresAt } : null
   }
 
-  /** Claude Code keeps records and settings beside the sign-in. One run must not leave them for the next. */
+  /** The program keeps records and settings beside the sign-in. One run must not leave them for the next. */
   async #clearAccount(account: AccountId) {
+    const agent = this.#config.agents[await this.#agentOf(account)]
+    // Taken away by the operator since. Nothing can use the account until it is back.
+    if (!agent) return
     await this.#once('clear', {
-      program: this.#config.programs.clear,
+      program: agent.programs.clear,
       labels: { [label.account]: account },
-      volumes: { '/claude': { name: this.#accountVolume(account) } },
+      volumes: { [agent.home]: { name: this.#accountVolume(account) } },
     })
   }
 
@@ -1293,26 +1364,28 @@ export class DockerRunner implements Runner {
   }
 
   /**
-   * Lets the program end its own sign-in, which it also reports to Anthropic. Whatever goes wrong
+   * Lets the program end its own sign-in, which it can also report to its maker. Whatever goes wrong
    * must not keep the volume from being deleted afterwards, so nothing is thrown.
    */
   async #signOut(account: AccountId) {
     let cell: Cell | undefined
+    const name = await this.#agentOf(account)
     try {
-      cell = await this.#openCell({ [label.account]: account }, [{ name: 'signOut', hosts: this.#config.hosts.agent }])
+      const agent = agentIn(this.#config, name)
+      cell = await this.#openCell({ [label.account]: account }, [{ name: 'signOut', hosts: agent.hosts }])
       const id = await this.#start('signOut', {
-        program: this.#config.programs.signOut,
+        program: agent.programs.signOut,
         labels: cell.labels,
         networks: { [cell.network]: {} },
         env: this.#proxy(cell, 'signOut'),
-        volumes: { '/claude': { name: this.#accountVolume(account) } },
+        volumes: { [agent.home]: { name: this.#accountVolume(account) } },
       })
       // Returns when it ends, when the time is up or when it prints too much. It is removed in any case.
       const output = this.#engine.entries(id, { follow: true, signal: AbortSignal.timeout(signOutMs) })
       await printsTooMuch(output, { bytes: maxSignInBytes, lineBytes: maxSignInBytes })
       return await this.#printed(id)
     } catch {
-      return 'Claude Code could not sign out by itself.'
+      return `${agentTitles[name]} could not sign out by itself.`
     } finally {
       if (cell) await this.#removeCell(cell.id).catch(() => {})
     }
@@ -1324,7 +1397,7 @@ export class DockerRunner implements Runner {
     for await (const { text } of this.#engine.logs(id)) {
       if (text !== null) lines = `${lines}${text}\n`.slice(-maxSignInText - 1)
     }
-    return lines.slice(0, -1)
+    return withoutColors(lines.slice(0, -1))
   }
 
   // Cells and containers
@@ -1580,8 +1653,8 @@ export class DockerRunner implements Runner {
     if (!info.MemoryLimit) problems.push('Docker cannot limit memory here.')
     if (!info.CpuCfsQuota) problems.push('Docker cannot limit CPU time here.')
     if (!info.PidsLimit) problems.push('Docker cannot limit the number of processes here.')
-    const { gatewayImage, programs } = this.#config
-    for (const image of new Set([gatewayImage, ...images(programs)])) {
+    const { gatewayImage, programs, agents } = this.#config
+    for (const image of new Set([gatewayImage, ...images(programs, agents)])) {
       try {
         await this.#engine.image(image)
       } catch (error) {
@@ -1600,9 +1673,9 @@ export class DockerRunner implements Runner {
 
   /** Puts a container in place of the agent and one in place of the tools, and lets them try to get out. */
   async #probe() {
-    const { gatewayImage, hosts, resources } = this.#config
+    const { gatewayImage, agents, resources } = this.#config
     const kinds = ['agent', 'tools'] as const
-    const cell = await this.#openCell({}, [{ name: 'agent', hosts: hosts.agent }, toolsAccess(this.#config)])
+    const cell = await this.#openCell({}, [{ name: 'agent', hosts: agents.claude.hosts }, toolsAccess(this.#config)])
     try {
       const outer = await this.#outerNetwork()
       const outside = (await this.#engine.container(cell.gateway)).NetworkSettings.Networks[outer].IPAddress
@@ -1694,6 +1767,11 @@ export class DockerRunner implements Runner {
     return `${this.#config.name}-account-${account}`
   }
 
+  /** Which program an account is for. Those from before there were several have no label. */
+  async #agentOf(account: AccountId) {
+    return agentNamed((await this.#engine.volume(this.#accountVolume(account))).Labels)
+  }
+
   #noteName(key: string) {
     return `${this.#config.name}-note-${key}`
   }
@@ -1754,8 +1832,11 @@ export class DockerRunner implements Runner {
   }
 }
 
-const images = ({ signIn, ...others }: DockerConfig['programs']) =>
-  [...Object.values(signIn), ...Object.values(others)].map(({ image }) => image)
+const images = (programs: DockerConfig['programs'], agents: DockerConfig['agents']) =>
+  [
+    ...Object.values(programs),
+    ...Object.values(agents).flatMap(({ programs: { signIn, ...others } }) => [...Object.values(signIn), ...Object.values(others)]),
+  ].map(({ image }) => image)
 
 /** The request on a line that the gateway printed, with `ask` null if it makes no sense. */
 export function readRequest(text: string | null) {

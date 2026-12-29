@@ -28,18 +28,24 @@ import {
   type Resources,
   type SignInEnd,
   accountResult,
+  agentIn,
+  agentNamed,
+  agentTitles,
   changesResult,
   checkResult,
   checkTmp,
   maxFetchOutput,
   mustBeInTime,
+  mustBelongTo,
   pushTmp,
   withTmp,
+  withoutColors,
   cut,
   fetchResult,
   forbiddenFor,
   gatewayConfig,
   hostOf,
+  installedAgents,
   label,
   mainKinds,
   maxSignInBytes,
@@ -48,6 +54,8 @@ import {
   proxyEnv,
   pushResult,
   readRequest,
+  readerFor,
+  signInProgram,
   prepareMs,
   readyMs,
   signOutMs,
@@ -63,12 +71,14 @@ import type { GatewayAnswer, GatewayConfig } from '../gateway/gateway.ts'
 import type { ProbeConfig } from '../gateway/probe.ts'
 import type { WaitConfig } from '../gateway/wait.ts'
 import {
+  type AgentName,
   type AllowedPush,
   type Answer,
   type FetchInput,
   type SignInMethod,
   type StageInput,
   type WorkInput,
+  agentNameSchema,
   allowedPushSchema,
   answerSchema,
   cursorSchema,
@@ -288,9 +298,14 @@ export class KubernetesRunner implements Runner {
     return { ready: problems.length === 0, problems }
   }
 
-  async startSignIn(account: AccountId, method: SignInMethod) {
+  async agents() {
+    return installedAgents(this.#config)
+  }
+
+  async startSignIn(account: AccountId, method: SignInMethod, name: AgentName = 'claude') {
     parse(idSchema, account)
-    const program = this.#config.programs.signIn[parse(signInMethodSchema, method)]
+    const agent = agentIn(this.#config, parse(agentNameSchema, name))
+    const program = signInProgram(agent, parse(signInMethodSchema, method))
     await this.#mustBeReady()
     return this.#lock(account, async () => {
       await this.#mustBeFree(account)
@@ -298,14 +313,14 @@ export class KubernetesRunner implements Runner {
       await this.#cluster.delete('configmaps', this.#noteName(`removed-${account}`))
       const volume = this.#accountVolume(account)
       if (!(await this.#hasVolume(volume))) {
-        await this.#createVolume(volume, 'account', { [label.account]: account }, this.#config.storage.account)
-      }
+        await this.#createVolume(volume, 'account', { [label.account]: account, [label.agent]: name }, this.#config.storage.account)
+      } else mustBelongTo({ [label.agent]: await this.#agentOf(account) }, name)
 
       const id = randomUUID()
       const { signInMs } = this.#config.limits
       const cell = await this.#openCell(
         { [label.account]: account, [label.signIn]: id },
-        [{ name: 'signIn', hosts: this.#config.hosts.agent }],
+        [{ name: 'signIn', hosts: agent.hosts }],
         signInMs,
       )
       const pod = await this.#inCell(cell, () =>
@@ -314,7 +329,7 @@ export class KubernetesRunner implements Runner {
           labels: cell.labels,
           cell,
           env: this.#proxy(cell, 'signIn'),
-          volumes: { '/claude': { name: volume } },
+          volumes: { [agent.home]: { name: volume } },
           stdin: true,
           withErrors: true,
           maxMs: signInMs,
@@ -373,10 +388,10 @@ export class KubernetesRunner implements Runner {
         // A volume can have a folder of its own file system, which nobody else may delete.
         program: {
           image: this.#config.gatewayImage,
-          command: ['find', '/claude', '-mindepth', '1', '-maxdepth', '1', '!', '-name', 'lost+found', '-exec', 'rm', '-rf', '{}', '+'],
+          command: ['find', '/account', '-mindepth', '1', '-maxdepth', '1', '!', '-name', 'lost+found', '-exec', 'rm', '-rf', '{}', '+'],
         },
         labels: mine,
-        volumes: { '/claude': { name: volume } },
+        volumes: { '/account': { name: volume } },
       })
       // The pods of runs that ended still hold the claim. A claim that is deleted can never be used
       // again, so until the last of them is gone it only counts as removed.
@@ -538,7 +553,7 @@ export class KubernetesRunner implements Runner {
       const agent = began && (await this.#cluster.find('pods', began.pod))
       if (agent) {
         const start = Date.parse(agent.metadata.creationTimestamp)
-        const read = this.#config.agentReader()
+        const read = readerFor(this.#config, labelsOf(agent))
         let cursor = 0
         for await (const { at, text } of this.#cluster.logs(nameOf(agent), { follow, signal: this.#closed.signal })) {
           if (text === null) continue
@@ -670,8 +685,8 @@ export class KubernetesRunner implements Runner {
   }
 
   #prepareWork(run: RunId, input: WorkInput) {
-    const { account, prompt } = input
-    mustFit({ prompt, turns: this.#config.limits.turns })
+    const { account, prompt, model } = input
+    mustFit({ prompt, turns: this.#config.limits.turns, ...(model && { model }) })
     return (isNew: boolean) =>
       this.#lock(account, async () => {
         await this.#mustBeFree(account)
@@ -699,8 +714,10 @@ export class KubernetesRunner implements Runner {
   }
 
   /** The agent starts only once `accountReady` has resolved. If it rejects, everything is taken away again. */
-  async #work(run: RunId, { account, prompt, publish, issue, canOpen, readOnly }: WorkInput, accountReady: Promise<void>) {
-    const { hosts, programs, resources, limits } = this.#config
+  async #work(run: RunId, { account, prompt, model, publish, issue, canOpen, readOnly }: WorkInput, accountReady: Promise<void>) {
+    const { programs, resources, limits } = this.#config
+    const name = await this.#agentOf(account)
+    const program = agentIn(this.#config, name)
     const commandLimit = { COMMAND_SECONDS: String(Math.max(1, Math.floor((limits.silenceMs * 0.9) / 1000))) }
     const deadline = await this.#deadline(run)
     mustBeInTime(deadline)
@@ -708,7 +725,7 @@ export class KubernetesRunner implements Runner {
     const cell = await this.#openCell(
       { [label.run]: run },
       [
-        { name: 'agent', hosts: hosts.agent },
+        { name: 'agent', hosts: program.hosts },
         { ...toolsAccess(this.#config), dropBox: true },
       ],
       maxMs,
@@ -727,6 +744,8 @@ export class KubernetesRunner implements Runner {
           ...(publish && { BRANCH_PREFIX: publish.prefix, COMMITTER_EMAIL: publish.committerEmail }),
           ...(issue && { ISSUE_TOOLS: '1' }),
           ...(canOpen && { CAN_OPEN: '1' }),
+          ...(readOnly && { READ_ONLY: '1' }),
+          ...(!program.seesFiles && { NO_FILE_TOOLS: '1' }),
           DROP_BOX: `http://tools:${cell.passwords.tools}@gateway:8080`,
           // Repository code can read this, so it only gets what is needed to check the token.
           TOOLS_TOKEN_SHA256: createHash('sha256').update(token).digest('hex'),
@@ -741,17 +760,17 @@ export class KubernetesRunner implements Runner {
       return this.#start(
         'agent',
         {
-          program: programs.agent,
-          labels: { ...cell.labels, [label.account]: account },
+          program: program.programs.agent,
+          labels: { ...cell.labels, [label.account]: account, [label.agent]: name },
           cell,
           hosts: { tools: await this.#addressOf(tools) },
           env: { ...this.#proxy(cell, 'agent'), ...commandLimit, TOOLS_TOKEN: token },
-          volumes: { '/work': { name: this.#workVolume(run) }, '/claude': { name: this.#accountVolume(account) } },
+          volumes: { ...(program.seesFiles && { '/work': { name: this.#workVolume(run) } }), [program.home]: { name: this.#accountVolume(account) } },
           resources: resources.agent,
           maxMs,
         },
         {
-          value: { prompt, turns: limits.turns, ...(readOnly && { readOnly }) },
+          value: { prompt, turns: limits.turns, ...(model && { model }), ...(readOnly && { readOnly }) },
           // If the pod is gone later, this still says that the run has worked.
           before: (name) => this.#begin(run, 'work', name),
           undo: (name) => this.#cluster.delete('configmaps', this.#noteName(`began-${name}`)),
@@ -875,7 +894,7 @@ export class KubernetesRunner implements Runner {
       if (result?.ok && ended?.exitCode === 0) return { outcome: 'done' }
       if (result?.ok === false) return { outcome: 'failed', reason: 'error', message: cutText(result.message) }
     } else {
-      const read = this.#config.agentReader()
+      const read = readerFor(this.#config, labelsOf(pod))
       let end: StageEnd | null = null
       for await (const { text } of this.#cluster.logs(nameOf(pod))) {
         if (text === null) continue
@@ -887,7 +906,7 @@ export class KubernetesRunner implements Runner {
     if (ended?.reason === 'OOMKilled') return { outcome: 'failed', reason: 'error', message: 'The container ran out of memory.' }
     // Ended by the cluster itself, because there was no runner to do it in time.
     if (pod.status.reason === 'DeadlineExceeded') return { outcome: 'timed_out', limit: 'total' }
-    // By SIGINT, which the image with Claude Code asks for, SIGKILL or SIGTERM.
+    // By SIGINT, which the images of the agents ask for, SIGKILL or SIGTERM.
     if (!ended || pod.status.reason || [130, 137, 143].includes(ended.exitCode)) {
       return { outcome: 'failed', reason: 'lost', message: 'The container was ended from outside.' }
     }
@@ -1138,12 +1157,13 @@ export class KubernetesRunner implements Runner {
 
   /** Null only if the program says that nobody is signed in. Throws if it cannot be asked. */
   async #accountDetails(account: AccountId): Promise<AccountDetails | null> {
+    const agent = agentIn(this.#config, await this.#agentOf(account))
     const result = await this.#once(
       'account',
       {
-        program: this.#config.programs.account,
+        program: agent.programs.account,
         labels: { [label.account]: account },
-        volumes: { '/claude': { name: this.#accountVolume(account) } },
+        volumes: { [agent.home]: { name: this.#accountVolume(account) } },
       },
       (name) => this.#result(name, accountResult),
     )
@@ -1152,10 +1172,13 @@ export class KubernetesRunner implements Runner {
   }
 
   async #clearAccount(account: AccountId) {
+    const agent = this.#config.agents[await this.#agentOf(account)]
+    // Taken away by the operator since. Nothing can use the account until it is back.
+    if (!agent) return
     await this.#once('clear', {
-      program: this.#config.programs.clear,
+      program: agent.programs.clear,
       labels: { [label.account]: account },
-      volumes: { '/claude': { name: this.#accountVolume(account) } },
+      volumes: { [agent.home]: { name: this.#accountVolume(account) } },
     })
   }
 
@@ -1212,21 +1235,23 @@ export class KubernetesRunner implements Runner {
   /** Whatever goes wrong must not keep the volume from being deleted afterwards, so nothing is thrown. */
   async #signOut(account: AccountId) {
     let cell: Cell | undefined
+    const agentName = await this.#agentOf(account)
     try {
-      cell = await this.#openCell({ [label.account]: account }, [{ name: 'signOut', hosts: this.#config.hosts.agent }], signOutMs)
+      const agent = agentIn(this.#config, agentName)
+      cell = await this.#openCell({ [label.account]: account }, [{ name: 'signOut', hosts: agent.hosts }], signOutMs)
       const name = await this.#start('signOut', {
-        program: this.#config.programs.signOut,
+        program: agent.programs.signOut,
         labels: cell.labels,
         cell,
         env: this.#proxy(cell, 'signOut'),
-        volumes: { '/claude': { name: this.#accountVolume(account) } },
+        volumes: { [agent.home]: { name: this.#accountVolume(account) } },
         withErrors: true,
         maxMs: signOutMs,
       })
       await this.#cluster.printsTooMuch(name, { bytes: maxSignInBytes, lineBytes: maxSignInBytes }, AbortSignal.timeout(signOutMs))
       return await this.#printed(name)
     } catch {
-      return 'Claude Code could not sign out by itself.'
+      return `${agentTitles[agentName]} could not sign out by itself.`
     } finally {
       if (cell) await this.#removeCell(cell.id).catch(() => {})
     }
@@ -1238,7 +1263,7 @@ export class KubernetesRunner implements Runner {
     for await (const { text } of this.#cluster.logs(name)) {
       if (text !== null) lines = `${lines}${text}\n`.slice(-maxSignInText - 1)
     }
-    return lines.slice(0, -1)
+    return withoutColors(lines.slice(0, -1))
   }
 
   // Cells and pods
@@ -1635,14 +1660,14 @@ export class KubernetesRunner implements Runner {
 
   /** As with Docker, with another gateway as what is certainly up outside: it is what other runs have. */
   async #probe() {
-    const { gatewayImage, hosts, resources, clusterAddresses, allowUnrestrictedNetwork } = this.#config
+    const { gatewayImage, agents, resources, clusterAddresses, allowUnrestrictedNetwork } = this.#config
     const kinds = ['agent', 'tools'] as const
     const control = await this.#control()
     if (clusterAddresses.length === 0) return ['The runner does not know an address to test the network limits with.']
     const cells: Cell[] = []
     try {
       const opened = await Promise.allSettled([
-        this.#openCell({}, [{ name: 'agent', hosts: hosts.agent }, toolsAccess(this.#config)], slackMs),
+        this.#openCell({}, [{ name: 'agent', hosts: agents.claude.hosts }, toolsAccess(this.#config)], slackMs),
         this.#openCell({}, [], slackMs),
       ])
       // Also if the other one failed, so that it is taken away below.
@@ -1781,6 +1806,12 @@ export class KubernetesRunner implements Runner {
 
   async #hasAccount(account: AccountId) {
     return (await this.#hasVolume(this.#accountVolume(account))) && !(await this.#hasNote(`removed-${account}`))
+  }
+
+  /** Which program an account is for. Those from before there were several have no label. */
+  async #agentOf(account: AccountId) {
+    const volume = await this.#cluster.find('persistentvolumeclaims', this.#accountVolume(account))
+    return agentNamed(volume && labelsOf(volume))
   }
 
   async #createVolume(name: string, kind: 'work' | 'clean' | 'drop' | 'checked' | 'account', labels: Labels, size: string) {

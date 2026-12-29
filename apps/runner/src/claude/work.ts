@@ -40,7 +40,7 @@ async function work() {
   // The commands run as another user in the same group, who has to be able to change what is made here.
   process.umask(0o002)
   const line = await new Promise<string>((resolve) => createInterface({ input: process.stdin }).once('line', resolve))
-  const { prompt, turns, readOnly = false } = JSON.parse(line) as { prompt: string; turns: number; readOnly?: boolean }
+  const { prompt, turns, model, readOnly = false } = JSON.parse(line) as { prompt: string; turns: number; model?: string; readOnly?: boolean }
 
   const { TOOLS_TOKEN, COMMAND_SECONDS, ...env } = process.env
   const headers = { Authorization: `Bearer ${TOOLS_TOKEN}` }
@@ -50,7 +50,8 @@ async function work() {
   // It first makes the working copy. If that never ends, the limit on silence ends all this.
   while (!(await fetch(toolsUrl, { headers, redirect: 'error' }).then(({ status }) => status === 405, () => false))) await sleep(300)
 
-  const child = spawn('claude', ['-p', ...(readOnly ? readFlags : [...workFlags, '--mcp-config', mcp]), '--max-turns', String(turns)], {
+  const flags = [...(readOnly ? readFlags : [...workFlags, '--mcp-config', mcp]), ...(model ? ['--model', model] : [])]
+  const child = spawn('claude', ['-p', ...flags, '--max-turns', String(turns)], {
     env: {
       ...env,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
