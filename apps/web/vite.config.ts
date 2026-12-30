@@ -1,11 +1,40 @@
+import { readFileSync } from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { type Plugin, defineConfig } from 'vite'
 
 // `xfwd` passes on the address the browser used, which the API needs to build OAuth links.
 const toApi = { target: process.env.API_PROXY_TARGET ?? 'http://localhost:3000', xfwd: true }
+
+/**
+ * Writes sw.js, which is service-worker.js with a list of what to keep: every file with code from src, and what those
+ * need. Motion loads parts of itself later. The rest is ten times as large: languages and themes for the diff viewer,
+ * and the names of emoji.
+ */
+const serviceWorker: Plugin = {
+  name: 'sprout-service-worker',
+  apply: 'build',
+  enforce: 'post',
+  generateBundle(_, bundle) {
+    const files = new Set<string>()
+    const add = (name: string) => {
+      if (files.has(name)) return
+      files.add(name)
+      const file = bundle[name]
+      if (file.type === 'chunk') file.imports.forEach(add)
+    }
+    let entry = ''
+    for (const [name, file] of Object.entries(bundle)) {
+      if (file.type === 'chunk' && file.isEntry) entry = name
+      if (file.type === 'chunk' ? file.moduleIds.some((id) => /\/web\/src\/|\/node_modules\/(framer-)?motion/.test(id)) : /\.(css|woff2)$/.test(name)) add(name)
+    }
+    const kept = ['/', '/theme.js', '/favicon.svg', ...[...files].map((name) => `/${name}`)]
+    const head = `const VERSION = '${Date.now()}', ENTRY = '${entry}', FILES = ${JSON.stringify(kept)}\n`
+    this.emitFile({ type: 'asset', fileName: 'sw.js', source: head + readFileSync(new URL('./service-worker.js', import.meta.url), 'utf8') })
+  },
+}
 
 export default defineConfig({
   plugins: [
@@ -13,6 +42,7 @@ export default defineConfig({
     tanstackRouter({ target: 'react', autoCodeSplitting: true }),
     react(),
     tailwindcss(),
+    serviceWorker,
   ],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },

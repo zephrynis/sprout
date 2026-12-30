@@ -177,8 +177,16 @@ export function showTheme(theme: Theme) {
   }
 }
 
+/** The browser's bar above the page, or the title bar of an installed app. index.html says which colour it takes. */
+function colorBar() {
+  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
+    meta.content = getComputedStyle(document.documentElement).getPropertyValue(meta.dataset.color!)
+  }
+}
+
 /** Shows what this browser had last. In the background it follows the other tabs, and otherwise the account. */
 export function startTheme() {
+  currentTheme.subscribe(colorBar)
   show(savedTheme())
   window.addEventListener('storage', ({ key }) => {
     if (key === KEY && document.hidden) show(savedTheme())

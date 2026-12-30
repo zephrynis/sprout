@@ -93,6 +93,7 @@ Signing in keeps a real credential in a Docker volume. **Disconnect** on the pag
 
 ```
 apps/web                 React single-page app
+  service-worker.js      Lets Sprout open without a connection. Only in builds, not with the development server
   src/routes             File-based routes
   src/components         App components, one folder per feature; ui/ holds the shared ones (see its README)
   src/index.css          Theme: Tailwind setup and Sprout's changes to ui/foundation.css

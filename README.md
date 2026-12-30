@@ -38,6 +38,7 @@
 - **Keyboard and command menu** — work through lists, issues and the inbox without the mouse, change several issues at once, and undo it. Press `?` for the shortcuts, or `Ctrl`/`⌘` `K` to search and run commands.
 - **Inbox** — notifications when you are assigned an issue, when someone mentions you, comments or replies, and when an issue you are involved in changes status.
 - **Themes** — dark and light themes to choose from, and any Visual Studio Code theme on [Open VSX](https://open-vsx.org), which also colours the code in pull requests.
+- **Installable** — add Sprout to your phone or computer from the browser's menu. It opens in a window of its own, and without a connection it shows your issues and projects as they last were.
 - **Workspaces and invites** — invite people with a link, manage members, and switch between the workspaces you belong to. Make a team private to the people in it, or invite guests who only see the teams you give them.
 - **Single sign-on** — sign in through any OpenID Connect provider, set up from the admin settings, with controls for open sign-up and password sign-in.
 - **MCP server** — connect AI assistants such as Claude to your workspace to work with your issues and projects, signing in through the browser or with an API token. If you allow it, they can also start Sprout’s own agents, and Sprout asks you before each run.

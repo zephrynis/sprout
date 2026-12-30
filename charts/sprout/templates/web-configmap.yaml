@@ -54,8 +54,13 @@ data:
     		@public path /public/*
     		header @public X-Robots-Tag noindex
 
-    		# Hashed build assets never change, so let browsers keep them.
-    		@assets path /assets/*
+    		# Hashed build assets never change, so let browsers keep them. They ask about everything else each time, or an
+    		# installed app, which has no reload button on phones, could open an old page.
+    		@assets {
+    			path /assets/*
+    			file
+    		}
+    		header ?Cache-Control no-cache
     		header @assets Cache-Control "public, max-age=31536000, immutable"
 
     		# Client-side routing: unknown paths fall back to the app shell.

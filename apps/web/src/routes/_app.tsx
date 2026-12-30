@@ -1,4 +1,5 @@
 import { Outlet, useLocation, createFileRoute, redirect } from '@tanstack/react-router'
+import { useEffect } from 'react'
 import { AppShell } from '@/components/shell/app-shell'
 import { sessionQuery } from '@/lib/api/queries'
 import { sync } from '@/lib/sync/browser'
@@ -16,6 +17,10 @@ export const Route = createFileRoute('/_app')({
 })
 
 function AppLayout() {
+  useEffect(() => {
+    // Not there without HTTPS. Whatever goes wrong with it, the app works without.
+    if (import.meta.env.PROD && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})
+  }, [])
   const path = useLocation({ select: location => location.pathname })
   const section = path.split('/')[1]
   const active = section === 'inbox' || section === 'issues' || section === 'projects' || section === 'pull-requests' ? section : undefined

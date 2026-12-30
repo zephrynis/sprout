@@ -788,7 +788,7 @@ export const api = {
   getSession: (): Promise<Session | null> =>
     request<Session>('GET', '/auth/session').catch((error: unknown) => {
       if (error instanceof UnauthorizedError) return null
-      throw error
+      throw error instanceof ApiError ? error : new ConnectionError('Sprout cannot be reached at the moment.', { cause: error })
     }),
 
   /**

@@ -21,6 +21,7 @@ function open({ kept = null as object | null, isVisible = true, isOnline = true 
   const clock = createClock()
   const log: string[] = []
   const written: any[] = []
+  const confirmed: number[] = []
   const on = {
     changes: (since: { version: number }): Answer => ({ from: since.version, to: since.version }),
     bootstrap: (): Answer => everything({ issue: [issue('1')] }),
@@ -37,7 +38,7 @@ function open({ kept = null as object | null, isVisible = true, isOnline = true 
   let left = 0
   const copy = createCopy()
   const views = createViews(copy)
-  const engine = createEngine(copy, { load: async () => kept, write: (applied: any) => written.push(applied), close: () => {} }, {
+  const engine = createEngine(copy, { load: async () => kept, write: (applied: any) => written.push(applied), confirm: ({ version }: any) => confirmed.push(version), close: () => {} }, {
     readChanges: (since: any) => (log.push(`changes ${since.version}`), answer(on.changes(since))),
     readEverything: () => (log.push('bootstrap'), answer(on.bootstrap())),
     openStream: (since: any, { onEvent, onError }: any) => {
@@ -54,6 +55,7 @@ function open({ kept = null as object | null, isVisible = true, isOnline = true 
     random: () => 1,
     isVisible: () => tab.isVisible,
     isOnline: () => tab.isOnline,
+    seemsOffline: () => !tab.isOnline,
     loadAnew: () => (log.push('load anew'), on.loadAnew()),
     onLost: () => void lost++,
     onLeft: () => void left++,
@@ -61,7 +63,7 @@ function open({ kept = null as object | null, isVisible = true, isOnline = true 
     onStatus: () => {},
   })
   return {
-    clock, copy, engine, log, on, streams, tab, written,
+    clock, copy, engine, log, on, streams, tab, written, confirmed,
     lost: () => lost,
     left: () => left,
     stream: () => streams.at(-1)!,
@@ -127,6 +129,7 @@ describe('starting', () => {
     assert.deepEqual([tab.titles(), tab.done()], [['Saved'], []])
     await tab.look({ isVisible: true })
     assert.deepEqual(tab.done(), ['changes 7', 'stream 7'])
+    assert.deepEqual(tab.confirmed, [7])
   })
 
   test('says that it failed, goes on trying, and can be told to try now', async () => {
@@ -158,10 +161,20 @@ describe('the connection', () => {
     assert.deepEqual([tab.done(), tab.titles()], [['changes 10', 'stream 12'], ['Version 12']])
 
     await tab.look({ isOnline: false })
-    assert.deepEqual([tab.done(), tab.state()], [['close'], ['ready', false]])
+    assert.deepEqual([tab.done(), tab.state(), tab.engine.status().error.message], [['close'], ['ready', false], 'You are offline.'])
     tab.on.changes = ({ version }) => ({ from: version, to: version })
     await tab.look({ isOnline: true })
-    assert.deepEqual([tab.done(), tab.state()], [['changes 12', 'stream 12'], ['ready', true]])
+    assert.deepEqual([tab.done(), tab.state(), tab.engine.status().error], [['changes 12', 'stream 12'], ['ready', true], null])
+  })
+
+  test('a connection that was lost and came back while hidden is no error once the tab is looked at', async () => {
+    const tab = open()
+    await tab.start()
+    await tab.look({ isVisible: false, isOnline: false })
+    await tab.look({ isOnline: true })
+    tab.on.changes = () => promise<object>().kept
+    await tab.look({ isVisible: true })
+    assert.equal(tab.engine.status().error, null)
   })
 
   test('after an error it asks why, and comes back after pauses that grow', async () => {

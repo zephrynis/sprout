@@ -85,8 +85,6 @@
   }
 }
 
-.alert { margin: 0 calc(var(--page-inset) + var(--gutter)) 12px; }
-
 /* Split: list frame, resize handle in the gap, reading pane. The pane never gets narrower than 400px. */
 .split {
   display: grid;
@@ -227,8 +225,7 @@
 }
 
 @container (max-width: 560px) {
-  .split,
-  .alert {
+  .split {
     --gutter: 16px;
   }
   /* Every toolbar control is a 40px target here, as on Issues. */

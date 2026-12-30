@@ -3,7 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <!-- With cookies, for those who sign in to a proxy first. -->
+    <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- The bar above the page, in the colour of what is below it. src/lib/theme.ts keeps it that way. -->
+    <meta name="theme-color" media="(max-width: 767px)" data-color="--surface" content="#151516" />
+    <meta name="theme-color" data-color="--background" content="#0e0e0f" />
     <title>Sprout</title>
     <script src="/theme.js"></script>
   </head>

@@ -101,6 +101,13 @@ function create(viewer: string, tell: () => void): Running {
     lastTheme = theme
     tell()
   }
+  let wasLive = false
+  function onStatus() {
+    const { isLive } = engine.status()
+    if (isLive && !wasLive) void queryClient.refetchQueries({ type: 'active', predicate: ({ state }) => state.status === 'error' }, { cancelRefetch: false })
+    wasLive = isLive
+    onChange()
+  }
   copy.subscribe(onChange)
   const saved = openSaved(viewer, { factory: findStorage(), now: Date.now, mayKeep: () => lastSession.recall()?.user.id === me })
   const engine = createEngine(copy, saved, {
@@ -119,6 +126,7 @@ function create(viewer: string, tell: () => void): Running {
     random: Math.random,
     isVisible: () => document.visibilityState === 'visible',
     isOnline,
+    seemsOffline: () => !navigator.onLine,
     loadAnew,
     onLost: () => raiseDoubt(),
     onLeft: () => void deleteSaved(findStorage(), (one) => one === viewer),
@@ -129,7 +137,7 @@ function create(viewer: string, tell: () => void): Running {
         void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, refetchType: 'all' })
       }
     },
-    onStatus: onChange,
+    onStatus,
   })
 
   const send: Send = async <T>(method: string, path: string, body?: unknown) => {
@@ -159,6 +167,8 @@ export const sync = followSession({
 })
 
 onlineManager.subscribe(sync.look)
+// It takes a page that was opened without a connection to have one, so it says nothing once there is.
+window.addEventListener('online', sync.look)
 document.addEventListener('visibilitychange', sync.look)
 // It shows as if it were saved. The browser asks whether to leave all the same.
 window.addEventListener('beforeunload', (event) => sync.running()?.copy.isSaving() && event.preventDefault())

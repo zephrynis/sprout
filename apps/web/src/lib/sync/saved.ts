@@ -8,7 +8,8 @@ import { type AllRows, type AnyRow, ENTITIES, type Everything, type Position, SC
 const PREFIX = 'sprout.sync.'
 /** Where it says how far the rows go. */
 const STATE = 'state'
-const WEEK = 7 * 24 * 60 * 60_000
+const DAY = 24 * 60 * 60_000
+const WEEK = 7 * DAY
 /** Some browsers never answer when storage is blocked. */
 const PATIENCE = 2000
 const AT_ONCE = 250
@@ -22,6 +23,8 @@ export interface Saved {
   load: () => Promise<Everything | null>
   /** Saves what an answer did to the copy. */
   write: (applied: Applied, copy: Copy) => void
+  /** The API has nothing newer, so what is saved is not getting old. */
+  confirm: (position: Position) => void
   /** Nothing is saved from here on. */
   close: () => void
 }
@@ -134,10 +137,20 @@ export function openSaved(viewer: string, { factory, mayKeep, now }: { factory: 
     await isDone
   }
 
+  async function renew({ version, epoch }: Position) {
+    await opened
+    if (!database || isClosed) return
+    const state = database.transaction(STATE, 'readwrite').objectStore(STATE)
+    const known: SavedState | undefined = await done(state.get(STATE))
+    if (!isUsable(known, now()) || known.version !== version || known.epoch !== epoch || now() - known.savedAt < DAY) return
+    await done(state.put({ ...known, savedAt: now() }, STATE))
+  }
+
   return {
     load: () => Promise.race([read().catch(() => null), new Promise<null>((resolve) => setTimeout(resolve, PATIENCE, null))]),
     // What failed once, such as for want of space, would fail again and again.
     write: (applied, copy) => void save(applied, copy).catch(close),
+    confirm: (position) => void renew(position).catch(close),
     close,
   }
 }

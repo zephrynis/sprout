@@ -2,7 +2,7 @@
 
 The web app keeps a copy of the open workspace and works from that. The API tells it what changed, usually within a second. Lists, filters and counts make no requests, edits show at once, and a reload shows what was there before the network answers.
 
-An open tab can be read without a connection. Changing something needs one: without it, the app says so and nothing is changed. Opening Sprout needs one too, because the page itself comes from the server.
+Sprout opens without a connection, and shows what is synced as it last was, with a bar below that says so. What is not, such as the description of an issue, needs a connection, and so does changing something: without one, the app says so and nothing is changed.
 
 ## What is synced
 
@@ -155,7 +155,9 @@ A change made here is laid on top of the copy, and stays there until the copy ha
 
 Each visible tab has its own stream, and closes it when it is hidden. If nothing has arrived for 45 seconds, not even a `ping`, something on the way holds the stream back, as some proxies do. The app then asks for `changes` every few seconds until a stream works again.
 
-The copy is saved in IndexedDB, one database for each person and workspace. It is deleted when they sign out, when someone else signs in and when they have left the workspace. A copy older than a week is replaced by a new one.
+The page itself is kept by a service worker, `apps/web/service-worker.js`, once someone has signed in. It asks the server for the page first, and opens the kept one if there is no answer within three seconds, or only one from a proxy that cannot reach Sprout. It never touches `/api`. The build tells it which files to keep: the whole app, but not the languages and themes of the diff viewer or the names of emoji. It needs HTTPS, except on localhost, and the development server goes without it.
+
+The copy is saved in IndexedDB, one database for each person and workspace. It is deleted when they sign out, when someone else signs in and when they have left the workspace. A copy that has not been confirmed or changed for a week is replaced by a new one.
 
 ## Running it
 

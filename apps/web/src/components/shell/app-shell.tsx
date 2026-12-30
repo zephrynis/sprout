@@ -1,4 +1,5 @@
 import { preloadRichText } from '@/components/markdown/rich-text'
+import { CloudOffIcon } from '@hugeicons/core-free-icons'
 import { AppCommands } from '@/components/commands/app-commands'
 import { issueAddressIn } from '@/components/issues/opened-issue'
 import { RefusedIssueDialog } from '@/components/issues/refused-issue'
@@ -8,14 +9,31 @@ import { MotionConfig } from 'motion/react'
 import { useLocation, useMatches } from '@tanstack/react-router'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Drawer, DrawerContent } from '@/components/ui/drawer/drawer'
+import { Icon } from '@/components/ui/lib/icons'
 import { Toasts } from '@/components/ui/toasts'
 import { hasUnsavedText, unsavedTexts, uploading } from '@/lib/has-draft'
 import { useShortcut } from '@/lib/shortcuts'
+import { useSyncStatus } from '@/lib/sync'
 import { NavigationProvider } from './navigation'
 import { Sidebar, type NavKey } from './sidebar'
 import styles from './app-shell.module.css'
 
 const COLLAPSED_KEY = 'sprout.sidebar.collapsed'
+
+/** Says that what is on the screen can be old, and why. */
+function OfflineBar() {
+  const { state, error } = useSyncStatus()
+  return (
+    <div role="status">
+      {state === 'ready' && error && (
+        <p className={styles.offline}>
+          <Icon icon={CloudOffIcon} size={16} />
+          {error.message} What you see may be out of date.
+        </p>
+      )}
+    </div>
+  )
+}
 
 /** The full-screen app layout: a sidebar on the page background and the screen in an inset panel. On phones the sidebar moves into a drawer. */
 export function AppShell({
@@ -90,6 +108,7 @@ export function AppShell({
             <div className={styles.screen} key={issue.address ? issue.screen : active ? shownPath : shownPath.split('/')[1]}>{children}</div>
           </MotionConfig>
         </NavigationProvider>
+        <OfflineBar />
       </main>
 
       <Drawer open={navOpen} onOpenChange={setNavOpen}>

@@ -34,7 +34,7 @@ class Stream extends EventTarget {
 }
 const localStorage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value), removeItem: (key: string) => stored.delete(key) }
 const page = Object.assign(new EventTarget(), { setTimeout, clearTimeout, setInterval, clearInterval, indexedDB: storage.factory, localStorage, sessionStorage: localStorage, location: { hostname: 'sprout.example.com', pathname: '/issues', search: '' } })
-const shownPage = Object.assign(new EventTarget(), { visibilityState: 'visible', hidden: false, documentElement: { style: Object.assign([], { setProperty() {}, removeProperty() {} }), dataset: {} } })
+const shownPage = Object.assign(new EventTarget(), { visibilityState: 'visible', hidden: false, querySelectorAll: () => [], documentElement: { style: Object.assign([], { setProperty() {}, removeProperty() {} }), dataset: {} } })
 Object.assign(globalThis, { window: page, document: shownPage, localStorage, EventSource: Stream })
 globalThis.fetch = async (input, init) => {
   const path = `${init?.method ?? 'GET'} ${String(input).replace('/api', '')}`

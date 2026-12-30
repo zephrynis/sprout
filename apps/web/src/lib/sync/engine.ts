@@ -45,6 +45,8 @@ export interface Outside {
   random: () => number
   isVisible: () => boolean
   isOnline: () => boolean
+  /** What the browser says, which is not always right. Only to say why something failed. */
+  seemsOffline: () => boolean
   /** Loads a newer page. Returns false if that was tried a moment ago and did not help. */
   loadAnew: () => boolean
   /** Someone else may be signed in, or nobody. */
@@ -129,8 +131,8 @@ export function createEngine(copy: Copy, saved: Saved, outside: Outside) {
   }
 
   function fail(error: unknown) {
-    const shown = error instanceof ApiError ? error : new ConnectionError('Sprout cannot be reached at the moment.', { cause: error })
-    setStatus({ error: shown, isLive: false, ...(copy.position() ? {} : { state: 'failed' }) })
+    const message = outside.seemsOffline() ? 'You are offline.' : 'Sprout cannot be reached at the moment.'
+    setStatus({ error: new ConnectionError(message, { cause: error }), isLive: false, ...(copy.position() ? {} : { state: 'failed' }) })
     return false
   }
 
@@ -163,7 +165,8 @@ export function createEngine(copy: Copy, saved: Saved, outside: Outside) {
         if (signal.aborted) return false
         const applied = 'reset' in answer ? null : copy.apply(answer, asked)
         if (applied && applied !== 'gap') {
-          if (applied !== 'old') keep(applied)
+          if (applied === 'old') saved.confirm(since)
+          else keep(applied)
           resets = 0
           return succeed()
         }
@@ -214,7 +217,7 @@ export function createEngine(copy: Copy, saved: Saved, outside: Outside) {
   async function connect() {
     disconnect()
     if (!canRun()) return
-    if (!outside.isOnline()) return void (copy.position() ? setStatus({ isLive: false }) : fail(new Error('offline')))
+    if (!outside.isOnline()) return void fail(new Error('offline'))
     if (copy.position() && !outside.isVisible()) return
     const { signal } = aborter
     // One that was under way may have been asked for before it was known that everything has to be read.
@@ -305,7 +308,7 @@ export function createEngine(copy: Copy, saved: Saved, outside: Outside) {
 
   /** The tab can be seen again or is back online, or someone does not want to wait. */
   function wake() {
-    if (status.state === 'failed') setStatus({ state: 'loading', error: null })
+    setStatus({ state: status.state === 'failed' ? 'loading' : status.state, error: null })
     failures = 0
     isBehind = true
     lastHeard = outside.now()
@@ -357,7 +360,7 @@ export function createEngine(copy: Copy, saved: Saved, outside: Outside) {
       if (!canRun()) return
       if (outside.isVisible() && outside.isOnline()) return wake()
       disconnect()
-      if (!outside.isOnline()) setStatus({ isLive: false })
+      if (!outside.isOnline()) fail(new Error('offline'))
     },
     retry: wake,
 

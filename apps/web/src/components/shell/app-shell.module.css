@@ -88,3 +88,20 @@
   min-height: 0;
   min-width: 0;
 }
+
+.offline {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 7px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-muted);
+  line-height: 18px;
+  animation: wait 2s;
+}
+.offline svg { flex: none; }
+/* Most failures are over by then, such as those of a phone that was just unlocked. */
+@keyframes wait {
+  from, to { height: 0; padding-block: 0; border-width: 0; visibility: hidden; }
+}

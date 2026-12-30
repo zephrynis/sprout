@@ -20,7 +20,7 @@ import { ActionItem, ActionMenu, ActionSeparator } from '@/components/ui/action-
 import { Button } from '@/components/ui/button/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { EmptyState } from '@/components/ui/empty-state/empty-state'
-import { ErrorState, InlineError } from '@/components/ui/error-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { FilterButton } from '@/components/ui/filter-button'
 import { Icon } from '@/components/ui/lib/icons'
 import { MultiMenu } from '@/components/ui/option-menu'
@@ -452,12 +452,6 @@ export function InboxPage() {
         </div>
       }
     >
-      {ready && sync.error && (
-        <InlineError className={styles.alert} onRetry={sync.retry}>
-          Your inbox could not be refreshed.
-        </InlineError>
-      )}
-
       <div className={styles.split} style={{ '--list-width': `${listPanel.width}px` } as CSSProperties}>
         <section className={styles.listColumn} aria-label="Notifications">
           <div key={show} ref={listFrame} className={styles.listFrame}>{list}</div>

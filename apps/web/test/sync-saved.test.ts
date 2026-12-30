@@ -113,6 +113,22 @@ describe('one tab', () => {
     await finish()
     assert.equal((await openTab(storage, { now: () => NOW + 9 * DAY }).saved.load()).rows.issue[0].title, 'Now')
   })
+
+  test('is not too old if the API has said since that nothing changed', async () => {
+    const storage = createStorage()
+    openTab(storage).everything({ issue: [issue('1')] })
+    await finish()
+    const kept = (days: number) => openTab(storage, { now: () => NOW + days * DAY }).saved.load()
+    const later = openTab(storage, { now: () => NOW + 6 * DAY })
+    later.saved.confirm({ version: 9, epoch: 'first' })
+    later.saved.confirm({ version: 10, epoch: 'second' })
+    await finish()
+    assert.equal(await kept(8), null)
+    later.saved.confirm({ version: 10, epoch: 'first' })
+    await finish()
+    assert.equal((await kept(8)).version, 10)
+    assert.equal(await kept(14), null)
+  })
 })
 
 describe('several tabs', () => {
