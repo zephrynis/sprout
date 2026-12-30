@@ -1,9 +1,10 @@
-/** Pull requests of the repositories a workspace shows. Every member can read them. */
+/** Pull requests of the repositories a workspace shows. Every member can read them, but not guests. */
 import { and, eq } from 'drizzle-orm'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
+import { personOf } from '../access.ts'
 import { readGuidePage, startGuide } from '../ai/guides.ts'
-import { type AppEnv, requireSession } from '../auth.ts'
+import { type AppEnv, refuseGuests, requireSession } from '../auth.ts'
 import { ProviderError } from '../connections/client.ts'
 import { findProvider } from '../connections/registry.ts'
 import { db } from '../db/client.ts'
@@ -54,7 +55,7 @@ async function findIssue(c: Context<AppEnv>, key: string) {
   const [issue] = await db
     .select({ id: issues.id })
     .from(issues)
-    .where(isIssue(c.var.auth.workspace.id, key.toUpperCase()))
+    .where(isIssue(personOf(c.var.auth), key.toUpperCase()))
   if (!issue) throw notFound('Issue')
   return issue
 }
@@ -132,6 +133,7 @@ const openBody = z.object({
 })
 
 export const pullRequestRoutes = new Hono<AppEnv>()
+  .use(refuseGuests)
   .get('/', async (c) => {
     const query = listQuery.safeParse(c.req.query())
     if (!query.success) throw new ApiError(400, 'invalid_request', `${query.error.issues[0].path.join('.')}: ${query.error.issues[0].message}`)
@@ -171,14 +173,14 @@ export const pullRequestRoutes = new Hono<AppEnv>()
 
   .get('/:id', async (c) => {
     const found = await findPull(c.var.auth, c.req.param('id'))
-    if (found.pull.syncedAt) return c.json(await showPull(found))
+    if (found.pull.syncedAt) return c.json(await showPull(c.var.auth, found))
     // Finished ones are only read in full once someone opens them. What is known already will do if that fails.
     countRead(c)
     const pull = await syncPullRequest(found.repository, found.pull.number).catch((error: unknown) => {
       if (!(error instanceof ProviderError)) throw error
       return null
     })
-    return c.json(await showPull(pull ? { ...found, pull } : found))
+    return c.json(await showPull(c.var.auth, pull ? { ...found, pull } : found))
   })
 
   /** Reads it again now, rather than when the host next says that it changed. */
@@ -187,7 +189,7 @@ export const pullRequestRoutes = new Hono<AppEnv>()
     countRead(c)
     const pull = await syncPullRequest(found.repository, found.pull.number).catch(readingFailed)
     if (!pull) throw notFound('Pull request')
-    return c.json(await showPull({ ...found, pull }))
+    return c.json(await showPull(c.var.auth, { ...found, pull }))
   })
 
   .get('/:id/conversation', async (c) => {
@@ -265,7 +267,7 @@ export const pullRequestRoutes = new Hono<AppEnv>()
     const found = await findPull(c.var.auth, c.req.param('id'))
     countAttempt(c, LIMITS.pullRequestActionPerUser, c.var.auth.user.id)
     const { pull, ...result } = await act(c.var.auth, found, c.req.valid('json'))
-    return c.json({ ...result, pullRequest: await showPull({ ...found, pull }) })
+    return c.json({ ...result, pullRequest: await showPull(c.var.auth, { ...found, pull }) })
   })
 
   /** What became of a merge that was still going on. */
@@ -275,7 +277,7 @@ export const pullRequestRoutes = new Hono<AppEnv>()
     countRead(c)
     if (!z.uuid().safeParse(c.req.param('actionId')).success) throw notFound('Action')
     const { pull, ...result } = await followUp(c.var.auth, found, c.req.param('actionId'))
-    return c.json({ ...result, pullRequest: await showPull({ ...found, pull }) })
+    return c.json({ ...result, pullRequest: await showPull(c.var.auth, { ...found, pull }) })
   })
 
   .put('/:id/reviewed', jsonBody(reviewedBody), async (c) => {
@@ -302,11 +304,11 @@ export const pullRequestRoutes = new Hono<AppEnv>()
   .put('/:id/issues/:key', async (c) => {
     const found = await findPull(c.var.auth, c.req.param('id'))
     await linkIssue(found.pull.id, (await findIssue(c, c.req.param('key'))).id)
-    return c.json(await showPull(found))
+    return c.json(await showPull(c.var.auth, found))
   })
 
   .delete('/:id/issues/:key', async (c) => {
     const found = await findPull(c.var.auth, c.req.param('id'))
     if (!(await unlinkIssue(found.pull.id, (await findIssue(c, c.req.param('key'))).id))) throw notFound('Link')
-    return c.json(await showPull(found))
+    return c.json(await showPull(c.var.auth, found))
   })

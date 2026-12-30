@@ -1,0 +1,5 @@
+.viewToggle { flex: none; }
+@container (max-width: 560px) {
+  .viewToggle.viewToggle { --tg-h: 40px; }
+  .viewToggle button { min-width: 40px; min-height: 40px; }
+}

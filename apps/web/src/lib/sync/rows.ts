@@ -1,10 +1,11 @@
 /** What `docs/sync.md` says about the rows and the answers they come in. */
 import type { AgentNotification, ProjectStatus, PullRequestEvent, WorkspaceRole } from '@/lib/api/client'
 import type { ChecksState, HostUser, ReviewState } from '@/lib/api/pull-requests'
+import type { Theme } from '@/lib/theme'
 import type { IssuePriority, IssueStatus, Named, PullRequestState, WorkspaceStatus } from '@/lib/types'
 
 /** The shape of the rows that this page was made for. Goes up together with the API's. */
-export const SCHEMA = 1
+export const SCHEMA = 4
 
 export type NotificationRow = { id: string; read: boolean; createdAt: string } & (
   | {
@@ -37,6 +38,7 @@ export interface Rows {
     icon: string
     color: string
     closeOnMerge: boolean
+    isPrivate: boolean
     nextIssueNumber: number
     joined: boolean
     memberIds: string[]
@@ -47,7 +49,7 @@ export interface Rows {
   member: {
     id: string
     name: string
-    email: string
+    email: string | null
     username: string
     jobTitle: string | null
     avatarUrl: string | null
@@ -79,6 +81,9 @@ export interface Rows {
     parentId: string | null
     deadline: string | null
     labelIds: string[]
+    blockedByIds: string[]
+    blockingIds: string[]
+    relatedIds: string[]
     createdAt: string
     updatedAt: string
   }
@@ -116,12 +121,14 @@ export interface Rows {
     issueIds: string[]
   }
   notification: NotificationRow
+  /** Only one's own, with one's own id. */
+  preferences: { id: string; theme: Theme | null; importedTheme: Theme | null }
 }
 
 export type Entity = keyof Rows
 export type AnyRow = Rows[Entity]
 
-export const ENTITIES = ['team', 'status', 'label', 'member', 'project', 'issue', 'repository', 'pull', 'notification'] as const satisfies Entity[]
+export const ENTITIES = ['team', 'status', 'label', 'member', 'project', 'issue', 'repository', 'pull', 'notification', 'preferences'] as const satisfies Entity[]
 
 export type AllRows = { [E in Entity]: Rows[E][] }
 

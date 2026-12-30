@@ -1,0 +1,66 @@
+/* The box at the start of a row. Its gutter is always there, so that nothing moves when it shows. */
+.check {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  place-content: center;
+  margin: 0;
+  border: 1px solid var(--overlay-border);
+  border-radius: 4px;
+  background: var(--surface);
+  appearance: none;
+  cursor: pointer;
+  opacity: 0;
+}
+/* Easier to hit than it looks. */
+.check::after { position: absolute; inset: -12px -6px; content: ""; }
+.check::before {
+  width: 9px;
+  height: 9px;
+  background: var(--accent-foreground);
+  clip-path: polygon(14% 47%, 0 61%, 39% 100%, 100% 24%, 85% 12%, 37% 71%);
+  content: "";
+  scale: 0;
+}
+.check:checked { border-color: var(--accent); background: var(--accent); opacity: 1; }
+.check:checked::before { scale: 1; }
+:is([data-active], [data-selected]) > .check { opacity: 1; }
+@media (hover: none) { .check { opacity: 1; } }
+
+/* Floats over the list, with room after the last row so that every one can be scrolled clear of it. */
+.dock { position: sticky; z-index: 3; bottom: 16px; display: grid; height: 0; margin-top: 60px; align-content: end; justify-content: center; }
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px;
+  border: 1px solid var(--overlay-border);
+  border-radius: 12px;
+  background: var(--overlay);
+  box-shadow: var(--shadow-floating);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+.count { padding: 0 10px 0 8px; color: var(--foreground); font-weight: 500; font-variant-numeric: tabular-nums; }
+.bar button {
+  display: inline-flex;
+  height: 30px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.bar .clear { width: 30px; justify-content: center; padding: 0; }
+@media (hover: hover) and (pointer: fine) { .bar button:hover { background: var(--overlay-hover); color: var(--foreground); } }
+@media (prefers-reduced-motion: no-preference) {
+  .bar { animation: bar-in 140ms var(--ease-enter); }
+}
+@keyframes bar-in { from { opacity: 0; translate: 0 6px; } }
+@container (max-width: 560px) {
+  .bar button { min-width: 40px; height: 40px; justify-content: center; }
+}

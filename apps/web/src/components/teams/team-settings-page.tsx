@@ -6,27 +6,30 @@ import { Section } from '@/components/settings/settings-layout'
 import { Toggle } from '@/components/settings/toggle'
 import { MemberRow } from '@/components/settings/workspace-sections'
 import { Avatar } from '@/components/ui/avatar/avatar'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Field } from '@/components/ui/field'
 import { Icon } from '@/components/ui/lib/icons'
 import { MultiMenu } from '@/components/ui/option-menu'
 import menuStyles from '@/components/ui/option-menu.module.css'
 import { useDefaultStatus } from '@/hooks/use-default-status'
 import { usePageTitle } from '@/hooks/use-page-title'
-import { type Member, type Team, type TeamChanges, messageOf } from '@/lib/api/client'
-import { useSession } from '@/lib/session'
+import { ApiError, type Member, type Team, type TeamChanges, messageOf } from '@/lib/api/client'
+import { useIsGuest, useSession } from '@/lib/session'
 import { useLeaveTeam, useMembers, useSetTeamMember, useTeamMembers, useUpdateTeam } from '@/lib/sync'
 import { TeamIconField } from './team-icon-field'
 
 export function TeamSettingsPage({ team }: { team: Team }) {
   usePageTitle(`Settings · ${team.name}`)
+  const isGuest = useIsGuest()
   return (
     <div className="settings" data-wide="">
       <h1 className="sr-only">Settings</h1>
       <div className="flex-1 overflow-y-auto">
         <div className="settings-body">
-          <TeamDetails team={team} />
-          <TeamMembers team={team} />
-          <TeamPullRequests team={team} />
+          {!isGuest && <TeamDetails team={team} />}
+          <TeamMembers team={team} isGuest={isGuest} />
+          {!isGuest && <TeamAccess team={team} />}
+          {!isGuest && <TeamPullRequests team={team} />}
         </div>
       </div>
     </div>
@@ -100,7 +103,54 @@ function TeamPullRequests({ team }: { team: Team }) {
   )
 }
 
-function TeamMembers({ team }: { team: Team }) {
+function TeamAccess({ team }: { team: Team }) {
+  const update = useUpdateTeam(team.id)
+  const isExposing = update.error instanceof ApiError && update.error.code === 'confirm_public'
+  const [asking, setAsking] = useState(false)
+  const close = () => {
+    setAsking(false)
+    update.reset()
+  }
+  return (
+    <Section title="Access">
+      <div className="rounded-lg border p-4">
+        <Toggle
+          label="Private team"
+          description={
+            team.joined || team.isPrivate
+              ? 'Only the people in this team can see it and what is in it. Nobody can join by themselves, and workspace owners who are not in it do not see it either. A public project whose teams are all private stops being shared.'
+              : 'Only the people in a private team can see it. Join this team first to make it private.'
+          }
+          checked={team.isPrivate}
+          disabled={update.isPending || !team.joined}
+          onChange={(isPrivate) => (isPrivate ? update.mutate({ isPrivate }) : setAsking(true))}
+        />
+      </div>
+      {update.isError && !asking && (
+        <p role="alert" className="text-sm text-destructive">
+          {messageOf(update.error, 'That could not be saved. Try again.')}
+        </p>
+      )}
+      {asking && (
+        <ConfirmDialog
+          title={isExposing ? 'Show issues on the internet?' : `Show ${team.name} to everyone?`}
+          description={
+            isExposing
+              ? 'Some issues of this team are in a public project. Anyone on the internet will be able to read these and their comments.'
+              : 'Everyone in the workspace who is not a guest will see this team, its issues and all their comments.'
+          }
+          error={update.isError && !isExposing && messageOf(update.error, 'That could not be saved. Try again.')}
+          confirmLabel={isExposing ? 'Show on the internet' : 'Show to everyone'}
+          isPending={update.isPending}
+          onConfirm={() => update.mutate({ isPrivate: false, ...(isExposing && { confirmPublic: true }) }, { onSuccess: close })}
+          onClose={close}
+        />
+      )}
+    </Section>
+  )
+}
+
+function TeamMembers({ team, isGuest }: { team: Team; isGuest: boolean }) {
   const currentUserId = useSession()?.user.id
   const everyone = useMembers() ?? []
   const members = useTeamMembers(team.id) ?? []
@@ -113,7 +163,7 @@ function TeamMembers({ team }: { team: Team }) {
   return (
     <Section
       title="Members"
-      action={
+      action={!isGuest &&
         <MultiMenu
           label="Add members"
           align="end"
@@ -146,7 +196,8 @@ function TeamMembers({ team }: { team: Team }) {
         <ul className="rounded-lg border">
           {members.map((member) => (
             <MemberRow key={member.id} member={member}>
-              <SettingsButton
+              {member.role === 'guest' && <span className="text-xs text-muted-foreground">Guest</span>}
+              {(!isGuest || member.id === currentUserId) && <SettingsButton
                 compact
                 onClick={(event) => {
                   // This button goes with its row, so the focus moves to "Add members".
@@ -156,7 +207,7 @@ function TeamMembers({ team }: { team: Team }) {
                 }}
               >
                 {member.id === currentUserId ? 'Leave' : 'Remove'}
-              </SettingsButton>
+              </SettingsButton>}
             </MemberRow>
           ))}
         </ul>

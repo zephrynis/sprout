@@ -7,8 +7,9 @@
  * to the agent in turn, so each line of it is quoted, as in `feedback.ts`.
  */
 import { and, asc, count, eq, gte, isNull, ne, or, sql } from 'drizzle-orm'
+import { isTeam, seesRun } from '../access.ts'
 import type { Transaction } from '../connections/lock.ts'
-import { agentRunRepositories, agentRuns, issueEvents, issueStatuses, issues, users, workspaceMembers } from '../db/schema.ts'
+import { agentRunRepositories, agentRuns, issueEvents, issueStatuses, issues, teams, users, workspaceMembers } from '../db/schema.ts'
 import { type Author, addComment, changeStatus, requireStatus } from '../issue-changes.ts'
 import { type Claimed, type Run, whileMine } from './claim.ts'
 import { name, on, quote, visible } from './feedback.ts'
@@ -37,15 +38,17 @@ const GONE = 'The issue is no longer there.'
 /** Doing it again for the same request changes nothing, because an answer can get lost on its way. */
 export const answerAboutIssue = (run: Claimed, request: IssueRequest): Promise<Answer> =>
   whileMine(run, async (tx, now) => {
-    // DELETE of this membership must wait until the read or write commits.
+    // Whoever makes the team private or takes the starter out of it waits too. See `lockTeam`.
+    if (now.issueId) await tx.select({ id: teams.id }).from(teams).where(isTeam({ issueId: now.issueId })).for('share')
+    // DELETE of this membership, or another role, must wait until the read or write commits.
     const [member] = now.starterId
       ? await tx
-          .select({ userId: workspaceMembers.userId })
+          .select({ userId: workspaceMembers.userId, seesIssue: sql<boolean>`${seesRun({ userId: now.starterId, workspaceId: now.workspaceId }, sql`${now.issueKey}::text`)}` })
           .from(workspaceMembers)
           .where(and(eq(workspaceMembers.workspaceId, now.workspaceId), eq(workspaceMembers.userId, now.starterId)))
-          .for('key share')
+          .for('share')
       : []
-    const denied = !isActive(now) || now.stopRequestedAt ? no('This run has ended.') : !member ? no('The starter is no longer in this workspace.') : null
+    const denied = !isActive(now) || now.stopRequestedAt ? no('This run has ended.') : !member ? no('The starter is no longer in this workspace.') : !member.seesIssue ? no('The starter can no longer see this issue.') : null
     if (request.kind === 'read_comments') return denied ?? readComments(tx, now, request.after)
 
     // Even a refusal or no-op must survive a lost answer: someone may move the issue before a retry.

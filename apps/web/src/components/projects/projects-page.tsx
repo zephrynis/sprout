@@ -28,6 +28,7 @@ import { useSearchShortcut } from '@/hooks/use-search-shortcut'
 import type { Project, ProjectStatus, Team } from '@/lib/api/client'
 import { plainText } from '@/lib/plain-text'
 import { formatDeadline } from '@/lib/dates'
+import { useIsGuest } from '@/lib/session'
 import { useProjects, useSyncStatus } from '@/lib/sync'
 import { CreateProjectDialog } from './create-project-dialog'
 import { STATUS, byStatusAndName, isProjectOverdue, percentOf } from './project-meta'
@@ -194,6 +195,7 @@ function LoadingList() {
 export function ProjectsPage({ team }: { team?: Team }) {
   const projects = useProjects(team?.id)
   const { state, retry } = useSyncStatus()
+  const isGuest = useIsGuest()
   const [creating, setCreating] = useState(false)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
@@ -238,7 +240,7 @@ export function ProjectsPage({ team }: { team?: Team }) {
         icon={<Icon icon={Folder01Icon} size={20} />}
         title={team ? `${team.name} has no projects yet` : 'No projects yet'}
         description={team ? 'Projects created here belong to this team. A project also appears here when it contains an issue from this team.' : 'A project groups issues from any team around one goal, and shows how far along it is.'}
-        action={
+        action={!isGuest &&
           <Button size="sm" data-primary="" onClick={() => setCreating(true)}>
             <Icon icon={PlusSignIcon} size={16} />
             New project
@@ -321,7 +323,7 @@ export function ProjectsPage({ team }: { team?: Team }) {
               <Icon icon={LeftToRightListBulletIcon} size={16} />
             </ToggleGroupItem>
           </ToggleGroup>
-          <CreateButton label="New project" onClick={() => setCreating(true)} />
+          {!isGuest && <CreateButton label="New project" onClick={() => setCreating(true)} />}
         </>
       }
       toolbar={

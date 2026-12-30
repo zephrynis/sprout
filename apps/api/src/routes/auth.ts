@@ -6,6 +6,7 @@ import {
   createSession,
   endSession,
   findInvite,
+  joinThrough,
   hashPassword,
   readAuth,
   verifyPasswordOrDummy,
@@ -147,8 +148,7 @@ async function workspaceToOpen(userId: string, choice: { workspaceName?: string;
       const invite = await findInvite(tx, choice.inviteToken)
       if (!invite) throw new ApiError(400, 'invite_invalid', 'This invite link is no longer valid.')
       // They may have joined through single sign-on since the check above.
-      await tx.insert(workspaceMembers).values({ workspaceId: invite.workspace.id, userId }).onConflictDoNothing()
-      return { workspace: invite.workspace, role: 'member' as const }
+      return { workspace: invite.workspace, role: await joinThrough(tx, invite, userId) }
     }
     if (choice.workspaceName !== undefined) {
       if (!allowSignUp) {
@@ -231,9 +231,9 @@ export const authRoutes = new Hono()
           if (!invite) {
             throw new ApiError(400, 'invite_invalid', 'This invite link is no longer valid.')
           }
-          await tx.insert(workspaceMembers).values({ workspaceId: invite.workspace.id, userId: user.id })
+          const role = await joinThrough(tx, invite, user.id)
           await createSession(c, tx, user.id, invite.workspace.id)
-          return { ...account, workspace: invite.workspace, role: 'member' as const }
+          return { ...account, workspace: invite.workspace, role }
         }
 
         const workspace = await createWorkspace(tx, user.id, input.workspaceName!)

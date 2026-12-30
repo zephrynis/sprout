@@ -1,5 +1,4 @@
 import { Folder01Icon, Tag01Icon } from '@hugeicons/core-free-icons'
-import { Link } from '@tanstack/react-router'
 import { TeamIcon } from '@/components/teams/team-icon'
 import { Avatar } from '@/components/ui/avatar/avatar'
 import { DateProperty } from '@/components/ui/date-property'
@@ -8,37 +7,19 @@ import { MenuCreateField, MultiMenu, NONE, PickMenu } from '@/components/ui/opti
 import { Property, PropertyList, PropertySection } from '@/components/ui/property'
 import propertyStyles from '@/components/ui/property.module.css'
 import type { IssuePatch } from '@/lib/api/client'
+import { useIsGuest } from '@/lib/session'
 import { SHORTCUTS } from '@/lib/shortcuts'
 import { readIssue, useCreateLabel, useCreateProject, useLabels, useProjects, useStatuses, useTeams } from '@/lib/sync'
-import type { Issue, IssueRef, Named } from '@/lib/types'
+import type { Issue, Named } from '@/lib/types'
 import { AgentSection } from '@/components/agents/agent-section'
 import { IssuePullRequests } from '@/components/pull-requests/issue-pull-requests'
 import { useChangeIssues } from './change-issues'
 import { PRIORITY_LABEL, PriorityGlyph, StatusGlyph, isOverdue } from './issue-meta'
+import { IssueRelations } from './issue-relations'
 import { UnassignedMark, peopleOptions, priorityOptions, projectOptions, statusOptions } from './issue-pickers'
 import { usePeople } from './issue-fields'
 import styles from './issue-properties.module.css'
 import { ParentProperty } from './parent-property'
-
-function IssueRefs({ title, issues }: { title: string; issues: IssueRef[] }) {
-  if (issues.length === 0) return null
-  return (
-    <div className={styles.refGroup}>
-      <h3 className={styles.refTitle}>{title}</h3>
-      <ul className={styles.refList}>
-        {issues.map((ref) => (
-          <li key={ref.key}>
-            <Link to="/issues/$issueKey" params={{ issueKey: ref.key }} className={styles.ref} title={ref.title}>
-              <StatusGlyph status={ref.status} />
-              <span className={styles.refKey}>{ref.key}</span>
-              <span className={styles.refText}>{ref.title}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
-}
 
 /** The issue's properties, each saved as soon as it is changed, and what it is related to. */
 export function IssueProperties({
@@ -55,7 +36,8 @@ export function IssueProperties({
   onChange: (patch: IssuePatch) => void
 }) {
   const team = useTeams()?.find((candidate) => candidate.id === issue.teamId)
-  const people = usePeople()
+  const people = usePeople([issue.teamId])
+  const isGuest = useIsGuest()
   const statuses = useStatuses() ?? []
   const labels = useLabels() ?? []
   const projects = useProjects() ?? []
@@ -63,7 +45,6 @@ export function IssueProperties({
   const createProject = useCreateProject()
   const { change } = useChangeIssues()
   const overdue = isOverdue(issue)
-  const hasRelations = issue.blockedBy.length + issue.blocking.length + issue.related.length > 0
 
   /** Puts something new on the issue once it exists. By then the issue may have been changed, or its page left. */
   async function putOn(creating: Promise<Named>, field: string, patchOf: (now: Issue, made: Named) => IssuePatch) {
@@ -158,7 +139,7 @@ export function IssueProperties({
               onChange={(ids) => onChange({ labels: labels.filter((label) => ids.includes(label.id)) })}
               empty="No labels yet"
               footer={
-                <MenuCreateField
+                !isGuest && <MenuCreateField
                   placeholder="New label"
                   pending={createLabel.isPending}
                   error={createLabel.error}
@@ -205,11 +186,12 @@ export function IssueProperties({
                 onChange({ project: project ? { id: project.id, name: project.name } : null })
               }}
               footer={
-                <MenuCreateField
+                !isGuest && <MenuCreateField
                   placeholder="New project"
                   pending={createProject.isPending}
                   error={createProject.error}
-                  onCreate={(name) => void putOn(createProject.mutateAsync({ name }), 'project', (_now, project) => ({ project }))}
+                  // With no team, everyone would see it, also if the issue's team is private.
+                  onCreate={(name) => void putOn(createProject.mutateAsync({ name, teamIds: [issue.teamId] }), 'project', (_now, project) => ({ project }))}
                 />
               }
               trigger={
@@ -238,17 +220,7 @@ export function IssueProperties({
 
       <IssuePullRequests issue={issue} />
 
-      <PropertySection id="issue-relations" title="Relations">
-        {hasRelations ? (
-          <div className={styles.refs}>
-            <IssueRefs title="Blocked by" issues={issue.blockedBy} />
-            <IssueRefs title="Blocking" issues={issue.blocking} />
-            <IssueRefs title="Related" issues={issue.related} />
-          </div>
-        ) : (
-          <p className={styles.muted}>No blockers or related issues.</p>
-        )}
-      </PropertySection>
+      <IssueRelations issue={issue} />
     </>
   )
 }

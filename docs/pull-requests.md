@@ -10,7 +10,7 @@ Two kinds of access are kept apart:
 ## Setting it up
 
 1. An administrator adds the service, and an owner connects the workspace to it: see [Integrations](integrations.md).
-2. An owner opens **Workspace settings → Integrations**, chooses **Pull requests** beside the connection, and ticks repositories. Nothing is shown until then. **Every member can then read their pull requests, comments and code, including private ones.**
+2. An owner opens **Workspace settings → Integrations**, chooses **Pull requests** beside the connection, and ticks repositories. Nothing is shown until then. **Every member, but no [guest](team-access.md), can then read their pull requests, comments and code, including private ones.**
 3. Everyone who wants to act connects their own account under **Account settings → Connected accounts**, with **Read and act**. **Only say who I am** is enough for the *To review* and *Created* lists and for notifications.
 
 The first time, Sprout reads open pull requests and those finished in the last 90 days, at most 500 per repository.
@@ -99,7 +99,7 @@ The app does not ask to change workflow files. If GitHub refuses to merge a pull
 ## Security
 
 - [Agents can review](agents-reviews.md) in the name of whoever asks them to. They only comment.
-- Actions need a browser session. API tokens and AI assistants connected through [MCP](mcp.md) can read pull requests, but never comment, review or merge.
+- Actions need a browser session. API tokens and AI assistants connected through [MCP](mcp.md) can read pull requests, but never comment, review or merge. An assistant can have [one of Sprout's agents](mcp.md#starting-agents) review one or go on with it, if you allowed that and agree each time.
 - What people write at a host is shown without HTML, and pictures become links. The bundled web server sends a Content Security Policy that only lets Sprout's own code run; if you serve the web app yourself, copy the header from [`apps/web/Caddyfile`](../apps/web/Caddyfile).
 - Descriptions, comments and code are fetched when someone opens a pull request, and not stored. A [guide](guides.md), which describes the code, is. The API keeps them in memory for up to a minute, so that several people reading one do not each cost a request.
 - If the host refuses to show the conversation or the changes, that part says so and is only asked for again when someone presses "Try again". What the page had read of the pull request before is thrown away. The other parts go on working if the host allows them.

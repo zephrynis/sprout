@@ -17,6 +17,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
+import type { Theme } from '../theme.ts'
 
 const id = () => uuid().primaryKey().defaultRandom()
 const createdAt = () => timestamp({ withTimezone: true }).notNull().defaultNow()
@@ -32,9 +33,16 @@ export const issueEventType = pgEnum('issue_event_type', [
   'parent_set',
   'parent_removed',
   'mentioned',
+  'blocked_by_added',
+  'blocked_by_removed',
+  'blocking_added',
+  'blocking_removed',
+  'related_added',
+  'related_removed',
 ])
+export const issueRelationType = pgEnum('issue_relation_type', ['blocks', 'related'])
 
-export const workspaceRole = pgEnum('workspace_role', ['owner', 'member'])
+export const workspaceRole = pgEnum('workspace_role', ['owner', 'member', 'guest'])
 export const notificationType = pgEnum('notification_type', ['assignment', 'comment', 'status', 'pull_request', 'agent', 'mention'])
 
 export const users = pgTable('users', {
@@ -166,6 +174,8 @@ export const workspaceInvites = pgTable('workspace_invites', {
   /** SHA-256 of the token in the link; the token itself is only shown once, when created. */
   tokenHash: text().notNull().unique(),
   createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+  /** What whoever uses it becomes: `member` or `guest`. */
+  role: workspaceRole().notNull().default('member'),
   expiresAt: timestamp({ withTimezone: true }).notNull(),
   createdAt: createdAt(),
 })
@@ -234,6 +244,8 @@ export const oauthCodes = pgTable('oauth_codes', {
   redirectUri: text().notNull(),
   /** PKCE: the SHA-256 of a secret only the app that started the sign-in knows. */
   codeChallenge: text().notNull(),
+  /** Whether they also allowed the app to start runs of agents. Passed on to the grant. */
+  mayStartRuns: boolean().notNull().default(false),
   expiresAt: timestamp({ withTimezone: true }).notNull(),
   createdAt: createdAt(),
 })
@@ -257,6 +269,8 @@ export const oauthGrants = pgTable('oauth_grants', {
   accessExpiresAt: timestamp({ withTimezone: true }).notNull(),
   refreshTokenHash: text().notNull().unique(),
   refreshExpiresAt: timestamp({ withTimezone: true }).notNull(),
+  /** Whether the app may start runs of agents, which the user allows apart from everything else. */
+  mayStartRuns: boolean().notNull().default(false),
   lastUsedAt: timestamp({ withTimezone: true }),
   createdAt: createdAt(),
 })
@@ -404,6 +418,8 @@ export const teams = pgTable(
     nextIssueNumber: integer().notNull().default(1),
     /** Whether merging a pull request that says it closes an issue moves that to Done. */
     closeOnMerge: boolean().notNull().default(false),
+    /** Whether only the people in it can see it and what is in it. See docs/team-access.md. */
+    isPrivate: boolean().notNull().default(false),
     createdAt: createdAt(),
   },
   (table) => [unique().on(table.workspaceId, table.key)],
@@ -421,6 +437,20 @@ export const teamMembers = pgTable(
     createdAt: createdAt(),
   },
   (table) => [primaryKey({ columns: [table.teamId, table.userId] })],
+)
+
+/** The teams a guest gets who uses an invite. */
+export const workspaceInviteTeams = pgTable(
+  'workspace_invite_teams',
+  {
+    inviteId: uuid()
+      .notNull()
+      .references(() => workspaceInvites.id, { onDelete: 'cascade' }),
+    teamId: uuid()
+      .notNull()
+      .references(() => teams.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.inviteId, table.teamId] })],
 )
 
 export const labels = pgTable(
@@ -537,7 +567,32 @@ export const issueLabels = pgTable(
       .notNull()
       .references(() => labels.id, { onDelete: 'cascade' }),
   },
-  (table) => [primaryKey({ columns: [table.issueId, table.labelId] })],
+  (table) => [primaryKey({ columns: [table.issueId, table.labelId] }), index().on(table.labelId)],
+)
+
+/**
+ * Issues of one workspace that have to do with each other. Two issues have at most one relation, which is stored once
+ * and shows on both. Take `lockHierarchy` before changing any.
+ */
+export const issueRelations = pgTable(
+  'issue_relations',
+  {
+    /** The one that blocks the other. If they are only related, either of the two. */
+    issueId: uuid()
+      .notNull()
+      .references(() => issues.id, { onDelete: 'cascade' }),
+    otherId: uuid()
+      .notNull()
+      .references(() => issues.id, { onDelete: 'cascade' }),
+    type: issueRelationType().notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.issueId, table.otherId] }),
+    uniqueIndex('issue_relations_pair_index').on(sql`least(${table.issueId}, ${table.otherId})`, sql`greatest(${table.issueId}, ${table.otherId})`),
+    index().on(table.otherId),
+    check('issue_relations_not_itself', sql`${table.issueId} <> ${table.otherId}`),
+  ],
 )
 
 export interface Attachment {
@@ -569,7 +624,7 @@ export const issueEvents = pgTable(
     agentRequestId: uuid(),
     /** Set if merging this pull request did it. The actor is who merged it, if Sprout knows them. */
     pullRequestId: uuid().references((): AnyPgColumn => pullRequests.id, { onDelete: 'set null' }),
-    /** Display text for what the event points at: the new status, assignee or label, the key of the parent issue, or who is mentioned. */
+    /** Display text for what the event points at: the new status, assignee or label, the key of the parent issue or of a related one, or who is mentioned. */
     target: text(),
     body: text(),
     /** The files themselves are kept elsewhere; see `attachments.ts`. */
@@ -624,6 +679,16 @@ export const notifications = pgTable(
     ),
   ],
 )
+
+/** What someone chose for themselves. Synced to them only. */
+export const userPreferences = pgTable('user_preferences', {
+  userId: uuid()
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  theme: jsonb().$type<Theme>(),
+  /** The last theme from Open VSX, kept so that going back to it takes no search. */
+  importedTheme: jsonb().$type<Theme>(),
+})
 
 /** What each person wants to hear about pull requests. Without a row: everything. */
 export const notificationSettings = pgTable('notification_settings', {
@@ -1063,6 +1128,33 @@ export interface ReviewPlaces {
   old: [number, number][]
   new: [number, number][]
 }
+
+/** What a connected app wants to start, as its user was last shown it. See `agents/app-starts.ts`. */
+export const agentRunPreviews = pgTable(
+  'agent_run_previews',
+  {
+    /** Also the `requestId` of the run that comes of it, so that there is never more than one. */
+    id: id(),
+    grantId: uuid()
+      .notNull()
+      .references(() => oauthGrants.id, { onDelete: 'cascade' }),
+    wanted: jsonb().$type<WantedRun>().notNull(),
+    /** A hash of everything that starting it agrees to. With another one by now, it has to be looked at again. */
+    fingerprint: text().notNull(),
+    /** Goes to the app with the question to its user, and comes back with the answer. The assistant never sees it. */
+    confirmation: uuid().notNull().defaultRandom(),
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [index().on(table.grantId), index().on(table.expiresAt)],
+)
+
+/** What someone asks for through a connected app. */
+export type WantedRun =
+  | { kind: 'work'; issueKey: string; note: string }
+  | { kind: 'review'; pullRequestId: string }
+  /** `include`: parts by people outside the repository to send, too. `leaveOut`: other parts not to send. */
+  | { kind: 'follow_up'; pullRequestId: string; note: string; include: string[]; leaveOut: string[] }
 
 /**
  * Runs the runner may know of, from before it first hears of one until it has confirmed its removal. This

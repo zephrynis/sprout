@@ -13,6 +13,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, inArray } from 'drizzle-orm'
+import { personOf, seesRun } from '../access.ts'
 import type { Auth } from '../auth.ts'
 import { actAs } from '../connections/actor.ts'
 import { findProvider } from '../connections/registry.ts'
@@ -38,8 +39,8 @@ const MAX_ISSUE_COMMENTS = 30_000
 /** The runner fetches 50 branches at most, and one of them is the target. */
 const MAX_BRANCHES = 49
 
-/** The runs of this workspace that have the pull request's branch, newest first. None if no agent made it. */
-const runsOn = ({ pull, repository }: Pick<FoundPull, 'pull' | 'repository'>) =>
+/** The runs that have the pull request's branch, newest first. None if no agent made it, or for an issue the person does not see. */
+const runsOn = (auth: Auth, { pull, repository }: Pick<FoundPull, 'pull' | 'repository'>) =>
   db
     .select({ run: agentRuns, opened: agentRunRepositories })
     .from(agentRunBranches)
@@ -52,6 +53,7 @@ const runsOn = ({ pull, repository }: Pick<FoundPull, 'pull' | 'repository'>) =>
         eq(agentRunRepositories.hostId, repository.hostId),
         eq(agentRunBranches.pullRequestNumber, pull.number),
         eq(agentRunBranches.name, pull.sourceBranch),
+        seesRun(personOf(auth), agentRuns.issueKey),
       ),
     )
     .orderBy(desc(agentRuns.createdAt), desc(agentRuns.id))
@@ -60,7 +62,7 @@ const runsOn = ({ pull, repository }: Pick<FoundPull, 'pull' | 'repository'>) =>
 export async function showForPull(auth: Auth, pullRequestId: string) {
   const found = await findPull(auth, pullRequestId)
   const [settings] = await db.select({ enabled: agentSettings.enabled }).from(agentSettings).where(eq(agentSettings.workspaceId, auth.workspace.id))
-  const runs = runnerInstalled() && settings?.enabled ? await runsOn(found) : []
+  const runs = runnerInstalled() && settings?.enabled ? await runsOn(auth, found) : []
   // One that went on with another pull request of the same stack only knows of this one.
   const last = runs.find(({ run }) => run.followsPullNumber === null || run.followsPullNumber === found.pull.number)
   return { run: last ? await showRun(auth, last.run.id) : null }
@@ -79,7 +81,7 @@ const taken = () => refuse('already_running', 'An agent is still working on thes
 async function prepare(auth: Auth, { pullRequestId, note, leftOut }: Wanted, shown?: RunAccounts) {
   requireRunner(auth)
   const found = await findPull(auth, pullRequestId)
-  const [last] = await runsOn(found)
+  const [last] = await runsOn(auth, found)
   if (!last) throw refuse('not_ours', 'Only pull requests that an agent opened from Sprout can be gone on with.')
   const { run: before, opened } = last
   const [active] = await db
@@ -166,7 +168,7 @@ async function prepare(auth: Auth, { pullRequestId, note, leftOut }: Wanted, sho
   return {
     ...{ ...prepared, found, before, opened, pull, branches, below, baseBranch, parts },
     isDraft: own.isDraft,
-    hasIssue: issue !== undefined,
+    issue: issue && about ? { key: issue.key, authors: about.authors } : null,
     hasSomethingToDo: note !== '' || chosen.some(({ id }) => id !== null),
     input: note ? text + BEFORE_NOTE + note : text,
   }
@@ -174,7 +176,7 @@ async function prepare(auth: Auth, { pullRequestId, note, leftOut }: Wanted, sho
 
 /** What an agent would be sent back with, in parts that the person can leave out, and everything else they agree to. */
 export async function previewFollowUp(auth: Auth, pullRequestId: string) {
-  const { parts, seen, pull, isDraft, hasIssue, baseBranch, host, repository, integration, account, acting } = await prepare(auth, { pullRequestId, note: '', leftOut: [] })
+  const { parts, seen, pull, isDraft, issue, baseBranch, host, repository, integration, account, acting } = await prepare(auth, { pullRequestId, note: '', leftOut: [] })
   // While the person reads, as for a first run.
   void runner.prepare().catch(() => {})
   const protection = await actAs(auth, integration, repository.id, (actor) => host.protection(actor, repository, baseBranch)).catch(unknownIfRefused)
@@ -190,7 +192,9 @@ export async function previewFollowUp(auth: Auth, pullRequestId: string) {
     /** It is ready for review, and starting makes it a draft again. */
     returnsToDraft: !isDraft,
     /** The issue it is for is still there, so the agent can comment on it. */
-    hasIssue,
+    hasIssue: issue !== null,
+    /** That issue, and who wrote what is sent of it. It is in the first part, so it cannot be left out. */
+    issue,
     host: integration.name,
     ...accountsShown(auth, account, acting),
     protection,

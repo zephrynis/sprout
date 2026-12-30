@@ -19,9 +19,10 @@ AI assistants can use the same data through the [MCP server](mcp.md) at `/api/mc
 | --- | --- |
 | `GET /workspaces` | Workspaces the user belongs to |
 | `POST /workspaces/switch` | Point the session at another of them |
-| `GET /members` | People in the current workspace |
-| `DELETE /members/:userId` | Remove a member (owners only) |
-| `GET /invites`, `POST /invites`, `DELETE /invites/:id` | List, create and revoke invite links (owners only) |
+| `GET /members` | People in the current workspace, with their `role`: `owner`, `member` or `guest`. The `email` of others is null for [guests](#private-teams-and-guests) |
+| `PATCH /members/:userId` | Make a member a guest, or a guest a member (`role`). Owners only, and not for owners |
+| `DELETE /members/:userId` | Remove a member or guest (owners only) |
+| `GET /invites`, `POST /invites`, `DELETE /invites/:id` | List, create and revoke invite links (owners only). To invite guests, send the `role` `guest` and the `teamIds` they get, at least one. Without a body, the link is for members |
 | `POST /invites/accept` | Join an invite's workspace as the signed-in user |
 
 ### Admin settings
@@ -53,6 +54,7 @@ For administrators of the installation, from a browser session; see [Admin setti
 | `POST /account/password` | Change your password (`currentPassword`, `newPassword`); ends your other sessions |
 | `GET /account/sessions`, `DELETE /account/sessions/:id` | List where you are signed in (browser, address, last activity), and sign one out |
 | `GET /account/notifications`, `PATCH /account/notifications` | Which news about pull requests reaches your inbox |
+| `PATCH /account/preferences` | Set your `theme` and `importedTheme`, the last one from Open VSX, each in the format of Visual Studio Code. The web app reads them through [sync](sync.md) |
 | `POST /account/sign-out-others` | End every session of yours except the current one |
 | `GET /account/identities`, `DELETE /account/identities/:id` | The single sign-on providers linked to your account and those you could link; unlink one |
 | `POST /account/identities/link` | Start linking a `provider` (its slug). Answers with the address to open |
@@ -89,6 +91,7 @@ Apps such as MCP clients sign in through OAuth 2.1 with PKCE; see the [MCP serve
 | `POST /oauth/token`, `POST /oauth/revoke` | Exchange a code or refresh token for tokens; revoke a token. Form-encoded, as OAuth specifies |
 | `POST /oauth/authorize/check`, `POST /oauth/authorize` | Used by the approval page: check an app's request, and approve it for a workspace |
 | `GET /oauth/grants`, `DELETE /oauth/grants/:id` | List and disconnect the apps you have connected |
+| `PATCH /oauth/grants/:id` | Allow an app to [start agents](mcp.md#starting-agents), or no longer (`mayStartRuns`). `POST /oauth/authorize` takes it too, and it is off if left out |
 
 ### API tokens
 
@@ -98,23 +101,31 @@ Apps such as MCP clients sign in through OAuth 2.1 with PKCE; see the [MCP serve
 
 A token acts as its owner in the workspace it was created in. Requests made with a token cannot manage tokens or switch workspace; those need a browser session.
 
+### Private teams and guests
+
+A team that `isPrivate` can only be seen by the people in it, and a guest sees only the teams they are in. **Whatever someone cannot see does not seem to exist, for owners too.** Lists and counts leave it out, and asking for it answers `404`, or `400` where it is named in a body. That holds for everything below: issues, projects, notifications, pull requests' links and runs of agents.
+
+Guests can work with the issues of their teams. Anything about repositories, pull requests and agents, and creating or changing teams, projects and labels, answers `403`. See [Private teams and guests](team-access.md) for every rule.
+
 ### Teams, statuses, labels and projects
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /teams`, `POST /teams`, `POST /teams/:id/join` | List, create and join teams. Creating takes a `name` and a `key`: the team's ID, 2 to 10 letters and digits, unique in the workspace |
-| `POST /teams/:id/leave` | Leave a team. Its issues, projects and assignments stay as they are. A team whose last member leaves stays too, and can be joined again. Leaving a team you are not in changes nothing |
-| `PATCH /teams/:id` | Change a team's `name`, `icon`, `color` (a hex colour, such as `#22d3ee`) or `closeOnMerge` (whether merging a pull request moves [the issues it closes](pull-requests.md#closing-issues) to Done). The icon is `terminal`, `palette`, `flame`, `lifebuoy`, `coin`, `settings` or `flag`, one emoji, or a `data:` URL (PNG, JPEG or WebP, up to 40 KB). Its `key` cannot be changed |
+| `GET /teams`, `POST /teams`, `POST /teams/:id/join` | List, create and join teams. Creating takes a `name` and a `key`: the team's ID, 2 to 10 letters and digits, unique in the workspace. With `isPrivate`, only the people in it can see it |
+| `POST /teams/:id/leave` | Leave a team. Its issues, projects and assignments stay as they are. A team whose last member leaves stays too, and can be joined again. Leaving a team you are not in changes nothing. A private team keeps its last person who is not a guest: 409 `last_member` |
+| `PATCH /teams/:id` | Change a team's `name`, `icon`, `color` (a hex colour, such as `#22d3ee`), `isPrivate` (only if you are in it) or `closeOnMerge` (whether merging a pull request moves [the issues it closes](pull-requests.md#closing-issues) to Done). The icon is `terminal`, `palette`, `flame`, `lifebuoy`, `coin`, `settings` or `flag`, one emoji, or a `data:` URL (PNG, JPEG or WebP, up to 40 KB). Its `key` cannot be changed. Showing a private team to the workspace needs a browser session, and `confirmPublic: true` if it has issues in a public project: 409 `confirm_public` |
 | `GET /teams/:id/members` | Who is in a team |
-| `PUT /teams/:id/members/:userId`, `DELETE /teams/:id/members/:userId` | Add someone from the workspace to a team, or take them out. With your own ID, `DELETE` leaves the team. Issues stay assigned to whoever leaves |
+| `PUT /teams/:id/members/:userId`, `DELETE /teams/:id/members/:userId` | Add someone from the workspace to a team, or take them out. With your own ID, `DELETE` leaves the team. Issues stay assigned to whoever leaves. The last person of a private team who is not a guest cannot be taken out: 409 `last_member` |
 | `GET /statuses`, `POST /statuses` | List the [statuses](#statuses) of the workspace, in order, and add one (`name` and `category`) at the end of its category. Changing them is for owners only |
 | `PATCH /statuses/:id` | Rename a status (`name`), or move it to another `category` or `position` (its place in the list of the category, counted from 0; at the end if it is left out). The `position` that the API returns only gives the order, and can have gaps |
 | `DELETE /statuses/:id` | Delete a status. Its issues move to the first other one of the category. The last one of a category is refused with 409 |
 | `GET /labels`, `POST /labels` | List and create labels |
+| `PATCH /labels/:id` | Rename a label (`name`). Owners only |
+| `POST /labels/delete` | Delete labels (`ids`), which takes them off their issues. Those that do not exist are skipped. Owners only |
 | `GET /projects?teamId=` | List projects with their lead, teams and progress (`issueCount`, `doneCount`). With `teamId`: only projects that belong to that team or have issues in it, counting only its issues |
-| `POST /projects` | Create a project: `name`, and optionally `description`, `status`, `leadId`, `targetDate`, `teamIds` |
+| `POST /projects` | Create a project: `name`, and optionally `description`, `status`, `leadId`, `targetDate`, `teamIds`. One with no teams is for everyone except guests |
 | `GET /projects/:id`, `PATCH /projects/:id` | Read and change one project. `status` is `planned`, `in_progress`, `completed` or `cancelled`. `publicSince` is null unless the project is public |
-| `PUT /projects/:id/public` | Make a project public or private (`isPublic`). Owners only, from a browser session, and only while an administrator allows public projects |
+| `PUT /projects/:id/public` | Make a project public or private (`isPublic`). Owners only, from a browser session, and only while an administrator allows public projects. One whose teams are all private is refused with 409 `private_teams`, and one that is public stops being so once they all are |
 
 ### Issues
 
@@ -124,7 +135,8 @@ Wherever the API takes the key of an issue, such as `ENG-142`, it also takes its
 | --- | --- |
 | `GET /issues?teamId=&projectId=&parentKey=` | List issues, optionally for one team, one project or the sub-issues of one issue. Each has its `parent` (`id`, `key`, `title` and `status`, or null) and how many sub-issues it has (`subIssueCount`, `subIssueDoneCount`) |
 | `POST /issues` | Create an issue. With `parentKey` it becomes a [sub-issue](#sub-issues). It gets the `id` you send, if any, which has to be a new UUID. Sending the same one again, whatever else the request says, changes nothing and answers 200 instead of 201, with the issue as it is now. 409 `id_taken` if anything else has that id |
-| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue. Reading includes its linked pull requests and its `subIssues` (`id`, `key`, `title`, `status`, `statusName`, `priority` and `assignee`). Changing `parentKey` moves it under another issue, or under none with null. Moving an issue into a public project needs a browser session and `confirmPublic: true`. An entry of its `activity` that has an `agentRunId`, also a reply, was made by an agent for the `actor`, in that run |
+| `GET /issues/:key`, `PATCH /issues/:key`, `DELETE /issues/:key` | Read, change and delete one issue. Reading includes its linked pull requests and its `subIssues` (`id`, `key`, `title`, `status`, `statusName`, `priority` and `assignee`), and its [relations](#relations). Changing `parentKey` moves it under another issue, or under none with null. Moving an issue into a public project needs a browser session and `confirmPublic: true`. If the issue is in a project or under a parent that you cannot see, which then reads as null, changing `projectId` or `parentKey` answers 400. An entry of its `activity` that has an `agentRunId`, also a reply, was made by an agent for the `actor`, in that run |
+| `PUT /issues/:key/relations/:other`, `DELETE /issues/:key/relations/:other` | Say what another issue is to this one, with `type`: `blocked_by`, `blocking` or `related`, or remove the [relation](#relations). Both answer with the issue |
 | `POST /issues/:key/comments` | Add a comment, or a reply with `parentId`. `attachmentIds` names up to 20 files that were uploaded for it; `body` can then be empty |
 | `POST /issues/:key/attachments` | Start uploading a file for a comment on this issue: `name` and `size` in bytes, at most 25 MB. Answers with its `id` and an `uploadUrl` |
 | `PUT <uploadUrl>` | Send the file itself, with the content type `application/octet-stream`. If the address starts with `/api`, it needs the session or token like any other. Otherwise it is one in a bucket that works for five minutes, and must not get them. A file that no comment names within a day is removed |
@@ -150,20 +162,28 @@ A sub-issue is an ordinary issue with a parent, which can be in another team of 
 
 Deleting a parent keeps its sub-issues, without a parent. Finishing all of them does not change the parent's status. The `activity` of a sub-issue has an entry `parent_set` when it gets a parent, and `parent_removed` when it loses it, with the key of the parent as the `target`. A sub-issue does not follow its parent into a project, or into a public one.
 
+#### Relations
+
+An issue has three lists of other issues in the same workspace, each with their `id`, `key`, `title` and `status`: `blockedBy` has to be finished first, `blocking` waits for this one, and `related` just has to do with it. They are only part of a single issue, not of lists.
+
+Two issues have at most one relation, which shows on both. Setting another one, from either side, takes its place. Setting one that is there already, or removing one that is not, changes nothing. An issue cannot have a relation with itself (400), and issues that do not exist are answered with 404. Relations to issues that you cannot see are left out. Relations are only shown: nothing keeps a blocked issue from being finished, and blockers may form a circle.
+
+The `activity` of both issues has an entry when a relation is added or removed: `blocked_by_added`, `blocking_added`, `related_added`, and the same with `_removed`, with the key of the other issue as the `target`. One that takes the place of another only has the entry for the new one. Deleting an issue removes its relations.
+
 ### Public projects
 
-Anyone can read these, without a session. They are the only thing that a visitor sees of a workspace, and an issue is there exactly as long as it is in the project. Whatever is not public answers `404`.
+Anyone can read these, without a session. They are the only thing that a visitor sees of a workspace, and an issue is there exactly as long as it is in the project and its team is not private. Whatever is not public answers `404`.
 
 | Method and path | Purpose |
 | --- | --- |
 | `GET /public/projects/:id` | The project with its lead, teams and progress, and up to 500 of its issues, open ones first. `truncated` says if there are more |
 | `GET /public/projects/:id/issues/:key` | One issue with its description, activity, comments and linked pull requests. Those in private repositories are left out, and so are those that only mention the issue, unless they were merged or opened with an account that is connected to the workspace. `isAgent` marks what an agent did for the `actor` |
 
-People are shown by name only. Parents and sub-issues are left out, also from the `activity`, as they can be outside the project. So are the entries about [mentions](#mentions).
+People are shown by name only. Parents, sub-issues and relations are left out, also from the `activity`, as they can be outside the project. So are the entries about [mentions](#mentions).
 
 ### Pull requests
 
-See [Pull requests](pull-requests.md). Members can read those of the repositories the workspace shows. Whatever acts at the host needs a browser session and the person's own connected account.
+See [Pull requests](pull-requests.md). Everyone but guests can read those of the repositories the workspace shows. Whatever acts at the host needs a browser session and the person's own connected account.
 
 | Method and path | Purpose |
 | --- | --- |
@@ -228,7 +248,7 @@ Every request here needs the header `X-Sprout-Viewer: <user id>.<workspace id>`:
 | `POST /agents/runs/preview` | The exact text (`input`) that an agent would be sent about an issue (`issueKey`, optional `note`), its `authors`, what comes between it and a note (`beforeNote`), and whose `account` it would publish with. `repositories` are all it could use, each with whether it can publish there (`canPublish`) or why not (`publishProblem`), and the main branch's `protection`. That is null where nobody asked, because nothing would be pushed. `leftOut` names those that agents may use and this run could not, and `why` (`other_account`, `no_access` or `empty`). `keepsPrivateApart`: whether opening a private one ends publishing to public ones. `accounts` names exactly which sign-in to Claude Code (`claude`) and which connection (`connectionId`) it would use. `reviewsDrafts`: whether another agent then reviews its drafts with the same accounts. Starts nothing |
 | `POST /agents/runs` | Start work: the same fields, the `input`, the `accounts` and `reviewsDrafts` (false if left out) that were shown, and a new `requestId` for each press of the button. Publication is limited to what was shown for each repository, even if it becomes public or writable later. 409 `input_changed` if the issue or the repository permissions in the prompt have changed since, and `accounts_changed` if it would use other accounts by now, and `reviews_changed` if whether its drafts are reviewed is no longer as shown |
 | `GET /agents/runs/follow-up?pullRequestId=<id>` | What a pull request's page shows: the last `run` on it, or null if no agent opened it |
-| `POST /agents/runs/follow-up/preview` | What an agent would be told if it were sent back to a pull request (`pullRequestId`). `parts` are pieces of text, to be joined by an empty line. Those with an `id` can be left out, and `isOutsider` says that someone outside the repository wrote it. `returnsToDraft` if the pull request is ready for review, and `hasIssue` if the agent can comment on its issue. The rest is as for `/agents/runs/preview`. Starts nothing. 409 with the reason if it is not possible, such as `already_running`, `frozen`, `not_open` or `unclear_push` |
+| `POST /agents/runs/follow-up/preview` | What an agent would be told if it were sent back to a pull request (`pullRequestId`). `parts` are pieces of text, to be joined by an empty line. Those with an `id` can be left out, and `isOutsider` says that someone outside the repository wrote it. `returnsToDraft` if the pull request is ready for review, and `hasIssue` if the agent can comment on its issue. `issue` is that issue's `key` and the `authors` of what is sent of it, or null. The rest is as for `/agents/runs/preview`. Starts nothing. 409 with the reason if it is not possible, such as `already_running`, `frozen`, `not_open` or `unclear_push` |
 | `POST /agents/runs/follow-up` | Send it back: `pullRequestId`, an optional `note`, the ids that are `leftOut`, and `returnsToDraft` and `accounts` as shown. `input` is the text as shown, and `requestId` a new one for each press of the button. Makes the pull request a draft if it is not. 409 `input_changed` or `pull_changed` if things are no longer as shown, and `nothing_to_do` without any part or note |
 | `GET /agents/reviews?pullRequestId=<id>` | What a pull request's page shows: whether an agent can be asked now (`canAsk`), and the `run` of its latest [review by an agent](agents-reviews.md) |
 | `POST /agents/reviews/preview` | Whose `account` a review of this pull request (`pullRequestId`) would be posted with, and the exact `accounts`. Starts nothing |

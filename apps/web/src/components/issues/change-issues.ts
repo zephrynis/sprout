@@ -3,14 +3,22 @@ import { ApiError, type IssuePatch } from '@/lib/api/client'
 import { useIsPublic } from '@/hooks/use-is-public'
 import { useSession, viewerIn } from '@/lib/session'
 import { createStore } from '@/lib/store'
-import { readIssue, useUpdateListedIssue } from '@/lib/sync'
+import { readIssue, useSetRelation, useUpdateListedIssue } from '@/lib/sync'
 import { showFailure, showNote } from '@/lib/toasts'
-import type { Issue, Named } from '@/lib/types'
+import type { Issue, IssueRef, Named, RelationType } from '@/lib/types'
 import { newIssues } from './new-issues'
 
 interface Change {
   issue: Issue
   patch: IssuePatch
+}
+
+/** What another issue is to one, as a change left it and as it was before. */
+interface RelationChange {
+  id: string
+  otherId: string
+  left: RelationType | null
+  before: RelationType | null
 }
 
 /** A change that was made, with the issue as that left it, and what would put it back. */
@@ -19,6 +27,8 @@ interface Done {
   what: string
   /** What would put it back. */
   changes: Change[]
+  /** Set instead if it was a relation that was changed. */
+  relation?: RelationChange
   viewer: string
 }
 
@@ -49,10 +59,17 @@ const identityOf = (value: unknown): unknown =>
 export const isAsLeft = ({ issue, patch }: Change, now: Issue) =>
   (Object.keys(patch) as (keyof Issue & keyof IssuePatch)[]).every((field) => identityOf(now[field]) === identityOf(issue[field]))
 
+/** What another issue is to this one, if anything. */
+export function relationTo({ blockedBy, blocking, related }: Pick<Issue, 'blockedBy' | 'blocking' | 'related'>, otherId: string): RelationType | null {
+  const isIn = (refs: IssueRef[]) => refs.some(({ id }) => id === otherId)
+  return isIn(blockedBy) ? 'blocked_by' : isIn(blocking) ? 'blocking' : isIn(related) ? 'related' : null
+}
+
 /** Changes one or more issues at once, in a way that can be undone. Asks first if that would make any of them public. */
 export function useChangeIssues() {
   const queryClient = useQueryClient()
   const update = useUpdateListedIssue()
+  const relate = useSetRelation()
   const isPublic = useIsPublic()
   const me = useSession()?.user
 
@@ -126,6 +143,19 @@ export function useChangeIssues() {
     }
   }
 
+  /** The same for a relation. */
+  async function putRelationBack(last: Done, { id, otherId, left, before }: RelationChange) {
+    const [now, other] = await Promise.all([readIssue(id), readIssue(otherId)])
+    if (!now || !other) return showNote(`The ${last.what} cannot be put back, as one of the issues was deleted.`)
+    if (relationTo(now, otherId) !== left) return showNote(`The ${last.what} was changed again since, so it stays as it is.`)
+    try {
+      await relate.mutateAsync({ id, otherId, type: before })
+      showNote(`Undid the change to the ${last.what}.`)
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status >= 400 && error.status < 500)) done = [...done, last]
+    }
+  }
+
   return {
     change: (changes: Change[], what: string) => sendOrAsk(changes, what),
     /** Or to nobody, if they are all mine. */
@@ -144,6 +174,21 @@ export function useChangeIssues() {
         forget(change.issue.id)
         throw error
       }
+    },
+    /** Says what another issue is to this one, or with null that it is nothing any more. */
+    setRelation(issue: Issue, other: { id: string; key: string }, type: RelationType | null) {
+      const before = relationTo(issue, other.id)
+      if (before === type) return
+      const entry: Done = {
+        what: `relation between ${issue.key} and ${other.key}`,
+        changes: [],
+        relation: { id: issue.id, otherId: other.id, left: type, before },
+        viewer: viewerIn(queryClient),
+      }
+      done = [...done, entry].slice(-MOST_REMEMBERED)
+      relate.mutateAsync({ id: issue.id, otherId: other.id, type }).catch(() => {
+        done = done.filter((one) => one !== entry)
+      })
     },
     /** For changes that are saved elsewhere. */
     remember,
@@ -171,6 +216,7 @@ export function useChangeIssues() {
       const last = done.at(-1)
       if (!last || last.viewer !== viewerIn(queryClient)) return false
       done = done.slice(0, -1)
+      if (last.relation) return void putRelationBack(last, last.relation)
       if (last.changes.length === 0) return showNote(last.what)
       void putBack(last)
     },

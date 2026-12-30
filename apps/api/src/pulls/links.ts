@@ -1,6 +1,7 @@
 /** Which issues a pull request is about, from the keys it mentions and from what people link by hand. */
 import { and, asc, eq, exists, inArray, isNotNull, ne, not, notInArray, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
+import { type Person, seesTeam } from '../access.ts'
 import { type Database, db } from '../db/client.ts'
 import { connections, issues, pullRequestIssues, pullRequests, repositories, teams, workspaceMembers } from '../db/schema.ts'
 
@@ -36,8 +37,23 @@ export const closingKeys = (description: string) => (proseOf(description).match(
 
 type Links = Pick<Database, 'select' | 'insert' | 'update' | 'delete'>
 
+/**
+ * Linking issues locks them until the transaction ends. This does it in a fixed order, as when one is deleted, which
+ * locks those around it too. Whoever updates the links of several pull requests takes it first, for all their keys.
+ */
+export async function lockMentioned(tx: Links, workspaceId: string, keys: string[]) {
+  if (keys.length === 0) return
+  await tx
+    .select({ id: issues.id })
+    .from(issues)
+    .where(and(eq(issues.workspaceId, workspaceId), inArray(issues.key, keys)))
+    .orderBy(issues.id)
+    .for('key share')
+}
+
 /** Brings the links in line with what is mentioned now. Links made or removed by hand stay as they are. */
 export async function updateLinks(tx: Links, workspaceId: string, pullRequestId: string, keys: string[], closing: string[] = []) {
+  await lockMentioned(tx, workspaceId, keys)
   const found = keys.length
     ? await tx
         .select({ id: issues.id, key: issues.key })
@@ -89,8 +105,8 @@ function isClosedByOthers(database: Pick<Database, 'select'>) {
   )
 }
 
-/** The issues each of these pull requests is about. */
-export async function issuesOf(database: Pick<Database, 'select'>, pullRequestIds: string[]) {
+/** The issues each of these pull requests is about, as far as someone sees them. `who`: null for Sprout itself. */
+export async function issuesOf(database: Pick<Database, 'select'>, pullRequestIds: string[], who: Person | null) {
   if (pullRequestIds.length === 0) return []
   return database
     .select({
@@ -105,7 +121,7 @@ export async function issuesOf(database: Pick<Database, 'select'>, pullRequestId
     .from(pullRequestIssues)
     .innerJoin(issues, eq(issues.id, pullRequestIssues.issueId))
     .innerJoin(teams, eq(teams.id, issues.teamId))
-    .where(and(inArray(pullRequestIssues.pullRequestId, pullRequestIds), eq(pullRequestIssues.removed, false)))
+    .where(and(inArray(pullRequestIssues.pullRequestId, pullRequestIds), eq(pullRequestIssues.removed, false), who ? seesTeam(who, issues.teamId) : undefined))
     .orderBy(asc(issues.key))
 }
 

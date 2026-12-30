@@ -6,7 +6,8 @@ import { type ListedPullRequest, hostAccountQuery } from '@/lib/api/pull-request
 import { issueQuery } from '@/lib/api/queries'
 import { queryClient } from '@/lib/query-client'
 import { useSession } from '@/lib/session'
-import type { Issue, WorkspaceStatus } from '@/lib/types'
+import type { Theme } from '@/lib/theme'
+import type { Issue, Named, RelationType, WorkspaceStatus } from '@/lib/types'
 import { sync } from './browser'
 import type { SyncChanges } from './changes'
 import { withDetail } from './detail'
@@ -48,7 +49,7 @@ export const useIssues = (filter?: IssueFilter) => useCopy(({ views }) => views.
 const useOne = <T>(read: (running: Running) => T | null) => useCopy((running) => read(running) ?? (running.engine.isBehind() ? undefined : null))
 
 /**
- * One issue, with its sub-issues and pull requests, but no description or timeline. Null if there is none, and
+ * One issue, with its sub-issues, relations and pull requests, but no description or timeline. Null if there is none, and
  * undefined until that is certain. The key of a new issue is a guess until it has been created, so a page that
  * can show one goes by its id.
  */
@@ -109,6 +110,8 @@ export const useTeam = (key: string) => useOne(({ views }) => views.teams().find
 export const useMembers = () => useCopy(({ views }) => views.members())
 /** Everyone in a team, by name. */
 export const useTeamMembers = (teamId: string) => useCopy(({ views }) => views.teamMembers(teamId))
+/** Everyone who sees all of these teams, by name. */
+export const usePeopleOf = (teamIds: string[]) => useCopy(({ views }) => views.peopleOf(teamIds))
 /** The statuses that issues can have, in order. */
 export const useStatuses = () => useCopy(({ views }) => views.statuses())
 /** Every label, by name. */
@@ -177,6 +180,9 @@ export function useNotifications() {
   return useCopy(({ views }) => views.notifications(time))
 }
 
+/** The last theme from Open VSX that this person chose. */
+export const useImportedTheme = () => useCopy(({ copy, viewer }) => copy.get('preferences', viewer.split('.')[0])?.importedTheme)
+
 // ---------------------------------------------------------------------------
 // Changing
 
@@ -214,6 +220,13 @@ export const useUpdateIssue = (keyOrId: string, { isSilent = false } = {}) =>
 export const useUpdateListedIssue = ({ isSilent = false } = {}) =>
   useChange((changes, { id, patch }: { id: string; patch: IssuePatch }) => changes.updateIssue(id, patch), !isSilent && ISSUE_FAILURE)
 
+/** Says what one issue is to another, or with null that it is nothing any more. Shows on both at once. */
+export const useSetRelation = () =>
+  useChange(
+    (changes, relation: { id: string; otherId: string; type: RelationType | null }) => changes.setRelation(relation),
+    'The relation could not be saved, so it is back as it was. Try again.',
+  )
+
 /** Deletes an issue, given its id or key. Hooks that show it answer with null from then on. */
 export const useDeleteIssue = (keyOrId: string) => useChange((changes, _input: void) => changes.deleteIssue(keyOrId))
 
@@ -228,7 +241,7 @@ export const useUpdateProject = (id: string) =>
 /** Shows a project to anyone on the internet, or stops that. */
 export const useSetProjectPublic = (id: string) => useChange((changes, isPublic: boolean) => changes.setProjectPublic(id, isPublic))
 
-export const useCreateTeam = () => useChange((changes, team: { name: string; key: string }) => changes.createTeam(team))
+export const useCreateTeam = () => useChange((changes, team: { name: string; key: string; isPrivate: boolean }) => changes.createTeam(team))
 export const useJoinTeam = () => useChange((changes, id: string) => changes.joinTeam(id), 'You could not be added to that team. Try again.')
 export const useLeaveTeam = () => useChange((changes, id: string) => changes.leaveTeam(id), 'You could not be removed from that team. Try again.')
 export const useUpdateTeam = (id: string) => useChange((changes, input: TeamChanges) => changes.updateTeam(id, input))
@@ -238,8 +251,13 @@ export const useSetTeamMember = (id: string) =>
     (changes, input: { userId: string; isMember: boolean }) => changes.setTeamMember(id, input),
     'The members of this team could not be changed. Try again.',
   )
+/** Makes a member a guest, or a guest a member. */
+export const useSetMemberRole = () => useChange((changes, input: { id: string; role: 'member' | 'guest' }) => changes.setMemberRole(input))
 export const useRemoveMember = () => useChange((changes, id: string) => changes.removeMember(id))
 export const useCreateLabel = () => useChange((changes, name: string) => changes.createLabel(name))
+export const useRenameLabel = () => useChange((changes, input: Named) => changes.renameLabel(input), 'The label could not be renamed. Try again.')
+/** Deletes labels, and takes them off every issue. */
+export const useDeleteLabels = () => useChange((changes, ids: string[]) => changes.deleteLabels(ids))
 
 export const useCreateStatus = () =>
   useChange((changes, input: Pick<WorkspaceStatus, 'name' | 'category'>) => changes.createStatus(input), 'The status could not be added. Try again.')
@@ -250,6 +268,10 @@ export const useMoveStatus = () =>
   useChange((changes, input: Omit<WorkspaceStatus, 'name'>) => changes.moveStatus(input), 'The status could not be moved. Try again.')
 /** Deletes a status. Its issues get the first other one of the category. */
 export const useDeleteStatus = () => useChange((changes, id: string) => changes.deleteStatus(id))
+
+/** Shows a theme here and wherever else this person is signed in. */
+export const useSetTheme = () =>
+  useChange((changes, input: { theme: Theme; importedTheme?: Theme }) => changes.setPreferences(input), 'Your theme could not be saved. Try again.')
 
 const INBOX_FAILURE = 'Your inbox could not be changed, so it is back as it was. Try again.'
 export const useSetNotificationRead = ({ isSilent = false } = {}) =>

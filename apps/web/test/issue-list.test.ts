@@ -84,6 +84,13 @@ describe('the address', () => {
     assert.deepEqual(reload(changeIssueSearch(before, change)), { label: 'label-1' })
     assert.deepEqual(reload(changeIssueSearch({ sort: 'created' }, sortToSearch('priority'))), {})
   })
+  test('keeps the board, and leaves out the list, which is the default', () => {
+    assert.deepEqual(reload(changeIssueSearch({ status: 'todo' }, { view: 'board' })), { status: 'todo', view: 'board' })
+    assert.deepEqual(reload(changeIssueSearch({ q: 'a', view: 'board' }, { view: undefined })), { q: 'a' })
+    assert.deepEqual(readIssueSearch({ view: 'list' }), {})
+    // Clearing the filters stays on the board.
+    assert.deepEqual(reload(changeIssueSearch({ status: 'todo', view: 'board' }, filtersToSearch({ statuses: [] }))), { view: 'board' })
+  })
   test('is the same whatever order things were chosen in', () => {
     const one = changeIssueSearch(changeIssueSearch({}, { sort: 'deadline' }), { q: 'a' })
     const other = changeIssueSearch(changeIssueSearch({}, { q: 'a' }), { sort: 'deadline' })

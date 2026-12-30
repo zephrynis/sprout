@@ -105,7 +105,7 @@ async function describe(run: Run, { name, baseBranch, access, visibility, canPub
 
 /** Everything the decision needs, or why the answer is no. */
 async function decide(run: Run, offered: Run['offered'][number], opened: Opened | null) {
-  const problem = await problemWith(db, { workspaceId: run.workspaceId, userId: run.starterId }, [offered.id])
+  const problem = await problemWith(db, { workspaceId: run.workspaceId, userId: run.starterId, issueKey: run.issueKey }, [offered.id])
   if (problem) return problem
   const [repository] = await db.select().from(repositories).where(eq(repositories.id, offered.id))
   if (!repository) return 'This workspace no longer shows the repository.'

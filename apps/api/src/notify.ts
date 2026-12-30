@@ -1,3 +1,4 @@
+import { whoSees } from './access.ts'
 import type { Database } from './db/client.ts'
 import { type agentRuns, notifications } from './db/schema.ts'
 
@@ -12,7 +13,7 @@ export async function notifyOfRun(
 
 /**
  * Puts a timeline event in people's inboxes. The person who caused the event
- * is never notified about it, and nobody is notified twice. An agent is nobody here
+ * is never notified about it, nor is anyone who does not see the issue, and nobody is notified twice. An agent is nobody here
  * (`actorId` null), so whoever started it can be told what it did.
  */
 export async function notify(
@@ -29,9 +30,11 @@ export async function notify(
 ) {
   const userIds = new Set(event.recipients.filter((id): id is string => typeof id === 'string'))
   if (event.actorId) userIds.delete(event.actorId)
-  if (userIds.size === 0) return
+  // Someone who was responsible for the issue may not see it any more.
+  const seeing = await whoSees(database, { issueId: event.issueId }, [...userIds])
+  if (seeing.size === 0) return
   await database.insert(notifications).values(
-    [...userIds].map((userId) => ({
+    [...userIds].filter((userId) => seeing.has(userId)).map((userId) => ({
       workspaceId: event.workspaceId,
       userId,
       issueId: event.issueId,

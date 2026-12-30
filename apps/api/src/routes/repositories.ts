@@ -1,9 +1,9 @@
-/** The repositories whose pull requests a workspace shows. Members can look; owners choose. */
+/** The repositories whose pull requests a workspace shows. Members can look, but not guests; owners choose. */
 import { randomBytes } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
-import { type AppEnv, requireSession } from '../auth.ts'
+import { type AppEnv, refuseGuests, requireSession } from '../auth.ts'
 import { requireKey, sealRepository } from '../connections/credentials.ts'
 import { returnOrigin } from '../connections/oauth.ts'
 import { findProvider } from '../connections/registry.ts'
@@ -35,6 +35,7 @@ export const chooseRepositoryRoutes = new Hono<AppEnv>().put('/:id/repositories'
 
 /** Mounted at `/repositories`. */
 export const repositoryRoutes = new Hono<AppEnv>()
+  .use(refuseGuests)
   .get('/', async (c) => c.json(await listShown(c.var.auth)))
 
   /** Reads its list again as soon as possible, rather than when it is next due. */

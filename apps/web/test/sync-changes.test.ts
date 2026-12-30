@@ -67,6 +67,21 @@ function open(rows: Record<string, unknown[]> = {}) {
 const wire = (id: string, more = {}) => ({ ...issue(id), description: '', assignee: null, project: null, labels: [], parent: null, subIssueCount: 0, subIssueDoneCount: 0, activity: [], ...more })
 
 describe('a change', () => {
+  test('to the theme shows at once, and goes back if it is refused', async () => {
+    const [nord, ayu] = ['nord', 'ayu'].map((id) => ({ id, name: id, type: 'dark' }))
+    const { copy, changes, requests, outcome } = open()
+    const own = () => copy.get('preferences', 'ada')
+    void changes.setPreferences({ theme: nord, importedTheme: nord })
+    assert.deepEqual(own(), { id: 'ada', theme: nord, importedTheme: nord })
+    const second = outcome(changes.setPreferences({ theme: ayu }))
+    assert.deepEqual(own(), { id: 'ada', theme: ayu, importedTheme: nord })
+    await settle()
+    await requests[0].answer(null)
+    await requests[1].refuse()
+    assert.equal((await second)[0], 'refused')
+    assert.deepEqual(own(), { id: 'ada', theme: nord, importedTheme: nord })
+  })
+
   test('shows at once, and stays until the copy has it, without the old value coming back', async () => {
     const { copy, changes, requests, show, waits } = open({ issue: [issue('1')] })
     const seen: string[] = []
@@ -374,6 +389,23 @@ describe('other changes', () => {
     assert.deepEqual(requests[0].body, { parentKey: 'elsewhere' })
   })
 
+  test('a relation shows on both issues at once, takes the place of the one before, and is taken back if it is refused', async () => {
+    const { changes, requests, show, outcome } = open({ issue: [issue('1', { relatedIds: ['2'] }), issue('2', { relatedIds: ['1'] })] })
+    const shown = (id: string) => show(id, 'blockedBy', 'blocking', 'related').map((refs: any[]) => refs.map(({ key }) => key).join())
+    const blocked = outcome(changes.setRelation({ id: '1', otherId: '2', type: 'blocked_by' }))
+    assert.deepEqual([shown('1'), shown('2')], [['ENG-2', '', ''], ['', 'ENG-1', '']])
+    const removed = outcome(changes.setRelation({ id: '2', otherId: '1', type: null }))
+    assert.deepEqual([shown('1'), shown('2')], [['', '', ''], ['', '', '']])
+    await settle()
+    // The second is about the same two, so it waits.
+    assert.deepEqual(requests.map(({ path, body }) => [path, body]), [['PUT /issues/1/relations/2', { type: 'blocked_by' }]])
+    await requests[0].answer(wire('1'))
+    assert.deepEqual([(await blocked)[0], requests[1].path], ['ok', 'DELETE /issues/2/relations/1'])
+    await requests[1].refuse()
+    assert.equal((await removed)[0], 'refused')
+    assert.deepEqual([shown('1'), shown('2')], [['ENG-2', '', ''], ['', 'ENG-1', '']])
+  })
+
   test('someone who is removed is gone at once', async () => {
     const { views, changes, requests, outcome } = open({ member: [member('ada'), member('ben')] })
     const removed = outcome(changes.removeMember('ben'))
@@ -413,6 +445,37 @@ describe('other changes', () => {
     assert.deepEqual(paths(), ['PATCH /teams/eng', 'PUT /teams/eng/members/ben', 'POST /teams/eng/leave'])
   })
 
+  test('a private team: only its people can be given its issues, and a guest none of a team they are not in', async () => {
+    const people = [member('ada'), member('ben'), member('gus', { role: 'guest' })]
+    const teams = [team('eng', { memberIds: ['ada', 'gus'] }), team('ops', { memberIds: ['ada'] })]
+    const { changes, requests, views, outcome } = open({ team: teams, member: people })
+    const who = (...ids: string[]) => views.peopleOf(ids).map(({ id }: any) => id)
+    assert.deepEqual([who('eng'), who('ops'), who('eng', 'ops')], [['ada', 'ben', 'gus'], ['ada', 'ben'], ['ada', 'ben']])
+    const hidden = outcome(changes.updateTeam('eng', { isPrivate: true }))
+    assert.deepEqual([who('eng'), who('eng', 'ops')], [['ada', 'gus'], ['ada']])
+    await settle()
+    await requests[0].refuse()
+    assert.deepEqual([who('eng'), (await hidden)[0]], [['ada', 'ben', 'gus'], 'refused'])
+  })
+
+  test('showing a team to everyone sends the consent, but does not keep it', async () => {
+    const { changes, requests, views } = open({ team: [team('eng', { isPrivate: true })] })
+    void changes.updateTeam('eng', { isPrivate: false, confirmPublic: true })
+    assert.deepEqual([views.teams()[0].isPrivate, 'confirmPublic' in views.teams()[0]], [false, false])
+    await settle()
+    assert.deepEqual([requests[0].path, requests[0].body], ['PATCH /teams/eng', { isPrivate: false, confirmPublic: true }])
+  })
+
+  test('someone who becomes a guest, and stays a member if that is refused', async () => {
+    const { changes, requests, views } = open({ member: [member('ben')] })
+    const changed = changes.setMemberRole({ id: 'ben', role: 'guest' }).catch(() => 'refused')
+    assert.equal(views.members()[0].role, 'guest')
+    await settle()
+    assert.deepEqual([requests[0].path, requests[0].body], ['PATCH /members/ben', { role: 'guest' }])
+    await requests[0].refuse()
+    assert.deepEqual([await changed, views.members()[0].role], ['refused', 'member'])
+  })
+
   test('a status: renamed and moved at once, with its issues, and as it was if that is refused', async () => {
     const statuses = [status('todo'), status('later', { category: 'todo', position: 1 }), status('doing', { category: 'in_progress' })]
     const { changes, requests, paths, views, show, outcome } = open({ status: statuses, issue: [issue('1', { statusId: 'later' })] })
@@ -443,6 +506,22 @@ describe('other changes', () => {
     assert.deepEqual(ids(), ['todo', 'later', 'soon'])
     await requests[1].answer({})
     assert.deepEqual([ids(), show('1', 'statusId', 'statusName')], [['later', 'soon'], ['later', 'Later']])
+  })
+
+  test('labels: renamed at once and deleted once the API says so, on their issues as well', async () => {
+    const { changes, requests, views, outcome } = open({ label: [label('bug'), label('docs'), label('idea')], issue: [issue('1', { labelIds: ['bug', 'docs', 'idea'] })] })
+    const shown = () => [views.labels(), views.issue('1').labels].map((labels) => labels.map(({ name }: any) => name))
+    const before = shown()
+    const renamed = outcome(changes.renameLabel({ id: 'bug', name: 'Defect' }))
+    assert.deepEqual(shown(), before.map((names) => ['Defect', ...names.slice(1)]))
+    await settle()
+    await requests[0].refuse(refusal('name_taken', 409))
+    assert.deepEqual([(await renamed)[1].code, shown()], ['name_taken', before])
+    void changes.deleteLabels(['bug', 'docs'])
+    await settle()
+    assert.deepEqual([requests[1].path, requests[1].body, shown()], ['POST /labels/delete', { ids: ['bug', 'docs'] }, before])
+    await requests[1].answer({})
+    assert.deepEqual(shown(), before.map((names) => [names[2]]))
   })
 
   test('a new issue without a status gets the first one that is for new issues', () => {

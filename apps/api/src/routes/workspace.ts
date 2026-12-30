@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto'
-import { and, eq, gt, inArray } from 'drizzle-orm'
+import { and, eq, gt, inArray, ne } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { personOf, seesTeam, takeOverTeams } from '../access.ts'
 import { avatarUrl } from '../avatar.ts'
-import { type AppEnv, findInvite, hashToken, requireOwner, requireSession } from '../auth.ts'
+import { type AppEnv, findInvite, hashToken, joinThrough, requireOwner, requireSession } from '../auth.ts'
 import { db } from '../db/client.ts'
 import {
   apiTokens,
@@ -13,6 +14,7 @@ import {
   teamMembers,
   teams,
   users,
+  workspaceInviteTeams,
   workspaceInvites,
   workspaceMembers,
   workspaces,
@@ -23,6 +25,14 @@ import { sessionBody } from './auth.ts'
 const INVITE_DAYS = 7
 
 const switchBody = z.object({ workspaceId: z.uuid() })
+const roleBody = z.object({ role: z.enum(['member', 'guest']) })
+const inviteBody = z
+  .object({
+    role: z.enum(['member', 'guest']).default('member'),
+    /** The teams a guest gets. Members see all that are not private anyway, and join them by themselves. */
+    teamIds: z.array(z.uuid()).max(50).default([]),
+  })
+  .refine(({ role, teamIds }) => (role === 'guest') === teamIds.length > 0, { path: ['teamIds'], message: 'Name at least one team for a guest, and none for a member.' })
 const acceptBody = z.object({ token: z.string().min(1).max(200) })
 
 /** The caller's membership of a workspace, with the workspace's details. */
@@ -72,18 +82,14 @@ export const workspaceRoutes = new Hono<AppEnv>()
   .post('/invites/accept', jsonBody(acceptBody), async (c) => {
     const { user } = c.var.auth
     const sessionId = requireSession(c.var.auth)
-    const invite = await findInvite(db, c.req.valid('json').token)
-    if (!invite) throw new ApiError(400, 'invite_invalid', 'This invite link is no longer valid.')
-
-    // Accepting an invite to a workspace you are already in just switches to it.
-    await db
-      .insert(workspaceMembers)
-      .values({ workspaceId: invite.workspace.id, userId: user.id })
-      .onConflictDoNothing()
-    await db
-      .update(sessions)
-      .set({ workspaceId: invite.workspace.id })
-      .where(eq(sessions.id, sessionId))
+    const invite = await db.transaction(async (tx) => {
+      const found = await findInvite(tx, c.req.valid('json').token)
+      if (!found) throw new ApiError(400, 'invite_invalid', 'This invite link is no longer valid.')
+      // Accepting an invite to a workspace you are already in just switches to it.
+      await joinThrough(tx, found, user.id)
+      await tx.update(sessions).set({ workspaceId: found.workspace.id }).where(eq(sessions.id, sessionId))
+      return found
+    })
 
     const membership = await membershipOf(user.id, invite.workspace.id)
     return c.json(sessionBody({ ...c.var.auth, ...membership! }))
@@ -106,8 +112,32 @@ export const workspaceRoutes = new Hono<AppEnv>()
       .where(eq(workspaceMembers.workspaceId, c.var.auth.workspace.id))
       .orderBy(users.name)
     return c.json(
-      rows.map(({ avatarUpdatedAt, ...member }) => ({ ...member, avatarUrl: avatarUrl(member.id, avatarUpdatedAt) })),
+      rows.map(({ avatarUpdatedAt, email, ...member }) => ({
+        ...member,
+        /** Null for guests, who only learn the names of the others. */
+        email: c.var.auth.role === 'guest' && member.id !== c.var.auth.user.id ? null : email,
+        avatarUrl: avatarUrl(member.id, avatarUpdatedAt),
+      })),
     )
+  })
+
+  /** Makes a member a guest, who keeps only the teams they are in, or a guest a member. */
+  .patch('/members/:userId', requireOwner, jsonBody(roleBody), async (c) => {
+    const { user, workspace } = c.var.auth
+    const userId = c.req.param('userId')
+    const { role } = c.req.valid('json')
+    if (!z.uuid().safeParse(userId).success) throw notFound('Member')
+    await db.transaction(async (tx) => {
+      if (role === 'guest') await takeOverTeams(tx, { userId, workspaceId: workspace.id }, user.id)
+      const changed = await tx
+        .update(workspaceMembers)
+        .set({ role })
+        // Owners stay owners: there is no way to become one again.
+        .where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.userId, userId), ne(workspaceMembers.role, 'owner')))
+        .returning({ userId: workspaceMembers.userId })
+      if (changed.length === 0) throw notFound('Member')
+    })
+    return c.body(null, 204)
   })
 
   .delete('/members/:userId', requireOwner, async (c) => {
@@ -117,7 +147,9 @@ export const workspaceRoutes = new Hono<AppEnv>()
       throw new ApiError(400, 'invalid_request', 'You cannot remove yourself from the workspace.')
     }
 
+    if (!z.uuid().safeParse(userId).success) throw notFound('Member')
     await db.transaction(async (tx) => {
+      await takeOverTeams(tx, { userId, workspaceId: workspace.id }, user.id)
       const removed = await tx
         .delete(workspaceMembers)
         .where(
@@ -125,7 +157,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
             eq(workspaceMembers.workspaceId, workspace.id),
             eq(workspaceMembers.userId, userId),
             // Owners can only be removed by leaving, which is not built yet.
-            eq(workspaceMembers.role, 'member'),
+            ne(workspaceMembers.role, 'owner'),
           ),
         )
         .returning({ userId: workspaceMembers.userId })
@@ -161,6 +193,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
         createdAt: workspaceInvites.createdAt,
         expiresAt: workspaceInvites.expiresAt,
         createdBy: users.name,
+        role: workspaceInvites.role,
       })
       .from(workspaceInvites)
       .leftJoin(users, eq(users.id, workspaceInvites.createdById))
@@ -171,23 +204,54 @@ export const workspaceRoutes = new Hono<AppEnv>()
         ),
       )
       .orderBy(workspaceInvites.createdAt)
-    return c.json(rows)
+    const given = await db
+      .select({ inviteId: workspaceInviteTeams.inviteId, id: teams.id, name: teams.name, key: teams.key })
+      .from(workspaceInviteTeams)
+      .innerJoin(teams, eq(teams.id, workspaceInviteTeams.teamId))
+      // Another owner can have invited someone to a team that this one does not see.
+      .where(and(eq(teams.workspaceId, c.var.auth.workspace.id), seesTeam(personOf(c.var.auth), teams.id)))
+      .orderBy(teams.name)
+    return c.json(rows.map((row) => ({ ...row, teams: given.filter(({ inviteId }) => inviteId === row.id).map(({ inviteId: _, ...team }) => team) })))
   })
 
   /** Creates an invite link. `token` is returned only here; the web app turns it into a URL. */
   .post('/invites', requireOwner, async (c) => {
     const { user, workspace } = c.var.auth
+    // It took no body before there were guests.
+    const hasBody = (await c.req.text()) !== ''
+    const sent = hasBody
+      ? await c.req.json().catch(() => {
+          throw new ApiError(400, 'invalid_request', 'The body is not valid JSON.')
+        })
+      : {}
+    const input = inviteBody.safeParse(sent)
+    if (!input.success) throw new ApiError(400, 'invalid_request', input.error.issues.map(({ path, message }) => [...path, message].join(': '))[0])
+    const { role, teamIds } = input.data
+    const given =
+      teamIds.length > 0
+        ? await db
+            .select({ id: teams.id, name: teams.name, key: teams.key })
+            .from(teams)
+            .where(and(inArray(teams.id, teamIds), seesTeam(personOf(c.var.auth), teams.id)))
+            .orderBy(teams.name)
+        : []
+    if (given.length < new Set(teamIds).size) throw new ApiError(400, 'invalid_request', 'teamIds: one or more teams do not exist.')
     const token = randomBytes(24).toString('base64url')
     const expiresAt = new Date(Date.now() + INVITE_DAYS * 24 * 60 * 60 * 1000)
-    const [invite] = await db
-      .insert(workspaceInvites)
-      .values({ workspaceId: workspace.id, tokenHash: hashToken(token), createdById: user.id, expiresAt })
-      .returning({
-        id: workspaceInvites.id,
-        createdAt: workspaceInvites.createdAt,
-        expiresAt: workspaceInvites.expiresAt,
-      })
-    return c.json({ ...invite, createdBy: user.name, token }, 201)
+    const invite = await db.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(workspaceInvites)
+        .values({ workspaceId: workspace.id, tokenHash: hashToken(token), createdById: user.id, role, expiresAt })
+        .returning({
+          id: workspaceInvites.id,
+          createdAt: workspaceInvites.createdAt,
+          expiresAt: workspaceInvites.expiresAt,
+          role: workspaceInvites.role,
+        })
+      if (given.length > 0) await tx.insert(workspaceInviteTeams).values(given.map(({ id }) => ({ inviteId: created.id, teamId: id })))
+      return created
+    })
+    return c.json({ ...invite, teams: given, createdBy: user.name, token }, 201)
   })
 
   /** Revokes an invite link. */

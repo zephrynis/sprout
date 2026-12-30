@@ -17,6 +17,9 @@ type WithId<T> = T & { id: string }
 export interface SyncedIssue extends Issue {
   parent: WithId<IssueRef> | null
   subIssues: WithId<SubIssue>[]
+  blockedBy: WithId<IssueRef>[]
+  blocking: WithId<IssueRef>[]
+  related: WithId<IssueRef>[]
 }
 
 export type SyncedNotification =
@@ -228,6 +231,13 @@ export function createViews(copy: Copy) {
     })
   }
 
+  /** An issue that was just deleted here can still be named by others. */
+  const refsTo = (ids: string[]) =>
+    ids
+      .flatMap((id) => rows.get(id) ?? [])
+      .sort(byCreation)
+      .map(({ id, key, title, status }) => ({ id, key, title, status }))
+
   const keysOf = (ids: string[]) => ids.flatMap((id) => rows.get(id)?.key ?? []).sort(compareText)
 
   /** Every pull request whose repository is shown, last changed first. */
@@ -344,23 +354,27 @@ export function createViews(copy: Copy) {
 
     idOf,
 
-    /** With its sub-issues and those of its pull requests that the copy has. */
+    /** With its sub-issues, its relations and those of its pull requests that the copy has. */
     issue(keyOrId: string): SyncedIssue | null {
       const id = idOf(keyOrId)
       if (id === undefined) return null
       return view<SyncedIssue>(`issue ${id}`, ['issue', 'status', 'member', 'project', 'label', 'pull', 'repository'], (before) => {
+        const { blockedByIds, blockingIds, relatedIds } = rows.get(id)!
         const subIssues = [...(children.get(id) ?? [])].map((child) => rows.get(child)!).sort(byCreation)
         return share(before, {
           ...issues.get(id)!,
           subIssues: subIssues.map(({ id, key, title, status, priority, assigneeId }) => ({ id, key, title, status, statusName: issues.get(id)!.statusName, priority, assignee: nameOf('member', assigneeId) })),
           linkedPullRequests: pullsByIssue().get(id) ?? [],
+          blockedBy: refsTo(blockedByIds),
+          blocking: refsTo(blockingIds),
+          related: refsTo(relatedIds),
         })
       })
     },
 
     teams: (): Team[] =>
       list('teams', ['team'], () =>
-        [...copy.all('team')].sort(byCreation).map(({ id, name, key, icon, color, closeOnMerge, joined }) => ({ id, name, key, icon, color, closeOnMerge, joined })),
+        [...copy.all('team')].sort(byCreation).map(({ id, name, key, icon, color, closeOnMerge, isPrivate, joined }) => ({ id, name, key, icon, color, closeOnMerge, isPrivate, joined })),
       ),
     members,
     /** Everyone in a team, by name. */
@@ -368,6 +382,12 @@ export function createViews(copy: Copy) {
       list(`members ${teamId}`, ['member', 'team'], () => {
         const ids = new Set(copy.get('team', copy.real(teamId))?.memberIds)
         return members().filter(({ id }) => ids.has(id))
+      }),
+    /** Everyone who sees all of these teams, and so can be given an issue there, by name. The same rule as in the API's `access.ts`. */
+    peopleOf: (teamIds: string[]): Member[] =>
+      list(`people ${teamIds.join()}`, ['member', 'team'], () => {
+        const teams = teamIds.flatMap((id) => copy.get('team', copy.real(id)) ?? [])
+        return members().filter(({ id, role }) => teams.every(({ isPrivate, memberIds }) => memberIds.includes(id) || (!isPrivate && role !== 'guest')))
       }),
     statuses: (): WorkspaceStatus[] => list('statuses', ['status'], () => [...copy.all('status')].sort(byPlace)),
     labels: (): Named[] => list('labels', ['label'], () => [...copy.all('label')].sort(byName)),

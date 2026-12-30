@@ -14,8 +14,8 @@ import { Tooltip } from '@/components/ui/tooltip/tooltip'
 import { useAutoHeight } from '@/components/ui/use-auto-height'
 import { type Project, messageOf } from '@/lib/api/client'
 import { hasDraft } from '@/lib/has-draft'
-import { useViewer } from '@/lib/session'
-import { newIssueId, useCreateIssue, useCreateLabel, useLabels, useMembers, useProjects, useStatuses, useSyncStatus, useTeams, useUpdateListedIssue } from '@/lib/sync'
+import { useIsGuest, useViewer } from '@/lib/session'
+import { newIssueId, useCreateIssue, useCreateLabel, useLabels, usePeopleOf, useProjects, useStatuses, useSyncStatus, useTeams, useUpdateListedIssue } from '@/lib/sync'
 import { showFailure, showNote } from '@/lib/toasts'
 import type { Issue, IssuePriority } from '@/lib/types'
 import { useChangeIssues } from './change-issues'
@@ -121,7 +121,7 @@ function CreateIssueForm({
   const teams = (allTeams ?? []).filter((team) => team.joined || team.id === initialTeamId)
   const hasNoTeam = allTeams !== undefined && teams.length === 0
   const teamsFailed = !allTeams && state === 'failed'
-  const members = useMembers() ?? []
+  const isGuest = useIsGuest()
   const projects = useProjects() ?? []
   const allLabels = useLabels() ?? []
   const statuses = useStatuses() ?? []
@@ -159,6 +159,8 @@ function CreateIssueForm({
   const parentTeam = teams.find((team) => team.id === parent?.teamId)
   const teamId = pickedTeam ?? initialTeamId ?? parentTeam?.id ?? projectTeam?.id ?? teams[0]?.id
   const team = teams.find((candidate) => candidate.id === teamId)
+  // Those who see the team. Whoever does not is no longer assigned once another team is picked.
+  const members = usePeopleOf(teamId ? [teamId] : []) ?? []
   const assignee = members.find((member) => member.id === assigneeId)
   const chosenProject = projects.find((candidate) => candidate.id === projectId)
   const status = statuses.find((one) => (pickedStatusId ? one.id === pickedStatusId : one.category === 'todo'))
@@ -320,7 +322,7 @@ function CreateIssueForm({
           label="Assignee"
           numbersFrom={0}
           options={peopleOptions(members)}
-          value={assigneeId}
+          value={assignee?.id ?? NONE}
           onChange={setAssigneeId}
           trigger={
             <Chip
@@ -350,7 +352,7 @@ function CreateIssueForm({
           onChange={setLabelIds}
           empty="No labels yet"
           footer={
-            <MenuCreateField
+            !isGuest && <MenuCreateField
               placeholder="New label"
               pending={createLabel.isPending}
               error={createLabel.error}
@@ -371,7 +373,7 @@ function CreateIssueForm({
       {(hasNoTeam || teamsFailed) && (
         <p role={hasNoTeam ? 'status' : 'alert'} className={styles.note}>
           {hasNoTeam
-            ? 'An issue belongs to a team, and you are not in one yet. Join or create one from the sidebar first.'
+            ? `An issue belongs to a team, and you are not in one yet. ${isGuest ? 'Ask someone to add you to one' : 'Join or create one from the sidebar first'}.`
             : 'Your teams could not be loaded.'}{' '}
           {teamsFailed && (
             <button type="button" onClick={retry}>

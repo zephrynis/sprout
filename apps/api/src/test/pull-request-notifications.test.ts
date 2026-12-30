@@ -118,6 +118,26 @@ for (const kind of ['github', 'gitlab', 'forgejo'] as const) {
       assert.deepEqual(await news(reviewer), [])
     })
 
+    test('only those who see a linked issue hear of it, and guests of nothing', async () => {
+      const guest = await addMember(setup, 'Gus')
+      const hidden = (await setup.owner.post('/teams', { name: 'Hidden', key: `H${Date.now()}`.slice(0, 10), isPrivate: true })).body
+      await setup.owner.request('PUT', `/teams/${hidden.id}/members/${guest.id}`)
+      const { key } = (await setup.owner.post('/issues', { teamId: hidden.id, title: 'Hidden', assigneeId: guest.id })).body
+      const { key: open } = (await setup.owner.post('/issues', { teamId: (await setup.owner.get('/teams')).body[0].id, title: 'Open', assigneeId: guest.id })).body
+      await setup.owner.delete(`/teams/${hidden.id}/members/${guest.id}`)
+      await change({ body: `For ${key}` })
+      await change({ merged: true, state: 'closed', endedBy: ben })
+      assert.deepEqual(await news(guest.client), [])
+      // Someone who sees the other one would hear of the next, but not a guest.
+      await setup.owner.patch(`/members/${guest.id}`, { role: 'guest' })
+      const other = pull({ repoId: 1, number: 2, author: ada, body: `For ${open}`, created: now(), updated: now() })
+      setup.host.state.pulls.push(other)
+      await sync(setup)
+      await setup.owner.patch(`/members/${guest.id}`, { role: 'member' })
+      assert.deepEqual(await news(guest.client), [])
+      assert.ok((await news(setup.owner)).length > 0)
+    })
+
     test('closing your own tells you nothing', async () => {
       await change({ state: 'closed', endedBy: ada })
       assert.deepEqual(await news(author), [])

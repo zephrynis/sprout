@@ -354,6 +354,18 @@ describe('who and what is kept out', () => {
     assert.deepEqual([refused.status, refused.body.guide], [502, undefined])
   })
 
+  test('a guest neither reads one nor has one written', async () => {
+    const { url, open } = await ready()
+    const { client: guest, id } = await addMember(setup, 'Gus')
+    assert.equal((await owner.patch(`/members/${id}`, { role: 'guest' })).status, 204)
+    assert.equal((await guest.post(url, {})).status, 403)
+    await guidesWritten()
+    assert.equal(model.state.asked.length, 0)
+    assert.ok((await open()).guide)
+    const refused = await guest.get(url)
+    assert.deepEqual([refused.status, refused.body.guide], [403, undefined])
+  })
+
   test('removing the connection deletes every guide, also one that is being written', async () => {
     const { url } = await ready()
     let answer = () => {}

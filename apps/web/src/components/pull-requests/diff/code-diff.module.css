@@ -3,6 +3,7 @@
   display: block;
   user-select: text;
   --diffs-dark-bg: var(--surface);
+  --diffs-light-bg: var(--surface);
   --diffs-font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --diffs-header-font-family: var(--font-body);
   --diffs-font-size: 12.5px;

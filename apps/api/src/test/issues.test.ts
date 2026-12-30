@@ -226,6 +226,34 @@ describe('issues', () => {
     assert.equal((await client.post('/projects', { name: 'Launch' })).status, 409)
     assert.equal((await client.post('/labels', { name: '  ' })).status, 400)
   })
+
+  test('owners rename and delete labels, also those that issues have', async () => {
+    const { client } = await signUpOwner()
+    const { client: member } = await signUpInvited(client)
+    const team = await createTeam(client)
+    const { id } = (await member.post('/labels', { name: 'Urgent' })).body
+    await client.post('/issues', { teamId: team.id, title: 'Labelled', labelIds: [id] })
+    const labelsOfIssue = async () => (await client.get('/issues/ENG-1')).body.labels
+
+    assert.equal((await member.patch(`/labels/${id}`, { name: 'Mine' })).status, 403)
+    assert.equal((await member.post('/labels/delete', { ids: [id] })).status, 403)
+    const { client: stranger } = await signUpOwner('Bob', 'Beta')
+    assert.equal((await stranger.patch(`/labels/${id}`, { name: 'Mine' })).status, 404)
+    assert.equal((await stranger.post('/labels/delete', { ids: [id] })).status, 204)
+
+    assert.equal((await client.patch(`/labels/${id}`, { name: 'Bug' })).status, 409)
+    assert.deepEqual((await client.patch(`/labels/${id}`, { name: ' Soon ' })).body, { id, name: 'Soon' })
+    assert.deepEqual(await labelsOfIssue(), [{ id, name: 'Soon' }])
+    assert.equal((await client.patch('/labels/soon', { name: 'Later' })).status, 404)
+
+    const { id: other } = (await client.post('/labels', { name: 'Other' })).body
+    const { id: kept } = (await client.post('/labels', { name: 'Kept' })).body
+    await client.patch('/issues/ENG-1', { labelIds: [id, other, kept] })
+    assert.equal((await client.post('/labels/delete', { ids: [id, other] })).status, 204)
+    assert.deepEqual(await labelsOfIssue(), [{ id: kept, name: 'Kept' }])
+    assert.equal((await client.post('/labels/delete', { ids: [id] })).status, 204)
+    assert.equal((await client.post('/labels/delete', { ids: [] })).status, 400)
+  })
 })
 
 describe('workspace isolation', () => {

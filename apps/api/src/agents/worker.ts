@@ -206,7 +206,7 @@ async function advance(run: Claimed, proven?: readonly string[]) {
   if (!run.stopRequestedAt) {
     // One that is excluded later is not only closed: its code is there already, so the run ends.
     const opened = await openedBy(run)
-    const problem = await problemWith(db, { workspaceId: run.workspaceId, userId: run.starterId }, opened.map(({ repositoryId }) => repositoryId))
+    const problem = await problemWith(db, { workspaceId: run.workspaceId, userId: run.starterId, issueKey: run.issueKey }, opened.map(({ repositoryId }) => repositoryId))
     const now = new Date()
     if (problem) await save(run, { stopRequestedAt: now, pushUntil: now, endReason: problem })
   }

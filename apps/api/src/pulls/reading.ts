@@ -1,6 +1,7 @@
 /** Finding and showing pull requests: from the database for lists, and live from the host for a page. */
 import { type SQL, and, desc, eq, gt, inArray, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { personOf } from '../access.ts'
 import type { Auth } from '../auth.ts'
 import { type ChangedFiles, type PullVersion, isSameVersion } from '../connections/code-host.ts'
 import { ProviderError } from '../connections/client.ts'
@@ -101,7 +102,7 @@ export async function listPulls(
     .orderBy(desc(pullRequests.hostUpdatedAt), desc(pullRequests.id))
     .limit(LIST_LIMIT + 1)
   const shown = rows.slice(0, LIST_LIMIT)
-  const links = await issuesOf(db, shown.map(({ pull }) => pull.id))
+  const links = await issuesOf(db, shown.map(({ pull }) => pull.id), personOf(auth))
   return {
     /** Whether Sprout knows any host account as this person's. */
     hasAccount: accounts.length > 0,
@@ -132,9 +133,9 @@ export async function findByUrl(auth: Auth, address: string) {
   return row ?? null
 }
 
-export async function showPull(found: FoundPull) {
+export async function showPull(auth: Auth, found: FoundPull) {
   const { pull } = found
-  const links = await issuesOf(db, [pull.id])
+  const links = await issuesOf(db, [pull.id], personOf(auth))
   const merging = await db.$count(
     pullRequestActions,
     and(

@@ -9,7 +9,7 @@ after(() => modules.close())
 const { createCopy } = await modules.load('sync/copy.ts')
 const { createViews } = await modules.load('sync/views.ts')
 const { compareText } = await modules.load('sync/order.ts')
-const { readAgain, staleAfter } = await modules.load('sync/stale.ts')
+const { hasNewRole, readAgain, staleAfter } = await modules.load('sync/stale.ts')
 const { withDetail } = await modules.load('sync/detail.ts')
 
 function open(rows: Record<string, unknown[]> = {}) {
@@ -98,6 +98,18 @@ describe('what pages are shown', () => {
     assert.equal(orphan.parent, null)
     assert.deepEqual(views.issue('ENG-1').subIssues.map(({ key, status }: any) => [key, status]), [['ENG-2', 'done'], ['ENG-3', 'todo']])
     assert.equal(views.issue('ENG-9'), null)
+  })
+
+  test('an issue names those it has a relation with, oldest first, and none that are gone', () => {
+    const { copy, views } = open({
+      issue: [issue('1', { blockedByIds: ['3', '2', 'gone'], blockingIds: ['4'], relatedIds: ['5'] }), issue('2', { blockingIds: ['1'] }), issue('3', { blockingIds: ['1'], createdAt: day(2) }), issue('4', { blockedByIds: ['1'] }), issue('5', { relatedIds: ['1'] })],
+    })
+    const keys = () => ['blockedBy', 'blocking', 'related'].map((field) => views.issue('1')[field].map(({ key }: any) => key))
+    assert.deepEqual(keys(), [['ENG-2', 'ENG-3'], ['ENG-4'], ['ENG-5']])
+    assert.deepEqual(views.issues()[0].blockedBy, [])
+    copy.apply({ from: 10, to: 11, rows: { issue: [issue('4', { title: 'Renamed', status: 'done', blockedByIds: ['1'] })] }, deleted: { issue: ['5'] } })
+    const [blocked] = views.issue('1').blocking
+    assert.deepEqual([blocked, keys()[2]], [{ id: '4', key: 'ENG-4', title: 'Renamed', status: 'done' }, []])
   })
 
   test('a changed name shows on everything that has it, and leaves the rest alone', () => {
@@ -268,6 +280,17 @@ describe('what is read again', () => {
     stop()
     client.clear()
   })
+  test('the session, once whoever is signed in has another role than it says', () => {
+    const { copy } = open({ member: [member('ada', { role: 'member' }), member('ben', { role: 'member' })] })
+    const session = (role: string) => ({ user: { id: 'ada' }, role })
+    const others = copy.apply({ from: 10, to: 11, rows: { member: [member('ben', { role: 'guest' })] } })
+    assert.equal(hasNewRole(others, session('member')), false)
+    const own = copy.apply({ from: 11, to: 12, rows: { member: [member('ada', { role: 'guest' })] } })
+    assert.deepEqual([session('member'), session('guest'), null].map((one) => hasNewRole(own, one)), [true, false, false])
+    // As after a change of access, when everything is read anew.
+    const all = copy.replace(everything({ member: [member('ada', { role: 'member' })] }))
+    assert.deepEqual([session('member'), session('guest')].map((one) => hasNewRole(all, one)), [false, true])
+  })
   test('not what a code host is asked, or the log', () => {
     const isStale = staleAfter(open(rows).copy.apply({ from: 10, to: 11, touched: { run: ['x'] } }), 'ada.team', () => undefined)
     const parts = ['run', 'issue', 'pull', 'reviews', 'log', 'protection', 'run-protection', 'unclear-push', 'settings']
@@ -282,7 +305,7 @@ describe('what is read again', () => {
 test('after any changes in any order, the copy is what the API has, and pages see the same as if they had just loaded', () => {
   for (let seed = 1; seed <= 25; seed++) {
     const random = createRandom(seed)
-    const tables: Record<string, Map<string, any>> = Object.fromEntries(Object.keys(everything().rows).map((name) => [name, new Map()]))
+    const tables: Record<string, Map<string, any>> = Object.fromEntries(Object.keys(everything().rows).filter((name) => name !== 'preferences').map((name) => [name, new Map()]))
     /** For each version, what it changed. */
     const log: { entity: string; id: string }[] = []
     const known = (entity: string) => [...tables[entity].keys()]

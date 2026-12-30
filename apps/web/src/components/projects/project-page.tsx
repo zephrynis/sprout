@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { CreateIssueDialog } from '@/components/issues/create-issue-dialog'
 import { EditableMarkdown } from '@/components/markdown/editable-markdown'
+import { Markdown } from '@/components/markdown/markdown'
 import { CreateButton } from '@/components/page/create-button'
 import {
   BackLink,
@@ -20,6 +21,7 @@ import { EmptyState } from '@/components/ui/empty-state/empty-state'
 import { ErrorState } from '@/components/ui/error-state'
 import { Icon } from '@/components/ui/lib/icons'
 import type { Project } from '@/lib/api/client'
+import { useIsGuest } from '@/lib/session'
 import { useIssues, useProject, useSyncStatus, useUpdateProject } from '@/lib/sync'
 import { ProjectIssues } from './project-issues'
 import { LoadingProject } from './project-loading'
@@ -30,13 +32,19 @@ import { ShareProject } from './share-project'
 
 function LoadedProject({ project, onCreate }: { project: Project; onCreate: (statusId?: string) => void }) {
   const update = useUpdateProject(project.id)
+  const isGuest = useIsGuest()
   const issues = useIssues({ projectId: project.id }) ?? []
 
   return (
     <DetailLayout
       label="Project"
       head={
-        <>
+        isGuest ? (
+          <>
+            <h1 className={detailTitle}>{project.name}</h1>
+            {project.description && <Markdown breaks>{project.description}</Markdown>}
+          </>
+        ) : <>
           <EditableText
             value={project.name}
             onCommit={(name) => update.mutateAsync({ name })}
@@ -55,7 +63,10 @@ function LoadedProject({ project, onCreate }: { project: Project; onCreate: (sta
       }
       side={
         <div className={styles.side}>
-          <ProjectProperties project={project} issues={issues} onChange={(changes) => update.mutate(changes)} />
+          {/* Guests read them. */}
+          <fieldset disabled={isGuest} className="contents">
+            <ProjectProperties project={project} issues={issues} onChange={(changes) => update.mutate(changes)} />
+          </fieldset>
         </div>
       }
     >
