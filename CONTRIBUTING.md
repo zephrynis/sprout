@@ -20,7 +20,7 @@ Sprout applies its own database migrations when it starts, so people upgrade by 
 4. **Move existing data in the migration** when a change needs it (for example, filling a new column), so no one has to run anything by hand.
 5. **Never make a migration depend on something outside the database**, such as an environment variable or a file.
 
-CI enforces the first rule and tests every change by upgrading a database built by the previous version, with demo data in it. `pnpm --filter @sprout/api db:check` runs the same comparison locally. How to generate a migration is in the [development guide](docs/development.md#changing-the-database).
+CI enforces the first rule and tests every change by upgrading a database built by the last release, with demo data in it. `pnpm --filter @sprout/api db:check` runs the same comparison locally. How to generate a migration is in the [development guide](docs/development.md#changing-the-database).
 
 ## Reporting bugs and requesting features
 

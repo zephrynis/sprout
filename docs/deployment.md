@@ -78,7 +78,7 @@ Keep the old key for as long as you keep database backups made with it.
 
 ## Upgrading
 
-Run the new version. The API applies any database migrations as it starts, before it accepts requests, and several API instances starting together take turns. Migrations only ever add to the database, so the previous version keeps working while the new one rolls out. There is nothing to run by hand.
+Read the notes of every [release](https://github.com/zephrynis/sprout/releases) since yours, then run the new version. The API applies any database migrations as it starts, before it accepts requests, and several API instances starting together take turns. Migrations only ever add to the database, so the previous version keeps working while the new one rolls out. There is nothing to run by hand.
 
 > **This release needs every account to have a username**, and the API does not start while one has none. Before upgrading, find them with `select email from users where username is null` and give each one, in their profile or in the database. The previous version cannot create accounts once the new one has started.
 
@@ -104,4 +104,4 @@ Images are published to the GitHub Container Registry by the [Images workflow](.
 - `ghcr.io/zephrynis/sprout-api`
 - `ghcr.io/zephrynis/sprout-runner`, `sprout-agents-gateway`, `sprout-agents-git` and `sprout-agents-tools`, which only [agents on Kubernetes](agents-kubernetes.md) need. The image with Claude Code is not published: you build it.
 
-Every push to `main` publishes the tags `main` and `sha-<commit>`. A version tag such as `v0.1.0` publishes `0.1.0`, `0.1` and `latest`.
+Every push to `main` publishes the tags `main` and `sha-<commit>`. A version tag such as `v0.1.0` publishes `0.1.0`, `0.1` and `latest`, and then a [release](https://github.com/zephrynis/sprout/releases) with notes on what changed.

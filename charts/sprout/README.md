@@ -11,7 +11,7 @@ The repository's "Images" GitHub Actions workflow publishes both images to the G
 
 A git tag `v0.1.0` produces the image tag `0.1.0` (plus `0.1` and `latest`); every push to `main` produces `main` and `sha-<commit>`, with the first 7 characters of the commit. The chart defaults to these repositories and to the tag matching its `appVersion`.
 
-**There is no release yet**, so that tag does not exist. Until there is one, set `imageTag`, which counts for all of Sprout's own images. Take a `sha-<commit>`: nodes that have an image called `main` do not look for a newer one.
+**Until the [first release](https://github.com/zephrynis/sprout/releases), that tag does not exist.** To run a build of `main` instead of a release, set `imageTag`, which counts for all of Sprout's own images. Take a `sha-<commit>`: nodes that have an image called `main` do not look for a newer one.
 
 Packages on ghcr.io start out private. Either make the two packages public in their settings on GitHub, or give the cluster a pull secret and pass it as `imagePullSecrets`.
 

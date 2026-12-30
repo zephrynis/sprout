@@ -2,7 +2,7 @@
 # Container Registry as ghcr.io/<owner>/sprout-web and ghcr.io/<owner>/sprout-api.
 #
 #   Push to main      -> tags `main` and `sha-<commit>`
-#   Push a tag v1.2.3 -> tags `1.2.3`, `1.2` and `latest`
+#   Push a tag v1.2.3 -> tags `1.2.3`, `1.2` and `latest`, then a release on GitHub with notes
 #   Pull request      -> builds only, to check the images still build; nothing is published
 name: Images
 
@@ -59,6 +59,16 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The chart deploys the version it names, so it would go on pointing at another one.
+      - name: Check that the Helm chart deploys this version
+        if: startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')
+        run: |
+          version=$(sed -n 's/^appVersion: *"\(.*\)"$/\1/p' charts/sprout/Chart.yaml)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error file=charts/sprout/Chart.yaml::appVersion is $version, but the tag is $GITHUB_REF_NAME. Change it first, then tag that commit."
+            exit 1
+          fi
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -94,3 +104,29 @@ jobs:
           # Reuse layers between runs; each image keeps its own cache.
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,scope=${{ matrix.image }},mode=max
+
+  # Last, so that every image is there by the time people hear of the release.
+  release:
+    name: Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      # Needed to create a release.
+      contents: write
+    steps:
+      # The notes list what was merged since the last release: see .github/release.yml.
+      - name: Publish the release with its notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # It is there already if the tag was made with it on GitHub, or if this runs again.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::notice::The release $TAG already exists, so it stays as it is."
+            exit 0
+          fi
+          options=(--verify-tag --generate-notes --title "$TAG")
+          case "$TAG" in *-*) options+=(--prerelease) ;; esac
+          gh release create "$TAG" "${options[@]}"

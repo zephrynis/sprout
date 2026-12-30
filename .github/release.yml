@@ -1,0 +1,10 @@
+# How the notes of a release are sorted. They list the pull requests merged since the last one.
+changelog:
+  categories:
+    - title: What's changed
+      labels: ["*"]
+      exclude:
+        labels: [dependencies]
+    # Dependabot adds this label by itself.
+    - title: Dependencies
+      labels: [dependencies]
