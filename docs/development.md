@@ -111,8 +111,10 @@ apps/api                 HTTP API
   src/issue-changes.ts   Comments and changes of status, by people, agents and merged pull requests, relations, and the rules for sub-issues
   src/mentions.ts        Finds who is mentioned in a text
   src/agents/            Starts runs, sees them through, publishes, handles what agents do on their issue, and calls the runner
+  src/ai/                Asks a workspace's model for guides to pull requests (see guides.md)
   src/pulls/             Pull requests: sync, links, notifications, and acting.ts, which every action passes through
   src/test/code-host.ts  Stand-in GitHub, GitLab and Forgejo for the tests; pull-request-host.ts is its larger half
+  src/test/model-host.ts Stand-in for the providers of models
   src/db/schema.ts       Database tables
   drizzle/               SQL migrations, applied automatically when the API starts
   src/seed.ts            Demo data for local development

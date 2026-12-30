@@ -19,10 +19,10 @@ const vite = await createServer({
   resolve: { alias: { '@': `${root}src` } },
 })
 after(() => vite.close())
-const { checksQuery, conversationQuery, filesQuery, preloadFiles, preloadPullRequest, refreshPullRequest } = await vite.ssrLoadModule('/src/lib/api/pull-requests.ts')
+const { checksQuery, conversationQuery, filesQuery, guideQuery, preloadFiles, preloadPullRequest, refreshPullRequest } = await vite.ssrLoadModule('/src/lib/api/pull-requests.ts')
 
 const ID = 'one'
-type Part = 'conversation' | 'files' | 'checks'
+type Part = 'conversation' | 'files' | 'checks' | 'guide'
 type Answer = 'ok' | 'gone' | 'refused' | 'down'
 const FAILURES = { gone: [404, 'gone'], refused: [502, 'refused'], down: [502, 'provider_failed'] } as const
 
@@ -33,7 +33,7 @@ let closing: (() => void)[]
 const realFetch = globalThis.fetch
 
 beforeEach(() => {
-  answers = { conversation: 'ok', files: 'ok', checks: 'ok' }
+  answers = { conversation: 'ok', files: 'ok', checks: 'ok', guide: 'ok' }
   asked = {}
   closing = []
   client = new QueryClient()
@@ -116,18 +116,19 @@ describe('what was read before a refusal', () => {
   test('is gone, and does not come back when the next attempt fails in another way', async () => {
     const shown = both()
     const checks = show(checksQuery(ID, 'a'))
+    const guide = show(guideQuery(ID))
     await settle()
-    assert.ok(shown.files.getCurrentResult().data && checks.getCurrentResult().data)
-    Object.assign(answers, { conversation: 'refused', files: 'gone', checks: 'refused' })
+    assert.ok(shown.files.getCurrentResult().data && checks.getCurrentResult().data && guide.getCurrentResult().data)
+    Object.assign(answers, { conversation: 'refused', files: 'gone', checks: 'refused', guide: 'refused' })
     await shown.conversation.refetch()
     await settle()
     const nothing = () => {
-      for (const one of [shown.conversation, shown.files, checks]) assert.equal(one.getCurrentResult().data, undefined)
+      for (const one of [shown.conversation, shown.files, checks, guide]) assert.equal(one.getCurrentResult().data, undefined)
     }
     nothing()
     assert.deepEqual([asked.files, asked.checks], [2, 2])
-    Object.assign(answers, { conversation: 'down', files: 'down', checks: 'down' })
-    await Promise.all([shown.conversation.refetch(), shown.files.refetch(), checks.refetch()])
+    Object.assign(answers, { conversation: 'down', files: 'down', checks: 'down', guide: 'down' })
+    await Promise.all([shown.conversation.refetch(), shown.files.refetch(), checks.refetch(), guide.refetch()])
     nothing()
   })
 

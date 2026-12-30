@@ -7,6 +7,7 @@ import { type AppEnv, requireAuth } from './auth.ts'
 import { ApiError, errorBody } from './http.ts'
 import { mcpRoutes } from './mcp.ts'
 import { adminRoutes } from './routes/admin.ts'
+import { aiRoutes } from './routes/ai.ts'
 import { accountRoutes, userRoutes } from './routes/account.ts'
 import { agentAccountRoutes } from './routes/agent-accounts.ts'
 import { agentRunRoutes } from './routes/agent-runs.ts'
@@ -59,6 +60,7 @@ const signedIn = new Hono<AppEnv>()
   .route('/agents/runs', agentRunRoutes)
   .route('/agents/reviews', agentReviewRoutes)
   .route('/agents', agentRoutes)
+  .route('/ai', aiRoutes)
   .route('/admin/integrations', createAppRoutes)
   .route('/admin/integrations', integrationRoutes)
   .route('/admin', adminRoutes)

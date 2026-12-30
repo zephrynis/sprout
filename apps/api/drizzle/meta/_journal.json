@@ -295,6 +295,13 @@
       "when": 1798586242233,
       "tag": "0041_private_teams",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1798588683258,
+      "tag": "0042_guides",
+      "breakpoints": true
     }
   ]
 }

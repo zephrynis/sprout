@@ -33,6 +33,12 @@ test('leaves out HTML, unsafe links and remote pictures', () => {
   assert.match(html, /<a href="https:\/\/e\.example\/p\.png"[^>]*>Image: pic<\/a>/)
 })
 
+test('has no links at all where nobody answers for the text', () => {
+  const html = render('[a](https://e.example/x) https://e.example/y ![pic](https://e.example/p.png) <a href="https://e.example/z">z</a>', { links: false })
+  assert.doesNotMatch(html, /<a|href|<img/)
+  assert.match(html, /<span>a<\/span>.*https:\/\/e\.example\/y.*Image: pic/)
+})
+
 test('linked images keep only the enclosing link, even through emphasis', () => {
   for (const image of ['![badge](badge.svg)', '*![badge](badge.svg)*']) {
     const html = render('[' + image + '](status)', { base: 'https://example.com/' })

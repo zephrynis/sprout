@@ -149,6 +149,37 @@ export interface ChangedFiles {
   files: ChangedFile[]
 }
 
+/** A walk through the changes that a model wrote. Hostile text can have shaped it. */
+export interface Guide {
+  summary: string
+  /** In the order to read them. */
+  steps: { title: string; body: string; files: string[] }[]
+  /** Files the model did not see in full. */
+  notSeen: string[]
+  /** Files that no step names. */
+  notMentioned: string[]
+  /** The host has more files than it named. */
+  truncated: boolean
+  /** The commit it was written about. */
+  headSha: string
+  model: string
+  writtenAt: string
+  /** The changes are other ones by now. */
+  isOutdated: boolean
+}
+
+export interface GuidePage {
+  /** Why there can be none here. */
+  problem: 'not_connected' | 'private' | 'excluded' | 'empty' | null
+  guide: Guide | null
+  isWriting: boolean
+  /** Whether opening the page is reason to have one written. */
+  isDue: boolean
+  isLimitReached: boolean
+  /** Why the last attempt at these changes came to nothing. */
+  failure: string | null
+}
+
 export type ActionKind =
   | 'comment'
   | 'edit_comment'
@@ -296,6 +327,8 @@ export const pullApi = {
   conversation: (id: string) => request<Conversation>('GET', path(id, '/conversation')),
   checks: (id: string) => request<{ state: ChecksState; checks: Check[] }>('GET', path(id, '/checks')),
   files: (id: string) => request<ChangedFiles>('GET', path(id, '/files')),
+  guide: (id: string) => request<GuidePage>('GET', path(id, '/guide')),
+  writeGuide: (id: string, again: boolean, viewer: string) => request<GuidePage>('POST', path(id, '/guide'), { again }, { 'X-Sprout-Viewer': viewer }),
   fileContents: (id: string, file: string, sha: string) =>
     request<{ contents: string }>('GET', path(id, `/files/contents?path=${encodeURIComponent(file)}&sha=${sha}`)),
   setReviewed: (id: string, mark: { path: string; hash: string; reviewed: boolean }) => request<void>('PUT', path(id, '/reviewed'), mark),
@@ -351,7 +384,7 @@ async function readGuarded<T>(client: QueryClient, queryKey: QueryKey, id: strin
     return await readLive(client, queryKey, read)
   } catch (error) {
     if (isRefusal(error)) {
-      for (const part of ['conversation', 'files', 'checks', 'contents']) {
+      for (const part of ['conversation', 'files', 'checks', 'contents', 'guide']) {
         for (const query of client.getQueryCache().findAll({ queryKey: ['pull-requests', part, id] })) {
           if (query.state.data !== undefined) void client.resetQueries({ queryKey: query.queryKey, exact: true })
         }
@@ -395,6 +428,17 @@ export const filesQuery = (id: string) =>
     staleTime: Infinity,
     refetchOnWindowFocus: false,
   })
+export const guideQuery = (id: string) =>
+  queryOptions({
+    queryKey: ['pull-requests', 'guide', id],
+    queryFn: ({ client, queryKey }) => readGuarded(client, queryKey, id, () => pullApi.guide(id)),
+    ...live,
+    enabled: unlessRefused,
+    // Opening the page decides whether one is written, so it always asks how things are.
+    staleTime: 0,
+    // Also after an answer that did not come, only not as often. After a refusal there is no data left.
+    refetchInterval: ({ state }) => (state.data?.isWriting ? (state.status === 'error' ? 10_000 : 2500) : false),
+  })
 export const abilitiesQuery = (id: string) =>
   queryOptions({ queryKey: ['pull-requests', 'abilities', id], queryFn: () => pullApi.abilities(id), staleTime: 15_000, retry: false })
 export const choicesQuery = (id: string) =>
@@ -429,7 +473,7 @@ export function refreshPullRequest(queryClient: QueryClient, id: string, { files
     // Nobody is reading those fetched ahead, so opening them must not start with the old ones.
     for (const query of queryClient.getQueryCache().findAll({ queryKey, type: 'inactive', predicate: unlessRefused })) query.reset()
   }
-  const parts = ['detail', 'conversation', 'checks', 'abilities', ...(files ? ['files'] : [])]
+  const parts = ['detail', 'conversation', 'checks', 'abilities', 'guide', ...(files ? ['files'] : [])]
   return Promise.all(parts.map((part) => queryClient.invalidateQueries({ queryKey: ['pull-requests', part, id] })))
 }
 
@@ -498,6 +542,20 @@ export function useLinkIssue(failure?: string) {
     mutationFn: ({ pullRequestId, issueId, linked }: { pullRequestId: string; issueId: string; linked: boolean }) =>
       linked ? pullApi.link(pullRequestId, issueId) : pullApi.unlink(pullRequestId, issueId),
     onSuccess: (pullRequest) => queryClient.setQueryData(pullRequestQuery(pullRequest.id).queryKey, pullRequest),
+  })
+}
+
+/** Has a guide written. With `again` also if there is one, or if the last attempt failed. */
+export function useWriteGuide(id: string) {
+  const queryClient = useQueryClient()
+  const { queryKey } = guideQuery(id)
+  return useMutation({
+    mutationFn: ({ again, viewer }: { again: boolean; viewer: string }) => pullApi.writeGuide(id, again, viewer),
+    onSuccess: async (page) => {
+      // One that was asked for before would say that nothing is being written.
+      await queryClient.cancelQueries({ queryKey })
+      queryClient.setQueryData(queryKey, page)
+    },
   })
 }
 

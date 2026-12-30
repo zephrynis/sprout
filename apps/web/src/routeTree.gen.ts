@@ -42,6 +42,7 @@ import { Route as AppPullRequestsPullRequestIdRouteImport } from './routes/_app/
 import { Route as AppRunsRunIdRouteImport } from './routes/_app/runs.$runId'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings.index'
 import { Route as AppSettingsAgentsRouteImport } from './routes/_app/settings.agents'
+import { Route as AppSettingsAiRouteImport } from './routes/_app/settings.ai'
 import { Route as AppSettingsIntegrationsRouteImport } from './routes/_app/settings.integrations'
 import { Route as AppSettingsInvitesRouteImport } from './routes/_app/settings.invites'
 import { Route as AppSettingsLabelsRouteImport } from './routes/_app/settings.labels'
@@ -223,6 +224,11 @@ const AppSettingsAgentsRoute = AppSettingsAgentsRouteImport.update({
   path: '/agents',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsAiRoute = AppSettingsAiRouteImport.update({
+  id: '/ai',
+  path: '/ai',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppSettingsIntegrationsRoute = AppSettingsIntegrationsRouteImport.update({
   id: '/integrations',
   path: '/integrations',
@@ -321,6 +327,7 @@ export interface FileRoutesByFullPath {
   '/pull-requests/$pullRequestId': typeof AppPullRequestsPullRequestIdRoute
   '/runs/$runId': typeof AppRunsRunIdRoute
   '/settings/agents': typeof AppSettingsAgentsRoute
+  '/settings/ai': typeof AppSettingsAiRoute
   '/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/settings/invites': typeof AppSettingsInvitesRoute
   '/settings/labels': typeof AppSettingsLabelsRoute
@@ -366,6 +373,7 @@ export interface FileRoutesByTo {
   '/pull-requests/$pullRequestId': typeof AppPullRequestsPullRequestIdRoute
   '/runs/$runId': typeof AppRunsRunIdRoute
   '/settings/agents': typeof AppSettingsAgentsRoute
+  '/settings/ai': typeof AppSettingsAiRoute
   '/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/settings/invites': typeof AppSettingsInvitesRoute
   '/settings/labels': typeof AppSettingsLabelsRoute
@@ -415,6 +423,7 @@ export interface FileRoutesById {
   '/_app/pull-requests/$pullRequestId': typeof AppPullRequestsPullRequestIdRoute
   '/_app/runs/$runId': typeof AppRunsRunIdRoute
   '/_app/settings/agents': typeof AppSettingsAgentsRoute
+  '/_app/settings/ai': typeof AppSettingsAiRoute
   '/_app/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/_app/settings/invites': typeof AppSettingsInvitesRoute
   '/_app/settings/labels': typeof AppSettingsLabelsRoute
@@ -465,6 +474,7 @@ export interface FileRouteTypes {
     | '/pull-requests/$pullRequestId'
     | '/runs/$runId'
     | '/settings/agents'
+    | '/settings/ai'
     | '/settings/integrations'
     | '/settings/invites'
     | '/settings/labels'
@@ -510,6 +520,7 @@ export interface FileRouteTypes {
     | '/pull-requests/$pullRequestId'
     | '/runs/$runId'
     | '/settings/agents'
+    | '/settings/ai'
     | '/settings/integrations'
     | '/settings/invites'
     | '/settings/labels'
@@ -558,6 +569,7 @@ export interface FileRouteTypes {
     | '/_app/pull-requests/$pullRequestId'
     | '/_app/runs/$runId'
     | '/_app/settings/agents'
+    | '/_app/settings/ai'
     | '/_app/settings/integrations'
     | '/_app/settings/invites'
     | '/_app/settings/labels'
@@ -823,6 +835,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsAgentsRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/ai': {
+      id: '/_app/settings/ai'
+      path: '/ai'
+      fullPath: '/settings/ai'
+      preLoaderRoute: typeof AppSettingsAiRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/integrations': {
       id: '/_app/settings/integrations'
       path: '/integrations'
@@ -974,6 +993,7 @@ const AppAdminRouteWithChildren = AppAdminRoute._addFileChildren(
 
 interface AppSettingsRouteChildren {
   AppSettingsAgentsRoute: typeof AppSettingsAgentsRoute
+  AppSettingsAiRoute: typeof AppSettingsAiRoute
   AppSettingsIntegrationsRoute: typeof AppSettingsIntegrationsRoute
   AppSettingsInvitesRoute: typeof AppSettingsInvitesRoute
   AppSettingsLabelsRoute: typeof AppSettingsLabelsRoute
@@ -984,6 +1004,7 @@ interface AppSettingsRouteChildren {
 
 const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsAgentsRoute: AppSettingsAgentsRoute,
+  AppSettingsAiRoute: AppSettingsAiRoute,
   AppSettingsIntegrationsRoute: AppSettingsIntegrationsRoute,
   AppSettingsInvitesRoute: AppSettingsInvitesRoute,
   AppSettingsLabelsRoute: AppSettingsLabelsRoute,

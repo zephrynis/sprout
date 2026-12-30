@@ -6,7 +6,7 @@
  */
 import { and, eq, isNotNull, isNull } from 'drizzle-orm'
 import { db } from '../db/client.ts'
-import { connectionAttempts, connections, integrations, repositories } from '../db/schema.ts'
+import { aiConnections, connectionAttempts, connections, integrations, repositories } from '../db/schema.ts'
 import { ApiError } from '../http.ts'
 import { SecretError, type SecretLocation, decryptSecret, encryptSecret, secretKeys, usesCurrentKey } from '../secrets.ts'
 import { ProviderClient, ProviderError } from './client.ts'
@@ -32,7 +32,7 @@ export interface ConnectionSecrets {
 // ---------------------------------------------------------------------------
 // Encryption
 
-type SecretTable = 'integrations' | 'connections' | 'connection_attempts' | 'repositories'
+type SecretTable = 'integrations' | 'connections' | 'connection_attempts' | 'repositories' | 'ai_connections'
 const location = (table: SecretTable, id: string): SecretLocation => ({ table, column: 'secrets', id })
 
 /** Without a key, integrations are off: nothing is ever stored unencrypted. */
@@ -52,6 +52,7 @@ export const sealAttempt = (id: string, secrets: ConnectionSecrets) =>
   encryptSecret(JSON.stringify(secrets), location('connection_attempts', id))
 export const sealRepository = (id: string, secrets: { webhookSecret: string }) =>
   encryptSecret(JSON.stringify(secrets), location('repositories', id))
+export const sealAiKey = (id: string, apiKey: string) => encryptSecret(JSON.stringify({ apiKey }), location('ai_connections', id))
 
 function open<T>(table: SecretTable, id: string, stored: string): T {
   try {
@@ -68,6 +69,8 @@ export const openIntegration = ({ id, secrets }: Pick<Integration, 'id' | 'secre
   secrets === null ? {} : open('integrations', id, secrets)
 export const openRepository = ({ id, secrets }: { id: string; secrets: string | null }): { webhookSecret?: string } =>
   secrets === null ? {} : open('repositories', id, secrets)
+export const openAiKey = ({ id, secrets }: { id: string; secrets: string | null }): string | null =>
+  secrets === null ? null : open<{ apiKey: string }>('ai_connections', id, secrets).apiKey
 export const openAttempt = (id: string, stored: string) => open<ConnectionSecrets>('connection_attempts', id, stored)
 
 /**
@@ -83,6 +86,7 @@ export async function reencryptConnectionSecrets(): Promise<number> {
       ['connections', connections],
       ['connection_attempts', connectionAttempts],
       ['repositories', repositories],
+      ['ai_connections', aiConnections],
     ] as const) {
       // Locked, so a token refreshed through another API instance meanwhile is not overwritten.
       const rows = await tx

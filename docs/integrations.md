@@ -10,6 +10,8 @@ There are two steps. An **administrator** adds a service, and then **people and 
 | **Account settings → Connected accounts** | Everyone | Your own accounts. Only you can see and use them, in all your workspaces |
 | **Workspace settings → Integrations** | Workspace owners; members can look, but not guests | Connections everyone in the workspace shares |
 
+The model that writes [guides to pull requests](guides.md) is connected under **Workspace settings → AI**.
+
 ## Before you start
 
 - Set an [encryption key](deployment.md#encryption-key). Without one, integrations are off.

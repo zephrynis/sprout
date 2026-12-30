@@ -617,6 +617,19 @@ describe('the texts', () => {
     }
   })
 
+  test('a token is hidden wherever it starts, and looking for one takes no longer on crafted text', () => {
+    const jwt = `eyJ${'a'.repeat(20)}.eyJ${'b'.repeat(20)}.${'c'.repeat(20)}`
+    // In a diff, a line that was removed starts with a hyphen.
+    for (const before of ['', '-', 'token-', 'xeyJ-', '"', 'a.', 'eyJ.']) assert.equal(clean(`${before}${jwt} end`), `${before}[hidden] end`, before)
+    assert.equal(clean(`-eyJ-${jwt} end`), '-[hidden] end')
+    const started = performance.now()
+    for (const crafted of ['-eyJ'.repeat(250_000), 'eyJ'.repeat(300_000), `${'-eyJ'.repeat(250_000)}.${'-eyJ'.repeat(250_000)}`]) {
+      assert.equal(clean(crafted), crafted)
+      assert.equal(cleanAtRunner(crafted), crafted)
+    }
+    assert.ok(performance.now() - started < 5_000)
+  })
+
   test('findings make the verdict, and only lines of the changes get comments', () => {
     const places = placesOf([file])
     assert.deepEqual(places, [{ path: 'src/a.ts', old: [[1, 3]], new: [[1, 4]] }])
