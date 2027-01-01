@@ -125,7 +125,8 @@ export class Memory {
     if (secret && !input) return
     // The Secret came first, and the pod is not ready for it yet.
     if (Date.now() - Date.parse(pod.metadata.creationTimestamp) < this.startsAfter(kindOf(pod)) - 5) return
-    if (input) this.inputs.set(name, JSON.parse(input.stringData?.line ?? 'null'))
+    // As the programs read it, which is not only up to the first newline.
+    if (input) this.inputs.set(name, JSON.parse(input.stringData?.line?.split(/[\n\u2028\u2029]/)[0] ?? 'null'))
     pod.status = { phase: 'Running', podIP: '10.0.0.1', containerStatuses: [{ state: { running: { startedAt: now() } } }] }
     const { prints = [], ends } = this.behaviours[kindOf(pod)]?.(pod) ?? {}
     for (const line of prints) this.print(name, line)

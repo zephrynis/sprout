@@ -22,6 +22,7 @@ import { findPull } from '../pulls/reading.ts'
 import type { Run } from './claim.ts'
 import { name, quote, visible } from './feedback.ts'
 import { previewFollowUp, startFollowUp } from './follow-ups.ts'
+import { type AgentName, titleOf } from './programs.ts'
 import { previewReview, showForPull as reviewsOf, startReview } from './reviews.ts'
 import { findByRequest, isActive, previewRun, refuse, showForIssue, showRun, startRun } from './runs.ts'
 
@@ -55,9 +56,12 @@ const PROTECTED: Record<Protection, string | null> = {
 
 const list = (items: string[]) => new Intl.ListFormat('en', { type: 'conjunction' }).format(items)
 
-/** Which accounts it uses and for how long, said the same way for all three. */
-const usage = ({ account, claudeKind, usualMinutes }: { account: string; claudeKind: string | null; usualMinutes: number }) =>
-  `Accounts: ${name(account)} at the code host, and your Claude account${claudeKind ? ` (${name(claudeKind)})` : ''}, for up to ${usualMinutes} minutes.`
+/** Which program does it, with which accounts and for how long, said the same way for all three. */
+const usage = ({ agent, model, account, agentKind, usualMinutes }: { agent: AgentName; model?: string | null; account: string; agentKind: string | null; usualMinutes: number }) =>
+  [
+    `Agent: ${titleOf(agent)}${model ? `, with the model ${name(model)}` : ''}.`,
+    `Accounts: ${name(account)} at the code host, and your ${titleOf(agent)} account${agentKind ? ` (${name(agentKind)})` : ''}, for up to ${usualMinutes} minutes.`,
+  ].join('\n\n')
 
 const instructions = (note: string) => (note ? `Instructions for the agent:\n${quote(note, MAX_NOTE * 2)}` : 'Instructions for the agent: none.')
 
@@ -66,7 +70,7 @@ async function offerWork(auth: Auth, wanted: Extract<WantedRun, { kind: 'work' }
   if (!issue) throw notFound('Issue')
   const preview = await previewRun(auth, wanted)
   const { run } = await showForIssue(auth, issue.key)
-  const { repositories, leftOut, keepsPrivateApart, account, claudeKind, reviewsDrafts, usualMinutes, authors, input, accounts } = preview
+  const { repositories, leftOut, keepsPrivateApart, agent, account, agentKind, reviewsDrafts, usualMinutes, authors, input, accounts } = preview
   const isWorkedOn = run !== null && isActive(run)
   const publishable = repositories.filter(({ canPublish }) => canPublish)
   const named = ({ name: repository, isPrivate, canWrite, canPublish }: (typeof repositories)[number]) =>
@@ -77,7 +81,7 @@ async function offerWork(auth: Auth, wanted: Extract<WantedRun, { kind: 'work' }
   })
   return {
     shown: {
-      ...{ issue, instructions: wanted.note, writtenBy: authors, isWorkedOn, account, claudeAccount: claudeKind, usualMinutes },
+      ...{ issue, instructions: wanted.note, writtenBy: authors, isWorkedOn, agent: titleOf(agent), account, agentAccount: agentKind, usualMinutes },
       repositories: repositories.map(({ id: _, ...repository }) => repository),
       ...{ repositoriesLeftOut: leftOut, privateRepositoryEndsPublishing: keepsPrivateApart, reviewsDraftsAutomatically: reviewsDrafts },
     },
@@ -98,18 +102,18 @@ async function offerWork(auth: Auth, wanted: Extract<WantedRun, { kind: 'work' }
       instructions(wanted.note),
     ].join('\n\n'),
     ...{ input, accounts, page: `/issues/${issue.key}` },
-    start: (requestId) => startRun(auth, { issueKey: wanted.issueKey, note: wanted.note, input, requestId, accounts, reviewsDrafts }),
+    start: (requestId) => startRun(auth, { issueKey: wanted.issueKey, note: wanted.note, input, requestId, accounts, reviewsDrafts, agent, model: null }),
   }
 }
 
 async function offerReview(auth: Auth, { pullRequestId }: Extract<WantedRun, { kind: 'review' }>): Promise<Offer> {
   const { pull } = await findPull(auth, pullRequestId)
   const preview = await previewReview(auth, pullRequestId)
-  const { repository, account, claudeKind, usualMinutes, accounts } = preview
+  const { repository, agent, account, agentKind, usualMinutes, accounts } = preview
   const wasAsked = pull.reviewers.some((one) => one.state === 'pending' && one.name === account)
   const pullRequest = { repository, number: pull.number, title: pull.title, state: pull.state, commit: pull.headSha }
   return {
-    shown: { pullRequest, account, claudeAccount: claudeKind, usualMinutes, countsAsYourReview: wasAsked },
+    shown: { pullRequest, agent: titleOf(agent), account, agentAccount: agentKind, usualMinutes, countsAsYourReview: wasAsked },
     question: [
       `Have a Sprout agent review #${pull.number} in ${name(repository)}: ${name(pull.title)}`,
       usage(preview),
@@ -119,14 +123,14 @@ async function offerReview(auth: Auth, { pullRequestId }: Extract<WantedRun, { k
       `The latest commit is ${pull.headSha.slice(0, 7)}. A later push makes the review out of date.`,
     ].join('\n\n'),
     ...{ input: null, accounts, page: `/pull-requests/${pull.id}` },
-    start: (requestId) => startReview(auth, { pullRequestId, requestId, accounts }),
+    start: (requestId) => startReview(auth, { pullRequestId, requestId, accounts, agent, model: null }),
   }
 }
 
 async function offerFollowUp(auth: Auth, { pullRequestId, note, include, leaveOut }: Extract<WantedRun, { kind: 'follow_up' }>): Promise<Offer> {
   const { pull } = await findPull(auth, pullRequestId)
   const preview = await previewFollowUp(auth, pullRequestId)
-  const { repository, number, branch, baseBranch, returnsToDraft, issue, account, claudeKind, protection, usualMinutes, accounts } = preview
+  const { repository, number, branch, baseBranch, returnsToDraft, issue, agent, model, account, agentKind, protection, usualMinutes, accounts } = preview
   const unknown = [...include, ...leaveOut].find((id) => !preview.parts.some((part) => part.id === id))
   if (unknown !== undefined) throw new ApiError(400, 'invalid_request', `There is no part "${unknown}". Preview it without include and leaveOut to see which there are.`)
   // As in the web app: what people outside the repository wrote is left out unless the person wants it.
@@ -142,7 +146,7 @@ async function offerFollowUp(auth: Auth, { pullRequestId, note, include, leaveOu
   return {
     shown: {
       pullRequest: { repository, number, title: pull.title, branch, baseBranch },
-      ...{ instructions: note, account, claudeAccount: claudeKind, usualMinutes, protection },
+      ...{ instructions: note, agent: titleOf(agent), model, account, agentAccount: agentKind, usualMinutes, protection },
       ...{ becomesDraftAgain: returnsToDraft, issue: issue && { key: issue.key, writtenBy: issue.authors }, canCommentOnIssue: issue !== null, reviewsDraftsAutomatically: false },
       parts: said.map(({ id, label, author, isOutsider }, i) => ({ id, label, author, isOutsider, isSent: isSent(said[i]) })),
     },
@@ -159,7 +163,7 @@ async function offerFollowUp(auth: Auth, { pullRequestId, note, include, leaveOu
       instructions(note),
     ].join('\n\n'),
     ...{ input, accounts, page: `/pull-requests/${pull.id}` },
-    start: (requestId) => startFollowUp(auth, { pullRequestId, note, leftOut, input, requestId, accounts, returnsToDraft }),
+    start: (requestId) => startFollowUp(auth, { pullRequestId, note, leftOut, input, requestId, accounts, returnsToDraft, agent, model }),
   }
 }
 

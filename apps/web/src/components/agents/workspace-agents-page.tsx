@@ -38,7 +38,7 @@ export function WorkspaceAgentsPage() {
         description="What agents may do in this workspace."
         icon={BotIcon}
         state="Only owners can change this"
-        detail="Ask an owner of this workspace. Your own Claude account is in your account settings."
+        detail="Ask an owner of this workspace. Your own agent account is in your account settings."
         link={{ to: '/account/agents', label: 'Your agent account' }}
       />
     )
@@ -78,7 +78,7 @@ function Settings({ settings }: { settings: AgentSettings }) {
     )
   return (
     <>
-      <Section title="Agents" description="Members can have an agent work on an issue or review a pull request, each with their own Claude account.">
+      <Section title="Agents" description="Members can have an agent work on an issue or review a pull request, each with their own account at Claude Code or Codex.">
         <Toggle
           label="Let members start agents"
           description="Turning this off also stops the runs that are going on."
@@ -89,7 +89,7 @@ function Settings({ settings }: { settings: AgentSettings }) {
         {problem(['enabled'])}
         <Toggle
           label="Review agents’ drafts automatically"
-          description="Once a run has finished, another agent reviews each draft it opened. It uses the Claude account and the code host account of whoever started the run, and only comments."
+          description="Once a run has finished, another agent reviews each draft it opened. It works with the same agent, model and accounts as that run, and only comments."
           checked={shown.reviewDrafts}
           disabled={update.isPending || !shown.enabled}
           onChange={(reviewDrafts) => update.mutate({ reviewDrafts })}

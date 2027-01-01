@@ -1,6 +1,7 @@
 /** Signing in to Claude Code from the account page, against the runner's server with its in-memory stand-in. */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, beforeEach, test } from 'node:test'
 import { eq } from 'drizzle-orm'
@@ -66,14 +67,14 @@ const connected = { ...disconnected, status: 'connected', kind: 'fake' }
 
 test('is absent until a runner is set up', async () => {
   delete process.env.SPROUT_RUNNER_URL
-  assert.deepEqual(await page(), { installed: false, claude: null })
+  assert.deepEqual(await page(), { installed: false, claude: null, codex: null })
   assert.equal((await start()).status, 404)
   process.env.SPROUT_RUNNER_URL = ''
   assert.equal((await page()).installed, false)
 })
 
 test('signs in with the code, and keeps neither the code nor what was printed', async () => {
-  assert.deepEqual(await page(), { installed: true, claude: { revision: `${userId}.0`, ...disconnected } })
+  assert.deepEqual(await page(), { installed: true, claude: { revision: `${userId}.0`, ...disconnected }, codex: { revision: `${userId}.codex.0`, ...disconnected } })
   const started = await start()
   assert.equal(started.status, 201)
   assert.equal(started.body.claude.signIn.state, 'waiting')
@@ -473,6 +474,84 @@ test('disconnecting removes the sign-in and says what Claude Code said', async (
   assert.match((await remove()).body.output, /Signed out/)
   assert.ok(!world.accounts.has(volumeId))
   assert.deepEqual(shownBy(await page()), disconnected)
+})
+
+test('Codex is an account of its own, with its own ways to sign in', async () => {
+  await start()
+  await enter(fakeSignInCode)
+  const codex = async () => (await page()).codex
+  const begin = async (method: string) => person.post('/account/agents/codex/sign-in', { method, revision: (await codex()).revision })
+  assert.equal((await begin('console')).status, 400)
+  assert.equal((await start('api_key')).status, 400)
+  // What one page showed of Claude Code says nothing about Codex.
+  assert.equal((await person.post('/account/agents/codex/sign-in', { method: 'subscription', revision: `${userId}.0` })).status, 409)
+
+  for (const method of ['subscription', 'api_key']) {
+    const begun = await begin(method)
+    assert.deepEqual([begun.status, begun.body.codex.signIn.state, begun.body.claude.status], [201, 'waiting', 'connected'])
+    assert.equal((await person.post('/account/agents/codex/sign-in/code', { code: fakeSignInCode, revision: begun.body.codex.revision })).status, 204)
+    assert.equal((await codex()).status, 'connected')
+    assert.equal(world.accounts.size >= 2, true)
+    assert.equal((await person.delete(`/account/agents/codex?revision=${(await codex()).revision}`)).status, 200)
+    const { claude, codex: left } = await page()
+    assert.deepEqual([claude.status, left.status], ['connected', 'disconnected'])
+  }
+  const rows = await db.select().from(agentAccounts).where(eq(agentAccounts.userId, userId))
+  assert.deepEqual(rows.map(({ provider }) => provider).sort(), ['claude', 'codex'])
+  assert.notEqual(rows[0].volumeId, rows[1].volumeId)
+  assert.equal((await person.post('/account/agents/other/sign-in', { method: 'subscription', revision: `${userId}.0` })).status, 404)
+})
+
+test('without Codex at the runner there is none here, but a sign-in that is left can be deleted', async () => {
+  const installed = world.agents
+  const listen = async () => {
+    // Another address, because what is installed is remembered for a while.
+    const other = createRunnerServer(new FakeRunner(world), secret)
+    await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve))
+    process.env.SPROUT_RUNNER_URL = `http://127.0.0.1:${(other.address() as AddressInfo).port}`
+    return other
+  }
+  const revision = async () => (await page()).codex.revision
+  await person.post('/account/agents/codex/sign-in', { method: 'subscription', revision: await revision() })
+  await person.post('/account/agents/codex/sign-in/code', { code: fakeSignInCode, revision: await revision() })
+  assert.equal((await page()).codex.status, 'connected')
+  world.agents = installed.filter(({ name }) => name === 'claude')
+  const other = await listen()
+  try {
+    assert.equal((await page()).codex.status, 'connected')
+    assert.equal((await person.delete(`/account/agents/codex?revision=${await revision()}`)).status, 200)
+    assert.equal((await page()).codex, null)
+    const refused = await person.post('/account/agents/codex/sign-in', { method: 'subscription', revision: `${userId}.codex.9` })
+    assert.deepEqual([refused.status, refused.body.error.code], [404, 'agents_not_installed'])
+    assert.equal((await page()).claude.status, 'disconnected')
+  } finally {
+    world.agents = installed
+    other.closeAllConnections()
+    other.close()
+  }
+})
+
+test('a runner from before there was a choice has only Claude Code', async () => {
+  const url = process.env.SPROUT_RUNNER_URL!
+  const old = createServer(async (request, response) => {
+    if (request.url === '/agents') {
+      return response.writeHead(404, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { code: 'no_such_call', message: 'No such call.' } }))
+    }
+    const chunks: Buffer[] = []
+    for await (const chunk of request as AsyncIterable<Buffer>) chunks.push(chunk)
+    const passed = await fetch(`${url}${request.url}`, { method: 'POST', headers: { Authorization: request.headers.authorization! }, body: Buffer.concat(chunks) })
+    response.writeHead(passed.status, { 'Content-Type': 'application/json' }).end(await passed.text())
+  })
+  await new Promise<void>((resolve) => old.listen(0, '127.0.0.1', resolve))
+  process.env.SPROUT_RUNNER_URL = `http://127.0.0.1:${(old.address() as AddressInfo).port}`
+  try {
+    const { claude, codex } = await page()
+    assert.deepEqual([claude.status, codex], ['disconnected', null])
+    assert.equal((await start()).status, 201)
+  } finally {
+    old.closeAllConnections()
+    old.close()
+  }
 })
 
 test('nobody else sees or touches it, and it takes a browser session', async () => {

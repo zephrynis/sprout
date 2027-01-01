@@ -980,7 +980,7 @@ export const agentAccounts = pgTable(
     userId: uuid()
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    /** Which program: `claude`. */
+    /** Which program: `claude` or `codex`. */
     provider: text().notNull(),
     /** Names the volume. Random, so that it says nothing about whose it is. */
     volumeId: uuid().notNull().unique('agent_accounts_volumeId_unique').defaultRandom(),
@@ -1040,8 +1040,12 @@ export const agentRuns = pgTable(
     /** The starter's own account at the code host, which pushes are made with. */
     connectionId: uuid().references(() => connections.id, { onDelete: 'set null' }),
     accountId: uuid().references(() => agentAccounts.id, { onDelete: 'set null' }),
-    /** The account's `revision` that the starter agreed to. With another one it can be someone else's Claude account. */
+    /** The account's `revision` that the starter agreed to. With another one it can be someone else's account. */
     accountRevision: integer(),
+    /** The program that does the work, which the account is for: `claude` or `codex`. */
+    agent: text().notNull().default('claude'),
+    /** As that program calls it. Null: it chooses. */
+    model: text(),
     state: agentRunState().notNull().default('queued'),
     /** The runner's stage: `fetch` or `work`. Null while there is none. */
     stage: text(),

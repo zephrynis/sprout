@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
+import { createInterface } from 'node:readline'
+import { Readable } from 'node:stream'
 import { test } from 'node:test'
-import { fetchInputSchema, parse, workInputSchema } from '../input.ts'
+import { fetchInputSchema, parse, toLine, workInputSchema } from '../input.ts'
 
 test('accepts the addresses that code hosts use, and hands them on unchanged', () => {
   for (const url of [
@@ -20,4 +22,12 @@ test('an agent that can only read cannot publish', () => {
   assert.equal(parse(workInputSchema, { ...input, readOnly: true }).readOnly, true)
   assert.throws(() => parse(workInputSchema, { ...input, readOnly: true, publish: { prefix: 'sprout/x-1', committerEmail: 'a@b.test' } }), /can only read/)
   assert.throws(() => parse(workInputSchema, { ...input, readOnly: false }))
+})
+
+test('hands a value over on one line, whatever is in it', async () => {
+  const value = { prompt: 'one\ntwo\r\nthree\u2028four\u2029five \\u2028' }
+  const lines: string[] = []
+  for await (const line of createInterface({ input: Readable.from([toLine(value)]) })) lines.push(line)
+  assert.equal(lines.length, 1)
+  assert.deepEqual(JSON.parse(lines[0]), value)
 })

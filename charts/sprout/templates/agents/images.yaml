@@ -35,10 +35,14 @@ spec:
         runAsUser: 5000
         runAsGroup: 5000
       initContainers:
-        {{- range $kind, $image := dict
+        {{- $images := dict
           "claude" .Values.agents.claudeImage
           "git" (include "sprout.image" (dict "root" . "image" .Values.agents.gitImage))
           "tools" (include "sprout.image" (dict "root" . "image" .Values.agents.toolsImage)) }}
+        {{- with .Values.agents.codexImage }}
+        {{- $_ := set $images "codex" . }}
+        {{- end }}
+        {{- range $kind, $image := $images }}
         - name: {{ $kind }}
           image: {{ $image }}
           imagePullPolicy: {{ $.Values.agents.pods.imagePullPolicy }}

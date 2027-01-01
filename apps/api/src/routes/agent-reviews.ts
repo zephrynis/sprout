@@ -2,18 +2,22 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { requireShownViewer } from '../agents/identity.ts'
+import { agentName, modelName } from '../agents/programs.ts'
 import { previewReview, showForPull, startReview } from '../agents/reviews.ts'
 import { showRun } from '../agents/runs.ts'
 import { type AppEnv, refuseGuests, requireSession } from '../auth.ts'
 import { jsonBody } from '../http.ts'
 import { LIMITS, countAttempt } from '../rate-limit.ts'
 
-const previewBody = z.object({ pullRequestId: z.uuid() })
-const startBody = previewBody.extend({
+const previewBody = z.object({ pullRequestId: z.uuid(), agent: agentName.optional() })
+const startBody = z.object({
+  pullRequestId: z.uuid(),
+  /** Which program reviews, and with which model. Without a model the program chooses. */
+  ...{ agent: agentName.default('claude'), model: modelName },
   /** Made anew for each press of the button. */
   requestId: z.uuid(),
   /** The accounts it would use, as the preview named them. */
-  accounts: z.object({ claude: z.string().min(1).max(100), connectionId: z.uuid() }),
+  accounts: z.object({ agent: z.string().min(1).max(100), connectionId: z.uuid() }),
 })
 
 /** Mounted at `/agents/reviews`. */
@@ -31,7 +35,8 @@ export const agentReviewRoutes = new Hono<AppEnv>()
   /** Whose accounts it would use. Starts nothing. */
   .post('/preview', jsonBody(previewBody), async (c) => {
     countAttempt(c, LIMITS.agentRunPerUser, c.var.auth.user.id)
-    return c.json(await previewReview(c.var.auth, c.req.valid('json').pullRequestId))
+    const { pullRequestId, agent } = c.req.valid('json')
+    return c.json(await previewReview(c.var.auth, pullRequestId, agent))
   })
 
   .post('/', jsonBody(startBody), async (c) => {

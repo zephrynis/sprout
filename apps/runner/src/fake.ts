@@ -11,6 +11,7 @@ import { EventEmitter, once } from 'node:events'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { RunnerError } from './error.ts'
 import {
+  type AgentName,
   type AllowedPush,
   type Answer,
   type FetchInput,
@@ -18,6 +19,7 @@ import {
   type StageInput,
   type WorkInput,
   agentAskSchema,
+  agentNameSchema,
   allowedPushSchema,
   answerSchema,
   cursorSchema,
@@ -34,6 +36,7 @@ import {
   type AccountId,
   type AgentRequest,
   type Cursor,
+  type InstalledAgent,
   type Limits,
   type PublishResult,
   type RequestId,
@@ -104,6 +107,13 @@ export class FakeWorld {
   /** Every run that was ever stopped, also if it is removed or was never there. */
   readonly stopped = new Set<RunId>()
   readonly accounts = new Map<AccountId, AccountDetails>()
+  /** What the operator has installed. */
+  agents: InstalledAgent[] = [
+    { name: 'claude', models: ['opus'] },
+    { name: 'codex', models: ['gpt-6'] },
+  ]
+  /** What each run was to work with, by run. */
+  readonly work = new Map<RunId, WorkInput>()
   readonly signIns = new Map<SignInId, FakeSignIn>()
   /** The code host: the commit of each branch, by the repository's address. */
   readonly repositories = new Map<string, Map<string, string>>()
@@ -149,9 +159,15 @@ export class FakeRunner implements Runner {
 
   async prepare() {}
 
-  async startSignIn(account: AccountId, method: SignInMethod) {
+  async agents() {
+    return structuredClone(this.#world.agents)
+  }
+
+  async startSignIn(account: AccountId, method: SignInMethod, agent: AgentName = 'claude') {
     parse(idSchema, account)
     parse(signInMethodSchema, method)
+    if (!this.#world.agents.some(({ name }) => name === parse(agentNameSchema, agent))) throw new RunnerError('not_ready', 'This program is not installed here.')
+    if (method === (agent === 'claude' ? 'api_key' : 'console')) throw new RunnerError('invalid', 'This program has no such way to sign in.')
     this.#mustBeReady()
     this.#mustBeFree(account)
     this.#removeSignIns(account)
@@ -229,6 +245,7 @@ export class FakeRunner implements Runner {
     if (Date.now() >= run.began + this.#world.limits.totalMs) throw new RunnerError('timed_out', 'This run has taken as long as it may.')
     start(run)
     this.#world.runs.set(id, run)
+    if (stage === 'work') this.#world.work.set(id, structuredClone(input) as WorkInput)
   }
 
   async requests(id: RunId) {

@@ -21,7 +21,7 @@ const vite = await createServer({
   resolve: { alias: { '@': `${root}src` } },
 })
 after(() => vite.close())
-const { agentAccountsQuery, useCancelClaudeSignIn, useDismissClaudeSignIn, useStartClaudeSignIn } =
+const { agentAccountsQuery, useCancelAgentSignIn, useDismissAgentSignIn, useStartAgentSignIn } =
   await vite.ssrLoadModule('/src/lib/api/queries.ts')
 
 const page = (count: number, state: string | null) => ({
@@ -33,6 +33,7 @@ const page = (count: number, state: string | null) => ({
     expiresAt: null,
     signIn: state && { id: 'one', state, output: '' },
   },
+  codex: null,
 })
 
 let client: QueryClient
@@ -72,9 +73,9 @@ function use(hook: () => { mutateAsync: (input: unknown) => Promise<unknown> }) 
 }
 
 for (const [name, hook, input, before, now] of [
-  ['starting', useStartClaudeSignIn, { method: 'subscription', revision: 'someone.0' }, page(0, null), page(1, 'waiting')],
-  ['cancelling', useCancelClaudeSignIn, 'someone.1', page(1, 'waiting'), page(1, 'cancelled')],
-  ['dismissing', useDismissClaudeSignIn, 'someone.1', page(1, 'cancelled'), page(2, null)],
+  ['starting', useStartAgentSignIn, { agent: 'claude', method: 'subscription', revision: 'someone.0' }, page(0, null), page(1, 'waiting')],
+  ['cancelling', useCancelAgentSignIn, { agent: 'claude', revision: 'someone.1' }, page(1, 'waiting'), page(1, 'cancelled')],
+  ['dismissing', useDismissAgentSignIn, { agent: 'claude', revision: 'someone.1' }, page(1, 'cancelled'), page(2, null)],
 ] as const) {
   test(`${name}: an answer from before it does not replace what it led to`, async () => {
     client.setQueryData(agentAccountsQuery.queryKey, before)

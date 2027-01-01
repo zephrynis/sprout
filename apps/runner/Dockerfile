@@ -44,3 +44,20 @@ USER 1000:3000
 # How Kubernetes asks it to end. Docker is told by the runner each time.
 STOPSIGNAL SIGINT
 CMD ["claude", "--version"]
+
+# Codex as OpenAI publishes it. Optional, and built by each operator like the one above. The tests in
+# src/test/codex.test.ts must pass before the version changes, because `src/codex/config.ts` turns off
+# all of its own tools by name.
+FROM docker.io/library/node:24-bookworm-slim AS codex
+RUN apt-get update \
+  && apt-get install --yes --no-install-recommends ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+RUN npm install --global @openai/codex@0.180.0
+# The account's volume.
+ENV CODEX_HOME=/codex
+WORKDIR /app
+COPY package.json ./
+COPY src/codex ./
+USER 1000:3000
+STOPSIGNAL SIGINT
+CMD ["codex", "--version"]

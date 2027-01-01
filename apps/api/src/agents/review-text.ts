@@ -207,7 +207,7 @@ export interface ComposedReview {
 }
 
 /** Puts each finding on its line where there is one, and the others in the text. */
-export function composeReview({ runId, commit, places }: { runId: string; commit: string; places: ReviewPlaces[] }, given: ReviewAnswer): ComposedReview {
+export function composeReview({ runId, commit, places, program }: { runId: string; commit: string; places: ReviewPlaces[]; program: string }, given: ReviewAnswer): ComposedReview {
   const found = given.findings.slice(0, MAX_FINDINGS).map(({ path, side, line, startLine, body }) => {
     const text = harmless(cut(body, MAX_FINDING))
     const within = line ? places.find((file) => file.path === path)?.[side].find(([from, to]) => from <= line && line <= to) : undefined
@@ -220,7 +220,7 @@ export function composeReview({ runId, commit, places }: { runId: string; commit
   })
   // It cannot say that nothing is wrong and say what is.
   const verdict = found.length > 0 ? 'changes_needed' : given.verdict
-  const foot = `---\n*Written by an agent (Claude Code) in Sprout, about commit ${commit.slice(0, 7)}, for the person whose account this is. It read the code and ran nothing. This neither approves the pull request nor blocks it.*\n${markOf(runId)}`
+  const foot = `---\n*Written by an agent (${program}) in Sprout, about commit ${commit.slice(0, 7)}, for the person whose account this is. It read the code and ran nothing. This neither approves the pull request nor blocks it.*\n${markOf(runId)}`
   return {
     verdict,
     findings: found.length,

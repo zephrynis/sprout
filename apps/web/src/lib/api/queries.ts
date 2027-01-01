@@ -71,7 +71,7 @@ export const inviteQuery = (token: string) =>
   queryOptions({ queryKey: ['invite', token], queryFn: () => api.getInvite(token) })
 
 // ---------------------------------------------------------------------------
-// Signing in to Claude Code
+// Signing in to Claude Code and Codex
 
 /**
  * Shows what a change answered with. A request for the page that is still under way can have been
@@ -82,50 +82,50 @@ async function showChanged(queryClient: QueryClient, accounts: AgentAccounts) {
   queryClient.setQueryData(agentAccountsQuery.queryKey, accounts)
 }
 
-export function useStartClaudeSignIn() {
+export function useStartAgentSignIn() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: api.startClaudeSignIn,
+    mutationFn: api.startAgentSignIn,
     onSuccess: (accounts) => showChanged(queryClient, accounts),
     // It may have been refused because the page is out of date.
     onError: () => queryClient.invalidateQueries({ queryKey: agentAccountsQuery.queryKey }),
   })
 }
 
-export function useEnterClaudeCode() {
+export function useEnterAgentCode() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: api.enterClaudeCode,
+    mutationFn: api.enterAgentCode,
     // Otherwise the code would stay in the browser's memory with the mutation.
     gcTime: 0,
     onSettled: () => queryClient.invalidateQueries({ queryKey: agentAccountsQuery.queryKey }),
   })
 }
 
-export function useCancelClaudeSignIn() {
+export function useCancelAgentSignIn() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: api.cancelClaudeSignIn,
+    mutationFn: api.cancelAgentSignIn,
     onSuccess: (accounts) => showChanged(queryClient, accounts),
     // It may have been refused because the page is out of date.
     onError: () => queryClient.invalidateQueries({ queryKey: agentAccountsQuery.queryKey }),
   })
 }
 
-export function useDismissClaudeSignIn() {
+export function useDismissAgentSignIn() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: api.dismissClaudeSignIn,
+    mutationFn: api.dismissAgentSignIn,
     onSuccess: (accounts) => showChanged(queryClient, accounts),
     // It may have been refused because the page is out of date.
     onError: () => queryClient.invalidateQueries({ queryKey: agentAccountsQuery.queryKey }),
   })
 }
 
-export function useDisconnectClaude() {
+export function useDisconnectAgent() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: api.disconnectClaude,
+    mutationFn: api.disconnectAgent,
     // Also after a refusal, which can mean that the page is out of date.
     onSettled: () => queryClient.invalidateQueries({ queryKey: agentAccountsQuery.queryKey }),
   })

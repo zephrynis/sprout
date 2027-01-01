@@ -16,6 +16,7 @@ import type { RepositoryRow } from '../pulls/repositories.ts'
 import { readThrough, syncPullRequest } from '../pulls/sync.ts'
 import { type Claimed, type Run, whileMine } from './claim.ts'
 import { RunProblem, ask } from './problem.ts'
+import { titleOf } from './programs.ts'
 import { composeReview, markOf, placesOf, promptForReview, readAnswer } from './review-text.ts'
 
 type Review = typeof agentReviews.$inferSelect
@@ -123,7 +124,7 @@ export async function postReview(run: Claimed): Promise<boolean> {
   if (!actionsEnabled(integration)) throw actionsOff(integration.name)
   const answer = readAnswer(await saidBy(run))
   if (!answer) throw new RunProblem('The agent did not give its review in the form that Sprout asked for, so nothing was posted. Its log has what it said.')
-  const composed = composeReview({ runId: run.id, commit, places: review.places ?? [] }, answer)
+  const composed = composeReview({ runId: run.id, commit, places: review.places ?? [], program: titleOf(run.agent) }, answer)
   const mayPost = await whileMine(run, async (tx, now) => {
     // Locked, so a stop comes either before this and is seen, or after it. Then `actForReview` looks once more.
     if (now.stopRequestedAt) return false

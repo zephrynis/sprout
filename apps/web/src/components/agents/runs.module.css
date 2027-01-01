@@ -11,6 +11,7 @@
 .agentMark { display: grid; place-items: center; box-sizing: border-box; border: 1px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--text-secondary); }
 
 /* Start dialog */
+.agentFields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); align-items: start; gap: 12px; }
 .notes { display: grid; gap: 10px; scroll-margin-top: 16px; }
 .block { display: grid; min-width: 0; gap: 8px; }
 .blockHead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; color: var(--text-muted); font-size: var(--text-xs); }

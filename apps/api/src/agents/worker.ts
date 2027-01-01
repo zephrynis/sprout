@@ -23,6 +23,7 @@ import { RunProblem } from './problem.ts'
 import { beginReview, isPosting, postReview } from './review-run.ts'
 import { reviewDraftsOf } from './reviews.ts'
 import { finishStarted, giveUpStarted, handleRequest, hasUnclearPush, preparePublishing } from './run-publishing.ts'
+import { titleOf } from './programs.ts'
 import { RunnerRefusal, type StageEnd, runner, runnerInstalled } from './runner.ts'
 import { isActive, problemWith } from './runs.ts'
 
@@ -339,11 +340,11 @@ async function fetch(run: Claimed) {
 
 /** Throws unless it is still exactly the sign-in that the starter agreed to. */
 function mustBeAgreedTo(run: Run, account: typeof agentAccounts.$inferSelect | undefined): asserts account {
-  if (!account || account.status !== 'connected') throw new RunProblem('Claude Code is no longer connected.', 'sign_in')
-  // It waited, and someone signed in anew meanwhile, perhaps to another Claude account than the starter agreed to.
+  if (!account || account.status !== 'connected') throw new RunProblem(`${titleOf(run.agent)} is no longer connected.`, 'sign_in')
+  // It waited, and someone signed in anew meanwhile, perhaps to another account than the starter agreed to.
   // While an attempt is stored, nobody has looked yet whether it has replaced the sign-in.
   if (account.revision !== run.accountRevision || account.signInId) {
-    throw new RunProblem('The sign-in to Claude Code has changed since this run was started, so it was not used. Start it again.')
+    throw new RunProblem(`The sign-in to ${titleOf(run.agent)} has changed since this run was started, so it was not used. Start it again.`)
   }
 }
 
@@ -376,9 +377,9 @@ async function work(run: Claimed, proven?: readonly string[]) {
   const volumeId = await reserveAccount(run)
   if (!volumeId) return
   run.stage = 'work'
-  await startStage(run, () => runner.startWork(run.id, { account: volumeId, prompt: run.input, ...allowed }), {
-    not_found: 'Claude Code is no longer connected.',
-    expires_soon: 'The sign-in to Claude Code ends before the work could be done. Connect it again.',
+  await startStage(run, () => runner.startWork(run.id, { account: volumeId, prompt: run.input, ...(run.model && { model: run.model }), ...allowed }), {
+    not_found: `${titleOf(run.agent)} is no longer connected.`,
+    expires_soon: `The sign-in to ${titleOf(run.agent)} ends before the work could be done. Connect it again.`,
   })
 }
 

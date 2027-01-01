@@ -6,6 +6,7 @@ import type { KubernetesRunner } from '../kubernetes/kubernetes.ts'
 import { type AllowedPush, defaultLimits, maxEventText } from '../runner.ts'
 import { testRunner } from './contract.ts'
 import { crash } from './kubernetes/crash.ts'
+import { withAgentPrograms } from './agents.ts'
 import { type World, commit, connect, createWorld, ended, say, signInCode, skip, until, work } from './kubernetes/world.ts'
 
 describe('Kubernetes', { skip }, () => {
@@ -130,8 +131,7 @@ describe('Kubernetes', { skip }, () => {
     })
 
     test('ends an agent that prints without end', async () => {
-      const { programs } = world.config
-      runner = await world.open({ maxOutputBytes: 2_000_000, programs: { ...programs, agent: world.standIn('flood') } })
+      runner = await world.open({ maxOutputBytes: 2_000_000, ...withAgentPrograms(world.config, { agent: world.standIn('flood') }) })
       const end = await ended(runner, await work(runner, []))
       assert.ok(end.outcome === 'failed' && end.message.includes('too much'), JSON.stringify(end))
     })
@@ -151,10 +151,9 @@ describe('Kubernetes', { skip }, () => {
     })
 
     test('finds a sign-in that was saved before or while the attempt was cancelled', async () => {
-      const { programs } = world.config
       for (const name of ['signInSaved', 'signInLate']) {
         const program = world.standIn(name)
-        runner = await world.open({ programs: { ...programs, signIn: { subscription: program, console: program } } })
+        runner = await world.open(withAgentPrograms(world.config, { signIn: { subscription: program, console: program } }))
         const account = randomUUID()
         const id = await runner.startSignIn(account, 'subscription')
         await until('the address', async () => (await runner.signIn(id)).output.includes('https://'))

@@ -142,6 +142,9 @@ agents:
   # An image with Claude Code that you build yourself, from the same version of Sprout as the other
   # images, e.g. registry.example.com/sprout-claude:sha-3e11b34. See docs/agents-kubernetes.md.
   claudeImage: ""
+  # Optional: one with Codex, built in the same way, e.g. registry.example.com/sprout-codex:sha-3e11b34.
+  # Left empty, there is only Claude Code.
+  codexImage: ""
   # A Secret with the key `runner-secret`, at least 32 characters, that you made in both namespaces.
   # Left empty, one is generated.
   existingSecret: ""

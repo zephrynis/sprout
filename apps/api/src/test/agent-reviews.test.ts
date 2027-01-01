@@ -66,11 +66,11 @@ async function signInAtHost(who: Client, body: object) {
   return new URL((await who.get(back.pathname.replace(/^\/api/, '') + back.search)).location!, 'http://sprout').searchParams
 }
 
-async function connectClaude(who: Client) {
-  const { revision } = (await who.get('/account/agents')).body.claude
-  const started = await who.post('/account/agents/claude/sign-in', { method: 'subscription', revision })
-  await who.post('/account/agents/claude/sign-in/code', { code: fakeSignInCode, revision: started.body.claude.revision })
-  assert.equal((await who.get('/account/agents')).body.claude.status, 'connected')
+async function connect(who: Client, agent = 'claude') {
+  const { revision } = (await who.get('/account/agents')).body[agent]
+  const started = await who.post(`/account/agents/${agent}/sign-in`, { method: 'subscription', revision })
+  await who.post(`/account/agents/${agent}/sign-in/code`, { code: fakeSignInCode, revision: started.body[agent].revision })
+  assert.equal((await who.get('/account/agents')).body[agent].status, 'connected')
 }
 
 before(async () => {
@@ -103,7 +103,7 @@ before(async () => {
   for (const [i, person] of [ada, ben, cat].entries()) {
     host.state.visitor = person
     assert.ok((await signInAtHost(people[i].client, { owner: 'personal' })).get('connected'))
-    await connectClaude(people[i].client)
+    await connect(people[i].client)
   }
   teamId = (await createTeam(owner)).id
   await owner.patch('/agents/settings', { enabled: true })
@@ -405,7 +405,7 @@ describe('asking', () => {
     // Someone here who has connected no account at the host.
     const { client: dora } = await addMember(setup, 'Dora')
     assert.equal((await dora.post('/agents/reviews/preview', { pullRequestId: id })).body.error.code, 'not_signed_in')
-    await connectClaude(dora)
+    await connect(dora)
     assert.equal((await dora.post('/agents/reviews/preview', { pullRequestId: id })).body.error.code, 'no_account')
     Object.assign(made, { state: 'closed', updated: new Date(Date.now() + 5000).toISOString() })
     await adaClient.post(`/pull-requests/${id}/sync`)
@@ -415,12 +415,39 @@ describe('asking', () => {
   })
 })
 
+describe('with Codex', () => {
+  test('one agent reviews the work of another, with the model that was chosen, and can only read', async () => {
+    const { made, id } = await openPull()
+    steps[`#${made.number}`] = says({ verdict: 'no_issues' })
+    // Not chosen, so it is the one there is a sign-in for.
+    const { body: usual } = await adaClient.post('/agents/reviews/preview', { pullRequestId: id })
+    assert.deepEqual([usual.agent, usual.agents.map(({ name, isConnected }: any) => [name, isConnected])], ['claude', [['claude', true], ['codex', false]]])
+    const refused = await adaClient.post('/agents/reviews/preview', { pullRequestId: id, agent: 'codex' })
+    assert.deepEqual([refused.status, refused.body.error.message], [409, 'Connect Codex in your account settings first.'])
+
+    await connect(adaClient, 'codex')
+    const { body: shown } = await adaClient.post('/agents/reviews/preview', { pullRequestId: id, agent: 'codex' })
+    assert.equal(shown.agent, 'codex')
+    const press = (given: object) => adaClient.post('/agents/reviews', { pullRequestId: id, requestId: randomUUID(), accounts: shown.accounts, ...given })
+    // Whoever agreed to one has not agreed to the other.
+    assert.equal((await press({ agent: 'claude' })).body.error.code, 'accounts_changed')
+    assert.equal((await press({ agent: 'codex', model: '--dangerous' })).status, 400)
+    const { status, body } = await press({ agent: 'codex', model: 'gpt-6.2-sol' })
+    assert.equal(status, 201, JSON.stringify(body))
+    assert.deepEqual(body.agent, { name: 'codex', title: 'Codex', model: 'gpt-6.2-sol' })
+    await becomes(body.id, 'done')
+    assert.deepEqual(Object.keys(works[0]).sort(), ['account', 'model', 'prompt', 'readOnly'])
+    assert.deepEqual([works[0].model, works[0].readOnly], ['gpt-6.2-sol', true])
+    assert.match((posts()[0] as any).body.body, /Written by an agent \(Codex\) in Sprout/)
+  })
+})
+
 describe('after a run', () => {
   /** A finished run on an issue that opened these pull requests. */
-  async function work(numbers: number[]) {
+  async function work(numbers: number[], choice: { agent?: string; model?: string } = {}) {
     const { key } = (await setup.owner.post('/issues', { teamId, title: 'Work' })).body
-    const { input, accounts, reviewsDrafts } = (await adaClient.post('/agents/runs/preview', { issueKey: key })).body
-    const { status, body } = await adaClient.post('/agents/runs', { issueKey: key, requestId: randomUUID(), input, accounts, reviewsDrafts })
+    const { input, accounts, reviewsDrafts } = (await adaClient.post('/agents/runs/preview', { issueKey: key, agent: choice.agent })).body
+    const { status, body } = await adaClient.post('/agents/runs', { issueKey: key, requestId: randomUUID(), input, accounts, reviewsDrafts, ...choice })
     assert.equal(status, 201, JSON.stringify(body))
     const [opened] = await db.select().from(agentRunRepositories).where(eq(agentRunRepositories.runId, body.id))
     for (const number of numbers) await db.insert(agentRunBranches).values({ runRepositoryId: opened.id, name: `sprout/${number}`, pullRequestNumber: number })
@@ -457,6 +484,17 @@ describe('after a run', () => {
     const entries = (await adaClient.get('/notifications?include=agents')).body
     const entry = entries.find(({ run }: any) => run?.id === queued[0].id)
     assert.deepEqual([entry.run.kind, entry.run.verdict, entry.run.pullRequest], ['review', 'no_issues', { id: low.id, number: low.made.number }])
+  })
+
+  test('that is done by the same program with the same model', async () => {
+    const { made } = await openPull({ author: ada, draft: true })
+    steps[`#${made.number}`] = says({ verdict: 'no_issues' })
+    await setup.owner.patch('/agents/settings', { reviewDrafts: true })
+    const { id } = await work([made.number], { agent: 'codex', model: 'gpt-6' })
+    await becomes(id, 'done')
+    const queued = (await automatic()).find(({ number }) => number === made.number)!
+    const run = await becomes(queued.id, 'done')
+    assert.deepEqual([run.agent, run.model, works.at(-1)!.readOnly], ['codex', 'gpt-6', true])
   })
 
   test('nobody’s accounts are used for that unless they were told when they started it', async () => {
@@ -620,11 +658,11 @@ describe('the texts', () => {
   test('findings make the verdict, and only lines of the changes get comments', () => {
     const places = placesOf([file])
     assert.deepEqual(places, [{ path: 'src/a.ts', old: [[1, 3]], new: [[1, 4]] }])
-    const made = composeReview({ runId: 'r', commit, places }, readAnswer(`<review>${JSON.stringify({ verdict: 'no_issues', findings: [finding({ line: 5 }), finding({ line: 4, startLine: 9 })] })}</review>`)!)
+    const made = composeReview({ runId: 'r', commit, places, program: 'Codex' }, readAnswer(`<review>${JSON.stringify({ verdict: 'no_issues', findings: [finding({ line: 5 }), finding({ line: 4, startLine: 9 })] })}</review>`)!)
     assert.deepEqual([made.verdict, made.findings, made.comments.map(({ line, startLine }) => [line, startLine])], ['changes_needed', 2, [[4, null]]])
     assert.ok(made.body(false).endsWith(markOf('r')))
     // However long it is, the mark by which it is found again stays.
-    const long = composeReview({ runId: 'r', commit, places }, { verdict: 'changes_needed', summary: 'z'.repeat(80_000), findings: [] })
+    const long = composeReview({ runId: 'r', commit, places, program: 'Codex' }, { verdict: 'changes_needed', summary: 'z'.repeat(80_000), findings: [] })
     assert.ok(long.body(true).length < 65_536 && long.body(true).endsWith(markOf('r')))
   })
 })

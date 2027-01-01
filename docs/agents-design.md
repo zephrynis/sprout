@@ -2,7 +2,7 @@
 
 **Status: being built in the steps of section 12. So far there are the tables and settings of step 2, the runner interface of step 3, the Docker containers and gateway of step 4, signing in to Claude Code of step 5, fetching and working of step 6, publishing of step 7, the screens of step 8, the Kubernetes backend and Helm values of step 10, several repositories in a run of step 11, and follow-up runs of step 13. An agent can also [work with its issue](#working-with-the-issue). An agent can work on an issue in the repositories it needs and open draft pull requests, in public repositories on github.com. That has [not been tried with the real GitHub](agents-publishing.md#the-provider-trial). It can be [installed on Kubernetes](agents-kubernetes.md); with Compose that is step 9.** Written 23 December 2026 against `main` at `16cc3a2`, for SPR-57. Revised the same day after the owner's decisions on pushing, repositories and workflows, and again after a security review.
 
-First release: someone presses **Start work** on an issue. An agent works on it in isolated containers, with the browser closed if they like. It pushes to its own branches as often as it wants, in one or more repositories, and opens linked draft pull requests. They are reviewed and merged in Sprout by people, and [another agent can review them too](agents-reviews.md). Claude Code comes first; GitHub's native stacks, Codex, triage and summaries come later.
+First release: someone presses **Start work** on an issue. An agent works on it in isolated containers, with the browser closed if they like. It pushes to its own branches as often as it wants, in one or more repositories, and opens linked draft pull requests. They are reviewed and merged in Sprout by people, and [another agent can review them too](agents-reviews.md). Claude Code came first, and [Codex](#codex) can be added; GitHub's native stacks, triage and summaries come later.
 
 ## 1. The design in short
 
@@ -462,9 +462,8 @@ Each step is one pull request. There is no supported way to install agents until
 | 12 | Linked draft pull requests and *sync* | **First release**: everything above, with Compose and with Kubernetes |
 | 13 | Follow-up runs that keep the same branches | A follow-up adds to one pull request, and never overwrites anything |
 | 14 | GitHub's native stacks, after a trial of their API | |
-| 15+ | Forgejo, Codex, GitLab, triage and summaries | |
-
-Codex gets its own review of terms, sign-in and isolation. The runner, git stages and screens should carry over; the Claude container will not.
+| 15 | [Codex](#codex) | The same limits hold for a second program |
+| 16+ | Forgejo, GitLab, triage and summaries | |
 
 ### Trial results, 23 December 2026 (local parts)
 
@@ -617,6 +616,22 @@ Built for SPR-70. An agent can comment on the issue its run was started from, re
 - **Only runs with public repositories may comment.** Everyone in the workspace can read comments, and so can anyone on the internet if the project of the issue is public. Repository code can send comments itself, so the API refuses them until a repository is open, and whenever any repository offered or opened is not known to be public. Even unopened offers disclose names in the prompt. Follow-ups inherit this restriction independently of the publishing settings. Each issue request checks and locks workspace membership.
 - **30 comments and changes of status for each run**, because each can end up in inboxes. Each write result is saved even if nothing changed or it was refused, so retries cannot undo later human edits.
 - **The summary at the end is the agent's own.** It is told to write one, with links to its pull requests, which *publish* now answers with. Sprout does not write one in its place if it does not, such as when it ran out of time. The last thing it said counts as log, and is not for everyone.
+
+### Codex
+
+Built for SPR-77. Codex is optional: whoever runs the installation builds its image and names it. Claude Code stays required. The runner, the git stages, publishing, the hidden secrets in logs and the screens are the same for both. What differs is this.
+
+- **Codex gets none of its own tools, and no files.** It has no setting that keeps them inside one folder while its sign-in stays readable to itself, and that sign-in is in the same container. So all of them are turned off by name, and the container has no working files. Everything goes through the command server in the other container, as commands do for Claude. The tests with the real Codex check what the model is offered, and have to pass before the version changes.
+- **For a review the command server only reads.** It then has three tools: read a file, find files, and search. None starts a command, writes, or follows a link out of the folder. Git is told which repository it is about and never looks for one itself, because a folder of a pull request can be laid out like a repository whose settings name a program to run.
+- **Signing in with a ChatGPT plan** uses `codex login --device-auth`: the page shows OpenAI's link and a code to enter there, and nothing is pasted into Sprout. The other way needs a browser on the same machine. Device codes may first have to be allowed in ChatGPT's security settings.
+- **A key of the OpenAI API** goes through Sprout to `codex login --with-api-key` over standard input, like Claude's code, and is not saved or logged on the way. Codex does not try the key, so a wrong one only shows in the first run.
+- **The sign-in is a file in a volume of its own**, one for each person and program, not encrypted. The rest of the volume is deleted before and after each run. Codex renews a ChatGPT sign-in by itself and does not say when it ends, so Sprout cannot warn ahead of it. A new attempt to sign in first deletes the sign-in that is there. Codex only looks at the file, so one that OpenAI has rejected would otherwise pass for the result of an attempt that is cancelled.
+- **It reaches three hosts:** `chatgpt.com`, `auth.openai.com` and `api.openai.com`. The one for its statistics is not among them.
+- **Codex has no limit on turns**, so the program around it counts them and ends it.
+- **Each run names its agent and model.** Starting, sending back and asking for a review offer the choice. Sending back suggests what the run before had. An automatic review uses the agent and model of the run that wrote the drafts, because its starter agreed to those accounts. The model is free text with suggestions, because new ones appear more often than versions of Sprout.
+- **OpenAI's terms were not reviewed** as section 2 does for Anthropic. Whoever runs Sprout for other people has to do that.
+
+Not tried: a finished sign-in with a real ChatGPT plan, its renewal during a run, a real answer from OpenAI, and how well Codex works with only these tools.
 
 ### Starting from a connected app
 

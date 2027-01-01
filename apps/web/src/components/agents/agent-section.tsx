@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button/button'
 import { Icon, StopGlyph } from '@/components/ui/lib/icons'
 import { PropertySection } from '@/components/ui/property'
 import { type AgentRun, isActive } from '@/lib/api/agents'
-import { ConnectClaude, useNeedsSignIn } from './connect-claude'
+import { ConnectAgent, useNeedsSignIn } from './connect-agent'
 import { RunPullLink } from './run-pull-link'
 import styles from './runs.module.css'
 import { elapsed, reasonText, stateOf, useNow } from './runs'
@@ -83,7 +83,7 @@ function RunSummary({ run, canStart, onStart }: { run: AgentRun; canStart: boole
             {run.isStopping ? 'Stopping…' : 'Stop'}
           </Button>
         )}
-        {needsSignIn ? <ConnectClaude /> : !active && canStart && <StartButton label="Start again" onClick={onStart} />}
+        {needsSignIn ? <ConnectAgent agent={run.agent} /> : !active && canStart && <StartButton label="Start again" onClick={onStart} />}
       </div>
       <StopDialog {...stopping.dialog} />
     </div>

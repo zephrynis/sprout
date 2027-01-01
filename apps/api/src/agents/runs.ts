@@ -32,21 +32,20 @@ import {
 import { ApiError, notFound } from '../http.ts'
 import { changeStatus, isIssue, requireStatus } from '../issue-changes.ts'
 import type { Run } from './claim.ts'
-import { claudeRevision } from './identity.ts'
 import { BEFORE_NOTE, promptFor } from './prompt.ts'
 import { protectionOf, unknownIfRefused } from './protection.ts'
 import { unclearMessage } from './publishing.ts'
 import { isProven } from './provider-trial.ts'
 import { publishProblem } from './publish-preview.ts'
 import { type Settling, hasUnclearPush, settleUnclear, showUnclear } from './run-publishing.ts'
+import { type AgentName, USUAL_RUN_MS, accountRevision, agentChoices, findAgentAccount, titleOf } from './programs.ts'
 import { runner, runnerInstalled } from './runner.ts'
 import { type UsableRepository, candidatesFor, readUsable, shownToAgents, someAtOnce } from './usable.ts'
 
 export const ACTIVE = ['queued', 'preparing', 'working'] as const
 export const isActive = ({ state }: Pick<Run, 'state'>) => ACTIVE.some((active) => active === state)
 
-/** The runner's own limit unless its operator changed it. The runner checks the sign-in again with the one it has. */
-export const USUAL_RUN_MS = 60 * 60_000
+export { USUAL_RUN_MS }
 
 export const refuse = (code: string, message: string) => new ApiError(409, code, message)
 
@@ -111,11 +110,19 @@ export async function problemWith(
 interface Wanted {
   issueKey: string
   note: string
+  /** Without one, it is one that the person is signed in to. */
+  agent?: AgentName
 }
 
-/** Which accounts a run uses, exactly: the sign-in to Claude Code and the connection to the code host. */
+/** What a run works with, of the person's own choosing. */
+export interface Choice {
+  agent: AgentName
+  model: string | null
+}
+
+/** Which accounts a run uses, exactly: the sign-in to the agent's program and the connection to the code host. */
 export interface RunAccounts {
-  claude: string
+  agent: string
   connectionId: string
 }
 
@@ -126,29 +133,24 @@ export const accountsChanged = () =>
  * The accounts that a run in one repository needs, of the person who is about to start it. `shown` are those
  * they agreed to. They never choose one: if Sprout would use others by now, nothing is started.
  */
-export async function prepareAccounts(auth: Auth, { repository, integration }: Awaited<ReturnType<typeof findRepository>>, shown?: RunAccounts) {
+export async function prepareAccounts(
+  auth: Auth,
+  { repository, integration }: Awaited<ReturnType<typeof findRepository>>,
+  choice: { wanted?: AgentName; usual?: AgentName },
+  shown?: RunAccounts,
+) {
   const provider = findProvider(integration.provider)
   const host = provider.code?.agents
   if (!host) throw refuse('not_supported', `Agents cannot work with ${integration.name} yet.`)
   const problem = await problemWith(db, { workspaceId: auth.workspace.id, userId: auth.user.id }, [repository.id])
   if (problem) throw refuse('agents_off', problem)
 
-  const [account] = await db
-    .select()
-    .from(agentAccounts)
-    .where(and(eq(agentAccounts.userId, auth.user.id), eq(agentAccounts.provider, 'claude')))
-  // First, so that whoever signed out or in again since is shown that, and not only what is missing now.
-  if (shown && shown.claude !== claudeRevision(auth.user.id, account)) throw accountsChanged()
+  const { agent, mustBeReady } = await findAgentAccount(auth, { ...choice, shown: shown?.agent, changed: accountsChanged })
   const [acting] = await actingAccounts(auth, integration, repository.id)
   if (shown && shown.connectionId !== acting?.connectionId) throw accountsChanged()
-  if (account?.status !== 'connected') throw refuse('not_signed_in', 'Connect Claude Code in your account settings first.')
-  // Until someone has looked at how it went, it is not known whose sign-in is there.
-  if (account.signInId) throw refuse('not_signed_in', 'A sign-in to Claude Code was begun. Finish it or clear it away in your account settings first.')
-  if (account.expiresAt && account.expiresAt.getTime() < Date.now() + USUAL_RUN_MS) {
-    throw refuse('expires_soon', 'Your sign-in to Claude Code ends before the work could be done. Connect it again first.')
-  }
+  const account = mustBeReady()
   // There may be none, which `actAs` then says.
-  return { provider, host, account, acting }
+  return { provider, host, agent, account, acting }
 }
 
 /** Checks once more that both are as they were. Neither can change from here on until the run is saved with them. */
@@ -168,14 +170,14 @@ export async function holdAccounts(tx: Transaction, auth: Auth, account: typeof 
 }
 
 /** Everything a run needs that changes one repository, checked as the person who is about to start it. */
-export async function prepareIn(auth: Auth, repositoryId: string, shown?: RunAccounts) {
+export async function prepareIn(auth: Auth, repositoryId: string, choice: { wanted?: AgentName; usual?: AgentName }, shown?: RunAccounts) {
   const { repository, integration } = await findRepository(auth, repositoryId)
-  const { host, account, acting } = await prepareAccounts(auth, { repository, integration }, shown)
+  const { host, agent, account, acting } = await prepareAccounts(auth, { repository, integration }, choice, shown)
 
   // As themselves, so that nobody gets an agent to read what they cannot.
   const seen = await actAs(auth, integration, repository.id, (actor) => host.repository(actor, repository), acting?.connectionId).catch(asApiError)
   if (!seen.canWrite) throw refuse('read_only', `Your ${integration.name} account cannot change ${seen.name}.`)
-  return { repository, integration, host, account, acting, seen }
+  return { repository, integration, host, agent, account, acting, seen }
 }
 
 type Prepared = Awaited<ReturnType<typeof prepareIn>>
@@ -185,7 +187,7 @@ export function requireRunner(auth: Auth) {
   if (!runnerInstalled()) throw new ApiError(404, 'agents_not_installed', 'Agents are not installed here.')
 }
 
-async function prepare(auth: Auth, { issueKey, note }: Wanted, shown?: RunAccounts) {
+async function prepare(auth: Auth, { issueKey, note, agent }: Wanted, shown?: RunAccounts) {
   requirePerson(auth)
   if (!runnerInstalled()) throw new ApiError(404, 'agents_not_installed', 'Agents are not installed here.')
   const [issue] = await db.select().from(issues).where(isIssue(personOf(auth), issueKey))
@@ -194,30 +196,20 @@ async function prepare(auth: Auth, { issueKey, note }: Wanted, shown?: RunAccoun
   if (problem) throw refuse('agents_off', problem)
   const candidates = await candidatesFor(auth)
 
-  const [account] = await db
-    .select()
-    .from(agentAccounts)
-    .where(and(eq(agentAccounts.userId, auth.user.id), eq(agentAccounts.provider, 'claude')))
-  // First, so that whoever signed out or in again since is shown that, and not only what is missing now.
-  if (shown && shown.claude !== claudeRevision(auth.user.id, account)) throw accountsChanged()
+  const { agent: name, mustBeReady } = await findAgentAccount(auth, { wanted: agent, shown: shown?.agent, changed: accountsChanged })
   if (shown && shown.connectionId !== candidates.acting?.connectionId) throw accountsChanged()
-  if (account?.status !== 'connected') throw refuse('not_signed_in', 'Connect Claude Code in your account settings first.')
-  // Until someone has looked at how it went, it is not known whose sign-in is there.
-  if (account.signInId) throw refuse('not_signed_in', 'A sign-in to Claude Code was begun. Finish it or clear it away in your account settings first.')
-  if (account.expiresAt && account.expiresAt.getTime() < Date.now() + USUAL_RUN_MS) {
-    throw refuse('expires_soon', 'Your sign-in to Claude Code ends before the work could be done. Connect it again first.')
-  }
+  const account = mustBeReady()
 
   const { acting, usable, leftOut } = await readUsable(auth, candidates)
   // Recompute at start: the prompt binds the disclosure to the exact input the starter confirms.
   const choices = await someAtOnce(usable, (one) => previewRepository(auth, one, usable.length === 1, !shown))
-  const { input, authors } = await promptFor(db, issue, choices, note)
-  return { issue, account, acting, usable, choices, leftOut, input, authors }
+  const { input, authors } = await promptFor(db, issue, choices, note, name)
+  return { issue, agent: name, account, acting, usable, choices, leftOut, input, authors }
 }
 
 /** What a run would be sent, and everything else its starter agrees to. */
 export async function previewRun(auth: Auth, wanted: Wanted) {
-  const { input, authors, choices, leftOut, account, acting } = await prepare(auth, wanted)
+  const { input, authors, choices, leftOut, agent, account, acting } = await prepare(auth, wanted)
   // While the person reads. Without this, the test could hold up the start.
   void runner.prepare().catch(() => {})
   const [settings] = await db
@@ -235,7 +227,7 @@ export async function previewRun(auth: Auth, wanted: Wanted) {
     leftOut,
     /** Whether opening a private one ends publishing to public ones. */
     keepsPrivateApart: !settings?.allowPrivateToPublic,
-    ...accountsShown(auth, account, acting),
+    ...(await accountsShown(auth, agent, account, acting)),
     /** Another agent then reviews its drafts with the same accounts. To be sent back with the start, which agrees to that. */
     reviewsDrafts: settings?.reviewDrafts ?? false,
     usualMinutes: USUAL_RUN_MS / 60_000,
@@ -257,13 +249,17 @@ async function previewRepository(auth: Auth, { repository, integration, host, na
 }
 
 /** Whose accounts a run would use, for the person to agree to. */
-export const accountsShown = (auth: Auth, account: Prepared['account'], acting: Prepared['acting']) => ({
+export const accountsShown = async (auth: Auth, agent: AgentName, account: Prepared['account'], acting: Prepared['acting']) => ({
   /** Whose name its pushes and pull requests carry. */
   account: acting.name,
-  /** The kind of Claude account, as Claude Code names it. */
-  claudeKind: account.kind,
+  /** The program that would do it, which decides what it is sent. */
+  agent,
+  /** What else there is to choose. */
+  agents: await agentChoices(auth.user.id),
+  /** The kind of account, as that program names it. */
+  agentKind: account.kind,
   /** To be sent back with the start. */
-  accounts: { claude: claudeRevision(auth.user.id, account), connectionId: acting.connectionId } satisfies RunAccounts,
+  accounts: { agent: accountRevision(auth.user.id, agent, account), connectionId: acting.connectionId } satisfies RunAccounts,
 })
 
 const letters = 'abcdefghijkmnpqrstuvwxyz23456789'
@@ -281,7 +277,7 @@ export const findByRequest = async (auth: Auth, requestId: string) => {
  */
 export async function startRun(
   auth: Auth,
-  { input, requestId, accounts, reviewsDrafts, ...wanted }: Wanted & { input: string; requestId: string; accounts: RunAccounts; reviewsDrafts: boolean },
+  { input, requestId, accounts, reviewsDrafts, model, ...wanted }: Wanted & Choice & { input: string; requestId: string; accounts: RunAccounts; reviewsDrafts: boolean },
 ): Promise<Run> {
   requirePerson(auth)
   const earlier = await findByRequest(auth, requestId)
@@ -310,6 +306,8 @@ export async function startRun(
         connectionId: acting.connectionId,
         accountId: account.id,
         accountRevision: account.revision,
+        agent: wanted.agent,
+        model,
         input,
         reviewsDrafts,
         offeredPrivate: ready.choices.some(({ isPrivate }) => isPrivate),
@@ -351,7 +349,7 @@ export async function startRun(
 export const saveRun = (
   auth: Auth,
   { repository, account, acting, seen }: Pick<Prepared, 'repository' | 'account' | 'acting' | 'seen'>,
-  values: Pick<typeof agentRuns.$inferInsert, 'issueId' | 'issueKey' | 'input' | 'branchPrefix' | 'followsId' | 'followsPullNumber' | 'openedPrivateAt' | 'offeredPrivate'> & { requestId: string },
+  values: Pick<typeof agentRuns.$inferInsert, 'agent' | 'model' | 'issueId' | 'issueKey' | 'input' | 'branchPrefix' | 'followsId' | 'followsPullNumber' | 'openedPrivateAt' | 'offeredPrivate'> & { requestId: string },
   from: { baseBranch: string; baseSha?: string | null },
   also: (tx: Transaction, runRepositoryId: string) => Promise<void>,
   makeDraft?: () => Promise<void>,
@@ -527,6 +525,8 @@ export async function showRun(auth: Auth, id: string) {
     /** The issue's key, or `#12` for a review. */
     issueKey: run.issueKey,
     review: run.kind === 'review' ? await aboutReview(run) : null,
+    /** The program that does it, and the model if one was chosen. */
+    agent: { name: run.agent, title: titleOf(run.agent), model: run.model },
     state: run.state,
     /** While it is prepared: null until the repository is being fetched, and `work` once that is done. */
     stage: run.state === 'preparing' ? run.stage : null,

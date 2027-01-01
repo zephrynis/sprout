@@ -14,15 +14,15 @@ import { agentReviews, agentRunBranches, agentRunRepositories, agentRuns, agentS
 import { actionsEnabled } from '../pulls/acting.ts'
 import { type FoundPull, findPull } from '../pulls/reading.ts'
 import type { Run } from './claim.ts'
-import { claudeRevision } from './identity.ts'
+import type { AgentName } from './programs.ts'
 import { runner, runnerInstalled } from './runner.ts'
-import { type RunAccounts, USUAL_RUN_MS, findByRequest, holdAccounts, isActive, prepareAccounts, refuse, requireRunner, showRun } from './runs.ts'
+import { type Choice, type RunAccounts, USUAL_RUN_MS, accountsShown, findByRequest, holdAccounts, isActive, prepareAccounts, refuse, requireRunner, showRun } from './runs.ts'
 import { shownToAgents } from './usable.ts'
 
 /** The name under which the runner fetches the commit. It is no branch at the host. */
 export const branchFor = (number: number) => `pull/${number}`
 
-interface NewReview extends Pick<Run, 'workspaceId' | 'starterId' | 'connectionId' | 'accountId' | 'accountRevision' | 'requestId'> {
+interface NewReview extends Pick<Run, 'workspaceId' | 'starterId' | 'connectionId' | 'accountId' | 'accountRevision' | 'agent' | 'model' | 'requestId'> {
   repository: Pick<typeof agentRunRepositories.$inferInsert, 'repositoryId' | 'integrationId' | 'hostId' | 'name' | 'visibility'>
   number: number
   isAutomatic: boolean
@@ -56,11 +56,11 @@ async function queueReview(tx: Transaction, { repository, number, isAutomatic, .
 // Asking for one
 
 /** Everything a review needs, checked as the person who asks for it. */
-async function prepare(auth: Auth, pullRequestId: string, shown?: RunAccounts) {
+async function prepare(auth: Auth, pullRequestId: string, wanted?: AgentName, shown?: RunAccounts) {
   const found = await findPull(auth, pullRequestId)
   const { pull, repository, integration } = found
   requireRunner(auth)
-  const { host, provider, account, acting } = await prepareAccounts(auth, found, shown)
+  const { host, provider, agent, account, acting } = await prepareAccounts(auth, found, { wanted }, shown)
   if (!provider.code?.reviewing) throw refuse('not_supported', `Agents cannot review at ${integration.name} yet.`)
   if (!actionsEnabled(integration)) {
     throw refuse('actions_off', `An administrator has turned off changing pull requests at ${integration.name} from Sprout, and a review is posted there.`)
@@ -68,36 +68,35 @@ async function prepare(auth: Auth, pullRequestId: string, shown?: RunAccounts) {
   if (!isOpen(found)) throw refuse('not_open', 'This pull request is no longer open.')
   // As themselves, so that nobody gets an agent to read what they cannot.
   const seen = await actAs(auth, integration, repository.id, (actor) => host.repository(actor, repository), acting?.connectionId).catch(asApiError)
-  return { pull, repository, account, acting, seen }
+  return { pull, repository, agent, account, acting, seen }
 }
 
 const isOpen = ({ pull }: Pick<FoundPull, 'pull'>) => pull.state === 'open' || pull.state === 'draft'
 
 /** What someone agrees to when they ask for a review. */
-export async function previewReview(auth: Auth, pullRequestId: string) {
-  const { account, acting, seen } = await prepare(auth, pullRequestId)
+export async function previewReview(auth: Auth, pullRequestId: string, wanted?: AgentName) {
+  const { agent, account, acting, seen } = await prepare(auth, pullRequestId, wanted)
   void runner.prepare().catch(() => {})
   return {
     repository: seen.name,
-    /** Whose name the review carries. */
-    account: acting.name,
-    claudeKind: account.kind,
-    /** To be sent back with the start. */
-    accounts: { claude: claudeRevision(auth.user.id, account), connectionId: acting.connectionId } satisfies RunAccounts,
+    ...(await accountsShown(auth, agent, account, acting)),
     usualMinutes: USUAL_RUN_MS / 60_000,
   }
 }
 
-export async function startReview(auth: Auth, { pullRequestId, requestId, accounts }: { pullRequestId: string; requestId: string; accounts: RunAccounts }): Promise<Run> {
+export async function startReview(
+  auth: Auth,
+  { pullRequestId, requestId, accounts, agent, model }: Choice & { pullRequestId: string; requestId: string; accounts: RunAccounts },
+): Promise<Run> {
   const earlier = await findByRequest(auth, requestId)
   if (earlier) return earlier
-  const { pull, repository, account, acting, seen } = await prepare(auth, pullRequestId, accounts)
+  const { pull, repository, account, acting, seen } = await prepare(auth, pullRequestId, agent, accounts)
   const run = await db.transaction(async (tx) => {
     await holdAccounts(tx, auth, account, acting)
     return queueReview(tx, {
       ...{ workspaceId: auth.workspace.id, starterId: auth.user.id, connectionId: acting.connectionId, accountId: account.id, accountRevision: account.revision },
       repository: { repositoryId: repository.id, integrationId: repository.integrationId, hostId: repository.hostId, name: seen.name, visibility: seen.visibility },
-      ...{ requestId, number: pull.number, isAutomatic: false },
+      ...{ requestId, agent, model, number: pull.number, isAutomatic: false },
     })
   })
   // The other press was a moment faster, or someone else was.
@@ -121,12 +120,12 @@ export async function reviewDraftsOf(tx: Transaction, run: Run) {
     .innerJoin(agentRunRepositories, eq(agentRunRepositories.id, agentRunBranches.runRepositoryId))
     .where(and(eq(agentRunRepositories.runId, run.id), isNotNull(agentRunRepositories.repositoryId), isNotNull(agentRunBranches.pullRequestNumber)))
     .orderBy(asc(agentRunBranches.createdAt), asc(agentRunBranches.id))
-  const { workspaceId, starterId, connectionId, accountId, accountRevision } = run
+  const { workspaceId, starterId, connectionId, accountId, accountRevision, agent, model } = run
   const now = Date.now()
   for (const [i, { repository, number }] of drafts.entries()) {
     const { repositoryId, integrationId, hostId, name, visibility } = repository
     await queueReview(tx, {
-      ...{ workspaceId, starterId, connectionId, accountId, accountRevision, requestId: randomUUID() },
+      ...{ workspaceId, starterId, connectionId, accountId, accountRevision, agent, model, requestId: randomUUID() },
       repository: { repositoryId, integrationId, hostId, name, visibility },
       number: number!,
       isAutomatic: true,

@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import type { KubernetesRunner } from '../kubernetes/kubernetes.ts'
 import type { RunId } from '../runner.ts'
+import { withAgentPrograms } from './agents.ts'
 import { type World, connect, createWorld, ended, say, signInCode, skip, until, work } from './kubernetes/world.ts'
 
 interface PodSpec {
@@ -237,7 +238,6 @@ describe('isolation in Kubernetes', { skip }, () => {
     })
 
     test('cannot leave in its first moments either', async () => {
-      const { programs } = world.config
       const [apiHost, apiPort] = world.clusterApi.split(':')
       const tries = [
         ['connect', '1.1.1.1', '443'],
@@ -247,7 +247,7 @@ describe('isolation in Kubernetes', { skip }, () => {
       // The runner that watches the other runs has to stay the only one in this namespace.
       await runner.close()
       const command = attackCommand(tries)
-      runner = await world.open({ programs: { ...programs, agent: { ...programs.agent, command } } })
+      runner = await world.open(withAgentPrograms(world.config, { agent: { ...world.config.agents.claude.programs.agent, command } }))
       const early = await work(runner, [])
       await ended(runner, early)
       const printed = await world.inside(['logs', await only(early, 'agent'), '-c', 'main'])

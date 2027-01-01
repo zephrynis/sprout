@@ -5,7 +5,6 @@
  */
 import type { MiddlewareHandler } from 'hono'
 import type { AppEnv, Auth } from '../auth.ts'
-import type { agentAccounts } from '../db/schema.ts'
 import { ApiError } from '../http.ts'
 
 export const VIEWER_HEADER = 'X-Sprout-Viewer'
@@ -35,7 +34,3 @@ export const requireShownViewer: MiddlewareHandler<AppEnv> = async (c, next) => 
   if (!c.req.header(VIEWER_HEADER)) throw new ApiError(400, 'invalid_request', `${VIEWER_HEADER}: Required`)
   await next()
 }
-
-/** Whose sign-in to Claude Code it is, and how often that has changed. See `revision` in the schema. */
-export const claudeRevision = (userId: string, account: Pick<typeof agentAccounts.$inferSelect, 'revision'> | null | undefined) =>
-  `${userId}.${account?.revision ?? 0}`

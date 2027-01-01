@@ -1,18 +1,18 @@
 /**
- * A person's own sign-in to Claude Code. The program signs in with Anthropic itself, in a
+ * A person's own sign-in to Claude Code or Codex. The program signs in with its maker itself, in a
  * container, and keeps the credential in a volume that Sprout never reads. This passes on what the
- * program prints and the code the person pastes, and stores neither.
+ * program prints and the code or key the person pastes, and stores neither.
  */
 import { and, eq, gt, isNull, lt, or, sql } from 'drizzle-orm'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
 import { stopPendingStarts } from '../agents/account-change.ts'
-import { claudeRevision as revisionOf } from '../agents/identity.ts'
+import { type AgentName, PROGRAMS, accountRevision as revisionOf, agentName, installedAgents } from '../agents/programs.ts'
 import { RunnerRefusal, TIMEOUT_MS, runner, runnerInstalled } from '../agents/runner.ts'
 import { type AppEnv, requireSession } from '../auth.ts'
 import { db } from '../db/client.ts'
 import { agentAccounts } from '../db/schema.ts'
-import { ApiError, jsonBody } from '../http.ts'
+import { ApiError, jsonBody, notFound } from '../http.ts'
 import { LIMITS, countAttempt } from '../rate-limit.ts'
 
 /**
@@ -20,11 +20,11 @@ import { LIMITS, countAttempt } from '../rate-limit.ts'
  * is part of it because a tab can outlive its session. What it asks for then comes with the cookie of
  * whoever signed in after that, whose account can have changed just as often.
  */
-const revision = z.string().regex(/^[\da-f-]{36}\.\d+$/, 'Must be the revision that was shown')
+const revision = z.string().regex(/^[\da-f-]{36}\.([a-z]+\.)?\d+$/, 'Must be the revision that was shown')
 const startBody = z.object({
   revision,
-  /** A Claude plan, or API billing through Anthropic's Console. */
-  method: z.enum(['subscription', 'console']),
+  /** A plan, or API billing: through Anthropic's Console, or with a key of OpenAI's API. */
+  method: z.enum(['subscription', 'console', 'api_key']),
 })
 const codeBody = z.object({
   revision,
@@ -37,9 +37,14 @@ const codeBody = z.object({
 })
 const cancelBody = z.object({ revision })
 
-const provider = 'claude'
+/** Which program the address is about. */
+function agentOf(c: Context<AppEnv>) {
+  const { success, data } = agentName.safeParse(c.req.param('agent'))
+  if (!success) throw notFound('Program')
+  return data
+}
 
-async function find(userId: string) {
+async function find(userId: string, provider: AgentName) {
   const [account] = await db
     .select()
     .from(agentAccounts)
@@ -105,8 +110,8 @@ async function alone<T>(
  * a sign-in that the person did not see there. Only means something while the account is claimed, or
  * if what follows names the attempt.
  */
-function mustBeShown(userId: string, account: Account | null, shown: string) {
-  if (revisionOf(userId, account) !== shown) throw new ApiError(409, 'conflict', CHANGED)
+function mustBeShown(userId: string, agent: AgentName, account: Account | null, shown: string) {
+  if (revisionOf(userId, agent, account) !== shown) throw new ApiError(409, 'conflict', CHANGED)
 }
 
 /** For every change to what the page shows and acts on. See the column. */
@@ -156,16 +161,17 @@ async function readAttempt(signInId: string, volumeId: string) {
 /** Claims the account and hands over the attempt that the page showed, with how it is going now. */
 async function withAttempt(
   userId: string,
+  agent: AgentName,
   shown: string,
   work: (signInId: string, attempt: Awaited<ReturnType<typeof readAttempt>>) => Promise<void>,
 ) {
-  const account = await find(userId)
+  const account = await find(userId, agent)
   if (!account) {
-    mustBeShown(userId, account, shown)
+    mustBeShown(userId, agent, account, shown)
     throw new ApiError(409, 'conflict', ENDED)
   }
   await alone(account.id, async (_save, current) => {
-    mustBeShown(userId, current, shown)
+    mustBeShown(userId, agent, current, shown)
     const { signInId, volumeId } = current
     if (!signInId) throw new ApiError(409, 'conflict', ENDED)
     await work(signInId, await readAttempt(signInId, volumeId))
@@ -173,8 +179,16 @@ async function withAttempt(
 }
 
 async function overview(userId: string) {
-  if (!runnerInstalled()) return { installed: false, claude: null }
-  let account = await find(userId)
+  if (!runnerInstalled()) return { installed: false, claude: null, codex: null }
+  const installed = (await installedAgents()).map(({ name }) => name)
+  const [claude, codex] = await Promise.all(agentName.options.map((agent) => overviewOf(userId, agent, installed.includes(agent))))
+  return { installed: true, claude, codex }
+}
+
+/** Null if there is no such program here, and nothing left of one either. */
+async function overviewOf(userId: string, agent: AgentName, isInstalled: boolean) {
+  let account = await find(userId, agent)
+  if (!isInstalled && !account?.signInId && (account?.status ?? 'disconnected') === 'disconnected') return null
   let signIn: { id: string; state: string; output: string } | null = null
   // Again if that attempt is over, because by then another page can have started the next one. The
   // revision must never be newer than what is shown with it.
@@ -182,19 +196,16 @@ async function overview(userId: string) {
     const { signInId, volumeId } = account
     const attempt = await readAttempt(signInId, volumeId)
     if (attempt) signIn = { id: signInId, ...attempt }
-    else account = await find(userId)
+    else account = await find(userId, agent)
   }
   // Signing in is likely to come next, and would have to wait for this.
   if (account?.status !== 'connected' && !signIn) void runner.prepare().catch(() => {})
   return {
-    installed: true,
-    claude: {
-      revision: revisionOf(userId, account),
-      status: account?.status ?? 'disconnected',
-      kind: account?.kind ?? null,
-      expiresAt: account?.expiresAt ?? null,
-      signIn,
-    },
+    revision: revisionOf(userId, agent, account),
+    status: account?.status ?? 'disconnected',
+    kind: account?.kind ?? null,
+    expiresAt: account?.expiresAt ?? null,
+    signIn,
   }
 }
 
@@ -224,20 +235,24 @@ export const agentAccountRoutes = new Hono<AppEnv>()
 
   .get('/', async (c) => c.json(await overview(c.var.auth.user.id)))
 
-  /** Starts Claude Code's sign-in. What it prints then comes with `GET /`. */
-  .post('/claude/sign-in', jsonBody(startBody), async (c) => {
+  /** Starts the program's sign-in. What it prints then comes with `GET /`. */
+  .post('/:agent/sign-in', jsonBody(startBody), async (c) => {
     const userId = c.var.auth.user.id
+    const agent = agentOf(c)
     countAttempt(c, LIMITS.agentSignInPerUser, userId)
-    await db.insert(agentAccounts).values({ userId, provider }).onConflictDoNothing()
-    const { id, volumeId } = (await find(userId))!
     const { method, revision: shown } = c.req.valid('json')
+    const { title, methods } = PROGRAMS[agent]
+    if (!methods.includes(method)) throw new ApiError(400, 'invalid_request', `method: ${title} has no such way to sign in`)
+    if (!(await installedAgents()).some(({ name }) => name === agent)) throw new ApiError(404, 'agents_not_installed', `${title} is not installed here.`)
+    await db.insert(agentAccounts).values({ userId, provider: agent }).onConflictDoNothing()
+    const { id, volumeId } = (await find(userId, agent))!
     await alone(id, async (save, current, noStarts) => {
       // Another page may have connected an account, which signing in again would replace.
-      mustBeShown(userId, current, shown)
+      mustBeShown(userId, agent, current, shown)
       await noStarts()
       const signInId = await relay(
-        runner.startSignIn(volumeId, method),
-        'Claude Code is busy with this account: a run is using it, or a sign-in is under way. One that nobody finishes ends after 10 minutes.',
+        runner.startSignIn(volumeId, method, agent),
+        `${title} is busy with this account: a run is using it, or a sign-in is under way. One that nobody finishes ends after 10 minutes.`,
       )
       await save({ signInId })
     })
@@ -245,15 +260,16 @@ export const agentAccountRoutes = new Hono<AppEnv>()
   })
 
   /**
-   * Hands the code to Claude Code. It is not stored, logged or sent back. This does not claim the
+   * Hands the code, or the key, to the program. It is not stored, logged or sent back. This does not claim the
    * account: the runner is told which attempt the code is for, and refuses if that has been replaced.
    */
-  .post('/claude/sign-in/code', jsonBody(codeBody), async (c) => {
+  .post('/:agent/sign-in/code', jsonBody(codeBody), async (c) => {
     const userId = c.var.auth.user.id
+    const agent = agentOf(c)
     countAttempt(c, LIMITS.agentCodePerUser, userId)
     const { code, revision: shown } = c.req.valid('json')
-    const account = await find(userId)
-    mustBeShown(userId, account, shown)
+    const account = await find(userId, agent)
+    mustBeShown(userId, agent, account, shown)
     if (!account?.signInId) throw new ApiError(409, 'conflict', ENDED)
     await relay(runner.enterCode(account.signInId, code), ENDED)
     return c.body(null, 204)
@@ -264,9 +280,10 @@ export const agentAccountRoutes = new Hono<AppEnv>()
    * does an attempt that fails by itself, so this never clears away one that has ended: the person
    * may not have seen that yet.
    */
-  .post('/claude/sign-in/cancel', jsonBody(cancelBody), async (c) => {
+  .post('/:agent/sign-in/cancel', jsonBody(cancelBody), async (c) => {
     const userId = c.var.auth.user.id
-    await withAttempt(userId, c.req.valid('json').revision, async (signInId, attempt) => {
+    const agent = agentOf(c)
+    await withAttempt(userId, agent, c.req.valid('json').revision, async (signInId, attempt) => {
       // It has just succeeded, or nothing came of it. The answer shows which.
       if (!attempt) return
       if (attempt.state !== 'waiting') throw new ApiError(409, 'conflict', CHANGED)
@@ -281,26 +298,28 @@ export const agentAccountRoutes = new Hono<AppEnv>()
    * Clears away an attempt that has ended, and never cancels one. One that may have left a sign-in
    * behind stays until that is known or the account is removed.
    */
-  .delete('/claude/sign-in', async (c) => {
+  .delete('/:agent/sign-in', async (c) => {
     const userId = c.var.auth.user.id
-    await withAttempt(userId, shownRevision(c), async (signInId, attempt) => {
+    const agent = agentOf(c)
+    await withAttempt(userId, agent, shownRevision(c), async (signInId, attempt) => {
       if (attempt?.state === 'waiting') throw new ApiError(409, 'conflict', 'This sign-in is still under way. Cancel it first.')
       if (attempt && attempt.state !== 'unknown') await endAttempt(signInId)
     })
     return c.json(await overview(userId))
   })
 
-  /** Signs out and deletes the volume. Answers with what Claude Code said about it. */
-  .delete('/claude', async (c) => {
+  /** Signs out and deletes the volume. Answers with what the program said about it. */
+  .delete('/:agent', async (c) => {
     const userId = c.var.auth.user.id
+    const agent = agentOf(c)
     const shown = shownRevision(c)
-    const account = await find(userId)
+    const account = await find(userId, agent)
     if (!account) {
-      mustBeShown(userId, account, shown)
+      mustBeShown(userId, agent, account, shown)
       return c.json({ output: '' })
     }
     return alone(account.id, async (save, current, noStarts) => {
-      mustBeShown(userId, current, shown)
+      mustBeShown(userId, agent, current, shown)
       await noStarts()
       const { output } = await relay(runner.removeAccount(account.volumeId), 'A run is using this account. Stop it first.')
       await save({ status: 'disconnected', kind: null, expiresAt: null, signInId: null })

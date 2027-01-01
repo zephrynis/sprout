@@ -16,6 +16,7 @@ import { type Program, defaultDockerLimits } from '../../docker/docker.ts'
 import type { AgentStep } from '../../fake.ts'
 import { type KubernetesConfig, KubernetesRunner } from '../../kubernetes/kubernetes.ts'
 import { type FetchInput, type RunId, type Runner, defaultLimits } from '../../runner.ts'
+import { standInAgent } from '../agents.ts'
 
 const execute = promisify(execFile)
 const folder = (path: string) => fileURLToPath(new URL(path, import.meta.url))
@@ -130,26 +131,15 @@ export async function createWorld() {
     storage: { work: '100Mi', clean: '100Mi', account: '10Mi' },
     pods: {},
     gatewayImage: images.gateway,
+    agents: { claude: standInAgent(standIn) },
     programs: {
-      signIn: { subscription: standIn('signIn'), console: standIn('signIn') },
-      account: standIn('account'),
-      signOut: standIn('signOut'),
-      clear: standIn('clear'),
       changes: standIn('changes'),
       check: standIn('check'),
       fetch: standIn('fetch'),
       push: standIn('push'),
-      agent: standIn('agent'),
       tools: standIn('tools'),
     },
-    agentReader: () => (line) => {
-      try {
-        return [JSON.parse(line)]
-      } catch {
-        return []
-      }
-    },
-    hosts: { agent: ['agent.test:443'], tools: ['tools.test:443', 'private.test:443', 'localhost:8080'] },
+    hosts: { tools: ['tools.test:443', 'private.test:443', 'localhost:8080'] },
     privateHosts: ['agent.test:443', 'tools.test:443', 'code.test:443'],
     openInternet: true,
     blockedAddresses: [],

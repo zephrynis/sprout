@@ -102,6 +102,6 @@ Images are published to the GitHub Container Registry by the [Images workflow](.
 
 - `ghcr.io/zephrynis/sprout-web`
 - `ghcr.io/zephrynis/sprout-api`
-- `ghcr.io/zephrynis/sprout-runner`, `sprout-agents-gateway`, `sprout-agents-git` and `sprout-agents-tools`, which only [agents on Kubernetes](agents-kubernetes.md) need. The image with Claude Code is not published: you build it.
+- `ghcr.io/zephrynis/sprout-runner`, `sprout-agents-gateway`, `sprout-agents-git` and `sprout-agents-tools`, which only [agents on Kubernetes](agents-kubernetes.md) need. The images with Claude Code and Codex are not published: you build them.
 
 Every push to `main` publishes the tags `main` and `sha-<commit>`. A version tag such as `v0.1.0` publishes `0.1.0`, `0.1` and `latest`.

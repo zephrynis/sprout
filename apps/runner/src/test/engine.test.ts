@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { type DockerConfig, DockerRunner, defaultDockerLimits } from '../docker/docker.ts'
 import { type LogLine, printsTooMuch, readEntries, readLines } from '../docker/engine.ts'
+import { claudeAgent } from '../programs.ts'
 import { defaultLimits } from '../runner.ts'
 
 /** One entry as Docker sends it. */
@@ -127,9 +128,9 @@ test('nothing starts on a Docker Engine before 28, or one that does not say what
       name: id,
       socketPath,
       gatewayImage: 'none',
-      programs: { signIn: { subscription: program, console: program }, account: program, signOut: program, clear: program, changes: program, fetch: program, check: program, push: program, agent: program, tools: program },
-      agentReader: () => () => [],
-      hosts: { agent: [], tools: [] },
+      agents: { claude: claudeAgent('none') },
+      programs: { changes: program, fetch: program, check: program, push: program, tools: program },
+      hosts: { tools: [] },
       privateHosts: [],
       openInternet: true,
       blockedAddresses: [],

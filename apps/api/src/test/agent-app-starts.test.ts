@@ -8,7 +8,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import { after, before, beforeEach, describe, test } from 'node:test'
 import { Client as McpClient, type ElicitResult, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
-import { eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { type AgentStep, FakeRunner, FakeWorld, fakeSignInCode } from '../../../runner/src/fake.ts'
 import type { AllowedPush, RequestId, RunId, Stage, StageInput } from '../../../runner/src/runner.ts'
 import { createRunnerServer } from '../../../runner/src/server.ts'
@@ -18,7 +18,7 @@ import { type Setup, ada, addMember, ben, pullRow, setUp, sync } from './pull-re
 
 const { app } = await import('../app.ts')
 const { db } = await import('../db/client.ts')
-const { agentRunPreviews, agentRuns, integrations, pullRequests } = await import('../db/schema.ts')
+const { agentAccounts, agentRunPreviews, agentRuns, integrations, pullRequests } = await import('../db/schema.ts')
 const { sealIntegration } = await import('../connections/credentials.ts')
 const { limitsForTests } = await import('../rate-limit.ts')
 const { lookAtRuns } = await import('../agents/worker.ts')
@@ -255,7 +255,7 @@ describe('starting an agent on an issue from an app', () => {
     assert.equal(error, null)
     // The person was asked by Sprout, in the words of the preview.
     assert.deepEqual(mcp.questions, [shown.summary])
-    for (const part of [key, 'Greet people', 'ada at the code host', 'your Claude account', 'up to 60 minutes', 'acme/website (public)', 'open draft pull requests', 'Automatic review: off', '> Keep it short.']) {
+    for (const part of [key, 'Greet people', 'ada at the code host', 'Agent: Claude Code.', 'your Claude Code account', 'up to 60 minutes', 'acme/website (public)', 'open draft pull requests', 'Automatic review: off', '> Keep it short.']) {
       assert.ok(shown.summary.includes(part), `${part}: ${shown.summary}`)
     }
     assert.deepEqual([data.state, data.about, data.startedBy, data.link], ['queued', key, 'Ada', `http://sprout.test/runs/${data.runId}`])
@@ -300,6 +300,39 @@ describe('starting an agent on an issue from an app', () => {
     assert.equal((await mcp.call('start_agent_run', { previewId })).data.state, 'done')
     assert.equal((await runs()).length, 1)
   })
+})
+
+test('names Codex where that would do it, and starts what it named', async () => {
+  const { revision } = (await adaClient.get('/account/agents')).body.codex
+  const begun = await adaClient.post('/account/agents/codex/sign-in', { method: 'subscription', revision })
+  await adaClient.post('/account/agents/codex/sign-in/code', { code: fakeSignInCode, revision: begun.body.codex.revision })
+  assert.equal((await adaClient.get('/account/agents')).body.codex.status, 'connected')
+  const claude = and(eq(agentAccounts.userId, adaId), eq(agentAccounts.provider, 'claude'))
+  await db.update(agentAccounts).set({ status: 'expired' }).where(claude)
+  try {
+    const mcp = await adasApp()
+    const shown = await previewed(mcp, 'preview_agent_run', { key: await newIssue() })
+    assert.match(shown.summary, /Agent: Codex\.\n\n.*your Codex account/)
+    assert.doesNotMatch(shown.summary, /Claude/)
+    const { data } = await mcp.call('start_agent_run', { previewId: shown.previewId })
+    assert.equal((await row(data.runId)).agent, 'codex')
+    const { id: pullRequestId } = await opensPull(data.runId)
+
+    const review = await previewed(mcp, 'preview_agent_review', { id: pullRequestId })
+    assert.match(review.summary, /Agent: Codex\./)
+    assert.equal((await row((await mcp.call('start_agent_run', { previewId: review.previewId })).data.runId)).agent, 'codex')
+
+    // A follow-up goes on with the program and the model of the run before, also if there is another program.
+    await db.update(agentAccounts).set({ status: 'connected' }).where(claude)
+    await db.update(agentRuns).set({ model: 'gpt-6.2-sol' }).where(eq(agentRuns.id, data.runId))
+    const followUp = await previewed(mcp, 'preview_agent_follow_up', { id: pullRequestId, instructions: 'Go on.' })
+    assert.match(followUp.summary, /Agent: Codex, with the model gpt-6\.2-sol\./)
+    const { data: next } = await mcp.call('start_agent_run', { previewId: followUp.previewId })
+    const { agent, model } = await row(next.runId)
+    assert.deepEqual([agent, model], ['codex', 'gpt-6.2-sol'])
+  } finally {
+    await db.update(agentAccounts).set({ status: 'connected' }).where(claude)
+  }
 })
 
 describe('the answer of the person', () => {

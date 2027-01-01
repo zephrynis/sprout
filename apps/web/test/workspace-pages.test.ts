@@ -86,7 +86,7 @@ const detail = (id: string, more = {}) => {
 }
 const ref = (id: string, title = `Issue ${id}`) => ({ id, key: `ENG-${id}`, title, status: 'todo' })
 const run = (more = {}) => ({
-  id: 'r', kind: 'work', issueKey: 'ENG-1', review: null, issue: { key: 'ENG-1', title: 'Issue 1' }, state: 'working', stage: null, isStopping: false, starter: { id: 'ada', name: 'Ada' }, endReason: null, needs: null, canManage: true,
+  id: 'r', kind: 'work', issueKey: 'ENG-1', review: null, agent: { name: 'claude', title: 'Claude Code', model: null }, issue: { key: 'ENG-1', title: 'Issue 1' }, state: 'working', stage: null, isStopping: false, starter: { id: 'ada', name: 'Ada' }, endReason: null, needs: null, canManage: true,
   hasUnclearPush: false, warnings: [], canPublish: true, usualMinutes: 60, follows: null, canOpen: 0, repositories: [{ id: 'web', name: 'acme/web', isPrivate: false, pullRequests: [] }], createdAt: day(1), startedAt: day(1), endedAt: null, ...more,
 })
 const change = (data: object) => {

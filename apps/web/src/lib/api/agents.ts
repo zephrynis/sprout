@@ -2,7 +2,7 @@
 import { type QueryClient, type QueryState, queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { PullRequestRef, PullRequestState } from '@/lib/types'
 import { useViewer, viewerIn } from '@/lib/session'
-import { ApiError, request } from './client'
+import { type AgentName, ApiError, request } from './client'
 import type { AgentVerdict } from './pull-requests'
 
 const segment = encodeURIComponent
@@ -41,6 +41,8 @@ export interface AgentRun {
   /** The issue's key, or `#12` for a review. */
   issueKey: string
   review: RunReview | null
+  /** The program that does it, and the model if someone chose one. */
+  agent: { name: AgentName; title: string; model: string | null }
   /** Null once it was deleted. */
   issue: { key: string; title: string } | null
   state: RunState
@@ -87,12 +89,19 @@ export interface PullReviews {
   run: AgentRun | null
 }
 
-export interface ReviewPreview {
+/** A program that is installed. */
+export interface AgentOption {
+  name: AgentName
+  title: string
+  isConnected: boolean
+  /** To suggest. Others can be named, too. */
+  models: string[]
+}
+
+export interface ReviewPreview extends Pick<RunPreview, 'agent' | 'agents' | 'agentKind' | 'accounts'> {
   repository: string
   /** The person's account at the code host, which the review carries the name of. */
   account: string
-  claudeKind: string | null
-  accounts: { claude: string; connectionId: string }
   usualMinutes: number
 }
 
@@ -125,10 +134,13 @@ export interface RunPreview {
   keepsPrivateApart: boolean
   /** The person's account at the code host. */
   account: string
-  /** The kind of Claude account, e.g. "Claude Max". */
-  claudeKind: string | null
+  /** The program that would do it. What is sent depends on it. */
+  agent: AgentName
+  agents: AgentOption[]
+  /** The kind of account, e.g. "Claude Max". */
+  agentKind: string | null
   /** Exactly which accounts these are. Sent back with the start, which is refused if they have changed. */
-  accounts: { claude: string; connectionId: string }
+  accounts: { agent: string; connectionId: string }
   /** Another agent reviews its drafts, with the same accounts. Sent back with the start, which agrees to it. */
   reviewsDrafts: boolean
   usualMinutes: number
@@ -151,7 +163,9 @@ export interface FollowUpPart {
   text: string
 }
 
-export interface FollowUpPreview extends Pick<RunPreview, 'beforeNote' | 'account' | 'claudeKind' | 'accounts' | 'usualMinutes'> {
+export interface FollowUpPreview extends Pick<RunPreview, 'beforeNote' | 'account' | 'agent' | 'agents' | 'agentKind' | 'accounts' | 'usualMinutes'> {
+  /** That of the last run, if the same program goes on. */
+  model: string | null
   repository: string
   branch: string
   protection: Protection
@@ -242,30 +256,33 @@ type Switches = Pick<AgentSettings, 'enabled' | 'allowPrivateToPublic' | 'allowW
 /** Every request names whom the page shows (see `useViewer`), and is refused if that is not who is signed in. */
 const as = (viewer: string) => ({ 'X-Sprout-Viewer': viewer })
 
+/** `model` can be empty: the program then chooses. */
+type Choice = { agent: AgentName; model: string }
+
 export const agentsApi = {
   forIssue: (issueKey: string, viewer: string) =>
     request<IssueAgents>('GET', `/agents/runs?issueKey=${segment(issueKey)}`, undefined, as(viewer)),
-  preview: (input: { issueKey: string }, viewer: string) =>
+  preview: (input: { issueKey: string; agent?: AgentName }, viewer: string) =>
     request<RunPreview>('POST', '/agents/runs/preview', input, as(viewer)),
   start: ({
     viewer,
     ...input
-  }: { viewer: string; issueKey: string; note: string; input: string; requestId: string } & Pick<RunPreview, 'accounts' | 'reviewsDrafts'>) =>
+  }: { viewer: string; issueKey: string; note: string; input: string; requestId: string } & Choice & Pick<RunPreview, 'accounts' | 'reviewsDrafts'>) =>
     request<AgentRun>('POST', '/agents/runs', input, as(viewer)),
   reviewsOf: (pullRequestId: string, viewer: string) =>
     request<PullReviews>('GET', `/agents/reviews?pullRequestId=${segment(pullRequestId)}`, undefined, as(viewer)),
-  previewReview: (pullRequestId: string, viewer: string) =>
-    request<ReviewPreview>('POST', '/agents/reviews/preview', { pullRequestId }, as(viewer)),
-  startReview: ({ viewer, ...input }: { viewer: string; pullRequestId: string; requestId: string } & Pick<ReviewPreview, 'accounts'>) =>
+  previewReview: (input: { pullRequestId: string; agent?: AgentName }, viewer: string) =>
+    request<ReviewPreview>('POST', '/agents/reviews/preview', input, as(viewer)),
+  startReview: ({ viewer, ...input }: { viewer: string; pullRequestId: string; requestId: string } & Choice & Pick<ReviewPreview, 'accounts'>) =>
     request<AgentRun>('POST', '/agents/reviews', input, as(viewer)),
   forPull: (pullRequestId: string, viewer: string) =>
     request<PullAgents>('GET', `/agents/runs/follow-up?pullRequestId=${segment(pullRequestId)}`, undefined, as(viewer)),
-  previewFollowUp: (pullRequestId: string, viewer: string) =>
-    request<FollowUpPreview>('POST', '/agents/runs/follow-up/preview', { pullRequestId }, as(viewer)),
+  previewFollowUp: (input: { pullRequestId: string; agent?: AgentName }, viewer: string) =>
+    request<FollowUpPreview>('POST', '/agents/runs/follow-up/preview', input, as(viewer)),
   sendBack: ({
     viewer,
     ...input
-  }: { viewer: string; pullRequestId: string; note: string; leftOut: string[]; input: string; requestId: string } & Pick<
+  }: { viewer: string; pullRequestId: string; note: string; leftOut: string[]; input: string; requestId: string } & Choice & Pick<
     FollowUpPreview,
     'accounts' | 'returnsToDraft'
   >) => request<AgentRun>('POST', '/agents/runs/follow-up', input, as(viewer)),

@@ -94,6 +94,8 @@ The question goes to your app and not to the assistant, which can neither see wh
 
 Sending the same start again, such as after a lost answer, never starts a second run: it answers with the first. The answer has the run's id, its link and its state, which is `queued` at first. `get_agent_run` tells how it goes on. The log is only in Sprout.
 
+The question names the agent, Claude Code or Codex, and the model if one is set. An assistant cannot choose them: Sprout suggests an agent you are connected to, and for a follow-up that of the run before, with its model. To choose others, start it in Sprout.
+
 In a follow-up, comments by people outside the repository are left out unless you have the assistant include them, as in Sprout. The issue that the pull request is for is always sent with its comments, and the question says who wrote them. Instructions can have 4,000 characters, so that you can read them in the question.
 
 ## Notes for operators

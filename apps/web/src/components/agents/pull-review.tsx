@@ -1,5 +1,5 @@
 import { BotIcon } from '@hugeicons/core-free-icons'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import noteStyles from '@/components/connections/connections.module.css'
@@ -14,6 +14,7 @@ import { ApiError, messageOf } from '@/lib/api/client'
 import { type PullRequest, refreshPullRequest } from '@/lib/api/pull-requests'
 import { randomId } from '@/lib/random-id'
 import { useViewer } from '@/lib/session'
+import { AgentAccountName, type AgentChoice, AgentFields, useAgentChoice } from './agent-choice'
 import styles from './runs.module.css'
 import { AGENT_VERDICT, stateOf } from './runs'
 import { Refused } from './start-dialog'
@@ -77,9 +78,12 @@ export function AskAgent({ pull, isAgain }: { pull: PullRequest; isAgain: boolea
 /** Only there while the dialog is open, so each time it is opened it asks anew whose accounts it would use. */
 function Content({ pull, onClose }: { pull: PullRequest; onClose: () => void }) {
   const [viewer] = useState(useViewer())
+  const choice = useAgentChoice()
   const preview = useQuery({
-    queryKey: ['agent-preview', viewer, 'review', pull.id],
-    queryFn: () => agentsApi.previewReview(pull.id, viewer),
+    queryKey: ['agent-preview', viewer, 'review', pull.id, choice.agent],
+    queryFn: () => agentsApi.previewReview({ pullRequestId: pull.id, agent: choice.agent }, viewer),
+    // See `StartDialog`.
+    placeholderData: keepPreviousData,
     // What someone agrees to must not change by itself.
     staleTime: Infinity,
     gcTime: 0,
@@ -87,12 +91,24 @@ function Content({ pull, onClose }: { pull: PullRequest; onClose: () => void }) 
     refetchOnReconnect: false,
     retry: false,
   })
-  if (preview.isFetching) return <SkeletonBlock label="Checking your accounts" className="h-40" />
+  const isOther = preview.isPlaceholderData
+  if (preview.isFetching && !isOther) return <SkeletonBlock label="Checking your accounts" className="h-40" />
   if (!preview.data || preview.isError) return <Refused error={preview.error!} onRetry={() => void preview.refetch()} onClose={onClose} />
-  return <Form pull={pull} viewer={viewer} preview={preview.data} onRead={() => void preview.refetch()} onClose={onClose} />
+  return <Form pull={pull} viewer={viewer} preview={preview.data} choice={choice} isReading={isOther} onRead={() => void preview.refetch()} onClose={onClose} />
 }
 
-function Form({ pull, viewer, preview, onRead, onClose }: { pull: PullRequest; viewer: string; preview: ReviewPreview; onRead: () => void; onClose: () => void }) {
+interface FormProps {
+  pull: PullRequest
+  viewer: string
+  preview: ReviewPreview
+  choice: AgentChoice
+  /** For another agent. Until that is done, `preview` is about the one before. */
+  isReading: boolean
+  onRead: () => void
+  onClose: () => void
+}
+
+function Form({ pull, viewer, preview, choice, isReading, onRead, onClose }: FormProps) {
   const start = useStartReview()
   // The same for as long as this is shown, so that a press whose answer was lost does not start a second one.
   const [requestId] = useState(randomId)
@@ -101,24 +117,18 @@ function Form({ pull, viewer, preview, onRead, onClose }: { pull: PullRequest; v
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (start.isPending || isChanged) return
-    start.mutate({ viewer, pullRequestId: pull.id, requestId, accounts: preview.accounts }, { onSuccess: onClose })
+    if (start.isPending || isChanged || isReading) return
+    start.mutate({ viewer, pullRequestId: pull.id, requestId, agent: preview.agent, model: choice.modelFor(preview), accounts: preview.accounts }, { onSuccess: onClose })
   }
   return (
     <form className={formStyles.form} onSubmit={submit}>
+      <AgentFields preview={preview} choice={choice} onChoose={() => start.reset()} />
       <p className={styles.may}>
         Posts what it finds as <strong>{preview.account}</strong>, marked as written by an agent. It only comments: it never approves, blocks or merges, and it can’t change the
         code or run it.
       </p>
       <p className={styles.may}>
-        It uses your Claude account
-        {preview.claudeKind && (
-          <>
-            {' '}
-            (<strong>{preview.claudeKind}</strong>)
-          </>
-        )}
-        , for up to {preview.usualMinutes} minutes. A later push makes the review out of date.
+        It uses <AgentAccountName preview={preview} />, for up to {preview.usualMinutes} minutes. A later push makes the review out of date.
       </p>
       {isRequested && (
         <p className={noteStyles.note} data-tone="warning">
@@ -139,7 +149,7 @@ function Form({ pull, viewer, preview, onRead, onClose }: { pull: PullRequest; v
         <Button type="button" variant="ghost" size="sm" onClick={onClose}>
           Cancel
         </Button>
-        <Button type="submit" size="sm" data-primary="" disabled={start.isPending || isChanged}>
+        <Button type="submit" size="sm" data-primary="" disabled={start.isPending || isChanged || isReading}>
           {start.isPending ? 'Starting…' : 'Ask for review'}
         </Button>
       </div>
