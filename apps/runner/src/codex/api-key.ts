@@ -5,7 +5,11 @@
  * Codex does not try the key. One that is wrong ends the first run, which then says so.
  */
 import { spawnSync } from 'node:child_process'
+import { rmSync } from 'node:fs'
 import { createInterface } from 'node:readline'
+
+// Before it waits. Otherwise a key that OpenAI has rejected would look like the result of an attempt that is cancelled.
+rmSync(`${process.env.CODEX_HOME}/auth.json`, { force: true })
 
 console.log('Waiting for a key of the OpenAI API.')
 const key = await new Promise<string>((resolve) => createInterface({ input: process.stdin }).once('line', resolve))

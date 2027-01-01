@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url'
 import { zstdDecompressSync } from 'node:zlib'
 import { codexArguments, codexEnv, configFor } from '../codex/config.ts'
 import { codexReader } from '../codex/output.ts'
+import { codexPrograms } from '../codex/programs.ts'
 import { docker, skip as noDocker } from './docker/world.ts'
 
 const local = process.env.SPROUT_TEST_CODEX
@@ -218,6 +219,12 @@ describe('Codex', { skip: local ? false : noDocker }, () => {
     assert.equal(code, 0, stderr)
     assert.ok(!`${stdout}${stderr}`.includes(secret))
     assert.deepEqual(await status(), { signedIn: true, kind: 'API billing', expiresAt: null })
+    // An attempt that comes to nothing leaves no earlier sign-in behind, which would look like its result.
+    for (const { command } of Object.values(codexPrograms(image).signIn)) {
+      await writeFile(join(home, 'auth.json'), credentials)
+      assert.notEqual((await run(command)).code, 0, command.join(' '))
+      assert.deepEqual(await status(), { signedIn: false, kind: 'none', expiresAt: null }, command.join(' '))
+    }
     // If Codex cannot be asked, that must not look like nobody being signed in.
     await writeFile(join(home, 'auth.json'), 'broken')
     assert.equal((await run(['node', '/app/account.ts'])).code, 1)
