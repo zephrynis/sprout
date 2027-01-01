@@ -1,10 +1,11 @@
-import { type SQL, and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { type SQL, and, asc, eq, inArray, notInArray, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { getMimeType } from 'hono/utils/mime'
 import { z } from 'zod'
-import { MAX_ATTACHMENT_BYTES, claimUploads, removeFiles, startUpload, storage } from '../attachments.ts'
+import { MAX_ATTACHMENT_BYTES, claimUploads, findShown, keepUploads, rangeOf, removeFiles, startUpload, storage } from '../attachments.ts'
+import { type Person, type Reader, personOf, seesKey, seesProject, seesTeam, whoSees } from '../access.ts'
 import type { AppEnv, Auth } from '../auth.ts'
 import type { Transaction } from '../connections/lock.ts'
 import { type Database, db } from '../db/client.ts'
@@ -79,6 +80,8 @@ const updateIssueBody = z
     deadline: deadline.nullable(),
     labelIds: z.array(uuid).max(50),
     parentKey: issueKey.nullable(),
+    /** What `description` replaces. If the issue has another one by now, nothing is changed. */
+    descriptionBefore: description,
     /** Has to be true to move the issue into a public project. */
     confirmPublic: z.boolean(),
   })
@@ -135,15 +138,17 @@ const issueColumns = {
   parentStatus: parents.status,
 }
 
-async function loadIssues(database: Database, where: SQL | undefined) {
+/** Of the issues that match, those the person sees. */
+async function loadIssues(database: Database, who: Person, matches: SQL | undefined) {
+  const where = and(eq(issues.workspaceId, who.workspaceId), seesTeam(who, issues.teamId), matches)
   const rows = await database
     .select(issueColumns)
     .from(issues)
     .innerJoin(issueStatuses, eq(issueStatuses.id, issues.statusId))
     .leftJoin(users, eq(users.id, issues.assigneeId))
-    .leftJoin(projects, eq(projects.id, issues.projectId))
-    // The workspace is compared as well, so that nothing could ever show an issue from another one.
-    .leftJoin(parents, and(eq(parents.id, issues.parentId), eq(parents.workspaceId, issues.workspaceId)))
+    .leftJoin(projects, and(eq(projects.id, issues.projectId), seesProject(who)))
+    // It can be in a team that they do not see.
+    .leftJoin(parents, and(eq(parents.id, issues.parentId), eq(parents.workspaceId, issues.workspaceId), seesTeam(who, parents.teamId)))
     .where(where)
     .orderBy(asc(issues.createdAt))
   if (rows.length === 0) return []
@@ -156,7 +161,7 @@ async function loadIssues(database: Database, where: SQL | undefined) {
     })
     .from(subIssues)
     .innerJoin(issues, and(eq(issues.id, subIssues.parentId), eq(issues.workspaceId, subIssues.workspaceId)))
-    .where(where)
+    .where(and(where, seesTeam(who, subIssues.teamId)))
     .groupBy(subIssues.parentId)
   const progressOf = new Map(progress.map((row) => [row.parentId, row]))
 
@@ -188,8 +193,12 @@ async function loadIssues(database: Database, where: SQL | undefined) {
   }))
 }
 
-/** An issue's timeline, oldest first, with replies nested under the comment they answer. */
-export async function loadActivity(database: Database, issueId: string, key: string) {
+/** An issue's timeline, oldest first and without what names an issue that the reader does not see, with replies nested under the comment they answer. */
+export async function loadActivity(database: Database, who: Reader, issueId: string, key: string) {
+  const namesNoIssue = notInArray(issueEvents.type, [
+    ...(['parent_set', 'parent_removed'] as const),
+    ...RELATION_TYPES.flatMap((type) => [`${type}_added`, `${type}_removed`] as const),
+  ])
   const rows = await database
     .select({
       id: issueEvents.id,
@@ -209,7 +218,7 @@ export async function loadActivity(database: Database, issueId: string, key: str
     .from(issueEvents)
     .leftJoin(users, eq(users.id, issueEvents.actorId))
     .leftJoin(pullRequests, eq(pullRequests.id, issueEvents.pullRequestId))
-    .where(eq(issueEvents.issueId, issueId))
+    .where(and(eq(issueEvents.issueId, issueId), who === 'public' ? namesNoIssue : or(namesNoIssue, seesKey(who, issueEvents.target))))
     // What is recorded along with the creation has the same time.
     .orderBy(asc(issueEvents.createdAt), sql`${issueEvents.type} <> 'created'`, asc(issueEvents.id))
 
@@ -231,8 +240,8 @@ export async function loadActivity(database: Database, issueId: string, key: str
     }))
 }
 
-/** The sub-issues of an issue, oldest first. */
-async function loadSubIssues(database: Database, workspaceId: string, parentId: string) {
+/** The sub-issues of an issue that someone sees, oldest first. */
+async function loadSubIssues(database: Database, who: Person, parentId: string) {
   const rows = await database
     .select({
       id: issues.id,
@@ -247,7 +256,7 @@ async function loadSubIssues(database: Database, workspaceId: string, parentId: 
     .from(issues)
     .innerJoin(issueStatuses, eq(issueStatuses.id, issues.statusId))
     .leftJoin(users, eq(users.id, issues.assigneeId))
-    .where(and(eq(issues.workspaceId, workspaceId), eq(issues.parentId, parentId)))
+    .where(and(eq(issues.workspaceId, who.workspaceId), seesTeam(who, issues.teamId), eq(issues.parentId, parentId)))
     .orderBy(asc(issues.createdAt), asc(issues.id))
   return rows.map(({ assigneeId, assigneeName, ...issue }) => ({
     ...issue,
@@ -256,23 +265,24 @@ async function loadSubIssues(database: Database, workspaceId: string, parentId: 
 }
 
 async function loadIssueDetail(database: Database, auth: Auth, key: string) {
-  const [issue] = await loadIssues(database, isIssue(auth.workspace.id, key))
+  const who = personOf(auth)
+  const [issue] = await loadIssues(database, who, isIssue(who, key))
   if (!issue) throw notFound('Issue')
-  const relations = await relationsOf(database, auth.workspace.id, issue.id)
+  const relations = await relationsOf(database, who, issue.id)
   const related = (type: RelationType) => relations.filter((relation) => relation.type === type).map((relation) => relation.issue)
   return {
     ...issue,
-    subIssues: await loadSubIssues(database, auth.workspace.id, issue.id),
+    subIssues: await loadSubIssues(database, who, issue.id),
     blockedBy: related('blocked_by'),
     blocking: related('blocking'),
     related: related('related'),
-    activity: await loadActivity(database, issue.id, issue.key),
+    activity: await loadActivity(database, who, issue.id, issue.key),
     pullRequests: await pullRequestsOf(database, issue.id),
   }
 }
 
 // ---------------------------------------------------------------------------
-// Checks that ids sent by the client belong to the caller's workspace
+// Checks that ids sent by the client are of something the caller sees
 
 /**
  * The issue this person has already created with an id, or null if the id is free. Refuses one that anything else has.
@@ -296,18 +306,44 @@ async function requireIssue(auth: Auth, keyOrId: string) {
   const [issue] = await db
     .select({ id: issues.id, workspaceId: issues.workspaceId, assigneeId: issues.assigneeId, createdById: issues.createdById })
     .from(issues)
-    .where(isIssue(auth.workspace.id, keyOrId))
+    .where(isIssue(personOf(auth), keyOrId))
   if (!issue) throw notFound('Issue')
   return issue
 }
 
-async function requireMember(database: Database, workspaceId: string, userId: string) {
+/** The id of the issue that a file is uploaded for. It can also be one that nothing has yet, for an issue that is still being written. */
+async function requireUploadTarget(auth: Auth, keyOrId: string) {
+  if (uuid.safeParse(keyOrId).success) {
+    const [issue] = await db.select({ id: issues.id }).from(issues).where(eq(issues.id, keyOrId))
+    if (!issue) return keyOrId.toLowerCase()
+  }
+  return (await requireIssue(auth, keyOrId)).id
+}
+
+/** A file attached to a comment of the issue, or shown within any text. Then the issue in its address may be gone, or was never created. */
+async function findFile(auth: Auth, keyOrId: string, id: string) {
+  if (!uuid.safeParse(id).success) return
+  const shown = await findShown(personOf(auth), id.toLowerCase())
+  if (shown) return shown
+  const issue = await requireIssue(auth, keyOrId)
+  const [event] = await db
+    .select({ attachments: issueEvents.attachments })
+    .from(issueEvents)
+    .where(and(eq(issueEvents.issueId, issue.id), sql`${issueEvents.attachments} @> ${JSON.stringify([{ id }])}::jsonb`))
+  return event?.attachments.find((candidate) => candidate.id === id)
+}
+
+/** Someone who can be given an issue of this team. */
+async function requireMember(database: Database, workspaceId: string, teamId: string, userId: string) {
   const [member] = await database
     .select({ id: users.id, name: users.name })
     .from(workspaceMembers)
     .innerJoin(users, eq(users.id, workspaceMembers.userId))
     .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId)))
   if (!member) throw new ApiError(400, 'invalid_request', 'assigneeId: not a member of this workspace.')
+  if (!(await whoSees(database, { id: teamId }, [userId])).has(userId)) {
+    throw new ApiError(400, 'invalid_request', `assigneeId: ${member.name} cannot see the team of this issue. Add them to the team first.`)
+  }
   return member
 }
 
@@ -318,17 +354,22 @@ async function requireLabels(database: Database, workspaceId: string, labelIds: 
     .select({ id: labels.id, name: labels.name })
     .from(labels)
     .where(and(eq(labels.workspaceId, workspaceId), inArray(labels.id, unique)))
+    // Nobody deletes them before the issue has them.
+    .orderBy(labels.id)
+    .for('key share')
   if (found.length !== unique.length) {
     throw new ApiError(400, 'invalid_request', 'labelIds: one or more labels do not exist.')
   }
   return found
 }
 
-async function requireProject(database: Database, workspaceId: string, projectId: string) {
-  const [project] = await database
+/** Nobody can share the project or change its teams until the transaction ends. */
+async function requireProject(tx: Transaction, who: Person, projectId: string) {
+  const [project] = await tx
     .select({ publicSince: projects.publicSince })
     .from(projects)
-    .where(and(eq(projects.workspaceId, workspaceId), eq(projects.id, projectId)))
+    .where(and(eq(projects.workspaceId, who.workspaceId), eq(projects.id, projectId), seesProject(who)))
+    .for('share')
   if (!project) throw new ApiError(400, 'invalid_request', 'projectId: project does not exist.')
   return project
 }
@@ -351,7 +392,7 @@ function requireConsentToPublish(auth: Auth, isConfirmed: boolean | undefined) {
 // Routes
 
 export const issueRoutes = new Hono<AppEnv>()
-  /** Issues in the workspace, optionally for one team, one project or one parent. List items carry no activity. */
+  /** Issues in the teams the caller sees, optionally for one team, one project or one parent. List items carry no activity. */
   .get('/', async (c) => {
     const teamId = c.req.query('teamId')
     const projectId = c.req.query('projectId')
@@ -367,14 +408,14 @@ export const issueRoutes = new Hono<AppEnv>()
       const [parent] = await db
         .select({ id: issues.id })
         .from(issues)
-        .where(isIssue(c.var.auth.workspace.id, parentKey))
+        .where(isIssue(personOf(c.var.auth), parentKey))
       if (!parent) throw new ApiError(400, 'invalid_request', 'parentKey: issue does not exist.')
       parentId = parent.id
     }
     const rows = await loadIssues(
       db,
+      personOf(c.var.auth),
       and(
-        eq(issues.workspaceId, c.var.auth.workspace.id),
         teamId ? eq(issues.teamId, teamId) : undefined,
         projectId ? eq(issues.projectId, projectId) : undefined,
         parentId ? eq(issues.parentId, parentId) : undefined,
@@ -394,24 +435,24 @@ export const issueRoutes = new Hono<AppEnv>()
       if (earlier) return { key: earlier.key, isNew: false }
 
       if (input.parentKey) await lockHierarchy(tx, auth.workspace.id)
-      const parent = input.parentKey ? await requireParent(tx, auth.workspace.id, input.parentKey, null) : null
+      const parent = input.parentKey ? await requireParent(tx, personOf(auth), input.parentKey, null) : null
 
       // Claim the next number and read the key prefix in one statement, so two
       // issues created at once can never get the same number.
       const [team] = await tx
         .update(teams)
         .set({ nextIssueNumber: sql`${teams.nextIssueNumber} + 1` })
-        .where(and(eq(teams.id, input.teamId), eq(teams.workspaceId, auth.workspace.id)))
+        .where(and(eq(teams.id, input.teamId), seesTeam(personOf(auth), teams.id)))
         .returning({ key: teams.key, next: teams.nextIssueNumber })
       if (!team) throw new ApiError(400, 'invalid_request', 'teamId: team does not exist.')
 
       const assignee = input.assigneeId
-        ? await requireMember(tx, auth.workspace.id, input.assigneeId)
+        ? await requireMember(tx, auth.workspace.id, input.teamId, input.assigneeId)
         : null
       const chosenLabels = await requireLabels(tx, auth.workspace.id, input.labelIds ?? [])
       const status = await requireStatus(tx, auth.workspace.id, input.statusId ? { id: input.statusId } : { category: input.status ?? 'todo' })
       if (input.projectId) {
-        await requireProject(tx, auth.workspace.id, input.projectId)
+        await requireProject(tx, personOf(auth), input.projectId)
         // The project now has work in this team, so it shows under the team too.
         await linkProjectToTeam(tx, input.projectId, input.teamId)
       }
@@ -461,6 +502,7 @@ export const issueRoutes = new Hono<AppEnv>()
           recipients: [assignee.id],
         })
       }
+      await keepUploads(tx, issue.workspaceId, issue.description)
       await announceMentions(tx, issue, { description: issue.description, assigneeId: assignee?.id }, auth.user.id)
       return { key: issue.key, isNew: true }
     })
@@ -475,6 +517,10 @@ export const issueRoutes = new Hono<AppEnv>()
 
     await db.transaction(async (tx) => {
       if (input.parentKey !== undefined) await lockHierarchy(tx, auth.workspace.id)
+      // Its team can become one of the project's, so nobody can make it private meanwhile. Teams are locked before issues.
+      if (input.projectId) {
+        await tx.select({ id: teams.id }).from(teams).where(inArray(teams.id, tx.select({ id: issues.teamId }).from(issues).where(isIssue(personOf(auth), key)))).for('share')
+      }
       // Before the issue, in the same order as when a status is deleted.
       const status = input.statusId
         ? await requireStatus(tx, auth.workspace.id, { id: input.statusId })
@@ -494,9 +540,12 @@ export const issueRoutes = new Hono<AppEnv>()
           parentId: issues.parentId,
         })
         .from(issues)
-        .where(isIssue(auth.workspace.id, key))
+        .where(isIssue(personOf(auth), key))
         .for('update')
       if (!current) throw notFound('Issue')
+      if (input.descriptionBefore !== undefined && input.descriptionBefore !== current.description) {
+        throw new ApiError(409, 'description_changed', 'Someone else has changed the description since.')
+      }
 
       const events: (typeof issueEvents.$inferInsert)[] = []
       const record = (type: 'status_changed' | 'assigned' | 'labeled' | 'parent_set' | 'parent_removed', target: string) =>
@@ -506,12 +555,18 @@ export const issueRoutes = new Hono<AppEnv>()
       const isMoved = status && (input.statusId ? status.id !== current.statusId : status.category !== current.status)
       if (isMoved) record('status_changed', status.name)
       if (input.assigneeId && input.assigneeId !== current.assigneeId) {
-        const member = await requireMember(tx, auth.workspace.id, input.assigneeId)
+        const member = await requireMember(tx, auth.workspace.id, current.teamId, input.assigneeId)
         record('assigned', member.name)
       }
-      if (input.projectId) {
-        const project = await requireProject(tx, auth.workspace.id, input.projectId)
-        if (project.publicSince && input.projectId !== current.projectId) requireConsentToPublish(auth, input.confirmPublic)
+      if (input.projectId !== undefined && current.projectId && input.projectId !== current.projectId) {
+        const [seen] = await tx.select({ id: projects.id }).from(projects).where(and(eq(projects.id, current.projectId), seesProject(personOf(auth))))
+        if (!seen) {
+          throw new ApiError(400, 'invalid_request', 'projectId: this issue is in a project you cannot see. Only someone who sees it can change that.')
+        }
+      }
+      if (input.projectId && input.projectId !== current.projectId) {
+        const project = await requireProject(tx, personOf(auth), input.projectId)
+        if (project.publicSince) requireConsentToPublish(auth, input.confirmPublic)
         await linkProjectToTeam(tx, input.projectId, current.teamId)
       }
 
@@ -534,24 +589,29 @@ export const issueRoutes = new Hono<AppEnv>()
 
       // `undefined` means the request did not touch the parent.
       let parentId: string | null | undefined
+      const [before] =
+        input.parentKey !== undefined && current.parentId
+          ? await tx.select({ key: issues.key, isSeen: sql<boolean>`${seesTeam(personOf(auth), issues.teamId)}` }).from(issues).where(eq(issues.id, current.parentId))
+          : []
+      if (before && !before.isSeen) {
+        throw new ApiError(400, 'invalid_request', 'parentKey: this issue is part of one in a team you cannot see. Only someone who sees it can change that.')
+      }
       if (input.parentKey) {
-        const parent = await requireParent(tx, auth.workspace.id, input.parentKey, current)
+        const parent = await requireParent(tx, personOf(auth), input.parentKey, current)
         parentId = parent.id
         if (parent.id !== current.parentId) record('parent_set', parent.key)
       } else if (input.parentKey === null) {
         parentId = null
-        if (current.parentId) {
-          const [before] = await tx.select({ key: issues.key }).from(issues).where(eq(issues.id, current.parentId))
-          record('parent_removed', before.key)
-        }
+        if (before) record('parent_removed', before.key)
       }
 
-      const { status: _status, statusId: _statusId, labelIds: _labelIds, parentKey: _parentKey, confirmPublic: _confirmPublic, ...columns } = input
+      const { status: _status, statusId: _statusId, labelIds: _labelIds, parentKey: _parentKey, confirmPublic: _confirmPublic, descriptionBefore: _before, ...columns } = input
       await tx
         .update(issues)
         .set({ ...columns, ...(isMoved && { status: status.category, statusId: status.id }), parentId, updatedAt: new Date() })
         .where(eq(issues.id, current.id))
       if (input.description) {
+        await keepUploads(tx, current.workspaceId, input.description)
         await announceMentions(tx, current, { description: input.description, before: current.description }, auth.user.id)
       }
       if (events.length === 0) return
@@ -580,8 +640,7 @@ export const issueRoutes = new Hono<AppEnv>()
   })
 
   .delete('/:key', async (c) => {
-    const { workspace, user } = c.var.auth
-    const attachments = await db.transaction((tx) => deleteIssue(tx, workspace.id, c.req.param('key'), { userId: user.id }))
+    const attachments = await db.transaction((tx) => deleteIssue(tx, personOf(c.var.auth), c.req.param('key'), { userId: c.var.auth.user.id }))
     if (!attachments) throw notFound('Issue')
     await removeFiles(attachments)
     return c.body(null, 204)
@@ -589,25 +648,25 @@ export const issueRoutes = new Hono<AppEnv>()
 
   /** Says what another issue is to this one. It takes the place of what it was before. Returns the updated issue. */
   .put('/:key/relations/:other', jsonBody(relationBody), async (c) => {
-    const { workspace, user } = c.var.auth
+    const { user } = c.var.auth
     const { key, other } = c.req.param()
     const { type } = c.req.valid('json')
-    await db.transaction((tx) => setRelation(tx, workspace.id, key, other, type, { userId: user.id }))
+    await db.transaction((tx) => setRelation(tx, personOf(c.var.auth), key, other, type, { userId: user.id }))
     return c.json(await loadIssueDetail(db, c.var.auth, key))
   })
 
   .delete('/:key/relations/:other', async (c) => {
-    const { workspace, user } = c.var.auth
+    const { user } = c.var.auth
     const { key, other } = c.req.param()
-    await db.transaction((tx) => setRelation(tx, workspace.id, key, other, null, { userId: user.id }))
+    await db.transaction((tx) => setRelation(tx, personOf(c.var.auth), key, other, null, { userId: user.id }))
     return c.json(await loadIssueDetail(db, c.var.auth, key))
   })
 
-  /** The first step of attaching a file. Answers where to PUT it, after which a comment can name its `id`. */
+  /** The first step of attaching a file. Answers where to PUT it, after which a comment can name its `id`, or a text show it. */
   .post('/:key/attachments', jsonBody(uploadBody), async (c) => {
     const key = c.req.param('key')
     const file = c.req.valid('json')
-    const id = await startUpload((await requireIssue(c.var.auth, key)).id, file)
+    const id = await startUpload(c.var.auth.workspace.id, await requireUploadTarget(c.var.auth, key), file)
     const uploadUrl = (await storage.direct?.uploadUrl(id, file.size)) ?? `/api/issues/${key}/attachments/${id}`
     return c.json({ id, uploadUrl }, 201)
   })
@@ -622,9 +681,12 @@ export const issueRoutes = new Hono<AppEnv>()
     }),
     async (c) => {
       const id = c.req.param('id')
-      const issue = await requireIssue(c.var.auth, c.req.param('key'))
+      const issueId = await requireUploadTarget(c.var.auth, c.req.param('key'))
       const [upload] = uuid.safeParse(id).success
-        ? await db.select({ size: uploads.size }).from(uploads).where(and(eq(uploads.id, id), eq(uploads.issueId, issue.id)))
+        ? await db
+            .select({ size: uploads.size })
+            .from(uploads)
+            .where(and(eq(uploads.id, id), eq(uploads.issueId, issueId), eq(uploads.isKept, false), eq(uploads.workspaceId, c.var.auth.workspace.id)))
         : []
       if (!upload) throw notFound('Upload')
       const file = await c.req.blob()
@@ -634,32 +696,33 @@ export const issueRoutes = new Hono<AppEnv>()
     },
   )
 
-  /** A file attached to a comment. Anyone can attach anything, so only pictures are ever opened in the browser. */
+  /** A file of the issue. Anyone can attach anything, so only pictures and videos are ever opened in the browser. */
   .get('/:key/attachments/:id', async (c) => {
     const id = c.req.param('id')
-    const issue = await requireIssue(c.var.auth, c.req.param('key'))
-    const [event] = await db
-      .select({ attachments: issueEvents.attachments })
-      .from(issueEvents)
-      .where(and(eq(issueEvents.issueId, issue.id), sql`${issueEvents.attachments} @> ${JSON.stringify([{ id }])}::jsonb`))
-    const attachment = event?.attachments.find((candidate) => candidate.id === id)
+    const attachment = await findFile(c.var.auth, c.req.param('key'), id)
     if (!attachment) throw notFound('Attachment')
 
-    const mime = getMimeType(attachment.name) ?? ''
-    const isPicture = /^image\/(png|jpeg|gif|webp|avif)$/.test(mime)
-    const type = isPicture ? mime : 'application/octet-stream'
-    const disposition = `${isPicture ? 'inline' : 'attachment'};filename*=UTF-8''${encodeURIComponent(attachment.name)}`
+    const mime = /\.mov$/i.test(attachment.name) ? 'video/quicktime' : (getMimeType(attachment.name) ?? '')
+    const isMedia = /^(image\/(png|jpeg|gif|webp|avif)|video\/(mp4|webm|quicktime))$/.test(mime)
+    const type = isMedia ? mime : 'application/octet-stream'
+    const disposition = `${isMedia ? 'inline' : 'attachment'};filename*=UTF-8''${encodeURIComponent(attachment.name)}`
     if (storage.direct) {
       c.header('Cache-Control', 'private, no-store')
       return c.redirect(await storage.direct.downloadUrl(id, type, disposition))
     }
-    return new Response(await storage.get(id), {
+    // What a page shows is loaded each time it is opened. Browsers may keep that, but have to ask before they use it.
+    const headers = { 'Cache-Control': isMedia ? 'private, no-cache' : 'private, no-store', ETag: `"${id}"`, 'X-Content-Type-Options': 'nosniff' }
+    if (c.req.header('If-None-Match') === headers.ETag) return new Response(null, { status: 304, headers })
+    const range = rangeOf(c.req.header('Range'), attachment.size)
+    return new Response(await storage.get(id, range), {
+      status: range ? 206 : 200,
       headers: {
+        ...headers,
         'Content-Type': type,
         'Content-Disposition': disposition,
-        'Content-Length': String(attachment.size),
-        'Cache-Control': 'private, no-store',
-        'X-Content-Type-Options': 'nosniff',
+        'Content-Length': String(range ? range.end - range.start + 1 : attachment.size),
+        'Accept-Ranges': 'bytes',
+        ...(range && { 'Content-Range': `bytes ${range.start}-${range.end}/${attachment.size}` }),
       },
     })
   })

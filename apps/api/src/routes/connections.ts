@@ -94,7 +94,8 @@ export const connectionRoutes = new Hono<AppEnv>()
     if (!owner.success) throw new ApiError(400, 'invalid_request', 'owner: must be personal or workspace.')
     const { auth } = c.var
     const canManage = owner.data === 'personal' || auth.role === 'owner'
-    const rows = await findConnections(auth, 'code', owner.data)
+    // Those are for repositories, which guests do not see.
+    const rows = auth.role === 'guest' && owner.data === 'workspace' ? [] : await findConnections(auth, 'code', owner.data)
     return c.json(rows.map((row) => (canManage ? connectionBody(row, row.createdBy) : connectionSummary(row))))
   })
 

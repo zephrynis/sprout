@@ -32,7 +32,7 @@ import type { IssuePatch } from '@/lib/api/client'
 import { issueQuery } from '@/lib/api/queries'
 import { hasDraft } from '@/lib/has-draft'
 import { SHORTCUTS, type ShortcutId, useShortcut } from '@/lib/shortcuts'
-import { useAddComment, useDeleteIssue, useIssue, useIssueDetail, useMembers, useStatuses, useTeams } from '@/lib/sync'
+import { useAddComment, useDeleteIssue, useIssue, useIssueDetail, usePeopleOf, useStatuses, useTeams } from '@/lib/sync'
 import { showNote } from '@/lib/toasts'
 import type { Issue } from '@/lib/types'
 import { useChangeIssues } from './change-issues'
@@ -79,7 +79,8 @@ function LoadedIssue({
 }) {
   const { change: changeIssues, save } = useChangeIssues()
   const addComment = useAddComment(issue.id)
-  const members = useMembers()
+  // Who can be mentioned. It would not reach anyone else.
+  const members = usePeopleOf([issue.teamId])
   const statuses = useStatuses()
   const isPublic = useIsPublic()(issue.project)
 
@@ -106,10 +107,12 @@ function LoadedIssue({
           <EditableText value={issue.title} onCommit={(title) => save({ issue, patch: { title } }, `title of ${issue.key}`)} label="Title" required className={detailTitle} />
           {isRead ? (
             <EditableMarkdown
+              about={issue.id}
               value={issue.description}
-              onSave={(description) => save({ issue, patch: { description } }, `description of ${issue.key}`)}
-              maxLength={20_000}
+              onSave={(description, descriptionBefore) => save({ issue: { ...issue, description: descriptionBefore }, patch: { description, descriptionBefore } }, `description of ${issue.key}`)}
+              maxLength={50_000}
               members={members}
+              issueId={issue.id}
             />
           ) : (
             !error && <LoadingText label="Loading description" widths={['92%', '78%']} />
@@ -127,6 +130,7 @@ function LoadedIssue({
             events={issue.activity}
             isPublic={isPublic}
             members={members}
+            issueId={issue.id}
             onReply={(parentId, body, files) => addComment.mutateAsync({ body, files, parentId })}
           />
         ) : error ? (
@@ -135,7 +139,7 @@ function LoadedIssue({
           <LoadingText label="Loading activity" widths={['46%']} />
         )}
         <div className={styles.newComment}>
-          <CommentComposer about={issue.id} isPublic={isPublic} members={members} onSubmit={(body, files) => addComment.mutateAsync({ body, files })} />
+          <CommentComposer about={issue.id} issueId={issue.id} isPublic={isPublic} members={members} onSubmit={(body, files) => addComment.mutateAsync({ body, files })} />
         </div>
       </DetailSection>
     </DetailLayout>

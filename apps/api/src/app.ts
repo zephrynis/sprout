@@ -72,7 +72,7 @@ const signedIn = new Hono<AppEnv>()
  */
 const forApps = cors({
   origin: '*',
-  allowHeaders: ['Authorization', 'Content-Type', 'Mcp-Protocol-Version', 'Mcp-Session-Id', 'Last-Event-ID'],
+  allowHeaders: ['Authorization', 'Content-Type', 'Mcp-Protocol-Version', 'Mcp-Method', 'Mcp-Name', 'Mcp-Session-Id', 'Last-Event-ID'],
   exposeHeaders: ['WWW-Authenticate', 'Mcp-Session-Id'],
   maxAge: 86400,
 })

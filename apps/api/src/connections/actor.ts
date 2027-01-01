@@ -4,12 +4,12 @@
  * is for the same service, and says whose account it is. If there is none there is no other way,
  * neither the workspace's connection nor the app's own identity.
  *
- * `actAs` is for the person who is signed in in this browser. Work done in the background has none, and
- * so cannot use it. The exceptions are `actForRun` and `actForReview`: whoever started a run of an agent has
+ * `actAs` is for the person who is signed in in this browser, or whose connected app starts a run of an agent for
+ * them (see `asRunStarter`). Work done in the background has none, and so cannot use it. The exceptions are `actForRun` and `actForReview`: whoever started a run of an agent has
  * agreed to a few things being done with their account while it goes on, and these can do nothing else.
  */
 import { and, desc, eq } from 'drizzle-orm'
-import { type Auth, requireSession } from '../auth.ts'
+import { type Auth, requirePerson } from '../auth.ts'
 import { db } from '../db/client.ts'
 import { type integrations, agentReviews, agentRunRepositories, agentRuns, connections, pullRequestAccounts, repositories } from '../db/schema.ts'
 import { ApiError } from '../http.ts'
@@ -229,7 +229,7 @@ export async function actAs<T>(
   use: (actor: ActorClient) => Promise<T>,
   confirmedId?: string,
 ): Promise<T> {
-  requireSession(auth)
+  requirePerson(auth)
   const [account] = await actingAccounts(auth, integration, repositoryId)
   if (!account) throw new ApiError(403, 'no_account', `Connect your ${integration.name} account first.`)
   if (confirmedId !== undefined && account.connectionId !== confirmedId) {

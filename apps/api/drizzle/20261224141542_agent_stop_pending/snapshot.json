@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "99588116-75a7-4568-9235-d96bf40cdb19",
+  "prevIds": [
+    "7e40e3ea-9925-417b-9213-b69dc30ec2c8"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_runs",
+        "stop_pending"
+      ],
+      "writes": [
+        "s|col|public.agent_runs.stop_pending",
+        "n|col|public.agent_runs.stop_pending",
+        "e|col|public.agent_runs.stop_pending"
+      ],
+      "reads": [
+        "n|tbl|public.agent_runs",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_runs",
+        "name": "stop_pending",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

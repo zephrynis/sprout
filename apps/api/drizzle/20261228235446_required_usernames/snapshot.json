@@ -1,0 +1,38 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "83e0f628-e404-46a1-8d27-9e309685081a",
+  "prevIds": [
+    "30a2be2b-cb56-40aa-a7e0-7c04ccc28ebb"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "users",
+        "username"
+      ],
+      "writes": [
+        "s|colprop|public.users.username.notNull"
+      ],
+      "reads": [
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.users.username"
+      ],
+      "sqlHash": "95e2b60da9e9ae32"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"users\",\"username\"]",
+      "set": {
+        "notNull": true
+      }
+    }
+  ]
+}

@@ -1,6 +1,8 @@
 /** Changes to an issue that people, agents and merged pull requests can make, with their timeline entry and news in inboxes. */
 import { and, asc, eq, inArray, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { type Person, seesTeam } from './access.ts'
+import { keepUploads, releaseUploads } from './attachments.ts'
 import type { Transaction } from './connections/lock.ts'
 import type { Database } from './db/client.ts'
 import { type Attachment, issueEvents, issueRelations, issueStatuses, issues } from './db/schema.ts'
@@ -19,9 +21,9 @@ export interface Author {
   pullRequestId?: string
 }
 
-/** Matches the issue of a workspace that a client names, by its key or by its id. No key looks like an id. */
-export const isIssue = (workspaceId: string, keyOrId: string) =>
-  and(eq(issues.workspaceId, workspaceId), eq(z.uuid().safeParse(keyOrId).success ? issues.id : issues.key, keyOrId))
+/** Matches the issue that someone names, by its key or by its id, if they see its team. No key looks like an id. */
+export const isIssue = (who: Person, keyOrId: string) =>
+  and(eq(issues.workspaceId, who.workspaceId), seesTeam(who, issues.teamId), eq(z.uuid().safeParse(keyOrId).success ? issues.id : issues.key, keyOrId))
 
 type Issue = Pick<typeof issues.$inferSelect, 'id' | 'workspaceId' | 'assigneeId' | 'createdById'>
 
@@ -43,9 +45,10 @@ export async function addComment(
     .insert(issueEvents)
     .values({ issueId: issue.id, parentId: parent?.id ?? null, type: 'commented', ...signed(by), body, attachments })
     .returning({ id: issueEvents.id })
+  await keepUploads(tx, issue.workspaceId, body)
   await tx.update(issues).set({ updatedAt: new Date() }).where(eq(issues.id, issue.id))
   const news = { workspaceId: issue.workspaceId, issueId: issue.id, eventId: comment.id, actorId: by.agent ? null : by.userId }
-  const mentioned = (await newlyMentioned(tx, issue.workspaceId, body)).map(({ id }) => id)
+  const mentioned = (await newlyMentioned(tx, issue.id, body)).map(({ id }) => id)
   await notify(tx, { ...news, type: 'mention', recipients: mentioned })
   await notify(tx, {
     ...news,
@@ -58,14 +61,24 @@ export async function addComment(
   return comment.id
 }
 
-/** Tells the members who are mentioned in an issue's description, and were not in the one before. `assigneeId`: who has just been told of the issue anyway. */
+/**
+ * Tells the members who are mentioned in an issue's description, each only once: it is saved while someone writes, who may
+ * take a name out and put it back. `assigneeId`: who has just been told of the issue anyway.
+ */
 export async function announceMentions(
   tx: Transaction,
   issue: Pick<Issue, 'id' | 'workspaceId'>,
   { description, before, assigneeId }: { description: string; before?: string; assigneeId?: string },
   actorId: string,
 ) {
-  const mentioned = (await newlyMentioned(tx, issue.workspaceId, description, before)).filter(({ id }) => id !== actorId && id !== assigneeId)
+  const found = (await newlyMentioned(tx, issue.id, description, before)).filter(({ id }) => id !== actorId && id !== assigneeId)
+  if (found.length === 0) return
+  const earlier = await tx
+    .select({ target: issueEvents.target })
+    .from(issueEvents)
+    .where(and(eq(issueEvents.issueId, issue.id), eq(issueEvents.type, 'mentioned')))
+  const told = new Set(earlier.flatMap(({ target }) => target?.split(', ') ?? []))
+  const mentioned = found.filter(({ username }) => !told.has(`@${username}`))
   if (mentioned.length === 0) return
   const [event] = await tx
     .insert(issueEvents)
@@ -132,12 +145,12 @@ export async function lockHierarchy(tx: Transaction, workspaceId: string) {
  * Finds the issue that is to be the parent of `child`, or of a new issue if that is null. Refuses it if either has
  * no place for the other. Needs `lockHierarchy`.
  */
-export async function requireParent(tx: Transaction, workspaceId: string, parentKey: string, child: { id: string } | null) {
+export async function requireParent(tx: Transaction, who: Person, parentKey: string, child: { id: string } | null) {
   const refuse = (reason: string) => new ApiError(400, 'invalid_request', `parentKey: ${reason}`)
   const [parent] = await tx
     .select({ id: issues.id, key: issues.key, parentId: issues.parentId })
     .from(issues)
-    .where(isIssue(workspaceId, parentKey))
+    .where(isIssue(who, parentKey))
   if (!parent) throw refuse('issue does not exist.')
   if (parent.id === child?.id) throw refuse('an issue cannot be its own parent.')
   if (parent.parentId) throw refuse(`${parent.key} is a sub-issue, and cannot have sub-issues itself.`)
@@ -154,8 +167,11 @@ export type RelationType = (typeof RELATION_TYPES)[number]
 /** The same relation, as the other issue has it. */
 const MIRRORED = { blocked_by: 'blocking', blocking: 'blocked_by', related: 'related' } as const satisfies Record<RelationType, RelationType>
 
-/** The issues that one has a relation with, oldest first. */
-export async function relationsOf(database: Pick<Database, 'select'>, workspaceId: string, issueId: string) {
+/**
+ * The issues that one has a relation with, oldest first. Leaves out those that the person does not see, unless
+ * `withHidden` asks for them too: for changing what is stored, and never for showing it.
+ */
+export async function relationsOf(database: Pick<Database, 'select'>, who: Person, issueId: string, { withHidden = false } = {}) {
   const rows = await database
     .select({ id: issues.id, key: issues.key, title: issues.title, status: issues.status, firstId: issueRelations.issueId, stored: issueRelations.type })
     .from(issueRelations)
@@ -167,7 +183,7 @@ export async function relationsOf(database: Pick<Database, 'select'>, workspaceI
       ),
     )
     // The workspace is compared as well, so that nothing could ever show an issue from another one.
-    .where(eq(issues.workspaceId, workspaceId))
+    .where(and(eq(issues.workspaceId, who.workspaceId), withHidden ? undefined : seesTeam(who, issues.teamId)))
     .orderBy(asc(issues.createdAt), asc(issues.id))
   return rows.map(({ firstId, stored, ...issue }) => ({
     issue,
@@ -177,15 +193,15 @@ export async function relationsOf(database: Pick<Database, 'select'>, workspaceI
 
 /**
  * Makes `otherKey` something else to the issue, or nothing with null. Both have it in their history, unless it was so
- * already.
+ * already. The person has to see both.
  */
-export async function setRelation(tx: Transaction, workspaceId: string, key: string, otherKey: string, type: RelationType | null, by: Author) {
-  await lockHierarchy(tx, workspaceId)
+export async function setRelation(tx: Transaction, who: Person, key: string, otherKey: string, type: RelationType | null, by: Author) {
+  await lockHierarchy(tx, who.workspaceId)
   // In a fixed order, as when a merged pull request closes several.
   const found = await tx
     .select({ id: issues.id, key: issues.key })
     .from(issues)
-    .where(or(isIssue(workspaceId, key), isIssue(workspaceId, otherKey)))
+    .where(or(isIssue(who, key), isIssue(who, otherKey)))
     .orderBy(issues.id)
     .for('no key update')
   const named = (keyOrId: string) => found.find((issue) => issue.key === keyOrId || issue.id === keyOrId.toLowerCase())
@@ -193,7 +209,7 @@ export async function setRelation(tx: Transaction, workspaceId: string, key: str
   if (!issue || !other) throw notFound('Issue')
   if (issue.id === other.id) throw new ApiError(400, 'invalid_request', 'An issue cannot have a relation with itself.')
 
-  const before = (await relationsOf(tx, workspaceId, issue.id)).find((relation) => relation.issue.id === other.id)?.type ?? null
+  const before = (await relationsOf(tx, who, issue.id)).find((relation) => relation.issue.id === other.id)?.type ?? null
   if (before === type) return
   if (before) {
     await tx
@@ -220,24 +236,24 @@ export async function setRelation(tx: Transaction, workspaceId: string, key: str
 
 /**
  * Deletes an issue. Its sub-issues and those it had a relation with stay, and their history says what they have lost.
- * Returns the attachments it had, whose files are to be removed once this is committed, or null if there is no such issue.
+ * Returns the attachments and shown files it had, which are to be removed once this is committed, or null if there is no such issue.
  */
-export async function deleteIssue(tx: Transaction, workspaceId: string, key: string, by: Author) {
-  await lockHierarchy(tx, workspaceId)
-  const [found] = await tx.select({ id: issues.id }).from(issues).where(isIssue(workspaceId, key))
+export async function deleteIssue(tx: Transaction, who: Person, key: string, by: Author) {
+  await lockHierarchy(tx, who.workspaceId)
+  const [found] = await tx.select({ id: issues.id }).from(issues).where(isIssue(who, key))
   if (!found) return null
-  const related = (await relationsOf(tx, workspaceId, found.id)).map((relation) => relation.issue.id)
+  const related = (await relationsOf(tx, who, found.id, { withHidden: true })).map((relation) => relation.issue.id)
   // Everything that changes below, at once and in a fixed order, as when a merged pull request closes several.
   // From here on nobody can comment, so no attachment is missed.
   const locked = await tx
-    .select({ id: issues.id, key: issues.key })
+    .select({ id: issues.id, key: issues.key, description: issues.description })
     .from(issues)
     .where(or(inArray(issues.id, [found.id, ...related]), eq(issues.parentId, found.id)))
     .orderBy(issues.id)
     .for('update')
   const issue = locked.find(({ id }) => id === found.id)
   if (!issue) return null
-  const comments = await tx.select({ attachments: issueEvents.attachments }).from(issueEvents).where(eq(issueEvents.issueId, issue.id))
+  const comments = await tx.select({ body: issueEvents.body, attachments: issueEvents.attachments }).from(issueEvents).where(eq(issueEvents.issueId, issue.id))
   const orphans = await tx
     .update(issues)
     .set({ parentId: null, updatedAt: new Date() })
@@ -248,13 +264,14 @@ export async function deleteIssue(tx: Transaction, workspaceId: string, key: str
       .insert(issueEvents)
       .values(orphans.map(({ id }) => ({ issueId: id, type: 'parent_removed' as const, ...signed(by), target: issue.key })))
   }
-  const relations = await relationsOf(tx, workspaceId, issue.id)
+  const relations = await relationsOf(tx, who, issue.id, { withHidden: true })
   if (relations.length > 0) {
     await tx
       .insert(issueEvents)
       .values(relations.map(({ issue: { id }, type }) => ({ issueId: id, type: `${MIRRORED[type]}_removed` as const, ...signed(by), target: issue.key })))
     await tx.update(issues).set({ updatedAt: new Date() }).where(inArray(issues.id, relations.map((relation) => relation.issue.id)))
   }
+  const shown = await releaseUploads(tx, who.workspaceId, issue.id, [issue.description, ...comments.map(({ body }) => body ?? '')])
   await tx.delete(issues).where(eq(issues.id, issue.id))
-  return comments.flatMap((comment) => comment.attachments)
+  return [...comments.flatMap((comment) => comment.attachments), ...shown]
 }

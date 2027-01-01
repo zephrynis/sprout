@@ -282,6 +282,7 @@ test('files are sorted by what they are for', () => {
   const expected = {
     'src/app.ts': 'implementation', 'src/app.test.ts': 'tests', 'tests/README.md': 'tests', 'README.md': 'documentation', 'docs/api.html': 'documentation',
     'pnpm-lock.yaml': 'generated', 'apps/web/src/routeTree.gen.ts': 'generated', 'drizzle/meta/_journal.json': 'generated', 'drizzle/0001_x.sql': 'implementation',
+    'drizzle/20261229225636_x/snapshot.json': 'generated', 'drizzle/20261229225636_x/migration.sql': 'implementation',
     '.github/workflows/ci.yaml': 'configuration', 'package.json': 'configuration', 'data/countries.json': 'implementation', Dockerfile: 'configuration', 'src/contest.ts': 'implementation',
   }
   for (const [path, category] of Object.entries(expected)) assert.equal(categoryOf(path), category, path)

@@ -5,7 +5,7 @@ import { NONE, type MenuOption } from '@/components/ui/option-menu'
 import type { IssuePatch } from '@/lib/api/client'
 import { formatDeadline, shiftMonths, toISODate } from '@/lib/dates'
 import { useSession } from '@/lib/session'
-import { useLabels, useMembers, useProjects, useStatuses } from '@/lib/sync'
+import { useLabels, usePeopleOf, useProjects, useStatuses } from '@/lib/sync'
 import type { Issue, IssuePriority, Named } from '@/lib/types'
 import { PriorityGlyph, StatusGlyph } from './issue-meta'
 import { peopleOptions, priorityOptions, projectOptions, statusOptions } from './issue-pickers'
@@ -50,16 +50,16 @@ function deadlineOptions(): MenuOption[] {
   ]
 }
 
-/** Everyone in the workspace, with you first. */
-export function usePeople(): Named[] {
+/** Everyone who can be given an issue in all of these teams, with you first. */
+export function usePeople(teamIds: string[]): Named[] {
   const myId = useSession()?.user.id
-  const members = useMembers() ?? []
+  const members = usePeopleOf(teamIds) ?? []
   return [...members.filter(({ id }) => id === myId), ...members.filter(({ id }) => id !== myId)]
 }
 
-/** The menu for each field, with what this workspace has to pick from. */
-export function useIssueFields(): Record<IssueField, FieldMenu> {
-  const people = usePeople()
+/** The menu for each field, with what there is to pick from for issues of these teams. */
+export function useIssueFields(teamIds: string[]): Record<IssueField, FieldMenu> {
+  const people = usePeople(teamIds)
   const labels = useLabels() ?? []
   const projects = useProjects() ?? []
   const statuses = useStatuses() ?? []

@@ -34,7 +34,7 @@ type Setup = Awaited<ReturnType<typeof setUp>>
 
 const as = (viewer: string) => ({ 'X-Sprout-Viewer': viewer })
 const bootstrap = (client: Client, viewer: string) => client.request('GET', '/sync/bootstrap', undefined, as(viewer))
-const changes = (client: Client, viewer: string, { epoch, version }: Point, schema = 2) =>
+const changes = (client: Client, viewer: string, { epoch, version }: Point, schema = 4) =>
   client.request('GET', `/sync/changes?since=${version}&epoch=${epoch}&schema=${schema}`, undefined, as(viewer))
 
 /** What an open page is told after something was done, as `issue <id>` or `-issue <id>`. */
@@ -147,6 +147,29 @@ describe('what counts as a change', () => {
     // Their account is gone, and what they did stays.
     const told = await toldAfter(setup, () => db.delete(users).where(eq(users.id, memberId)))
     assert.deepEqual(told, [`-member ${memberId}`, `issue ${issue.id}`, `notification ${notice.id}`, `project ${project.id}`])
+  })
+
+  test('the theme someone chose, for nobody else', async () => {
+    const setup = await setUp()
+    const { owner, member, asOwner, asMember, memberId } = setup
+    const theme = { id: 'nord', name: 'Nord', type: 'dark', colors: { 'editor.background': '#2e3440' }, tokenColors: [{ scope: ['comment'], settings: { foreground: '#616e88' } }] }
+    const before = (await bootstrap(member, asMember)).body
+    assert.deepEqual(before.rows.preferences, [])
+    assert.deepEqual(await toldAfter(setup, () => member.patch('/account/preferences', { theme, importedTheme: theme })), [])
+    const row = { id: memberId, theme, importedTheme: theme }
+    assert.deepEqual((await changes(member, asMember, before)).body.rows, { preferences: [row] })
+    assert.deepEqual((await bootstrap(member, asMember)).body.rows.preferences, [row])
+    assert.deepEqual((await bootstrap(owner, asOwner)).body.rows.preferences, [])
+
+    const elsewhere = await setUp()
+    await db.insert(workspaceMembers).values({ workspaceId: elsewhere.workspaceId, userId: memberId, role: 'member' })
+    assert.deepEqual(await toldAfter(elsewhere, () => member.patch('/account/preferences', { theme: { ...theme, id: 'other' } })), [])
+    const noted = await db.select().from(syncChanges).where(and(eq(syncChanges.workspaceId, elsewhere.workspaceId), eq(syncChanges.entity, 'preferences')))
+    assert.deepEqual(noted.map(({ entityId, userId }) => [entityId, userId]), [[memberId, memberId]])
+
+    const unsafe = { ...theme, colors: { 'editor.background': 'red;} * { display: none' } }
+    assert.equal((await member.patch('/account/preferences', { theme: unsafe })).status, 400)
+    assert.equal((await member.patch('/account/preferences', { theme: { ...theme, name: 'x'.repeat(2 ** 20) } })).status, 413)
   })
 
   test('everything that a pull request or a run is made of', async () => {
@@ -264,7 +287,7 @@ describe('versions', () => {
       await tx.execute(sql`set constraints all immediate`)
       renaming = db.update(users).set({ name: 'Maxi' }).where(eq(users.id, memberId)).execute()
       const isWaiting = sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`
-      while ((await db.execute(isWaiting)).rowCount === 0) await new Promise((resolve) => setTimeout(resolve, 5))
+      while ((await db.execute<{}>(isWaiting)).rowCount === 0) await new Promise((resolve) => setTimeout(resolve, 5))
       return project.id
     })
     await renaming
@@ -323,7 +346,7 @@ describe('reading', () => {
   test('is for a browser session, and for whom the page shows', async () => {
     const { owner, member, asOwner, asMember, team } = await setUp()
     const { token } = (await owner.post('/tokens', { name: 'script' })).body
-    const query = `since=0&epoch=${randomUUID()}&schema=2`
+    const query = `since=0&epoch=${randomUUID()}&schema=4`
     for (const path of ['/sync/bootstrap', `/sync/changes?${query}`, `/sync/stream?${query}&viewer=${asOwner}`]) {
       assert.equal((await createClient().request('GET', path, undefined, as(asOwner))).status, 401, path)
       assert.equal((await createClient().request('GET', path, undefined, { ...as(asOwner), Authorization: `Bearer ${token}` })).status, 403, path)
@@ -341,11 +364,11 @@ describe('reading', () => {
   test('begins anew where it cannot be told what changed', async () => {
     const { owner, asOwner, workspaceId } = await setUp()
     const now: Point = (await bootstrap(owner, asOwner)).body
-    const reset = { reset: true, schema: 2 }
+    const reset = { reset: true, schema: 4 }
     assert.deepEqual((await changes(owner, asOwner, now)).body, { from: now.version, to: now.version, rows: {}, deleted: {}, touched: {} })
     assert.deepEqual((await changes(owner, asOwner, { ...now, version: now.version + 1 })).body, reset)
     assert.deepEqual((await changes(owner, asOwner, { ...now, epoch: randomUUID() })).body, reset)
-    assert.deepEqual((await changes(owner, asOwner, now, 3)).body, reset)
+    assert.deepEqual((await changes(owner, asOwner, now, 5)).body, reset)
 
     const label = (await owner.post('/labels', { name: 'Gone' })).body
     await db.delete(labels).where(eq(labels.id, label.id))
@@ -367,7 +390,7 @@ describe('reading', () => {
     const [ofOwner, ofMember] = [(await bootstrap(owner, asOwner)).body, (await bootstrap(member, asMember)).body]
     const isMember = and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, memberId))
     await db.update(workspaceMembers).set({ role: 'owner' }).where(isMember)
-    assert.deepEqual((await changes(member, asMember, ofMember)).body, { reset: true, schema: 2 })
+    assert.deepEqual((await changes(member, asMember, ofMember)).body, { reset: true, schema: 4 })
     const { rows } = (await changes(owner, asOwner, ofOwner)).body
     assert.deepEqual(rows.member.map(({ id, role }: any) => [id, role]), [[memberId, 'owner']])
     const asNewOwner = (await bootstrap(member, asMember)).body
@@ -376,11 +399,11 @@ describe('reading', () => {
 
     await db.delete(workspaceMembers).where(isMember)
     await db.insert(workspaceMembers).values({ workspaceId, userId: memberId })
-    assert.deepEqual((await changes(member, asMember, asNewOwner)).body, { reset: true, schema: 2 })
+    assert.deepEqual((await changes(member, asMember, asNewOwner)).body, { reset: true, schema: 4 })
 
     const now = (await bootstrap(owner, asOwner)).body
     await db.execute(sql`select sync_touch(${workspaceId}, 'access', ${workspaceId}, false)`)
-    for (const [client, viewer] of [[owner, asOwner], [member, asMember]] as const) assert.deepEqual((await changes(client, viewer, now)).body, { reset: true, schema: 2 })
+    for (const [client, viewer] of [[owner, asOwner], [member, asMember]] as const) assert.deepEqual((await changes(client, viewer, now)).body, { reset: true, schema: 4 })
   })
 
   test('what changed and may not be seen leaves the copy, unless it was only ever for someone else', () => {
@@ -389,8 +412,9 @@ describe('reading', () => {
       ...{ from: 1, to: 3, epoch: randomUUID() },
       changes: [{ entity: 'notification', id: row.id, userId, version: 2 }],
       loaded: { notification: new Map([[row.id, row]]) },
+      runs: new Map(),
     })
-    const viewer = { userId: 'me', workspaceId: 'w', role: 'member' as const }
+    const viewer = { userId: 'me', workspaceId: 'w', role: 'member' as const, teamIds: new Set<string>(), teamKeys: new Set<string>() }
     const nothing = { to: 3, rows: {}, touched: {} }
     assert.deepEqual(showBatch(batchFor(null), viewer), { ...nothing, from: 1, deleted: { notification: ['n'] } })
     assert.deepEqual(showBatch(batchFor('them'), viewer), { ...nothing, from: 1, deleted: {} })

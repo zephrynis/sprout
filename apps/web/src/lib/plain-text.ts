@@ -35,6 +35,10 @@ export function plainText(markdown: string) {
     .replace(/<\/?[a-z][^<>]*>/gi, '')
     .replace(/!\[([^[\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, (_all, alt: string) => alt || 'Image')
     .replace(/\[([^[\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
+    // The start of a text can end in the middle of one.
+    .replace(/!?\[([^[\]]*)\]\([^()\s]*$/, '$1')
+    .replace(/!\[([^[\]]*)$/, '$1')
+    .replace(/&#x([0-9a-f]{1,5});/gi, (_all, code: string) => String.fromCodePoint(Number.parseInt(code, 16)))
     // Underscores and stars in bare addresses are part of them.
     .replace(/\bhttps?:\/\/[^\s*]+/gi, (address) => keep(address))
   // From the inside out, as deep as anyone nests these.

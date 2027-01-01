@@ -5,7 +5,7 @@ import styles from './read-more.module.css'
 const LONGEST = 160
 
 /** Shows the start of something long, with a button for the rest. */
-export function ReadMore({ action, children }: { /** Goes beside the button. */ action?: ReactNode; children: ReactNode }) {
+export function ReadMore({ children }: { children: ReactNode }) {
   const content = useRef<HTMLDivElement>(null)
   const [isLong, setIsLong] = useState(false)
   const [isOpen, setIsOpen] = useState(false)
@@ -35,7 +35,6 @@ export function ReadMore({ action, children }: { /** Goes beside the button. */ 
             {isOpen ? 'Show less' : 'Show more'}
           </button>
         )}
-        {action}
       </div>
     </div>
   )

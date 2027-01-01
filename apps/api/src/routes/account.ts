@@ -1,13 +1,15 @@
 import { and, desc, eq, gt, ne, sql } from 'drizzle-orm'
 import type { Context } from 'hono'
 import { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { type AppEnv, hashPassword, requireSession, verifyPassword } from '../auth.ts'
 import { db } from '../db/client.ts'
 import { MAX_AVATAR_BYTES, avatarUrl, readImageUpload } from '../avatar.ts'
-import { notificationSettings, sessions, userAvatars, users } from '../db/schema.ts'
+import { notificationSettings, sessions, userAvatars, userPreferences, users } from '../db/schema.ts'
 import { ApiError, jsonBody, notFound } from '../http.ts'
 import { LIMITS, countAttempt } from '../rate-limit.ts'
+import { themeBody } from '../theme.ts'
 import { email, isUniqueViolation, sessionBody } from './auth.ts'
 
 const profileBody = z
@@ -59,6 +61,9 @@ async function loadNotificationSettings(userId: string) {
   }
 }
 
+const preferencesBody = z.object({ theme: themeBody, importedTheme: themeBody }).partial()
+const MAX_PREFERENCES_BYTES = 1024 * 1024
+
 const passwordBody = z.object({
   /** Not needed by accounts that have no password yet, having only used single sign-on. */
   currentPassword: z.string().max(200).optional(),
@@ -103,6 +108,29 @@ export const accountRoutes = new Hono<AppEnv>()
     }
     return c.json(await loadNotificationSettings(userId))
   })
+
+  /** Read through sync. */
+  .patch(
+    '/preferences',
+    bodyLimit({
+      maxSize: MAX_PREFERENCES_BYTES,
+      onError: () => {
+        throw new ApiError(413, 'too_large', 'That theme is too large.')
+      },
+    }),
+    jsonBody(preferencesBody),
+    async (c) => {
+      const userId = c.var.auth.user.id
+      const changes = c.req.valid('json')
+      if (Object.keys(changes).length > 0) {
+        await db
+          .insert(userPreferences)
+          .values({ userId, ...changes })
+          .onConflictDoUpdate({ target: userPreferences.userId, set: changes })
+      }
+      return c.body(null, 204)
+    },
+  )
 
   /** Changes any of the name, username, job title and email. Answers with the updated session. */
   .patch('/', jsonBody(profileBody), async (c) => {

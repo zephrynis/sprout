@@ -1,0 +1,71 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "e13236a6-ad35-41e6-b190-1d5bf22868b8",
+  "prevIds": [
+    "19e03b6f-6143-4fa8-a78c-fc3be7462d88"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "issue_event_type"
+      ],
+      "writes": [
+        "s|enum|public.issue_event_type"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "alter_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "notification_type"
+      ],
+      "writes": [
+        "s|enum|public.notification_type"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "alter",
+      "key": "enums\u0000[\"public\",\"issue_event_type\"]",
+      "set": {
+        "values": [
+          "created",
+          "assigned",
+          "status_changed",
+          "labeled",
+          "commented",
+          "parent_set",
+          "parent_removed",
+          "mentioned"
+        ]
+      }
+    },
+    {
+      "op": "alter",
+      "key": "enums\u0000[\"public\",\"notification_type\"]",
+      "set": {
+        "values": [
+          "assignment",
+          "comment",
+          "status",
+          "pull_request",
+          "agent",
+          "mention"
+        ]
+      }
+    }
+  ]
+}

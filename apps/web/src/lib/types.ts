@@ -53,6 +53,8 @@ export interface PullRequestRef {
   title: string
   state: PullRequestState
   checksState: 'none' | 'pending' | 'passing' | 'failing' | 'unknown'
+  /** Its page at the code host. Only there once the issue itself has been read. */
+  url?: string
 }
 
 export interface Issue {

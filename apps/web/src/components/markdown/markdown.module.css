@@ -10,10 +10,11 @@
 .markdown > * { margin: 0; }
 .markdown > .asWritten { white-space: pre-wrap; }
 .markdown > * + * { margin-top: 12px; }
-.markdown :is(h3, h4, h5, h6) { margin-bottom: 0; color: var(--foreground); font-size: var(--text-base); font-weight: 600; line-height: 1.4; }
-.markdown > * + :is(h3, h4, h5, h6) { margin-top: 20px; }
-.markdown [data-level="1"] { font-size: var(--text-xl); }
-.markdown [data-level="2"] { font-size: var(--text-lg); }
+.markdown :is(h1, h2, h3, h4, h5, h6) { margin-bottom: 0; color: var(--foreground); font-size: var(--text-base); font-weight: 600; line-height: 1.4; }
+.markdown > * + :is(h1, h2, h3, h4, h5, h6) { margin-top: 20px; }
+/* The editor names them by their level, the page by where they are on it. */
+.markdown :is([data-level="1"], h1) { font-size: var(--text-xl); }
+.markdown :is([data-level="2"], h2) { font-size: var(--text-lg); }
 .markdown a { color: color-mix(in oklab, var(--link-accent) 75%, var(--foreground)); text-decoration: none; text-underline-offset: 3px; }
 .markdown a:hover { text-decoration: underline; }
 .markdown :is(ul, ol) { padding-left: 22px; }

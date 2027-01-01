@@ -193,6 +193,15 @@ export function useEndSession() {
   })
 }
 
+export function useAllowAppRuns() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: api.allowAppRuns,
+    // Waited for, so that the box does not jump back in between.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: connectedAppsQuery.queryKey }),
+  })
+}
+
 export function useDisconnectApp() {
   const queryClient = useQueryClient()
   return useMutation({

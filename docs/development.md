@@ -103,7 +103,7 @@ apps/web                 React single-page app
   src/lib/shortcuts.ts   Every keyboard shortcut. The hints in menus and the list behind "?" come from here too
 apps/api                 HTTP API
   src/routes             Endpoints: auth, teams, issues, statuses, labels, API tokens
-  src/mcp.ts             MCP server at /api/mcp, built on those endpoints
+  src/mcp.ts             MCP server at /api/mcp, built on those endpoints and, for starting agents, on agents/app-starts.ts
   src/routes/oauth.ts    OAuth sign-in for apps that connect to the MCP server
   src/routes/oidc.ts     Single sign-on through OpenID Connect providers
   src/routes/admin.ts    Installation-wide settings, for administrators
@@ -117,7 +117,7 @@ apps/api                 HTTP API
   src/pulls/             Pull requests: sync, links, notifications, and acting.ts, which every action passes through
   src/test/code-host.ts  Stand-in GitHub, GitLab and Forgejo for the tests; pull-request-host.ts is its larger half
   src/db/schema.ts       Database tables
-  drizzle/               SQL migrations, applied automatically when the API starts
+  drizzle/               SQL migrations, one folder each, applied automatically when the API starts
   src/seed.ts            Demo data for local development
 apps/runner              Runs agents in containers. Signs people in, fetches, works and publishes (see agents-design.md)
   src/index.ts           Starts it with Docker; server.ts is what the API calls
@@ -144,9 +144,11 @@ compose.prod.yaml        Production stack
 Edit `apps/api/src/db/schema.ts`, then generate a migration and restart the API to apply it:
 
 ```sh
-corepack pnpm --filter @sprout/api db:generate
+corepack pnpm --filter @sprout/api db:generate --name add_due_date
 docker compose restart api
 ```
+
+This adds a folder named after the current time, with the SQL and a record of what it changed in the schema. Commit both. A migration does not have to be updated when others are merged first: each database applies those it lacks, whatever their order. The exception is two that change the same thing: CI refuses the second when it runs on top of the first. Then merge `main`, delete your own migration, which must not have been merged yet, and generate it again. Do not use `--fix-conflicts`, which also deletes the one that has been merged.
 
 Read the [rules for schema changes](../CONTRIBUTING.md#changing-the-database) first: migrations must be additive, because installs upgrade themselves with them.
 
@@ -157,4 +159,4 @@ pnpm db:migrate   # apply migrations and exit, without starting the API
 pnpm db:check     # confirm the database has every table and column the code expects
 ```
 
-In development the API restarts whenever a file changes, and applies any new migration as it does. If you edit a migration file after generating it, the first version may already have been applied to your local database.
+In development the API restarts whenever a file changes, and applies any new migration as it does. If you edit a migration or generate it again, the first version may already have been applied to your local database. Undo it there, or start with a new database.

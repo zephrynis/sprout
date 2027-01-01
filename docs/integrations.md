@@ -8,7 +8,7 @@ There are two steps. An **administrator** adds a service, and then **people and 
 | --- | --- | --- |
 | **Admin settings → Integrations** | Administrators | Adding a service or a server's address, and setting up sign-in |
 | **Account settings → Connected accounts** | Everyone | Your own accounts. Only you can see and use them, in all your workspaces |
-| **Workspace settings → Integrations** | Workspace owners; members can look | Connections everyone in the workspace shares |
+| **Workspace settings → Integrations** | Workspace owners; members can look, but not guests | Connections everyone in the workspace shares |
 
 ## Before you start
 

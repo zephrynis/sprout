@@ -111,6 +111,9 @@ describe('notifications', () => {
     assert.equal(changed.body.activity.at(-1).target, `@${named}-2`)
     await owner.patch('/issues/ENG-1', { description: `With @${named}-2`, title: 'The plan' })
     assert.equal((await inbox(member)).length, 1)
+    // As when a line is cut, saved without it, and pasted again.
+    await owner.patch('/issues/ENG-1', { description: `With @${named}-2 and @${named}` })
+    assert.equal((await inbox(member)).length, 1)
     assert.deepEqual((await inbox(other)).map(({ type }) => type), ['mention'])
 
     await owner.post('/issues', { teamId: team.id, title: 'Yours', assigneeId: memberId, description: `For @${named}` })

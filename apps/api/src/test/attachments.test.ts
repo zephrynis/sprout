@@ -1,5 +1,6 @@
 /** Uses a folder, or the bucket that SPROUT_S3_URL and the settings beside it name. */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { after, describe, test } from 'node:test'
 import { type Client, closeDatabase, createTeam, signUpInvited, signUpOwner } from './helpers.ts'
 
@@ -130,7 +131,7 @@ describe('attachments', () => {
     assert.equal((await client.request('PUT', `/issues/ENG-1/attachments/${started.id}`, large, { ...BINARY, 'Content-Length': String(large.size) })).status, 413)
   })
 
-  test('deleting the issue deletes its files, and unused uploads go after a day', async () => {
+  test('deleting the issue deletes its files, and unused uploads go after a week', async () => {
     const client = await setUp()
     const attached = await upload(client, new File(['bye'], 'bye.txt'))
     const { body: issue } = await client.post('/issues/ENG-1/comments', { body: '', attachmentIds: [attached] })
@@ -140,8 +141,109 @@ describe('attachments', () => {
     assert.equal(await exists(unused), true)
 
     await client.post('/issues', { teamId: issue.teamId, title: 'Next' })
-    await pool.query("update uploads set created_at = now() - interval '25 hours' where id = $1", [unused])
+    await pool.query("update uploads set created_at = now() - interval '8 days' where id = $1", [unused])
     await client.post('/issues/ENG-2/attachments', { name: 'new.txt', size: 1 })
     assert.equal(await exists(unused), false)
+  })
+
+  const shown = (issueId: string, id: string) => `![shot](/api/issues/${issueId}/attachments/${id}#10x20)`
+
+  test('a file that a text shows can be read and is kept, also for an issue that is created after it', async () => {
+    const client = await setUp()
+    const { body: issue } = await client.get('/issues/ENG-1')
+    const path = (id: string, of = issue.id) => `/issues/${of}/attachments/${id}`
+
+    const described = await upload(client, new File(['pixels'], 'shot.png'))
+    assert.equal((await client.get(path(described))).status, 404)
+    assert.equal((await client.patch('/issues/ENG-1', { description: shown(issue.id, described) })).status, 200)
+    assert.equal((await read(client, { url: path(described) })).body, 'pixels')
+    const commented = await upload(client, new File(['moving'], 'demo.mp4'))
+    await client.post('/issues/ENG-1/comments', { body: `See ${shown(issue.id, commented)}` })
+    assert.equal((await read(client, { url: path(commented) })).headers.get('content-type'), 'video/mp4')
+
+    const newId = randomUUID()
+    const file = new File(['early'], 'early.png')
+    const { body: started } = await client.post(`/issues/${newId}/attachments`, { name: file.name, size: file.size })
+    assert.ok([200, 204].includes(await send(client, started.uploadUrl, file)))
+    await client.post('/issues', { id: newId, teamId: issue.teamId, title: 'New', description: shown(newId, started.id) })
+    assert.equal((await read(client, { url: path(started.id, newId) })).body, 'early')
+
+    // Taking it out of the text can be undone, so it stays for longer than those that were never saved.
+    await client.patch('/issues/ENG-1', { description: '' })
+    await pool.query("update uploads set created_at = now() - interval '8 days'")
+    await start(client, { name: 'x', size: 1 })
+    assert.equal((await read(client, { url: path(described) })).body, 'pixels')
+    await client.delete('/issues/ENG-1')
+    assert.deepEqual([await exists(described), await exists(commented), await exists(started.id)], [false, false, true])
+  })
+
+  test('a file stays as long as any issue shows it, whatever became of its own', async () => {
+    const client = await setUp()
+    const { body: issue } = await client.get('/issues/ENG-1')
+    const id = await upload(client, new File(['a'], 'a.png'))
+    const never = randomUUID()
+    const { body: draft } = await client.post(`/issues/${never}/attachments`, { name: 'd.png', size: 1 })
+    await send(client, draft.uploadUrl, new File(['d'], 'd.png'))
+    await client.post('/issues', { teamId: issue.teamId, title: 'Second', description: shown(issue.id, id) + shown(never, draft.id) })
+    await client.post('/issues', { teamId: issue.teamId, title: 'Third' })
+    await client.post('/issues/ENG-3/comments', { body: shown(issue.id, id) })
+    const readable = async () => (await read(client, { url: `/issues/${issue.id}/attachments/${id}` })).status
+    assert.equal((await read(client, { url: `/issues/${never}/attachments/${draft.id}` })).body, 'd')
+
+    for (const key of ['ENG-1', 'ENG-2']) {
+      await client.delete(`/issues/${key}`)
+      assert.equal(await readable(), 200)
+    }
+    assert.equal(await exists(draft.id), false)
+    await client.delete('/issues/ENG-3')
+    assert.deepEqual([await readable(), await exists(id)], [404, false])
+  })
+
+  test('a file that a project shows stays without its issue', async () => {
+    const client = await setUp()
+    const { body: issue } = await client.get('/issues/ENG-1')
+    const ids = [await upload(client, new File(['a'], 'a.png')), await upload(client, new File(['b'], 'b.png'))]
+    const { body: project } = await client.post('/projects', { name: 'Shows', description: shown(issue.id, ids[0]) })
+    await client.patch(`/projects/${project.id}`, { description: ids.map((id) => shown(issue.id, id)).join('') })
+    await client.delete('/issues/ENG-1')
+    for (const id of ids) assert.equal((await read(client, { url: `/issues/${issue.id}/attachments/${id}` })).status, 200)
+  })
+
+  test('a file that a text shows cannot be attached to a comment', async () => {
+    const client = await setUp()
+    const { body: issue } = await client.get('/issues/ENG-1')
+    const id = await upload(client, new File(['a'], 'a.png'))
+    await client.post('/issues', { teamId: issue.teamId, title: 'Second', description: shown(issue.id, id) })
+    assert.equal((await client.post('/issues/ENG-1/comments', { body: '', attachmentIds: [id] })).status, 400)
+    await client.delete('/issues/ENG-1')
+    assert.equal((await read(client, { url: `/issues/${issue.id}/attachments/${id}` })).body, 'a')
+  })
+
+  test('other workspaces cannot show or read a file, and a kept file cannot be replaced', async () => {
+    const client = await setUp()
+    const { body: issue } = await client.get('/issues/ENG-1')
+    const id = await upload(client, new File(['a'], 'a.png'))
+    const outsider = await setUp()
+    assert.equal((await outsider.post(`/issues/${issue.id}/attachments`, { name: 'a.png', size: 1 })).status, 404)
+    await outsider.patch('/issues/ENG-1', { description: shown(issue.id, id) })
+    assert.equal((await client.get(`/issues/${issue.id}/attachments/${id}`)).status, 404)
+    await client.patch('/issues/ENG-1', { description: shown(issue.id, id) })
+    assert.equal((await outsider.get(`/issues/${issue.id}/attachments/${id}`)).status, 404)
+    assert.equal((await client.request('PUT', `/issues/ENG-1/attachments/${id}`, new File(['b'], 'a.png'), BINARY)).status, 404)
+  })
+
+  test('browsers can ask for a part of a file, and whether it is still the same', { skip: Boolean(storage.direct) }, async () => {
+    const client = await setUp()
+    const { body: issue } = await client.get('/issues/ENG-1')
+    const id = await upload(client, new File(['0123456789'], 'a.mp4'))
+    await client.patch('/issues/ENG-1', { description: shown(issue.id, id) })
+    const get = (headers: Record<string, string>) => client.request('GET', `/issues/ENG-1/attachments/${id}`, undefined, headers)
+    for (const [range, body, said] of [['bytes=2-4', '234', 'bytes 2-4/10'], ['bytes=7-', '789', 'bytes 7-9/10'], ['bytes=-2', '89', 'bytes 8-9/10'], ['bytes=8-99', '89', 'bytes 8-9/10']]) {
+      const part = await get({ Range: range })
+      assert.deepEqual([part.status, String(part.body), part.headers.get('content-range'), part.headers.get('content-length')], [206, body, said, String(body.length)])
+    }
+    for (const range of ['bytes=10-', 'bytes=5-2', 'bytes=-', 'lines=1-2', 'bytes=0-1,3-4']) assert.equal((await get({ Range: range })).status, 200)
+    const { headers } = await get({})
+    assert.equal((await get({ 'If-None-Match': headers.get('etag')! })).status, 304)
   })
 })

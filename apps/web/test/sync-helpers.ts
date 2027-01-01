@@ -21,7 +21,7 @@ export async function openModules() {
 /** A day in January, as the API writes it. */
 export const day = (date: number) => new Date(Date.UTC(2026, 0, date)).toISOString()
 
-export const team = (id: string, more = {}) => ({ id, name: `Team ${id}`, key: id.toUpperCase(), icon: 'flag', color: '#000', closeOnMerge: false, nextIssueNumber: 1, joined: true, memberIds: [], createdAt: day(1), ...more })
+export const team = (id: string, more = {}) => ({ id, name: `Team ${id}`, key: id.toUpperCase(), icon: 'flag', color: '#000', closeOnMerge: false, isPrivate: false, nextIssueNumber: 1, joined: true, memberIds: [], createdAt: day(1), ...more })
 export const status = (id: string, more = {}) => ({ id, name: id[0].toUpperCase() + id.slice(1).replace('_', ' '), category: id, position: 0, ...more })
 export const label = (id: string, more = {}) => ({ id, name: `Label ${id}`, ...more })
 export const member = (id: string, more = {}) => ({ id, name: `Member ${id}`, email: `${id}@example.com`, username: `member.${id}`, jobTitle: null, avatarUrl: null, role: 'member', joinedAt: day(1), ...more })
@@ -38,8 +38,8 @@ export const pull = (id: string, more = {}) => ({
 })
 export const news = (id: string, more = {}) => ({ id, type: 'assignment', read: false, createdAt: day(1), issueId: '1', eventId: 'event', actor: { id: 'ada', name: 'Ada' }, agentRunId: null, isReply: false, target: null, excerpt: null, ...more })
 
-const NONE = { team: [], status: ['backlog', 'todo', 'in_progress', 'done'].map((id) => status(id)), label: [], member: [], project: [], issue: [], repository: [], pull: [], notification: [] }
-export const everything = (rows: Record<string, unknown[]> = {}, { version = 10, epoch = 'first', schema = 2 } = {}) => ({ schema, epoch, version, rows: { ...NONE, ...rows } })
+const NONE = { team: [], status: ['backlog', 'todo', 'in_progress', 'done'].map((id) => status(id)), label: [], member: [], project: [], issue: [], repository: [], pull: [], notification: [], preferences: [] }
+export const everything = (rows: Record<string, unknown[]> = {}, { version = 10, epoch = 'first', schema = 4 } = {}) => ({ schema, epoch, version, rows: { ...NONE, ...rows } })
 
 /** Lets everything run that does not wait for time to pass. */
 export const settle = async () => {

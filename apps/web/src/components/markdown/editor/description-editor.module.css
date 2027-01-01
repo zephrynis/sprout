@@ -1,0 +1,2 @@
+.description { display: grid; min-width: 0; gap: 8px; }
+.problem { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--text-secondary); font-size: var(--text-sm); }

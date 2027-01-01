@@ -1,0 +1,14 @@
+/* The same highlight and selection as in the list of issues. */
+:root .row {
+  --row-hover: color-mix(in oklab, var(--surface-raised) 95%, var(--foreground));
+  position: relative;
+  padding-left: 38px;
+  background: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.row > input[type="checkbox"] { position: absolute; left: 12px; }
+:root .row[data-active] { background: var(--row-hover); }
+:root .row[data-selected] { --border: color-mix(in oklab, var(--foreground) 20%, transparent); background: color-mix(in oklab, var(--accent) 24%, var(--surface)); }
+:root .row[data-selected][data-active] { background: color-mix(in oklab, var(--accent) 36%, var(--surface)); }
+.list[data-selecting] .row { scroll-margin-bottom: 90px; }

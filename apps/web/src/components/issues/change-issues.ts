@@ -30,9 +30,17 @@ interface Done {
   /** Set instead if it was a relation that was changed. */
   relation?: RelationChange
   viewer: string
+  at?: number
+  /** When the first of the changes was made that it stands for. */
+  since?: number
+  /** Set if it makes a change again that was undone. */
+  isRedo?: boolean
 }
 
 const MOST_REMEMBERED = 50
+/** A description is saved whenever someone pauses. With no more time than this in between, that is one change, up to a few minutes of writing. */
+const SAME_WRITING = 60_000
+const LONGEST_WRITING = 5 * 60_000
 let done: Done[] = []
 
 /** Changes that wait for someone to agree that issues become readable for everyone. */
@@ -48,7 +56,7 @@ export const publicMove = createStore<{
 export const nameOfIssues = (issues: { key: string }[]) => (issues.length === 1 ? issues[0].key : `${issues.length} issues`)
 
 /** The same fields as in a patch, as they are now. */
-const currentValues = (issue: Issue, { confirmPublic: _confirmPublic, ...patch }: IssuePatch): IssuePatch =>
+const currentValues = (issue: Issue, { confirmPublic: _confirmPublic, descriptionBefore: _before, ...patch }: IssuePatch): IssuePatch =>
   Object.fromEntries((Object.keys(patch) as (keyof typeof patch)[]).map((field) => [field, issue[field]]))
 
 /** People, projects, parents and labels go by their ids. */
@@ -74,10 +82,12 @@ export function useChangeIssues() {
   const me = useSession()?.user
 
   /** Lets changes be undone. Answers with a way to forget one of them, for when it could not be saved. */
-  function remember(changes: Change[], what: string) {
+  function remember(changes: Change[], what: string, since = Date.now()) {
     const entry: Done = {
       what,
       viewer: viewerIn(queryClient),
+      at: Date.now(),
+      since,
       changes: changes.map(({ issue, patch }) => ({ issue: { ...issue, ...patch }, patch: currentValues(issue, patch) })),
     }
     done = [...done, entry].slice(-MOST_REMEMBERED)
@@ -112,7 +122,16 @@ export function useChangeIssues() {
     const rest = undoes && left.length > 0 ? { ...undoes, changes: left } : undefined
     if (rest) done = [...done, rest]
     else if (undoes && failed.size < changes.length) {
-      showNote(`Undid the change to the ${what}${changes.length < undoes.changes.length ? ', except where it was changed again since' : ''}.`)
+      const redo: Done = {
+        what,
+        viewer: undoes.viewer,
+        isRedo: true,
+        changes: changes.map(({ issue, patch }) => ({ issue: { ...issue, ...patch } as Issue, patch: currentValues(issue, patch) })),
+      }
+      showNote(`Undid the change to the ${what}${changes.length < undoes.changes.length ? ', except where it was changed again since' : ''}.`, {
+        label: 'Redo',
+        run: () => void putBack(redo),
+      })
     }
     if (refused.length > 0) publicMove.set({ what, changes: refused, exposing: refused, undoes: rest })
   }
@@ -134,12 +153,12 @@ export function useChangeIssues() {
     try {
       const now = await Promise.all(changes.map(({ issue, patch }) => readIssue(issue.id, { withDescription: patch.description !== undefined })))
       const left = changes.filter((change, index) => now[index] && isAsLeft(change, now[index]))
-      if (left.length > 0) sendOrAsk(left, what, last)
+      if (left.length > 0) sendOrAsk(left, what, last.isRedo ? undefined : last)
       else if (now.some(Boolean)) showNote(`The ${what} was changed again since, so it stays as it is.`)
       else showNote(`The ${what} cannot be put back, as the ${changes.length === 1 ? 'issue was' : 'issues were'} deleted.`)
     } catch {
-      done = [...done, last]
-      showFailure(`The change to the ${what} could not be undone. Try again.`)
+      if (!last.isRedo) done = [...done, last]
+      showFailure(`The change to the ${what} could not be ${last.isRedo ? 'made again' : 'undone'}. Try again.`)
     }
   }
 
@@ -166,12 +185,23 @@ export function useChangeIssues() {
     },
     /** One change that cannot make anything public. Its promise is broken if it could not be saved. */
     async save(change: Change, what: string) {
-      const forget = remember([change], what)
+      const last = done.at(-1)
+      const goesOn =
+        change.patch.description !== undefined &&
+        last?.what === what &&
+        last.viewer === viewerIn(queryClient) &&
+        Date.now() - (last.at ?? 0) < SAME_WRITING &&
+        Date.now() - (last.since ?? 0) < LONGEST_WRITING &&
+        isAsLeft(last.changes[0], change.issue)
+      if (goesOn) done = done.slice(0, -1)
+      const forget = remember([goesOn ? { ...change, issue: { ...change.issue, ...last.changes[0].patch } as Issue } : change], what, goesOn ? last.since : undefined)
       newIssues.amend(change.issue.id, change.patch)
       try {
         await update.mutateAsync({ id: change.issue.id, patch: change.patch })
       } catch (error) {
         forget(change.issue.id)
+        // Unless that was refused too.
+        if (goesOn && last.changes.length > 0) done = [...done, last]
         throw error
       }
     },

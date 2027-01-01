@@ -3,7 +3,6 @@ import { Reorder, useDragControls } from 'motion/react'
 import { type ReactNode, useRef, useState } from 'react'
 import { ISSUE_STATUS_LABEL, ISSUE_STATUS_ORDER, StatusGlyph } from '@/components/issues/issue-meta'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { EditableText } from '@/components/ui/editable-text'
 import { ErrorState } from '@/components/ui/error-state'
 import { Icon } from '@/components/ui/lib/icons'
 import { motionTokens } from '@/components/ui/motion-tokens'
@@ -12,6 +11,7 @@ import { messageOf } from '@/lib/api/client'
 import { useSession } from '@/lib/session'
 import { useCreateStatus, useDeleteStatus, useMoveStatus, useRenameStatus, useStatuses, useSyncStatus } from '@/lib/sync'
 import type { IssueStatus, WorkspaceStatus } from '@/lib/types'
+import { NewRowName, RowName } from './row-name'
 import { SettingsButton } from './settings-button'
 import { Section, row } from './settings-layout'
 import styles from './statuses-page.module.css'
@@ -28,23 +28,11 @@ function NewStatusRow({ category, onClose }: { category: IssueStatus; onClose: (
     <li className={`${row} ${styles.row}`}>
       <span className={styles.handle} />
       <StatusGlyph status={category} />
-      <input
-        autoFocus
-        maxLength={60}
-        autoComplete="off"
-        placeholder="Name"
-        aria-label={`New status in ${ISSUE_STATUS_LABEL[category]}`}
+      <NewRowName
+        label={`New status in ${ISSUE_STATUS_LABEL[category]}`}
         readOnly={create.isPending}
-        className={styles.newName}
-        onBlur={({ currentTarget: field }) => {
-          const name = field.value.trim()
-          if (!name) onClose()
-          else if (!create.isPending) create.mutate({ name, category }, { onSuccess: onClose, onError: () => field.focus() })
-        }}
-        onKeyDown={({ key, currentTarget: field }) => {
-          if (key === 'Escape') field.value = ''
-          if (key === 'Escape' || key === 'Enter') field.blur()
-        }}
+        onSave={(name, field) => create.mutate({ name, category }, { onSuccess: onClose, onError: () => field.focus() })}
+        onClose={onClose}
       />
     </li>
   )
@@ -111,17 +99,7 @@ function StatusRow({
         <Icon icon={DragDropVerticalIcon} size={16} />
       </span>
       <StatusGlyph status={category} />
-      <div className="min-w-0 flex-1">
-        <EditableText
-          // Back to the saved name if it was refused.
-          value={rename.isPending ? rename.variables.name : status.name}
-          onCommit={(name) => rename.mutate({ id: status.id, name })}
-          label={`Name of ${status.name}`}
-          required
-          maxLength={60}
-          className={styles.name}
-        />
-      </div>
+      <RowName id={status.id} name={status.name} rename={rename} />
       {!isOnly && (
         <SettingsButton compact variant="ghost" title="Delete" aria-label={`Delete ${status.name}`} onClick={onDelete}>
           <Icon icon={Delete02Icon} size={14} />

@@ -2,9 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type R
 import issueStyles from '@/components/issues/comment-composer.module.css'
 import { Button } from '@/components/ui/button/button'
 import { useAutoHeight } from '@/components/ui/use-auto-height'
-import type { Member } from '@/lib/api/client'
 import { Markdown } from './markdown'
-import { MentionMenu } from './mention-menu'
 import styles from './text-composer.module.css'
 
 /**
@@ -23,7 +21,6 @@ export function TextComposer({
   allowEmpty = false,
   base = null,
   breaks,
-  members,
   maxLength = 60_000,
   note,
 }: {
@@ -41,8 +38,6 @@ export function TextComposer({
   base?: string | null
   /** Whether the preview keeps single line breaks, as the text will once it is sent. */
   breaks?: boolean
-  /** Who can be mentioned. */
-  members?: Member[]
   maxLength?: number
   note?: ReactNode
 }) {
@@ -112,21 +107,18 @@ export function TextComposer({
       onKeyDown={onKeyDown}
     >
       {isPreview ? (
-        <div className={styles.preview}>{body.trim() ? <Markdown base={base} breaks={breaks} members={members}>{body}</Markdown> : <p>Nothing to show.</p>}</div>
+        <div className={styles.preview}>{body.trim() ? <Markdown base={base} breaks={breaks}>{body}</Markdown> : <p>Nothing to show.</p>}</div>
       ) : (
-        <>
-          <textarea
-            ref={textarea}
-            rows={2}
-            value={body}
-            onChange={(event) => change(event.target.value)}
-            placeholder={label}
-            aria-label={label}
-            maxLength={maxLength}
-            className={issueStyles.input}
-          />
-          {members && <MentionMenu field={textarea} members={members} />}
-        </>
+        <textarea
+          ref={textarea}
+          rows={2}
+          value={body}
+          onChange={(event) => change(event.target.value)}
+          placeholder={label}
+          aria-label={label}
+          maxLength={maxLength}
+          className={issueStyles.input}
+        />
       )}
       {isOutdated && (
         <div role="status" className={styles.note}>

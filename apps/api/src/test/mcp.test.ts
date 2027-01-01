@@ -122,6 +122,7 @@ describe('MCP endpoint', () => {
         'create_project',
         'create_team',
         'delete_issue',
+        'get_agent_run',
         'get_issue',
         'get_pull_request',
         'get_pull_request_diff',
@@ -129,6 +130,10 @@ describe('MCP endpoint', () => {
         'list_issues',
         'list_notifications',
         'list_pull_requests',
+        'preview_agent_follow_up',
+        'preview_agent_review',
+        'preview_agent_run',
+        'start_agent_run',
         'update_issue',
         'update_project',
       ],
@@ -144,7 +149,7 @@ describe('MCP endpoint', () => {
 
     const workspace = await mcp.call('get_workspace')
     assert.equal(workspace.data.you.email, email)
-    assert.deepEqual(workspace.data.teams, [{ id: 'ENG', name: 'Engineering', joined: true }])
+    assert.deepEqual(workspace.data.teams, [{ id: 'ENG', name: 'Engineering', joined: true, isPrivate: false }])
     // Every workspace starts with a few labels.
     assert.ok(workspace.data.labels.includes('Bug'))
 

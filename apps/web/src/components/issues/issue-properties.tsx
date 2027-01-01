@@ -7,6 +7,7 @@ import { MenuCreateField, MultiMenu, NONE, PickMenu } from '@/components/ui/opti
 import { Property, PropertyList, PropertySection } from '@/components/ui/property'
 import propertyStyles from '@/components/ui/property.module.css'
 import type { IssuePatch } from '@/lib/api/client'
+import { useIsGuest } from '@/lib/session'
 import { SHORTCUTS } from '@/lib/shortcuts'
 import { readIssue, useCreateLabel, useCreateProject, useLabels, useProjects, useStatuses, useTeams } from '@/lib/sync'
 import type { Issue, Named } from '@/lib/types'
@@ -35,7 +36,8 @@ export function IssueProperties({
   onChange: (patch: IssuePatch) => void
 }) {
   const team = useTeams()?.find((candidate) => candidate.id === issue.teamId)
-  const people = usePeople()
+  const people = usePeople([issue.teamId])
+  const isGuest = useIsGuest()
   const statuses = useStatuses() ?? []
   const labels = useLabels() ?? []
   const projects = useProjects() ?? []
@@ -137,7 +139,7 @@ export function IssueProperties({
               onChange={(ids) => onChange({ labels: labels.filter((label) => ids.includes(label.id)) })}
               empty="No labels yet"
               footer={
-                <MenuCreateField
+                !isGuest && <MenuCreateField
                   placeholder="New label"
                   pending={createLabel.isPending}
                   error={createLabel.error}
@@ -184,11 +186,12 @@ export function IssueProperties({
                 onChange({ project: project ? { id: project.id, name: project.name } : null })
               }}
               footer={
-                <MenuCreateField
+                !isGuest && <MenuCreateField
                   placeholder="New project"
                   pending={createProject.isPending}
                   error={createProject.error}
-                  onCreate={(name) => void putOn(createProject.mutateAsync({ name }), 'project', (_now, project) => ({ project }))}
+                  // With no team, everyone would see it, also if the issue's team is private.
+                  onCreate={(name) => void putOn(createProject.mutateAsync({ name, teamIds: [issue.teamId] }), 'project', (_now, project) => ({ project }))}
                 />
               }
               trigger={

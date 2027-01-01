@@ -1,9 +1,11 @@
 /** Where the engine meets the browser and the API: the one of this page, for whoever is signed in. */
 import { onlineManager } from '@tanstack/react-query'
+import { hasDraft } from '@/lib/has-draft'
 import { ApiError, ConnectionError, request } from '@/lib/api/client'
 import { issueQuery, sessionQuery } from '@/lib/api/queries'
 import { queryClient } from '@/lib/query-client'
 import { randomId } from '@/lib/random-id'
+import { SPROUT_DARK, currentTheme, showTheme } from '@/lib/theme'
 import { type Details, type Send, createChanges } from './changes'
 import { createCopy } from './copy'
 import { type Outside, createEngine } from './engine'
@@ -11,7 +13,7 @@ import { type Running, followSession } from './follow'
 import { createLastSession } from './last-session'
 import { type Changes, type Everything, type Position, type Reset, SCHEMA } from './rows'
 import { deleteSaved, openSaved } from './saved'
-import { readAgain } from './stale'
+import { hasNewRole, readAgain } from './stale'
 import { createViews } from './views'
 
 const PATIENCE = 30_000
@@ -41,7 +43,8 @@ const after: Outside['after'] = (ms, run) => {
 const LOAD_AGAIN_AFTER = 60_000
 
 const isTyping = () =>
-  document.activeElement?.matches('input, textarea') ||
+  document.activeElement?.matches('input, textarea, [contenteditable="true"]') ||
+  hasDraft() ||
   document.querySelector('[role="dialog"]') !== null ||
   [...document.querySelectorAll<HTMLTextAreaElement>('form textarea')].some(({ value }) => value !== '')
 
@@ -76,7 +79,7 @@ const details: Details = {
 
 let raiseDoubt = () => {}
 
-function create(viewer: string, onChange: () => void): Running {
+function create(viewer: string, tell: () => void): Running {
   const headers = { 'X-Sprout-Viewer': viewer }
   const [me] = viewer.split('.')
   const at = ({ version, epoch }: Position) => ({ since: String(version), epoch, schema: String(SCHEMA) })
@@ -85,6 +88,19 @@ function create(viewer: string, onChange: () => void): Running {
 
   const copy = createCopy()
   const views = createViews(copy)
+  let wasSaving = false
+  let lastTheme: unknown
+  function onChange() {
+    const isSaving = copy.isSaving()
+    const theme = copy.get('preferences', me)?.theme ?? SPROUT_DARK
+    // The copy can be older than what the page shows, unless its theme is being changed here, or goes back because that was refused.
+    const isSettled = !engine.isBehind() || ((isSaving || wasSaving) && theme !== lastTheme)
+    // Requests of whoever was signed in before can still end, and in the background another tab may know better.
+    if (isSettled && !document.hidden && sync.running()?.copy === copy && theme !== currentTheme.get()) showTheme(theme)
+    wasSaving = isSaving
+    lastTheme = theme
+    tell()
+  }
   copy.subscribe(onChange)
   const saved = openSaved(viewer, { factory: findStorage(), now: Date.now, mayKeep: () => lastSession.recall()?.user.id === me })
   const engine = createEngine(copy, saved, {
@@ -106,7 +122,13 @@ function create(viewer: string, onChange: () => void): Running {
     loadAnew,
     onLost: () => raiseDoubt(),
     onLeft: () => void deleteSaved(findStorage(), (one) => one === viewer),
-    onApplied: (applied) => void readAgain(queryClient, viewer, applied, (id) => copy.get('issue', id)?.key),
+    onApplied(applied) {
+      void readAgain(queryClient, viewer, applied, (id) => copy.get('issue', id)?.key)
+      // What the page offers goes by the role in the session.
+      if (hasNewRole(applied, queryClient.getQueryData(sessionQuery.queryKey))) {
+        void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, refetchType: 'all' })
+      }
+    },
     onStatus: onChange,
   })
 

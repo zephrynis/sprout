@@ -2,7 +2,12 @@ import { createContext, memo, useContext, useMemo } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Member } from '@/lib/api/client'
+import { readFileAddress, safeAddress } from './addresses'
+import { isHostile } from './is-hostile'
 import styles from './markdown.module.css'
+import { CanOpenFiles, FileMedia } from './media'
+import mediaStyles from './media.module.css'
+import { MENTION, namesOf, readMention } from './mentions'
 
 /** As much of a parsed text as is needed here. */
 interface Node {
@@ -30,17 +35,12 @@ function splitText(separator: RegExp, replace: (part: string) => Node[]) {
 /** Shows a line break wherever one was typed. Markdown by itself only does so after two spaces. */
 const remarkLineBreaks = () => splitText(/(\n)/, () => [{ type: 'break' }])
 
-/** The same ones that the API notifies people of, in its `mentions.ts`. */
-const MENTION = /(?<![a-z0-9@/])(@[a-z0-9][a-z0-9._-]{2,39})(?![a-z0-9._-]|[/@][a-z0-9])/i
-
 function remarkMentions(members: Member[]) {
-  const names = new Map(members.map(({ username, name }) => [username, name]))
+  const names = namesOf(members)
   return splitText(MENTION, (value) => {
-    let username = value.slice(1).toLowerCase()
-    while (!names.has(username) && /[._-]$/.test(username)) username = username.slice(0, -1)
-    const name = names.get(username)
-    if (!name) return [{ type: 'text', value }]
-    const end = 1 + username.length
+    const mention = readMention(value, names)
+    if (!mention) return [{ type: 'text', value }]
+    const { name, length: end } = mention
     return [
       { type: 'mention', data: { hName: 'span', hProperties: { className: styles.mention, title: name } }, children: [{ type: 'text', value: value.slice(0, end) }] },
       { type: 'text', value: value.slice(end) },
@@ -48,24 +48,15 @@ function remarkMentions(members: Member[]) {
   })
 }
 
-/** The address if it is safe to open, resolved against the host's page so that it cannot point into Sprout. */
-function safeAddress(address: string | undefined, base: string | null) {
-  let url: URL | null = null
-  try {
-    url = address ? new URL(address, base ?? undefined) : null
-  } catch {
-    // Not an address, so it is shown as plain text.
-  }
-  return url && ['https:', 'http:', 'mailto:'].includes(url.protocol) ? url.href : null
-}
-
 const InsideLink = createContext(false)
 
 function componentsFor(base: string | null): Components {
-  const link = (address: string | undefined, content: React.ReactNode) => {
-    const href = safeAddress(address, base)
+  const isFile = (address: string | undefined) => base === null && address !== undefined && readFileAddress(address) !== null
+  function Link({ to, className, children: content }: { to: string | undefined; className?: string; children: React.ReactNode }) {
+    const canOpenFiles = useContext(CanOpenFiles)
+    const href = isFile(to) ? canOpenFiles && to!.split('#')[0] : safeAddress(to, base)
     return href ? (
-      <a href={href} target="_blank" rel="noopener noreferrer nofollow">
+      <a href={href} target="_blank" rel="noopener noreferrer nofollow" className={className}>
         {content}
       </a>
     ) : (
@@ -73,10 +64,25 @@ function componentsFor(base: string | null): Components {
     )
   }
   return {
-    a: ({ href, children: content }) => link(href, <InsideLink.Provider value={true}>{content}</InsideLink.Provider>),
+    a: ({ href, children: content }) => (
+      <Link to={href}>
+        <InsideLink.Provider value={true}>{content}</InsideLink.Provider>
+      </Link>
+    ),
     img: function Image({ src, alt }) {
-      const label = `Image: ${alt || 'no description'}`
-      return useContext(InsideLink) ? <span>{label}</span> : link(typeof src === 'string' ? src : undefined, label)
+      const isInLink = useContext(InsideLink)
+      const canOpenFiles = useContext(CanOpenFiles)
+      const address = typeof src === 'string' ? src : undefined
+      const isShown = isFile(address) && canOpenFiles
+      const isVideo = isFile(address) && readFileAddress(address!)!.isVideo
+      const content = isShown ? <FileMedia src={address!} alt={alt ?? ''} /> : `${isVideo ? 'Video' : 'Image'}: ${alt || 'no description'}`
+      // A video has controls of its own.
+      if (isInLink || (isShown && isVideo)) return <span>{content}</span>
+      return (
+        <Link to={address} className={isShown ? mediaStyles.link : undefined}>
+          {content}
+        </Link>
+      )
     },
     table: ({ children: content }) => (
       <div className={styles.table}>
@@ -93,20 +99,9 @@ function componentsFor(base: string | null): Components {
 }
 
 /**
- * Whether a short text would become a huge page: things nested in each other without end, or a table
- * whose every row is filled up to a very wide head. Nobody writes these, except to make a page hang.
- */
-function isHostile(text: string) {
-  if (/^(?:[ \t]*(?:>|[-*+][ \t]|\d{1,9}[.)][ \t])){50}/m.test(text) || /[*_~]{100}[^\s*_~]/.test(text)) return true
-  const lines = text.split('\n')
-  const widest = lines.reduce((most, line) => (/^[\s|:>*+-]+$/.test(line) ? Math.max(most, line.split('|').length) : most), 0)
-  return widest > 20 && widest * lines.length > 20_000
-}
-
-/**
  * Text by people, agents or anyone who could open a pull request, none of it trusted. HTML in it is
- * left out, and pictures become links: loading one would tell its server who is reading. What
- * cannot be rendered is shown as it was written.
+ * left out, and pictures become links, except for those that were uploaded to an issue: loading one would tell
+ * its server who is reading. What cannot be rendered is shown as it was written.
  *
  * It is not in `ui/`, which every page loads: the parser is only for pages that show such text.
  */

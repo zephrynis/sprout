@@ -1,0 +1,260 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "df917dc6-36bb-48b4-bf22-f9eb02f136ed",
+  "prevIds": [
+    "f2c625ac-e462-4c41-a22c-087b97ea3b5d"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_run_branches",
+        "pull_attempt"
+      ],
+      "writes": [
+        "s|col|public.agent_run_branches.pull_attempt",
+        "n|col|public.agent_run_branches.pull_attempt",
+        "e|col|public.agent_run_branches.pull_attempt"
+      ],
+      "reads": [
+        "n|tbl|public.agent_run_branches",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_run_pushes",
+        "below"
+      ],
+      "writes": [
+        "s|col|public.agent_run_pushes.below",
+        "n|col|public.agent_run_pushes.below",
+        "e|col|public.agent_run_pushes.below"
+      ],
+      "reads": [
+        "n|tbl|public.agent_run_pushes",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_run_pushes",
+        "settled_by_id"
+      ],
+      "writes": [
+        "s|col|public.agent_run_pushes.settled_by_id",
+        "n|col|public.agent_run_pushes.settled_by_id",
+        "e|col|public.agent_run_pushes.settled_by_id"
+      ],
+      "reads": [
+        "n|tbl|public.agent_run_pushes",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_run_pushes",
+        "settled_at"
+      ],
+      "writes": [
+        "s|col|public.agent_run_pushes.settled_at",
+        "n|col|public.agent_run_pushes.settled_at",
+        "e|col|public.agent_run_pushes.settled_at"
+      ],
+      "reads": [
+        "n|tbl|public.agent_run_pushes",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_runs",
+        "committer_email"
+      ],
+      "writes": [
+        "s|col|public.agent_runs.committer_email",
+        "n|col|public.agent_runs.committer_email",
+        "e|col|public.agent_runs.committer_email"
+      ],
+      "reads": [
+        "n|tbl|public.agent_runs",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_runs",
+        "warnings"
+      ],
+      "writes": [
+        "s|col|public.agent_runs.warnings",
+        "n|col|public.agent_runs.warnings",
+        "e|col|public.agent_runs.warnings"
+      ],
+      "reads": [
+        "n|tbl|public.agent_runs",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "agent_run_pushes"
+      ],
+      "writes": [
+        "s|fk|public.agent_run_pushes.agent_run_pushes_settled_by_id_users_id_fk",
+        "n|fk|public.agent_run_pushes.agent_run_pushes_settled_by_id_users_id_fk",
+        "e|fk|public.agent_run_pushes.agent_run_pushes_settled_by_id_users_id_fk",
+        "n|con|public.agent_run_pushes.agent_run_pushes_settled_by_id_users_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.agent_run_pushes",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.agent_run_pushes.settled_by_id",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_run_branches",
+        "name": "pull_attempt",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_run_pushes",
+        "name": "below",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_run_pushes",
+        "name": "settled_by_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_run_pushes",
+        "name": "settled_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_runs",
+        "name": "committer_email",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_runs",
+        "name": "warnings",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'[]'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_run_pushes",
+        "name": "agent_run_pushes_settled_by_id_users_id_fk",
+        "nameExplicit": false,
+        "columns": [
+          "settled_by_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "users",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    }
+  ]
+}

@@ -43,7 +43,7 @@
 .date [role="dialog"] button:not([data-date]) { border-radius: var(--radius); }
 /* The chosen day is a deep navy disc (the primary button's family) rather than the full accent blue, which reads
    as the brightest thing on the page. White numbers on it stay above 7:1. */
-.date [role="dialog"] {
+:where(:global(:root[data-theme="dark"]:not([data-accent]))) .date [role="dialog"] {
   --accent: color-mix(in oklab, oklch(53% .19 258) 58%, var(--surface-raised));
   --accent-strong: color-mix(in oklab, oklch(53% .19 258) 68%, var(--surface-raised));
 }

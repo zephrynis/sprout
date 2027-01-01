@@ -1,0 +1,228 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "152348a1-7460-4208-9b1e-2bc85da376be",
+  "prevIds": [
+    "b8967f71-1f15-472a-b867-2a9357675faa"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_runs",
+        "offered_private"
+      ],
+      "writes": [
+        "s|col|public.agent_runs.offered_private",
+        "n|col|public.agent_runs.offered_private",
+        "e|col|public.agent_runs.offered_private"
+      ],
+      "reads": [
+        "n|tbl|public.agent_runs",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_runs",
+        "issue_answers"
+      ],
+      "writes": [
+        "s|col|public.agent_runs.issue_answers",
+        "n|col|public.agent_runs.issue_answers",
+        "e|col|public.agent_runs.issue_answers"
+      ],
+      "reads": [
+        "n|tbl|public.agent_runs",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "issue_events",
+        "agent_run_id"
+      ],
+      "writes": [
+        "s|col|public.issue_events.agent_run_id",
+        "n|col|public.issue_events.agent_run_id",
+        "e|col|public.issue_events.agent_run_id"
+      ],
+      "reads": [
+        "n|tbl|public.issue_events",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "issue_events",
+        "agent_request_id"
+      ],
+      "writes": [
+        "s|col|public.issue_events.agent_request_id",
+        "n|col|public.issue_events.agent_request_id",
+        "e|col|public.issue_events.agent_request_id"
+      ],
+      "reads": [
+        "n|tbl|public.issue_events",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_unique",
+      "statementTarget": [
+        "table",
+        "public",
+        "issue_events"
+      ],
+      "writes": [
+        "s|uq|public.issue_events.issue_events_agentRunId_agentRequestId_unique",
+        "n|uq|public.issue_events.issue_events_agentRunId_agentRequestId_unique",
+        "e|uq|public.issue_events.issue_events_agentRunId_agentRequestId_unique",
+        "n|con|public.issue_events.issue_events_agentRunId_agentRequestId_unique",
+        "n|rel|public.issue_events_agentRunId_agentRequestId_unique"
+      ],
+      "reads": [
+        "n|tbl|public.issue_events",
+        "n|sch|public",
+        "n|col|public.issue_events.agent_run_id",
+        "n|col|public.issue_events.agent_request_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "issue_events"
+      ],
+      "writes": [
+        "s|fk|public.issue_events.issue_events_agent_run_id_agent_runs_id_fk",
+        "n|fk|public.issue_events.issue_events_agent_run_id_agent_runs_id_fk",
+        "e|fk|public.issue_events.issue_events_agent_run_id_agent_runs_id_fk",
+        "n|con|public.issue_events.issue_events_agent_run_id_agent_runs_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.issue_events",
+        "n|sch|public",
+        "n|tbl|public.agent_runs",
+        "n|sch|public",
+        "n|col|public.issue_events.agent_run_id",
+        "n|col|public.agent_runs.id",
+        "e|uniqueness|public.agent_runs.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_runs",
+        "name": "offered_private",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_runs",
+        "name": "issue_answers",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'{}'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_events",
+        "name": "agent_run_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_events",
+        "name": "agent_request_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_events",
+        "name": "issue_events_agent_run_id_agent_runs_id_fk",
+        "nameExplicit": false,
+        "columns": [
+          "agent_run_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "agent_runs",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_events",
+        "name": "issue_events_agentRunId_agentRequestId_unique",
+        "nameExplicit": true,
+        "columns": [
+          "agent_run_id",
+          "agent_request_id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    }
+  ]
+}

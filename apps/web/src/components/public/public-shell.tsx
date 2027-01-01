@@ -1,5 +1,6 @@
 import { AlertCircleIcon, Search01Icon } from '@hugeicons/core-free-icons'
 import type { ReactNode } from 'react'
+import { CanOpenFiles } from '@/components/markdown/media'
 import { Button } from '@/components/ui/button/button'
 import { EmptyState } from '@/components/ui/empty-state/empty-state'
 import { Icon } from '@/components/ui/lib/icons'
@@ -8,7 +9,11 @@ import styles from './public-shell.module.css'
 
 /** Around every public page. These are read without an account, so nothing in here may ask for more than `/api/public` gives. */
 export function PublicShell({ children }: { children: ReactNode }) {
-  return <div className={styles.shell}>{children}</div>
+  return (
+    <CanOpenFiles value={false}>
+      <div className={styles.shell}>{children}</div>
+    </CanOpenFiles>
+  )
 }
 
 /** Shown when there is nothing to read. Whether it exists but is private is not told. */

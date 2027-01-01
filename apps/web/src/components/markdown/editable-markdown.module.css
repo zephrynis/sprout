@@ -1,2 +1,5 @@
 .view { display: grid; min-width: 0; max-width: 760px; justify-items: start; gap: 8px; padding-top: 4px; }
 .view > :first-child:not(button) { width: 100%; }
+/* Phones zoom in on fields with smaller text. */
+.view, .editor, .short { --markdown-size: max(var(--text-base), var(--text-field-floor, 0px)); }
+.editor { min-width: 0; max-width: 760px; padding-top: 4px; }

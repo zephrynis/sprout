@@ -31,7 +31,7 @@ import { sessionQuery, workspacesQuery } from '@/lib/api/queries'
 import { commands } from '@/components/commands/commands'
 import { KeyHint, Keys } from '@/components/ui/keys'
 import { pressToOpen } from '@/lib/press-to-open'
-import { useSession } from '@/lib/session'
+import { useIsGuest, useSession } from '@/lib/session'
 import type { ShortcutId } from '@/lib/shortcuts'
 import { createStore, useStore } from '@/lib/store'
 import { useJoinTeam, useMembers, useNotifications, useProjects, useRepositories, useSyncStatus, useTeams } from '@/lib/sync'
@@ -257,6 +257,7 @@ function Teams({
   const joined = (teams ?? []).filter((team) => team.joined)
   const openingDialog = useRef(false)
   const join = useJoinTeam()
+  const isGuest = useIsGuest()
 
   return (
     <section className={styles.section}>
@@ -330,7 +331,7 @@ function Teams({
                   </li>
                 )
               })}
-          <li>
+          {!isGuest && <li>
             <SidebarMenu onCloseAutoFocus={(event) => {
               if (openingDialog.current) event.preventDefault()
               openingDialog.current = false
@@ -348,7 +349,7 @@ function Teams({
                 onCreateTeam()
               }}>Create new team</MenuItem>
             </SidebarMenu>
-          </li>
+          </li>}
         </ul>
       </div>
     </section>

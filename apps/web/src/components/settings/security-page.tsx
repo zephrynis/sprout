@@ -1,6 +1,7 @@
 import { IconDeviceDesktopFilled, IconDeviceMobileFilled, IconKeyFilled } from '@tabler/icons-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
+import { Checkbox } from '@/components/ui/checkbox/checkbox'
 import { ErrorState } from '@/components/ui/error-state'
 import { Field } from '@/components/ui/field'
 import { SkeletonBlock } from '@/components/ui/skeleton-block'
@@ -10,6 +11,7 @@ import {
   sessionQuery,
   sessionsQuery,
   tokensQuery,
+  useAllowAppRuns,
   useChangePassword,
   useCreateToken,
   useDisconnectApp,
@@ -212,6 +214,7 @@ function Sessions() {
 function ConnectedApps() {
   const apps = useQuery(connectedAppsQuery)
   const disconnect = useDisconnectApp()
+  const allowRuns = useAllowAppRuns()
   const mcpUrl = `${window.location.origin}/api/mcp`
 
   return (
@@ -247,6 +250,15 @@ function ConnectedApps() {
                   Connected {fullDate(app.createdAt)} ·{' '}
                   {app.lastUsedAt ? `last used ${fullDate(app.lastUsedAt)}` : 'never used'}
                 </p>
+                <div className="mt-2">
+                  <Checkbox
+                    label="May start agents"
+                    description="With your Claude and code host accounts. Sprout asks you before each one starts."
+                    checked={allowRuns.isPending && allowRuns.variables.id === app.id ? allowRuns.variables.mayStartRuns : app.mayStartRuns}
+                    disabled={allowRuns.isPending}
+                    onCheckedChange={(checked) => allowRuns.mutate({ id: app.id, mayStartRuns: checked === true })}
+                  />
+                </div>
               </div>
               <SettingsButton compact disabled={disconnect.isPending} onClick={() => disconnect.mutate(app.id)}>
                 Disconnect
@@ -254,6 +266,11 @@ function ConnectedApps() {
             </li>
           ))}
         </ul>
+      )}
+      {allowRuns.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          Whether that app may start agents could not be changed. Try again.
+        </p>
       )}
       {disconnect.isError && (
         <p role="alert" className="text-sm text-destructive">

@@ -1,0 +1,373 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "99c7ae9e-c23e-4775-8a2e-08dd7fe14ac7",
+  "prevIds": [
+    "83e0f628-e404-46a1-8d27-9e309685081a"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "issue_relation_type"
+      ],
+      "writes": [
+        "s|enum|public.issue_relation_type",
+        "n|enum|public.issue_relation_type",
+        "e|enum|public.issue_relation_type",
+        "n|type|public.issue_relation_type"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "alter_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "issue_event_type"
+      ],
+      "writes": [
+        "s|enum|public.issue_event_type"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "issue_relations"
+      ],
+      "writes": [
+        "s|tbl|public.issue_relations",
+        "n|tbl|public.issue_relations",
+        "e|tbl|public.issue_relations",
+        "n|rel|public.issue_relations",
+        "n|type|public.issue_relations",
+        "n|rel|public.issue_relations_issue_id_other_id_pk"
+      ],
+      "reads": [
+        "n|sch|public",
+        "n|enum|public.issue_relation_type"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "issue_relations",
+        "issue_relations_pair_index"
+      ],
+      "writes": [
+        "s|idx|public.issue_relations_pair_index",
+        "n|idx|public.issue_relations_pair_index",
+        "e|idx|public.issue_relations_pair_index",
+        "n|rel|public.issue_relations_pair_index"
+      ],
+      "reads": [
+        "n|tbl|public.issue_relations",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "issue_relations",
+        "issue_relations_other_id_index"
+      ],
+      "writes": [
+        "s|idx|public.issue_relations_other_id_index",
+        "n|idx|public.issue_relations_other_id_index",
+        "e|idx|public.issue_relations_other_id_index",
+        "n|rel|public.issue_relations_other_id_index"
+      ],
+      "reads": [
+        "n|tbl|public.issue_relations",
+        "n|sch|public",
+        "n|col|public.issue_relations.other_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "issue_relations"
+      ],
+      "writes": [
+        "s|fk|public.issue_relations.issue_relations_issue_id_issues_id_fk",
+        "n|fk|public.issue_relations.issue_relations_issue_id_issues_id_fk",
+        "e|fk|public.issue_relations.issue_relations_issue_id_issues_id_fk",
+        "n|con|public.issue_relations.issue_relations_issue_id_issues_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.issue_relations",
+        "n|sch|public",
+        "n|tbl|public.issues",
+        "n|sch|public",
+        "n|col|public.issue_relations.issue_id",
+        "n|col|public.issues.id",
+        "e|uniqueness|public.issues.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "issue_relations"
+      ],
+      "writes": [
+        "s|fk|public.issue_relations.issue_relations_other_id_issues_id_fk",
+        "n|fk|public.issue_relations.issue_relations_other_id_issues_id_fk",
+        "e|fk|public.issue_relations.issue_relations_other_id_issues_id_fk",
+        "n|con|public.issue_relations.issue_relations_other_id_issues_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.issue_relations",
+        "n|sch|public",
+        "n|tbl|public.issues",
+        "n|sch|public",
+        "n|col|public.issue_relations.other_id",
+        "n|col|public.issues.id",
+        "e|uniqueness|public.issues.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "issue_relations",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "issue_relation_type",
+        "values": [
+          "blocks",
+          "related"
+        ],
+        "entityType": "enums"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_relations",
+        "name": "issue_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_relations",
+        "name": "other_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_relations",
+        "name": "type",
+        "type": "issue_relation_type",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_relations",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_relations",
+        "name": "issue_relations_pair_index",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "least(\"issue_id\", \"other_id\")",
+            "isExpression": true,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "greatest(\"issue_id\", \"other_id\")",
+            "isExpression": true,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_relations",
+        "name": "issue_relations_other_id_index",
+        "nameExplicit": false,
+        "columns": [
+          {
+            "value": "other_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_relations",
+        "name": "issue_relations_issue_id_issues_id_fk",
+        "nameExplicit": false,
+        "columns": [
+          "issue_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "issues",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_relations",
+        "name": "issue_relations_other_id_issues_id_fk",
+        "nameExplicit": false,
+        "columns": [
+          "other_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "issues",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_relations",
+        "name": "issue_relations_issue_id_other_id_pk",
+        "columns": [
+          "issue_id",
+          "other_id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_relations",
+        "name": "issue_relations_not_itself",
+        "value": "\"issue_id\" <> \"other_id\"",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "enums\u0000[\"public\",\"issue_event_type\"]",
+      "set": {
+        "values": [
+          "created",
+          "assigned",
+          "status_changed",
+          "labeled",
+          "commented",
+          "parent_set",
+          "parent_removed",
+          "mentioned",
+          "blocked_by_added",
+          "blocked_by_removed",
+          "blocking_added",
+          "blocking_removed",
+          "related_added",
+          "related_removed"
+        ]
+      }
+    }
+  ]
+}

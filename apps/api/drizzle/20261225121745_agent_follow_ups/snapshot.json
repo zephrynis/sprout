@@ -1,0 +1,192 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "0b280b30-aff5-4ea9-b5c6-0d0217056af8",
+  "prevIds": [
+    "a62bd85a-5b3a-4fa6-9abd-bf558f5cbef9"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_run_branches",
+        "taken_over"
+      ],
+      "writes": [
+        "s|col|public.agent_run_branches.taken_over",
+        "n|col|public.agent_run_branches.taken_over",
+        "e|col|public.agent_run_branches.taken_over"
+      ],
+      "reads": [
+        "n|tbl|public.agent_run_branches",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_run_branches",
+        "start_sha"
+      ],
+      "writes": [
+        "s|col|public.agent_run_branches.start_sha",
+        "n|col|public.agent_run_branches.start_sha",
+        "e|col|public.agent_run_branches.start_sha"
+      ],
+      "reads": [
+        "n|tbl|public.agent_run_branches",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_runs",
+        "follows_id"
+      ],
+      "writes": [
+        "s|col|public.agent_runs.follows_id",
+        "n|col|public.agent_runs.follows_id",
+        "e|col|public.agent_runs.follows_id"
+      ],
+      "reads": [
+        "n|tbl|public.agent_runs",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_runs",
+        "follows_pull_number"
+      ],
+      "writes": [
+        "s|col|public.agent_runs.follows_pull_number",
+        "n|col|public.agent_runs.follows_pull_number",
+        "e|col|public.agent_runs.follows_pull_number"
+      ],
+      "reads": [
+        "n|tbl|public.agent_runs",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "agent_runs"
+      ],
+      "writes": [
+        "s|fk|public.agent_runs.agent_runs_follows_id_agent_runs_id_fk",
+        "n|fk|public.agent_runs.agent_runs_follows_id_agent_runs_id_fk",
+        "e|fk|public.agent_runs.agent_runs_follows_id_agent_runs_id_fk",
+        "n|con|public.agent_runs.agent_runs_follows_id_agent_runs_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.agent_runs",
+        "n|sch|public",
+        "n|tbl|public.agent_runs",
+        "n|sch|public",
+        "n|col|public.agent_runs.follows_id",
+        "n|col|public.agent_runs.id",
+        "e|uniqueness|public.agent_runs.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_run_branches",
+        "name": "taken_over",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_run_branches",
+        "name": "start_sha",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_runs",
+        "name": "follows_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_runs",
+        "name": "follows_pull_number",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_runs",
+        "name": "agent_runs_follows_id_agent_runs_id_fk",
+        "nameExplicit": false,
+        "columns": [
+          "follows_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "agent_runs",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    }
+  ]
+}

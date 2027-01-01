@@ -1,6 +1,7 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
 import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
+import { Checkbox } from '@/components/ui/checkbox/checkbox'
 import { Input } from '@/components/ui/input/input'
 import styles from '@/components/ui/form-dialog.module.css'
 import { Button } from '@/components/ui/button/button'
@@ -23,6 +24,7 @@ export function CreateTeamDialog({
   const [name, setName] = useState('')
   /** `null` until the ID field is edited; until then it follows the name. */
   const [editedKey, setEditedKey] = useState<string | null>(null)
+  const [isPrivate, setIsPrivate] = useState(false)
   const key = editedKey ?? suggestKey(name)
   const trimmedName = name.trim()
   const keyValid = KEY_PATTERN.test(key)
@@ -31,6 +33,7 @@ export function CreateTeamDialog({
     if (!next) {
       setName('')
       setEditedKey(null)
+      setIsPrivate(false)
       createTeam.reset()
     }
     onOpenChange(next)
@@ -40,7 +43,7 @@ export function CreateTeamDialog({
     event.preventDefault()
     if (!trimmedName || !keyValid || createTeam.isPending) return
     createTeam.mutate(
-      { name: trimmedName, key },
+      { name: trimmedName, key, isPrivate },
       {
         onSuccess: (team) => {
           handleOpenChange(false)
@@ -92,6 +95,12 @@ export function CreateTeamDialog({
             error={keyError}
             description={keyError ? undefined : `Used in issue numbers, such as ${keyValid ? key : 'PLT'}-12, and in the team's address. It cannot be changed later.`}
             className="font-mono"
+          />
+          <Checkbox
+            label="Private"
+            description="Only people who are added can see the team and what is in it. Workspace owners cannot either."
+            checked={isPrivate}
+            onCheckedChange={(checked) => setIsPrivate(checked === true)}
           />
           {createTeam.isError && !keyError && (
             <p role="alert" className="text-sm text-[var(--danger)]">

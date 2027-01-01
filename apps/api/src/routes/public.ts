@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { seesProject, seesTeam } from '../access.ts'
 import { db } from '../db/client.ts'
 import { instanceSettings, issueLabels, issueStatuses, issues, labels, projectTeams, projects, teams, users, workspaces } from '../db/schema.ts'
 import { notFound } from '../http.ts'
@@ -46,11 +47,14 @@ async function requirePublicProject(id: string) {
         // Without a row of settings nothing is allowed.
         .innerJoin(instanceSettings, eq(instanceSettings.allowPublicProjects, true))
         .leftJoin(users, eq(users.id, projects.leadId))
-        .where(and(eq(projects.id, id), isNotNull(projects.publicSince)))
+        .where(and(eq(projects.id, id), isNotNull(projects.publicSince), seesProject('public')))
     : []
   if (!project) throw notFound('Project')
   return project
 }
+
+/** The issues of a project that anyone may read: none of a private team. */
+const isShown = (projectId: string) => and(eq(issues.projectId, projectId), seesTeam('public', issues.teamId))
 
 async function withLabels<T extends { id: string }>(rows: T[]) {
   const byIssue = new Map<string, { id: string; name: string }[]>(rows.map((row) => [row.id, []]))
@@ -113,19 +117,19 @@ export const publicRoutes = new Hono()
           doneCount: sql<number>`(count(*) filter (where ${issues.status} = 'done'))::int`,
         })
         .from(issues)
-        .where(eq(issues.projectId, project.id)),
+        .where(isShown(project.id)),
       db
         .select(teamColumns)
         .from(projectTeams)
         .innerJoin(teams, eq(teams.id, projectTeams.teamId))
-        .where(eq(projectTeams.projectId, project.id))
+        .where(and(eq(projectTeams.projectId, project.id), seesTeam('public', teams.id)))
         .orderBy(teams.name),
       db
         .select(issueColumns)
         .from(issues)
         .innerJoin(issueStatuses, eq(issueStatuses.id, issues.statusId))
         .leftJoin(users, eq(users.id, issues.assigneeId))
-        .where(eq(issues.projectId, project.id))
+        .where(isShown(project.id))
         .orderBy(sql`${issues.status} = 'done'`, desc(issues.updatedAt))
         .limit(MAX_ISSUES),
     ])
@@ -145,9 +149,9 @@ export const publicRoutes = new Hono()
       .innerJoin(issueStatuses, eq(issueStatuses.id, issues.statusId))
       .innerJoin(teams, eq(teams.id, issues.teamId))
       .leftJoin(users, eq(users.id, issues.assigneeId))
-      .where(and(eq(issues.projectId, project.id), eq(issues.key, c.req.param('key'))))
+      .where(and(isShown(project.id), eq(issues.key, c.req.param('key'))))
     if (!row) throw notFound('Issue')
-    const [[issue], activity, pullRequests] = await Promise.all([withLabels([row]), loadActivity(db, row.id, row.key), publicPullRequests(row.id)])
+    const [[issue], activity, pullRequests] = await Promise.all([withLabels([row]), loadActivity(db, 'public', row.id, row.key), publicPullRequests(row.id)])
     return c.json({
       workspace: { name: project.workspaceName },
       project: { id: project.id, name: project.name },

@@ -131,7 +131,7 @@ describe('relations between issues', () => {
         await lock(tx, first)
         const answer = client.delete(`/issues/${key}`)
         const waiting = sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`
-        while (!(await db.execute(waiting)).rowCount) await setTimeout(5)
+        while (!(await db.execute<{}>(waiting)).rowCount) await setTimeout(5)
         for (const other of rest) await lock(tx, other)
         return { answer }
       })

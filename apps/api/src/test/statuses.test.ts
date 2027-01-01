@@ -113,7 +113,7 @@ describe('statuses', () => {
   /** Resolves once a request waits for something that this test has locked. */
   async function untilWaiting() {
     const waiting = sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`
-    while (!(await db.execute(waiting)).rowCount) await setTimeout(5)
+    while (!(await db.execute<{}>(waiting)).rowCount) await setTimeout(5)
   }
 
   test('moving one to another category takes its issues along, without a word in their history', async () => {

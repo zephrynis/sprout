@@ -18,6 +18,7 @@ import {
   uploadFile,
 } from '@/lib/api/client'
 import { given } from '@/lib/given'
+import type { Theme } from '@/lib/theme'
 import type { Issue, IssueStatus, Named, RelationType, WorkspaceStatus } from '@/lib/types'
 import type { Copy } from './copy'
 import { byPlace } from './order'
@@ -73,6 +74,7 @@ const segment = encodeURIComponent
 const TEAM_COLORS = ['#22d3ee', '#f87171', '#a3e635', '#c084fc', '#fbbf24']
 const NOTIFICATIONS = 'notifications'
 const STATUSES = 'statuses'
+const PREFERENCES = 'preferences'
 
 /** What another issue is to one, seen from the other. */
 const MIRRORED = { blocked_by: 'blocking', blocking: 'blocked_by', related: 'related' } as const satisfies Record<RelationType, RelationType>
@@ -351,7 +353,7 @@ export function createChanges(copy: Copy, { send, details, findIssue, me, isOnli
       })
     },
 
-    createTeam(input: { name: string; key: string }): Promise<Team> {
+    createTeam(input: { name: string; key: string; isPrivate: boolean }): Promise<Team> {
       const color = TEAM_COLORS[[...copy.all('team')].length % TEAM_COLORS.length]
       const row: Rows['team'] = { ...input, key: input.key.toUpperCase(), id: newId(), icon: 'flag', color, closeOnMerge: false, nextIssueNumber: 1, joined: true, memberIds: [me], createdAt: today() }
       return create('team', '/teams', row, { body: () => input })
@@ -373,13 +375,15 @@ export function createChanges(copy: Copy, { send, details, findIssue, me, isOnli
         made: (result) => ({ result }),
       }),
 
-    updateTeam: (id: string, input: TeamChanges): Promise<Team> =>
-      change<Team, Team>({
+    updateTeam(id: string, input: TeamChanges): Promise<Team> {
+      const { confirmPublic: _confirmPublic, ...changes } = input
+      return change<Team, Team>({
         about: [id],
-        shows: { effects: [patch('team', id, () => input)] },
+        shows: { effects: [patch('team', id, () => changes)] },
         request: () => send<Team>('PATCH', `/teams/${segment(copy.real(id))}`, input),
         made: (result) => ({ result }),
-      }),
+      })
+    },
 
     /** Puts someone in a team, or takes them out. */
     setTeamMember: (id: string, { userId, isMember }: { userId: string; isMember: boolean }) =>
@@ -387,6 +391,14 @@ export function createChanges(copy: Copy, { send, details, findIssue, me, isOnli
         about: [id],
         shows: { effects: [putInTeam(id, userId, isMember)] },
         request: () => send(isMember ? 'PUT' : 'DELETE', `/teams/${segment(copy.real(id))}/members/${segment(userId)}`),
+        made: () => ({ result: undefined }),
+      }),
+
+    setMemberRole: ({ id, role }: { id: string; role: 'member' | 'guest' }) =>
+      change<void, void>({
+        about: [id],
+        shows: { effects: [patch('member', id, () => ({ role }))] },
+        request: () => send('PATCH', `/members/${segment(id)}`, { role }),
         made: () => ({ result: undefined }),
       }),
 
@@ -399,6 +411,21 @@ export function createChanges(copy: Copy, { send, details, findIssue, me, isOnli
       }),
 
     createLabel: (name: string): Promise<Named> => create('label', '/labels', { id: newId(), name }, { body: () => ({ name }) }),
+    renameLabel: ({ id, name }: Named): Promise<Named> =>
+      change<Named, Named>({
+        about: [id],
+        shows: { effects: [patch('label', id, () => ({ name }))] },
+        request: () => send<Named>('PATCH', `/labels/${segment(copy.real(id))}`, { name }),
+        made: (result) => ({ result }),
+      }),
+    /** They go once they are deleted: until then, the dialog that asks for it is there. */
+    deleteLabels: (ids: string[]) =>
+      change<void, void>({
+        about: ids,
+        shows: { effects: [] },
+        request: () => send('POST', '/labels/delete', { ids: ids.map(copy.real) }),
+        made: () => ({ result: undefined, effects: ids.map((id) => effect('label', id, () => undefined)) }),
+      }),
 
     /** Shows once it is saved, as does deleting one: until then, the form for it is there. */
     createStatus: (input: Pick<WorkspaceStatus, 'name' | 'category'>): Promise<WorkspaceStatus> =>
@@ -427,6 +454,14 @@ export function createChanges(copy: Copy, { send, details, findIssue, me, isOnli
           const next = inCategory(copy.get('status', id)?.category).find((status) => status.id !== id)
           return { result: undefined, effects: [effect('status', id, () => undefined), ...(next ? patchIssuesWith(id, { statusId: next.id }) : [])] }
         },
+      }),
+
+    setPreferences: (input: { theme: Theme; importedTheme?: Theme }) =>
+      change<void, void>({
+        about: [PREFERENCES],
+        shows: { effects: [effect('preferences', me, (row) => ({ id: me, importedTheme: null, ...row, ...input }))] },
+        request: () => send('PATCH', '/account/preferences', input),
+        made: () => ({ result: undefined }),
       }),
 
     setNotificationRead: ({ id, read }: { id: string; read: boolean }) =>

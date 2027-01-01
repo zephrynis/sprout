@@ -103,7 +103,8 @@ export async function uploadFile(uploadUrl: string, file: File) {
 // ---------------------------------------------------------------------------
 // Shapes
 
-export type WorkspaceRole = 'owner' | 'member'
+/** A guest only sees the teams they were added to. */
+export type WorkspaceRole = 'owner' | 'member' | 'guest'
 
 export interface Session {
   user: { id: string; name: string; email: string }
@@ -171,7 +172,8 @@ export interface WorkspaceSummary {
 }
 
 export interface Member extends Named {
-  email: string
+  /** Null if a guest asks, who only learns the names of the others. */
+  email: string | null
   username: string
   jobTitle: string | null
   /** Address of their profile picture, or null if they have none. */
@@ -194,6 +196,14 @@ export interface Invite {
   expiresAt: string
   /** Name of who created it, or null if their account is gone. */
   createdBy: string | null
+  role: Exclude<WorkspaceRole, 'owner'>
+  /** The teams a guest gets, as far as you see them. */
+  teams: (Named & { key: string })[]
+}
+
+export interface InviteInput {
+  role: Invite['role']
+  teamIds: string[]
 }
 
 /** A newly created invite. `token` goes in the link and cannot be retrieved again. */
@@ -372,6 +382,8 @@ export interface ConnectedApp {
   id: string
   app: string
   workspace: string
+  /** Whether it may start runs of agents, which is allowed apart from everything else. */
+  mayStartRuns: boolean
   createdAt: string
   lastUsedAt: string | null
 }
@@ -403,6 +415,8 @@ export interface Team {
   color: string
   /** Whether merging a pull request that says it closes an issue moves that to Done. */
   closeOnMerge: boolean
+  /** Whether only the people in it can see it. */
+  isPrivate: boolean
   /** Whether the signed-in user is a member. */
   joined: boolean
 }
@@ -447,8 +461,11 @@ export interface Project extends ProjectOverview {
   teams: (Named & { key: string })[]
 }
 
-export type PublicTeam = Omit<Team, 'joined' | 'closeOnMerge'>
-export type TeamChanges = Partial<Pick<Team, 'name' | 'icon' | 'color' | 'closeOnMerge'>>
+export type PublicTeam = Omit<Team, 'joined' | 'closeOnMerge' | 'isPrivate'>
+export type TeamChanges = Partial<Pick<Team, 'name' | 'icon' | 'color' | 'closeOnMerge' | 'isPrivate'>> & {
+  /** Has to be true to stop a team from being private that has issues in a public project. */
+  confirmPublic?: boolean
+}
 
 /** A public project, as anyone sees it without signing in. */
 export interface PublicProject {
@@ -501,6 +518,8 @@ export type IssuePatch = Partial<
 > & {
   /** Moving an issue into a public project is refused without this. */
   confirmPublic?: boolean
+  /** What the description was written on. If it is another one by now, the change is refused. */
+  descriptionBefore?: string
 }
 
 /** The API accepts no more than this. */
@@ -813,7 +832,7 @@ export const api = {
   /** Joins the invite's workspace as the signed-in user and switches to it. */
   acceptInvite: (token: string) => request<Session>('POST', '/invites/accept', { token }),
   listInvites: () => request<Invite[]>('GET', '/invites'),
-  createInvite: () => request<CreatedInvite>('POST', '/invites'),
+  createInvite: (input: InviteInput) => request<CreatedInvite>('POST', '/invites', input),
   revokeInvite: (id: string) => request<void>('DELETE', `/invites/${segment(id)}`),
 
   /** Changes your name or email. Changing the email needs `currentPassword`. */
@@ -840,9 +859,11 @@ export const api = {
   checkConnectRequest: (input: ConnectRequest) =>
     request<{ client: { name: string }; returnsTo: string }>('POST', '/oauth/authorize/check', input),
   /** Approves it for one workspace. Answers with the address to send the browser to. */
-  approveConnectRequest: (input: ConnectRequest & { workspaceId: string; state?: string }) =>
+  approveConnectRequest: (input: ConnectRequest & { workspaceId: string; mayStartRuns: boolean; state?: string }) =>
     request<{ redirectTo: string }>('POST', '/oauth/authorize', input),
   listConnectedApps: () => request<ConnectedApp[]>('GET', '/oauth/grants'),
+  allowAppRuns: ({ id, mayStartRuns }: Pick<ConnectedApp, 'id' | 'mayStartRuns'>) =>
+    request<Pick<ConnectedApp, 'id' | 'mayStartRuns'>>('PATCH', `/oauth/grants/${segment(id)}`, { mayStartRuns }),
   disconnectApp: (id: string) => request<void>('DELETE', `/oauth/grants/${segment(id)}`),
 
   listLinkedSignIns: () =>

@@ -1,0 +1,201 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "128d8608-65bf-4c7b-9008-900f851da4ea",
+  "prevIds": [
+    "a988b242-bc28-44b0-ad5d-94280d2685a3"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "issue_events",
+        "pull_request_id"
+      ],
+      "writes": [
+        "s|col|public.issue_events.pull_request_id",
+        "n|col|public.issue_events.pull_request_id",
+        "e|col|public.issue_events.pull_request_id"
+      ],
+      "reads": [
+        "n|tbl|public.issue_events",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "pull_request_issues",
+        "closes"
+      ],
+      "writes": [
+        "s|col|public.pull_request_issues.closes",
+        "n|col|public.pull_request_issues.closes",
+        "e|col|public.pull_request_issues.closes"
+      ],
+      "reads": [
+        "n|tbl|public.pull_request_issues",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "teams",
+        "close_on_merge"
+      ],
+      "writes": [
+        "s|col|public.teams.close_on_merge",
+        "n|col|public.teams.close_on_merge",
+        "e|col|public.teams.close_on_merge"
+      ],
+      "reads": [
+        "n|tbl|public.teams",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "issue_events",
+        "issue_events_pull_request_id_index"
+      ],
+      "writes": [
+        "s|idx|public.issue_events_pull_request_id_index",
+        "n|idx|public.issue_events_pull_request_id_index",
+        "e|idx|public.issue_events_pull_request_id_index",
+        "n|rel|public.issue_events_pull_request_id_index"
+      ],
+      "reads": [
+        "n|tbl|public.issue_events",
+        "n|sch|public",
+        "n|col|public.issue_events.pull_request_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "issue_events"
+      ],
+      "writes": [
+        "s|fk|public.issue_events.issue_events_pull_request_id_pull_requests_id_fk",
+        "n|fk|public.issue_events.issue_events_pull_request_id_pull_requests_id_fk",
+        "e|fk|public.issue_events.issue_events_pull_request_id_pull_requests_id_fk",
+        "n|con|public.issue_events.issue_events_pull_request_id_pull_requests_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.issue_events",
+        "n|sch|public",
+        "n|tbl|public.pull_requests",
+        "n|sch|public",
+        "n|col|public.issue_events.pull_request_id",
+        "n|col|public.pull_requests.id",
+        "e|uniqueness|public.pull_requests.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_events",
+        "name": "pull_request_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pull_request_issues",
+        "name": "closes",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "teams",
+        "name": "close_on_merge",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_events",
+        "name": "issue_events_pull_request_id_index",
+        "nameExplicit": false,
+        "columns": [
+          {
+            "value": "pull_request_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_events",
+        "name": "issue_events_pull_request_id_pull_requests_id_fk",
+        "nameExplicit": false,
+        "columns": [
+          "pull_request_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "pull_requests",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    }
+  ]
+}

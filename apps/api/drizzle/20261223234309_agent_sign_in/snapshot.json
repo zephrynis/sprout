@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "de3e4c8a-e1c9-4c63-9408-8acefbe258a2",
+  "prevIds": [
+    "aacf150d-c62e-438b-adc0-3ad3a0d4eaf9"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_accounts",
+        "sign_in_id"
+      ],
+      "writes": [
+        "s|col|public.agent_accounts.sign_in_id",
+        "n|col|public.agent_accounts.sign_in_id",
+        "e|col|public.agent_accounts.sign_in_id"
+      ],
+      "reads": [
+        "n|tbl|public.agent_accounts",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_accounts",
+        "name": "sign_in_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

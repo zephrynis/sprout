@@ -1,6 +1,7 @@
 import { ArrowDown01Icon } from '@hugeicons/core-free-icons'
 import { useNavigate } from '@tanstack/react-router'
-import { useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { RichText, type RichTextHandle } from '@/components/markdown/rich-text'
 import { Button } from '@/components/ui/button/button'
 import { DatePicker } from '@/components/ui/date-picker/date-picker'
 import { Dialog, DialogContent } from '@/components/ui/dialog/dialog'
@@ -9,7 +10,7 @@ import { Icon } from '@/components/ui/lib/icons'
 import { MultiMenu, NONE } from '@/components/ui/option-menu'
 import { Select } from '@/components/ui/select/select'
 import selectStyles from '@/components/ui/select/select.module.css'
-import { Textarea } from '@/components/ui/textarea/textarea'
+import textareaStyles from '@/components/ui/textarea/textarea.module.css'
 import { ApiError, type ProjectStatus } from '@/lib/api/client'
 import { toISODate } from '@/lib/dates'
 import { useCreateProject, useMembers, useTeams } from '@/lib/sync'
@@ -42,7 +43,7 @@ function CreateProjectForm({ initialTeamId, onDone }: { initialTeamId?: string; 
   const members = useMembers() ?? []
   const teams = useTeams() ?? []
   const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
+  const description = useRef<RichTextHandle>(null)
   const [status, setStatus] = useState<ProjectStatus>('planned')
   const [leadId, setLeadId] = useState(NONE)
   const [teamIds, setTeamIds] = useState<string[]>(initialTeamId ? [initialTeamId] : [])
@@ -57,7 +58,7 @@ function CreateProjectForm({ initialTeamId, onDone }: { initialTeamId?: string; 
     createProject.mutate(
       {
         name: trimmed,
-        description,
+        description: description.current?.markdown() ?? '',
         status,
         lead: lead ? { id: lead.id, name: lead.name } : null,
         targetDate: targetDate ? toISODate(targetDate) : null,
@@ -86,7 +87,7 @@ function CreateProjectForm({ initialTeamId, onDone }: { initialTeamId?: string; 
     : undefined
 
   return (
-    <form className={styles.form} onSubmit={submit} onKeyDown={submitOnModEnter}>
+    <form className={styles.form} onSubmit={submit} onKeyDownCapture={submitOnModEnter}>
       <Input
         label="Name"
         autoFocus
@@ -100,13 +101,10 @@ function CreateProjectForm({ initialTeamId, onDone }: { initialTeamId?: string; 
         }}
         error={error}
       />
-      <Textarea
-        label="Description"
-        placeholder="What is this project for?"
-        rows={3}
-        value={description}
-        onChange={(event) => setDescription(event.target.value)}
-      />
+      <div className={textareaStyles.field}>
+        <label onClick={() => description.current?.focus()}>Description</label>
+        <RichText ref={description} label="Description" placeholder="What is this project for?" className={`${textareaStyles.control} ${styles.text}`} />
+      </div>
       <div className={styles.pair}>
         <Select
           label="Status"

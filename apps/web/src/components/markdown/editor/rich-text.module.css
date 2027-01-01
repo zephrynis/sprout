@@ -1,0 +1,93 @@
+.root { min-width: 0; }
+.text { outline: none; }
+.text > p:first-child:global(.is-editor-empty)::before { float: left; height: 0; color: var(--text-muted); content: attr(data-placeholder); pointer-events: none; }
+
+/* The same places as in text that is only shown, although the elements are others. */
+.text ul[data-type="taskList"] { list-style: none; }
+.text li[data-checked] { display: flex; align-items: flex-start; margin-left: -20px; }
+.text li[data-checked] > label { flex: none; margin-right: 6px; }
+.text li[data-checked] > label input { margin: 0; cursor: pointer; }
+.text li[data-checked] > div { min-width: 0; flex: 1; }
+.text li[data-checked] > div > :is(ul, ol) { margin-top: 4px; }
+.text li > p + p { margin-top: 8px; }
+.text a { cursor: pointer; }
+.text :global(.tableWrapper) { overflow-x: auto; scrollbar-width: thin; }
+.text table { border-collapse: collapse; font-size: var(--text-sm); }
+.text :is(th, td) { position: relative; min-width: 48px; padding: 6px 12px; border: 1px solid var(--border); text-align: left; }
+.text :is(th, td) > p { margin: 0; }
+.text th { background: var(--surface-muted); font-weight: 550; }
+.text :global(.selectedCell)::after { position: absolute; inset: 0; background: color-mix(in oklab, var(--link-accent) 18%, transparent); content: ""; pointer-events: none; }
+.text [data-raw] { color: var(--text-muted); white-space: pre-wrap; }
+.text :global(.ProseMirror-selectednode):is(hr, [data-raw]) { outline: 2px solid var(--link-accent); outline-offset: 2px; }
+
+.image { position: relative; display: inline-block; max-width: 100%; border-radius: var(--radius-row); vertical-align: top; }
+.image[data-selected] { outline: 2px solid var(--link-accent); outline-offset: 2px; }
+.image[data-uploading] :is(img, video) { opacity: .5; }
+.file { display: inline-flex; max-width: 100%; align-items: center; gap: 6px; padding: 0 6px; border-radius: 5px; background: var(--surface-muted); color: var(--text-secondary); }
+.retry { min-height: 24px; padding: 0; border: 0; background: transparent; color: var(--foreground); font: inherit; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+@media (pointer: coarse) { .retry { min-height: 40px; } }
+.uploading { margin-left: 6px; color: var(--text-muted); font-size: var(--text-xs); }
+.image[data-media] .uploading { position: absolute; bottom: 8px; left: 8px; margin: 0; padding: 2px 8px; border-radius: 6px; background: var(--overlay); color: var(--foreground); }
+.open {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border: 1px solid var(--overlay-border);
+  border-radius: var(--radius-row);
+  background: var(--overlay);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+.text .open { color: var(--foreground); }
+.image[data-selected] .open, .open:focus-visible { opacity: 1; }
+@media (hover: hover) and (pointer: fine) {
+  .image:hover .open { opacity: 1; }
+  .open:hover { background: var(--overlay-hover); }
+}
+@media (pointer: coarse) { .open { width: 40px; height: 40px; opacity: 1; } }
+
+:root .menu[popover] { position: fixed; inset: auto; min-width: 240px; max-width: min(360px, calc(100vw - 16px)); max-height: 336px; margin: 0; overflow-y: auto; color: var(--foreground); scrollbar-width: thin; }
+.item[aria-selected="true"] { background: var(--surface-muted); }
+
+:root .bar[popover] {
+  position: fixed;
+  inset: auto;
+  display: flex;
+  max-width: calc(100vw - 12px);
+  gap: 2px;
+  margin: 0;
+  padding: 4px;
+  overflow: visible;
+  border: 1px solid var(--overlay-border);
+  border-radius: var(--radius-panel);
+  background: var(--overlay);
+  color: var(--foreground);
+  box-shadow: var(--shadow-raised);
+}
+.action {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--radius-panel) - 4px);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.action[aria-pressed="true"] { background: var(--overlay-hover); color: var(--foreground); }
+@media (hover: hover) and (pointer: fine) { .action:hover { background: var(--overlay-hover); color: var(--foreground); } }
+.linkForm { display: flex; align-items: center; gap: 4px; }
+.linkForm input { width: 260px; min-width: 0; height: 28px; padding: 0 8px; border: 0; background: transparent; color: var(--foreground); font: inherit; font-size: max(var(--text-sm), var(--text-field-floor, 0px)); outline: none; }
+.linkForm input::placeholder { color: var(--text-muted); }
+@media (pointer: coarse) {
+  .action { width: 36px; height: 40px; }
+  .linkForm input { height: 40px; }
+}

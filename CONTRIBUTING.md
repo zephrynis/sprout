@@ -19,8 +19,9 @@ Sprout applies its own database migrations when it starts, so people upgrade by 
 3. **Do not rename or remove in the same release.** During an upgrade the previous version keeps running for a moment against the new schema, and would break. To rename or remove something, add the new shape first and remove the old one in a later release, once no released code uses it.
 4. **Move existing data in the migration** when a change needs it (for example, filling a new column), so no one has to run anything by hand.
 5. **Never make a migration depend on something outside the database**, such as an environment variable or a file.
+6. **Do not count on the order of migrations from different branches.** New databases run them by the time in their name, and existing ones in the order they were merged. If yours needs one that was merged after you generated it, or replaces the same function or trigger, delete it and generate it again.
 
-CI enforces the first rule and tests every change by upgrading a database built by the previous version, with demo data in it. `pnpm --filter @sprout/api db:check` runs the same comparison locally. How to generate a migration is in the [development guide](docs/development.md#changing-the-database).
+CI enforces the first rule, catches most breaches of the last, and tests every change by upgrading a database built by the previous version, with demo data in it. `pnpm --filter @sprout/api db:check` runs the same comparison locally. How to generate a migration is in the [development guide](docs/development.md#changing-the-database).
 
 ## Reporting bugs and requesting features
 

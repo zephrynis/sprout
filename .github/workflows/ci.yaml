@@ -61,6 +61,13 @@ jobs:
       - name: Lint
         run: pnpm lint
 
+      # Migrations from different branches may run in either order, so no two may change the same column, constraint or type.
+      # A schema that differs from them is only a warning, so that is asked for separately.
+      - name: Check that migrations match the schema and do not conflict
+        run: |
+          pnpm --filter @sprout/api exec drizzle-kit check
+          pnpm --filter @sprout/api exec drizzle-kit check --output json | jq -e '.warnings | not'
+
       - name: Test the API
         run: pnpm --filter @sprout/api test
 
@@ -122,7 +129,7 @@ jobs:
       - name: Refuse changes to migrations that have already shipped
         if: steps.previous.outputs.found == 'true'
         run: |
-          changed=$(git diff --name-status "$BASE" HEAD -- 'apps/api/drizzle/*.sql' | grep -v '^A' || true)
+          changed=$(git diff --name-status "$BASE" HEAD -- 'apps/api/drizzle/*/migration.sql' | grep -v '^A' || true)
           if [ -n "$changed" ]; then
             echo "::error::Existing migrations were edited, renamed or removed. Add a new migration instead."
             echo "$changed"
@@ -155,3 +162,17 @@ jobs:
       - name: Check the database matches this version's code
         if: steps.previous.outputs.found == 'true'
         run: pnpm --filter @sprout/api db:check
+
+      # Two migrations that replace the same function leave a new database with the one generated last,
+      # and an existing one with the one merged last.
+      - name: Check that a new database gets the same functions and triggers
+        if: steps.previous.outputs.found == 'true'
+        run: |
+          new="${DATABASE_URL%/*}/new"
+          psql "$DATABASE_URL" -c 'create database new'
+          DATABASE_URL="$new" pnpm --filter @sprout/api db:migrate
+          query="select pg_get_functiondef(oid) from pg_proc where pronamespace = 'public'::regnamespace
+            union all select pg_get_triggerdef(oid) from pg_trigger where not tgisinternal order by 1"
+          psql "$DATABASE_URL" -Atc "$query" > upgraded.txt
+          psql "$new" -Atc "$query" > new.txt
+          diff upgraded.txt new.txt

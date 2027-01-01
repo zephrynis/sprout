@@ -77,6 +77,8 @@ test('a snippet has the words without the symbols', () => {
   const cases: [string, string][] = [
     ['# Title\n\nSome **bold**, *slanted*, ~~gone~~ and ***both***', 'Title Some bold, slanted, gone and both'],
     ['- [x] done\n- [ ] not\n* more\n1. first', 'done not more 1. first'],
+    ['see ![shot.png](/api/issues/1111', 'see shot.png'],
+    ['fo&#x6F;**(bar)**', 'foo(bar)'],
     ['> > quoted\n> text\n\n---\nend', 'quoted text end'],
     ['[a link](https://e.example/a_(b)) and ![a picture](x.png) and <https://e.example/_x_>', 'a link and a picture and https://e.example/_x_'],
     ['[![badge](a.svg)](https://e.example)', 'badge'],

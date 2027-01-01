@@ -1,0 +1,36 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "30a2be2b-cb56-40aa-a7e0-7c04ccc28ebb",
+  "prevIds": [
+    "c3e1f09f-b337-4851-bf69-ec6ff16666c1"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "sync_changes"
+      ],
+      "writes": [
+        "s|fk|public.sync_changes.sync_changes_user_id_users_id_fk",
+        "n|fk|public.sync_changes.sync_changes_user_id_users_id_fk",
+        "e|fk|public.sync_changes.sync_changes_user_id_users_id_fk",
+        "n|con|public.sync_changes.sync_changes_user_id_users_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.sync_changes",
+        "n|sch|public",
+        "e|col|public.sync_changes.user_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"sync_changes\",\"sync_changes_user_id_users_id_fk\"]"
+    }
+  ]
+}

@@ -25,7 +25,7 @@ Administrators can always sign in with their password, even when password sign-i
 
 **Allow public projects** is off by default. While it is on, an owner of a workspace can use **Share** on a project's page to let anyone on the internet read it at `/public/<project id>`, without an account. Once it is public, every member finds the link there.
 
-- Readers see the workspace's name, the project, and all of its issues with assignees, comments, history, names of attached files and linked pull requests. Later changes and new issues are public too, whoever makes them.
+- Readers see the workspace's name, the project, and all of its issues with assignees, comments, history, names of attached files, pictures and videos and linked pull requests. Later changes and new issues are public too, whoever makes them.
 - Email addresses and pull requests from private repositories are not shown.
 - Anyone can open a pull request that mentions an issue, so one is only shown if someone in the workspace opened it, it was merged, or it was linked by hand. Sprout knows its members' accounts at a code host once they have [connected](pull-requests.md) them.
 - Readers cannot change anything. Each address can make 300 requests a minute.

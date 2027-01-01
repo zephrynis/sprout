@@ -20,10 +20,10 @@ import { Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { z } from 'zod'
-import { createSession, findInvite, hashToken, readAuth } from '../auth.ts'
+import { createSession, findInvite, hashToken, joinThrough, readAuth } from '../auth.ts'
 import { readClientSecret } from '../client-secrets.ts'
 import { type Database, db } from '../db/client.ts'
-import { oidcLogins, oidcProviders, userIdentities, users, workspaceMembers } from '../db/schema.ts'
+import { oidcLogins, oidcProviders, userIdentities, users } from '../db/schema.ts'
 import { LIMITS, addressOf, countAttempt } from '../rate-limit.ts'
 import { getSettings } from '../settings.ts'
 import { createWorkspace, defaultWorkspaceName, firstMembership, generateUsername, isUniqueViolation, noAdminYet } from './auth.ts'
@@ -269,7 +269,7 @@ async function resolveAccount(provider: Provider, identity: Identity, inviteToke
 
     // Following an invite link through single sign-on joins that workspace, new account or not.
     if (invite) {
-      await tx.insert(workspaceMembers).values({ workspaceId: invite.workspace.id, userId }).onConflictDoNothing()
+      await joinThrough(tx, invite, userId)
       return { userId, workspaceId: invite.workspace.id }
     }
     // One at a time for each account, as for passwords, so signing in twice at once does not

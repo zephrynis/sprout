@@ -1,32 +1,18 @@
-import { PencilEdit01Icon, PlusSignIcon } from '@hugeicons/core-free-icons'
+import { PencilEdit01Icon } from '@hugeicons/core-free-icons'
 import { useState } from 'react'
 import activityStyles from '@/components/issues/issue-activity.module.css'
 import { Icon } from '@/components/ui/lib/icons'
 import { ReadMore } from '@/components/ui/read-more'
-import type { Member } from '@/lib/api/client'
 import styles from './editable-markdown.module.css'
+import type { DescriptionEditorProps } from './editor/description-editor'
+import { isHostile } from './is-hostile'
 import { Markdown } from './markdown'
+import { DescriptionEditor } from './rich-text'
 import { TextComposer } from './text-composer'
 
-/** A description: rendered, with a button that swaps it for a field. What was typed stays there if saving fails. */
-export function EditableMarkdown({
-  value,
-  onSave,
-  maxLength,
-  members,
-  startsShort = false,
-}: {
-  value: string
-  onSave: (value: string) => Promise<unknown>
-  maxLength: number
-  /** Who can be mentioned. */
-  members?: Member[]
-  /** Shows only the start of a long one, for a page that is mostly about what comes after it. */
-  startsShort?: boolean
-}) {
+/** For text that nothing but a plain field can take. */
+function PlainDescription({ value, onSave, maxLength }: DescriptionEditorProps) {
   const [isEditing, setIsEditing] = useState(false)
-  const isEmpty = value.trim() === ''
-
   if (isEditing) {
     return (
       <TextComposer
@@ -37,29 +23,37 @@ export function EditableMarkdown({
         initial={value}
         submitLabel="Save"
         maxLength={maxLength}
-        members={members}
         onCancel={() => setIsEditing(false)}
         onSubmit={async (text) => {
           const next = text.trimEnd()
-          if (next !== value) await onSave(next)
+          if (next !== value) await onSave(next, value)
           setIsEditing(false)
           return true
         }}
       />
     )
   }
-  const text = !isEmpty && <Markdown breaks members={members}>{value}</Markdown>
-  const edit = (
-    <button type="button" className={activityStyles.replyButton} onClick={() => setIsEditing(true)}>
-      <Icon icon={isEmpty ? PlusSignIcon : PencilEdit01Icon} size={14} />
-      {isEmpty ? 'Add a description' : 'Edit description'}
-    </button>
-  )
-  if (startsShort) return <ReadMore action={edit}>{text}</ReadMore>
   return (
     <div className={styles.view}>
-      {text}
-      {edit}
+      <Markdown breaks>{value}</Markdown>
+      <button type="button" className={activityStyles.replyButton} onClick={() => setIsEditing(true)}>
+        <Icon icon={PencilEdit01Icon} size={14} />
+        Edit description
+      </button>
     </div>
+  )
+}
+
+/** A description that can be changed where it stands. */
+export function EditableMarkdown({ startsShort = false, ...props }: DescriptionEditorProps & { /** Shows only the start of a long one, for a page that is mostly about what comes after it. */ startsShort?: boolean }) {
+  const { value, members } = props
+  if (isHostile(value)) return <PlainDescription {...props} />
+  const editor = <DescriptionEditor {...props} fallback={<Markdown breaks members={members}>{value}</Markdown>} />
+  return startsShort ? (
+    <div className={styles.short}>
+      <ReadMore>{editor}</ReadMore>
+    </div>
+  ) : (
+    <div className={styles.editor}>{editor}</div>
   )
 }

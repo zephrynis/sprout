@@ -1,0 +1,271 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "a988b242-bc28-44b0-ad5d-94280d2685a3",
+  "prevIds": [
+    "e13236a6-ad35-41e6-b190-1d5bf22868b8"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "issue_statuses"
+      ],
+      "writes": [
+        "s|tbl|public.issue_statuses",
+        "n|tbl|public.issue_statuses",
+        "e|tbl|public.issue_statuses",
+        "n|rel|public.issue_statuses",
+        "n|type|public.issue_statuses",
+        "n|rel|public.issue_statuses_pkey",
+        "n|rel|public.issue_statuses_workspaceId_name_unique"
+      ],
+      "reads": [
+        "n|sch|public",
+        "n|enum|public.issue_status"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "issues",
+        "status_id"
+      ],
+      "writes": [
+        "s|col|public.issues.status_id",
+        "n|col|public.issues.status_id",
+        "e|col|public.issues.status_id"
+      ],
+      "reads": [
+        "n|tbl|public.issues",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "issue_statuses"
+      ],
+      "writes": [
+        "s|fk|public.issue_statuses.issue_statuses_workspace_id_workspaces_id_fk",
+        "n|fk|public.issue_statuses.issue_statuses_workspace_id_workspaces_id_fk",
+        "e|fk|public.issue_statuses.issue_statuses_workspace_id_workspaces_id_fk",
+        "n|con|public.issue_statuses.issue_statuses_workspace_id_workspaces_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.issue_statuses",
+        "n|sch|public",
+        "n|tbl|public.workspaces",
+        "n|sch|public",
+        "n|col|public.issue_statuses.workspace_id",
+        "n|col|public.workspaces.id",
+        "e|uniqueness|public.workspaces.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "issues"
+      ],
+      "writes": [
+        "s|fk|public.issues.issues_status_id_issue_statuses_id_fk",
+        "n|fk|public.issues.issues_status_id_issue_statuses_id_fk",
+        "e|fk|public.issues.issues_status_id_issue_statuses_id_fk",
+        "n|con|public.issues.issues_status_id_issue_statuses_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.issues",
+        "n|sch|public",
+        "n|tbl|public.issue_statuses",
+        "n|sch|public",
+        "n|col|public.issues.status_id",
+        "n|col|public.issue_statuses.id",
+        "e|uniqueness|public.issue_statuses.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "issue_statuses",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_statuses",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_statuses",
+        "name": "workspace_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_statuses",
+        "name": "category",
+        "type": "issue_status",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_statuses",
+        "name": "name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_statuses",
+        "name": "position",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issues",
+        "name": "status_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_statuses",
+        "name": "issue_statuses_workspace_id_workspaces_id_fk",
+        "nameExplicit": false,
+        "columns": [
+          "workspace_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "workspaces",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issues",
+        "name": "issues_status_id_issue_statuses_id_fk",
+        "nameExplicit": false,
+        "columns": [
+          "status_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "issue_statuses",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_statuses",
+        "name": "issue_statuses_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "issue_statuses",
+        "name": "issue_statuses_workspaceId_name_unique",
+        "nameExplicit": true,
+        "columns": [
+          "workspace_id",
+          "name"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    }
+  ]
+}

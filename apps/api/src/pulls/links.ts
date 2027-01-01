@@ -1,6 +1,7 @@
 /** Which issues a pull request is about, from the keys it mentions and from what people link by hand. */
 import { and, asc, eq, exists, inArray, isNotNull, ne, not, notInArray, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
+import { type Person, seesTeam } from '../access.ts'
 import { type Database, db } from '../db/client.ts'
 import { connections, issues, pullRequestIssues, pullRequests, repositories, teams, workspaceMembers } from '../db/schema.ts'
 
@@ -104,8 +105,8 @@ function isClosedByOthers(database: Pick<Database, 'select'>) {
   )
 }
 
-/** The issues each of these pull requests is about. */
-export async function issuesOf(database: Pick<Database, 'select'>, pullRequestIds: string[]) {
+/** The issues each of these pull requests is about, as far as someone sees them. `who`: null for Sprout itself. */
+export async function issuesOf(database: Pick<Database, 'select'>, pullRequestIds: string[], who: Person | null) {
   if (pullRequestIds.length === 0) return []
   return database
     .select({
@@ -120,7 +121,7 @@ export async function issuesOf(database: Pick<Database, 'select'>, pullRequestId
     .from(pullRequestIssues)
     .innerJoin(issues, eq(issues.id, pullRequestIssues.issueId))
     .innerJoin(teams, eq(teams.id, issues.teamId))
-    .where(and(inArray(pullRequestIssues.pullRequestId, pullRequestIds), eq(pullRequestIssues.removed, false)))
+    .where(and(inArray(pullRequestIssues.pullRequestId, pullRequestIds), eq(pullRequestIssues.removed, false), who ? seesTeam(who, issues.teamId) : undefined))
     .orderBy(asc(issues.key))
 }
 

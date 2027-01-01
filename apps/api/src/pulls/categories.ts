@@ -10,7 +10,7 @@ const GENERATED = [
   /\.(min\.(js|css)|map|snap|pb\.go|g\.dart|designer\.cs)$/i,
   /(\.|_)(gen|generated)\.[^./]+$/i,
   // Drizzle's and Prisma's descriptions of a database, written next to each migration.
-  /(^|\/)drizzle\/meta\//,
+  /(^|\/)drizzle\/(meta\/|\d{14}_[^/]+\/snapshot\.json$)/,
 ]
 const TESTS = [/(^|\/)(tests?|specs?|__tests__|__mocks__|e2e|fixtures?|testdata|cypress)\//i, /[._-](test|tests|spec|e2e)\.[^./]+$/i, /(^|\/)test_[^/]+\.py$/, /(Test|Tests|Spec)\.(java|kt|cs|swift|scala|php)$/]
 const DOCUMENTATION = [/\.(md|mdx|rst|adoc|txt)$/i, /(^|\/)docs?\//i, /(^|\/)(LICEN[CS]E|NOTICE|AUTHORS|CHANGELOG|README)[^/]*$/i]

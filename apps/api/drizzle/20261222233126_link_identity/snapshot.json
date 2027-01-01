@@ -1,0 +1,90 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "9b80c5cd-7d7a-473a-a947-5cde0c3d0fbf",
+  "prevIds": [
+    "8849a3a5-b4e6-4c97-8abd-61aa6cf9d160"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "oidc_logins",
+        "link_user_id"
+      ],
+      "writes": [
+        "s|col|public.oidc_logins.link_user_id",
+        "n|col|public.oidc_logins.link_user_id",
+        "e|col|public.oidc_logins.link_user_id"
+      ],
+      "reads": [
+        "n|tbl|public.oidc_logins",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "oidc_logins"
+      ],
+      "writes": [
+        "s|fk|public.oidc_logins.oidc_logins_link_user_id_users_id_fk",
+        "n|fk|public.oidc_logins.oidc_logins_link_user_id_users_id_fk",
+        "e|fk|public.oidc_logins.oidc_logins_link_user_id_users_id_fk",
+        "n|con|public.oidc_logins.oidc_logins_link_user_id_users_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.oidc_logins",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.oidc_logins.link_user_id",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "oidc_logins",
+        "name": "link_user_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "oidc_logins",
+        "name": "oidc_logins_link_user_id_users_id_fk",
+        "nameExplicit": false,
+        "columns": [
+          "link_user_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "users",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    }
+  ]
+}

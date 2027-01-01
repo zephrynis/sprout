@@ -1,2 +1,0 @@
-:root .menu[popover] { position: fixed; inset: auto; min-width: 220px; max-width: min(360px, calc(100vw - 16px)); margin: 0; color: var(--foreground); }
-.item[aria-selected="true"] { background: var(--surface-muted); }

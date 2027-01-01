@@ -1,0 +1,115 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "b8967f71-1f15-472a-b867-2a9357675faa",
+  "prevIds": [
+    "0b280b30-aff5-4ea9-b5c6-0d0217056af8"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_run_repositories",
+        "can_publish"
+      ],
+      "writes": [
+        "s|col|public.agent_run_repositories.can_publish",
+        "n|col|public.agent_run_repositories.can_publish",
+        "e|col|public.agent_run_repositories.can_publish"
+      ],
+      "reads": [
+        "n|tbl|public.agent_run_repositories",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_run_repositories",
+        "opening"
+      ],
+      "writes": [
+        "s|col|public.agent_run_repositories.opening",
+        "n|col|public.agent_run_repositories.opening",
+        "e|col|public.agent_run_repositories.opening"
+      ],
+      "reads": [
+        "n|tbl|public.agent_run_repositories",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_runs",
+        "offered"
+      ],
+      "writes": [
+        "s|col|public.agent_runs.offered",
+        "n|col|public.agent_runs.offered",
+        "e|col|public.agent_runs.offered"
+      ],
+      "reads": [
+        "n|tbl|public.agent_runs",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_run_repositories",
+        "name": "can_publish",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_run_repositories",
+        "name": "opening",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_runs",
+        "name": "offered",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'[]'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

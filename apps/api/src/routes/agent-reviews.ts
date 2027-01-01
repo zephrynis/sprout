@@ -5,7 +5,7 @@ import { requireShownViewer } from '../agents/identity.ts'
 import { agentName, modelName } from '../agents/programs.ts'
 import { previewReview, showForPull, startReview } from '../agents/reviews.ts'
 import { showRun } from '../agents/runs.ts'
-import { type AppEnv, requireSession } from '../auth.ts'
+import { type AppEnv, refuseGuests, requireSession } from '../auth.ts'
 import { jsonBody } from '../http.ts'
 import { LIMITS, countAttempt } from '../rate-limit.ts'
 
@@ -26,6 +26,7 @@ export const agentReviewRoutes = new Hono<AppEnv>()
     requireSession(c.var.auth)
     await next()
   })
+  .use(refuseGuests)
   .use(requireShownViewer)
 
   /** What a pull request's page shows about its reviews by agents. */

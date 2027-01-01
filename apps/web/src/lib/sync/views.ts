@@ -374,7 +374,7 @@ export function createViews(copy: Copy) {
 
     teams: (): Team[] =>
       list('teams', ['team'], () =>
-        [...copy.all('team')].sort(byCreation).map(({ id, name, key, icon, color, closeOnMerge, joined }) => ({ id, name, key, icon, color, closeOnMerge, joined })),
+        [...copy.all('team')].sort(byCreation).map(({ id, name, key, icon, color, closeOnMerge, isPrivate, joined }) => ({ id, name, key, icon, color, closeOnMerge, isPrivate, joined })),
       ),
     members,
     /** Everyone in a team, by name. */
@@ -382,6 +382,12 @@ export function createViews(copy: Copy) {
       list(`members ${teamId}`, ['member', 'team'], () => {
         const ids = new Set(copy.get('team', copy.real(teamId))?.memberIds)
         return members().filter(({ id }) => ids.has(id))
+      }),
+    /** Everyone who sees all of these teams, and so can be given an issue there, by name. The same rule as in the API's `access.ts`. */
+    peopleOf: (teamIds: string[]): Member[] =>
+      list(`people ${teamIds.join()}`, ['member', 'team'], () => {
+        const teams = teamIds.flatMap((id) => copy.get('team', copy.real(id)) ?? [])
+        return members().filter(({ id, role }) => teams.every(({ isPrivate, memberIds }) => memberIds.includes(id) || (!isPrivate && role !== 'guest')))
       }),
     statuses: (): WorkspaceStatus[] => list('statuses', ['status'], () => [...copy.all('status')].sort(byPlace)),
     labels: (): Named[] => list('labels', ['label'], () => [...copy.all('label')].sort(byName)),

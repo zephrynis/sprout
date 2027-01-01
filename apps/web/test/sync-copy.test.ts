@@ -9,7 +9,7 @@ after(() => modules.close())
 const { createCopy } = await modules.load('sync/copy.ts')
 const { createViews } = await modules.load('sync/views.ts')
 const { compareText } = await modules.load('sync/order.ts')
-const { readAgain, staleAfter } = await modules.load('sync/stale.ts')
+const { hasNewRole, readAgain, staleAfter } = await modules.load('sync/stale.ts')
 const { withDetail } = await modules.load('sync/detail.ts')
 
 function open(rows: Record<string, unknown[]> = {}) {
@@ -280,6 +280,17 @@ describe('what is read again', () => {
     stop()
     client.clear()
   })
+  test('the session, once whoever is signed in has another role than it says', () => {
+    const { copy } = open({ member: [member('ada', { role: 'member' }), member('ben', { role: 'member' })] })
+    const session = (role: string) => ({ user: { id: 'ada' }, role })
+    const others = copy.apply({ from: 10, to: 11, rows: { member: [member('ben', { role: 'guest' })] } })
+    assert.equal(hasNewRole(others, session('member')), false)
+    const own = copy.apply({ from: 11, to: 12, rows: { member: [member('ada', { role: 'guest' })] } })
+    assert.deepEqual([session('member'), session('guest'), null].map((one) => hasNewRole(own, one)), [true, false, false])
+    // As after a change of access, when everything is read anew.
+    const all = copy.replace(everything({ member: [member('ada', { role: 'member' })] }))
+    assert.deepEqual([session('member'), session('guest')].map((one) => hasNewRole(all, one)), [false, true])
+  })
   test('not what a code host is asked, or the log', () => {
     const isStale = staleAfter(open(rows).copy.apply({ from: 10, to: 11, touched: { run: ['x'] } }), 'ada.team', () => undefined)
     const parts = ['run', 'issue', 'pull', 'reviews', 'log', 'protection', 'run-protection', 'unclear-push', 'settings']
@@ -294,7 +305,7 @@ describe('what is read again', () => {
 test('after any changes in any order, the copy is what the API has, and pages see the same as if they had just loaded', () => {
   for (let seed = 1; seed <= 25; seed++) {
     const random = createRandom(seed)
-    const tables: Record<string, Map<string, any>> = Object.fromEntries(Object.keys(everything().rows).map((name) => [name, new Map()]))
+    const tables: Record<string, Map<string, any>> = Object.fromEntries(Object.keys(everything().rows).filter((name) => name !== 'preferences').map((name) => [name, new Map()]))
     /** For each version, what it changed. */
     const log: { entity: string; id: string }[] = []
     const known = (entity: string) => [...tables[entity].keys()]

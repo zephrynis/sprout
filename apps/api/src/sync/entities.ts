@@ -4,6 +4,8 @@
  */
 import { and, desc, eq, inArray, isNotNull, notInArray, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
+import { type Person, seesJoinedTeam, seesRun, seesTeam } from '../access.ts'
 import type { Auth } from '../auth.ts'
 import { avatarUrl } from '../avatar.ts'
 import type { Database } from '../db/client.ts'
@@ -29,24 +31,33 @@ import {
   repositories,
   teamMembers,
   teams,
+  userPreferences,
   users,
   workspaceMembers,
 } from '../db/schema.ts'
+import type { RelationType } from '../issue-changes.ts'
 
 /** Raise this when rows change their shape or `show` leaves out more or less, so that copies are read anew. The web app has the same number. */
-export const SYNC_SCHEMA = 2
+export const SYNC_SCHEMA = 4
 
-export interface Person {
-  userId: string
-  workspaceId: string
-}
+export type { Person }
 
 /** Someone with everything that decides what they may see. Only `readViewers` makes one. */
 export interface Viewer extends Person {
   role: Auth['role']
+  /** The teams they see. */
+  teamIds: ReadonlySet<string>
+  /** The same ones as they are in the keys of issues. */
+  teamKeys: ReadonlySet<string>
 }
 
+/** The same as `seesRun`, for a row that has been read. */
+export const showsRun = ({ issueKey }: { issueKey: string }, { role, teamKeys }: Viewer) =>
+  role !== 'guest' && (issueKey.startsWith('#') || teamKeys.has(issueKey.split('-')[0]))
+
 export type Reader = Pick<Database, 'select' | 'selectDistinct'>
+
+const parents = alias(issues, 'parents')
 
 /** Finished pull requests that are kept besides the open ones. */
 const FINISHED_PULLS = 500
@@ -84,13 +95,14 @@ const team = kind({
         icon: teams.icon,
         color: teams.color,
         closeOnMerge: teams.closeOnMerge,
+        isPrivate: teams.isPrivate,
         nextIssueNumber: teams.nextIssueNumber,
         createdAt: teams.createdAt,
         memberIds: idsFrom(sql`select json_agg(${teamMembers.userId} order by ${teamMembers.userId}) from ${teamMembers} where ${teamMembers.teamId} = ${teams.id}`),
       })
       .from(teams)
       .where(and(eq(teams.workspaceId, workspaceId), ids ? inArray(teams.id, ids) : undefined)),
-  show: (row, { userId }) => ({ ...row, joined: row.memberIds.includes(userId) }),
+  show: (row, { userId, teamIds }) => (teamIds.has(row.id) ? { ...row, joined: row.memberIds.includes(userId) } : null),
 })
 
 const status = kind({
@@ -127,7 +139,12 @@ const member = kind({
       .from(workspaceMembers)
       .innerJoin(users, eq(users.id, workspaceMembers.userId))
       .where(and(eq(workspaceMembers.workspaceId, workspaceId), ids ? inArray(users.id, ids) : undefined)),
-  show: ({ avatarUpdatedAt, ...row }) => ({ ...row, avatarUrl: avatarUrl(row.id, avatarUpdatedAt) }),
+  /** Guests only learn the names of the others. */
+  show: ({ avatarUpdatedAt, email, ...row }, { userId, role }) => ({
+    ...row,
+    email: role === 'guest' && row.id !== userId ? null : email,
+    avatarUrl: avatarUrl(row.id, avatarUpdatedAt),
+  }),
 })
 
 const project = kind({
@@ -148,7 +165,12 @@ const project = kind({
       .from(projects)
       .leftJoin(users, eq(users.id, projects.leadId))
       .where(and(eq(projects.workspaceId, workspaceId), ids ? inArray(projects.id, ids) : undefined)),
-  show: ({ leadId, leadName, ...row }) => ({ ...row, lead: leadId && leadName ? { id: leadId, name: leadName } : null }),
+  /** The same as `seesProject`. */
+  show({ leadId, leadName, ...row }, { role, teamIds }) {
+    const seen = row.teamIds.filter((id) => teamIds.has(id))
+    if (seen.length === 0 && (row.teamIds.length > 0 || role === 'guest')) return null
+    return { ...row, teamIds: seen, lead: leadId && leadName ? { id: leadId, name: leadName } : null }
+  },
 })
 
 const issue = kind({
@@ -165,21 +187,33 @@ const issue = kind({
         assigneeId: issues.assigneeId,
         projectId: issues.projectId,
         parentId: issues.parentId,
+        // Neither the parent of an issue nor the team of one can change without a change of this row.
+        parentTeamId: parents.teamId,
         deadline: issues.deadline,
         createdAt: issues.createdAt,
         updatedAt: issues.updatedAt,
         labelIds: idsFrom(sql`select json_agg(${issueLabels.labelId} order by ${issueLabels.labelId}) from ${issueLabels} where ${issueLabels.issueId} = ${issues.id}`),
-        blockedByIds: idsFrom(sql`select json_agg(${issueRelations.issueId} order by ${issueRelations.issueId}) from ${issueRelations} where ${issueRelations.otherId} = ${issues.id} and ${issueRelations.type} = 'blocks'`),
-        blockingIds: idsFrom(sql`select json_agg(${issueRelations.otherId} order by ${issueRelations.otherId}) from ${issueRelations} where ${issueRelations.issueId} = ${issues.id} and ${issueRelations.type} = 'blocks'`),
-        relatedIds: idsFrom(sql`
-          select json_agg(found.id order by found.id) from (
-            select ${issueRelations.otherId} as id from ${issueRelations} where ${issueRelations.issueId} = ${issues.id} and ${issueRelations.type} = 'related'
-            union all select ${issueRelations.issueId} from ${issueRelations} where ${issueRelations.otherId} = ${issues.id} and ${issueRelations.type} = 'related'
-          ) found`),
+        // Nor can the team of an issue it has a relation with.
+        related: sql<{ id: string; teamId: string; type: RelationType }[]>`coalesce((
+          select json_agg(json_build_object('id', other.id, 'teamId', other.team_id, 'type', case
+              when ${issueRelations.type} = 'related' then 'related' when ${issueRelations.issueId} = ${issues.id} then 'blocking' else 'blocked_by' end) order by other.id)
+            from ${issueRelations} join issues other on other.id = case when ${issueRelations.issueId} = ${issues.id} then ${issueRelations.otherId} else ${issueRelations.issueId} end
+            where ${issueRelations.issueId} = ${issues.id} or ${issueRelations.otherId} = ${issues.id}), '[]'::json)`,
       })
       .from(issues)
+      .leftJoin(parents, eq(parents.id, issues.parentId))
       .where(and(eq(issues.workspaceId, workspaceId), ids ? inArray(issues.id, ids) : undefined)),
-  show: (row) => row,
+  show({ parentTeamId, related, ...row }, { teamIds }) {
+    if (!teamIds.has(row.teamId)) return null
+    const seen = (type: RelationType) => related.filter((one) => one.type === type && teamIds.has(one.teamId)).map(({ id }) => id)
+    return {
+      ...row,
+      parentId: parentTeamId && teamIds.has(parentTeamId) ? row.parentId : null,
+      blockedByIds: seen('blocked_by'),
+      blockingIds: seen('blocking'),
+      relatedIds: seen('related'),
+    }
+  },
 })
 
 const repository = kind({
@@ -200,7 +234,8 @@ const repository = kind({
       .innerJoin(integrations, eq(integrations.id, repositories.integrationId))
       .where(and(eq(repositories.workspaceId, workspaceId), ids ? inArray(repositories.id, ids) : undefined)),
   /** What is wrong is for those who can do something about it. */
-  show: ({ error, ...row }, { role }) => ({ ...row, error: role === 'owner' ? error : error && 'Sprout could not read this repository.' }),
+  show: ({ error, ...row }, { role }) =>
+    role === 'guest' ? null : { ...row, error: role === 'owner' ? error : error && 'Sprout could not read this repository.' },
 })
 
 const pull = kind({
@@ -226,14 +261,13 @@ const pull = kind({
         labels: pullRequests.labels,
         openedAt: pullRequests.openedAt,
         updatedAt: pullRequests.hostUpdatedAt,
-        issueIds: idsFrom(
-          sql`select json_agg(${pullRequestIssues.issueId} order by ${pullRequestIssues.issueId}) from ${pullRequestIssues} where ${pullRequestIssues.pullRequestId} = ${pullRequests.id} and not ${pullRequestIssues.removed}`,
-        ),
+        linked: sql<{ id: string; teamId: string }[]>`coalesce((select json_agg(json_build_object('id', ${issues.id}, 'teamId', ${issues.teamId}) order by ${issues.id}) from ${pullRequestIssues} join ${issues} on ${issues.id} = ${pullRequestIssues.issueId} where ${pullRequestIssues.pullRequestId} = ${pullRequests.id} and not ${pullRequestIssues.removed}), '[]'::json)`,
       })
       .from(pullRequests)
       .innerJoin(repositories, eq(repositories.id, pullRequests.repositoryId))
       .where(and(eq(repositories.workspaceId, workspaceId), ids ? inArray(pullRequests.id, ids) : undefined)),
-  async first(database, { userId, workspaceId }) {
+  async first(database, { userId, workspaceId, role }) {
+    if (role === 'guest') return []
     const inWorkspace = eq(repositories.workspaceId, workspaceId)
     const isFinished = inArray(pullRequests.state, ['merged', 'closed'])
     const mine = and(eq(notifications.userId, userId), eq(notifications.workspaceId, workspaceId))
@@ -276,7 +310,11 @@ const pull = kind({
     ])
     return [...new Set([...open, ...finished, ...inInbox, ...ofRuns].map(({ id }) => id))]
   },
-  show: ({ authorId, authorName, ...row }) => ({ ...row, author: authorId && authorName ? { id: authorId, name: authorName } : null }),
+  show({ authorId, authorName, linked, ...row }, { role, teamIds }) {
+    if (role === 'guest') return null
+    const issueIds = linked.filter(({ teamId }) => teamIds.has(teamId)).map(({ id }) => id)
+    return { ...row, issueIds, author: authorId && authorName ? { id: authorId, name: authorName } : null }
+  },
 })
 
 const notification = kind({
@@ -289,6 +327,7 @@ const notification = kind({
         read: sql<boolean>`${notifications.readAt} is not null`,
         createdAt: notifications.createdAt,
         issueId: notifications.issueId,
+        teamId: issues.teamId,
         eventId: notifications.eventId,
         actorId: issueEvents.actorId,
         actorName: users.name,
@@ -302,6 +341,7 @@ const notification = kind({
         runId: notifications.agentRunId,
       })
       .from(notifications)
+      .leftJoin(issues, eq(issues.id, notifications.issueId))
       .leftJoin(issueEvents, eq(issueEvents.id, notifications.eventId))
       .leftJoin(users, eq(users.id, issueEvents.actorId))
       .leftJoin(pullRequestEvents, eq(pullRequestEvents.id, notifications.pullRequestEventId))
@@ -309,11 +349,18 @@ const notification = kind({
     const runs = await readRuns(database, rows.flatMap(({ runId }) => runId ?? []))
     return rows.map((row) => ({ ...row, run: row.runId ? runs.get(row.runId) : undefined }))
   },
-  async first(database, { userId, workspaceId }) {
+  async first(database, viewer) {
+    const { userId, workspaceId, role } = viewer
+    const isShown = or(
+      seesTeam(viewer, issues.teamId),
+      role === 'guest' ? undefined : or(isNotNull(notifications.pullRequestEventId), seesRun(viewer, agentRuns.issueKey)),
+    )
     const rows = await database
       .select({ id: notifications.id })
       .from(notifications)
-      .where(and(eq(notifications.userId, userId), eq(notifications.workspaceId, workspaceId)))
+      .leftJoin(issues, eq(issues.id, notifications.issueId))
+      .leftJoin(agentRuns, eq(agentRuns.id, notifications.agentRunId))
+      .where(and(eq(notifications.userId, userId), eq(notifications.workspaceId, workspaceId), isShown))
       .orderBy(desc(notifications.createdAt), desc(notifications.id))
       .limit(INBOX)
     return rows.map(({ id }) => id)
@@ -322,17 +369,30 @@ const notification = kind({
     if (userId !== viewer.userId) return null
     const common = { id, type, read, createdAt }
     if (type === 'pull_request') {
+      if (viewer.role === 'guest') return null
       return { ...common, event: row.pullEvent, actor: row.pullActor === null ? null : { id: null, name: row.pullActor }, pullRequestId: row.pullRequestId }
     }
     if (type === 'agent') {
-      if (!run) return null
+      if (!run || !showsRun(run, viewer)) return null
       const { needs, issueId, ...about } = run
       const event = needs || run.hasUnclearPush ? 'needs_you' : run.state === 'done' ? 'finished' : 'failed'
       return { ...common, event, issueId, run: about }
     }
+    if (!row.teamId || !viewer.teamIds.has(row.teamId)) return null
     const { issueId, eventId, actorId, actorName, agentRunId, isReply, target, excerpt } = row
     return { ...common, issueId, eventId, actor: actorId && actorName ? { id: actorId, name: actorName } : null, agentRunId, isReply, target, excerpt }
   },
+})
+
+const preferences = kind({
+  load: (database, workspaceId, ids) =>
+    database
+      .select({ id: userPreferences.userId, theme: userPreferences.theme, importedTheme: userPreferences.importedTheme })
+      .from(userPreferences)
+      .innerJoin(workspaceMembers, eq(workspaceMembers.userId, userPreferences.userId))
+      .where(and(eq(workspaceMembers.workspaceId, workspaceId), ids ? inArray(userPreferences.userId, ids) : undefined)),
+  first: async (_database, { userId }) => [userId],
+  show: (row, { userId }) => (row.id === userId ? row : null),
 })
 
 /** What the inbox says about runs that have ended. Nothing of their logs, which takes access to the repositories. */
@@ -387,7 +447,17 @@ export async function readViewers(database: Reader, workspaceId: string, userIds
     .select({ userId: workspaceMembers.userId, role: workspaceMembers.role })
     .from(workspaceMembers)
     .where(and(eq(workspaceMembers.workspaceId, workspaceId), inArray(workspaceMembers.userId, userIds)))
-  return new Map(found.map(({ userId, role }): [string, Viewer] => [userId, { userId, workspaceId, role }]))
+  const seen = await database
+    .select({ userId: workspaceMembers.userId, id: teams.id, key: teams.key })
+    .from(workspaceMembers)
+    .innerJoin(teams, eq(teams.workspaceId, workspaceMembers.workspaceId))
+    .where(and(eq(workspaceMembers.workspaceId, workspaceId), inArray(workspaceMembers.userId, userIds), seesJoinedTeam))
+  return new Map(
+    found.map(({ userId, role }): [string, Viewer] => {
+      const own = seen.filter((team) => team.userId === userId)
+      return [userId, { userId, workspaceId, role, teamIds: new Set(own.map(({ id }) => id)), teamKeys: new Set(own.map(({ key }) => key)) }]
+    }),
+  )
 }
 
 /** Null if they are not in the workspace. */
@@ -401,6 +471,6 @@ export async function inTurn<T extends readonly (() => PromiseLike<unknown>)[] |
 }
 
 /** Entities with rows, in the order they are read. */
-export const KINDS = { team, status, label, member, project, issue, repository, pull, notification }
+export const KINDS = { team, status, label, member, project, issue, repository, pull, notification, preferences }
 export type Entity = keyof typeof KINDS
 export const ENTITIES = Object.keys(KINDS) as Entity[]

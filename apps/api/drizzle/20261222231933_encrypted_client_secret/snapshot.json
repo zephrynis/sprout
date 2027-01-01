@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "8849a3a5-b4e6-4c97-8abd-61aa6cf9d160",
+  "prevIds": [
+    "0c5aa144-c211-4b22-a797-1d20bdd3eb7e"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "oidc_providers",
+        "client_secret_encrypted"
+      ],
+      "writes": [
+        "s|col|public.oidc_providers.client_secret_encrypted",
+        "n|col|public.oidc_providers.client_secret_encrypted",
+        "e|col|public.oidc_providers.client_secret_encrypted"
+      ],
+      "reads": [
+        "n|tbl|public.oidc_providers",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "oidc_providers",
+        "name": "client_secret_encrypted",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

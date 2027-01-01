@@ -6,6 +6,7 @@ import { Icon } from '@/components/ui/lib/icons'
 import { PropertySection } from '@/components/ui/property'
 import { messageOf } from '@/lib/api/client'
 import { useLinkIssue } from '@/lib/api/pull-requests'
+import { useIsGuest } from '@/lib/session'
 import { usePullRequests, useRepositories } from '@/lib/sync'
 import type { Issue } from '@/lib/types'
 import { OpenPullDialog } from './open-pull-dialog'
@@ -17,8 +18,26 @@ import { PullRefLine, pullRefTitle } from './pull-ref'
 /** The pull requests an issue is linked to, and ways to add one. Not shown until the workspace shows repositories. */
 export function IssuePullRequests({ issue }: { issue: Issue }) {
   const hasRepositories = (useRepositories()?.length ?? 0) > 0
+  const isGuest = useIsGuest()
   if (!hasRepositories && issue.linkedPullRequests.length === 0) return null
-  return <LinkedPulls issue={issue} />
+  return isGuest ? <PullsAtHost issue={issue} /> : <LinkedPulls issue={issue} />
+}
+
+/** For guests, who have no pages about pull requests. Whether they can open one is up to the code host. */
+function PullsAtHost({ issue }: { issue: Issue }) {
+  return (
+    <PropertySection id="issue-pull-requests" title="Pull requests">
+      <ul className={issueStyles.refList}>
+        {issue.linkedPullRequests.map((pull) => (
+          <li key={pull.id}>
+            <a href={pull.url} target="_blank" rel="noreferrer" className={issueStyles.ref} title={pullRefTitle(pull)}>
+              <PullRefLine pull={pull} />
+            </a>
+          </li>
+        ))}
+      </ul>
+    </PropertySection>
+  )
 }
 
 function LinkedPulls({ issue }: { issue: Issue }) {

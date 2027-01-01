@@ -1,0 +1,10 @@
+.media {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  max-height: 480px;
+  border-radius: var(--radius-row);
+  background: var(--surface-muted);
+}
+.missing { display: inline-block; padding: 6px 10px; border: 1px dashed var(--border-strong); border-radius: var(--radius-row); color: var(--text-muted); font-size: var(--text-sm); }
+.link { display: inline-block; max-width: 100%; vertical-align: top; }

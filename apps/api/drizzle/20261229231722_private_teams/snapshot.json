@@ -1,0 +1,267 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "c5883ed0-5b18-4f99-99fc-21075935a2b5",
+  "prevIds": [
+    "eab5bb63-3ba0-4e98-95c9-1adf866ea801"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "workspace_role"
+      ],
+      "writes": [
+        "s|enum|public.workspace_role"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "workspace_invite_teams"
+      ],
+      "writes": [
+        "s|tbl|public.workspace_invite_teams",
+        "n|tbl|public.workspace_invite_teams",
+        "e|tbl|public.workspace_invite_teams",
+        "n|rel|public.workspace_invite_teams",
+        "n|type|public.workspace_invite_teams",
+        "n|rel|public.workspace_invite_teams_invite_id_team_id_pk"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "teams",
+        "is_private"
+      ],
+      "writes": [
+        "s|col|public.teams.is_private",
+        "n|col|public.teams.is_private",
+        "e|col|public.teams.is_private"
+      ],
+      "reads": [
+        "n|tbl|public.teams",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "workspace_invites",
+        "role"
+      ],
+      "writes": [
+        "s|col|public.workspace_invites.role",
+        "n|col|public.workspace_invites.role",
+        "e|col|public.workspace_invites.role"
+      ],
+      "reads": [
+        "n|tbl|public.workspace_invites",
+        "n|sch|public",
+        "n|enum|public.workspace_role"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "workspace_invite_teams"
+      ],
+      "writes": [
+        "s|fk|public.workspace_invite_teams.workspace_invite_teams_invite_id_workspace_invites_id_fk",
+        "n|fk|public.workspace_invite_teams.workspace_invite_teams_invite_id_workspace_invites_id_fk",
+        "e|fk|public.workspace_invite_teams.workspace_invite_teams_invite_id_workspace_invites_id_fk",
+        "n|con|public.workspace_invite_teams.workspace_invite_teams_invite_id_workspace_invites_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.workspace_invite_teams",
+        "n|sch|public",
+        "n|tbl|public.workspace_invites",
+        "n|sch|public",
+        "n|col|public.workspace_invite_teams.invite_id",
+        "n|col|public.workspace_invites.id",
+        "e|uniqueness|public.workspace_invites.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "workspace_invite_teams"
+      ],
+      "writes": [
+        "s|fk|public.workspace_invite_teams.workspace_invite_teams_team_id_teams_id_fk",
+        "n|fk|public.workspace_invite_teams.workspace_invite_teams_team_id_teams_id_fk",
+        "e|fk|public.workspace_invite_teams.workspace_invite_teams_team_id_teams_id_fk",
+        "n|con|public.workspace_invite_teams.workspace_invite_teams_team_id_teams_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.workspace_invite_teams",
+        "n|sch|public",
+        "n|tbl|public.teams",
+        "n|sch|public",
+        "n|col|public.workspace_invite_teams.team_id",
+        "n|col|public.teams.id",
+        "e|uniqueness|public.teams.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "workspace_invite_teams",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "teams",
+        "name": "is_private",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_invite_teams",
+        "name": "invite_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_invite_teams",
+        "name": "team_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_invites",
+        "name": "role",
+        "type": "workspace_role",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'member'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_invite_teams",
+        "name": "workspace_invite_teams_invite_id_workspace_invites_id_fk",
+        "nameExplicit": false,
+        "columns": [
+          "invite_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "workspace_invites",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_invite_teams",
+        "name": "workspace_invite_teams_team_id_teams_id_fk",
+        "nameExplicit": false,
+        "columns": [
+          "team_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "teams",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_invite_teams",
+        "name": "workspace_invite_teams_invite_id_team_id_pk",
+        "columns": [
+          "invite_id",
+          "team_id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "enums\u0000[\"public\",\"workspace_role\"]",
+      "set": {
+        "values": [
+          "owner",
+          "member",
+          "guest"
+        ]
+      }
+    }
+  ]
+}

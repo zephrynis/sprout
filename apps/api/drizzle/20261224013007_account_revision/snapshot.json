@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "e90474a7-d17b-4040-bba2-847a7f6785f1",
+  "prevIds": [
+    "37f15a50-b617-41bd-89af-1daaf8c2074e"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_accounts",
+        "revision"
+      ],
+      "writes": [
+        "s|col|public.agent_accounts.revision",
+        "n|col|public.agent_accounts.revision",
+        "e|col|public.agent_accounts.revision"
+      ],
+      "reads": [
+        "n|tbl|public.agent_accounts",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_accounts",
+        "name": "revision",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

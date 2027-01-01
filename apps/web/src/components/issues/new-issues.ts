@@ -73,7 +73,7 @@ export function createNewIssues() {
     },
 
     /** What is changed on an issue that is not saved yet belongs to what was typed. */
-    amend(id: string, { confirmPublic: _confirmPublic, ...patch }: IssuePatch) {
+    amend(id: string, { confirmPublic: _confirmPublic, descriptionBefore: _before, ...patch }: IssuePatch) {
       const issue = sending.get(id)
       if (!issue) return
       sending.set(id, { ...issue, draft: { ...issue.draft, ...given(patch) } })

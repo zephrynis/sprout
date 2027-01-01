@@ -71,11 +71,13 @@ function Actor({ by }: { by: Author }) {
 
 function Comment({
   event,
+  issueId,
   isPublic,
   members,
   onReply,
 }: {
   event: ActivityEvent
+  issueId?: string
   isPublic?: boolean
   members?: Member[]
   onReply?: (body: string, files: File[]) => Promise<unknown>
@@ -116,6 +118,7 @@ function Comment({
           {replying ? (
             <CommentComposer
               about={event.id}
+              issueId={issueId!}
               autoFocus
               isPublic={isPublic}
               members={members}
@@ -143,6 +146,7 @@ function Comment({
 export function IssueActivity({
   events,
   statuses = [],
+  issueId,
   isPublic,
   members,
   onReply,
@@ -150,6 +154,8 @@ export function IssueActivity({
   events: ActivityEvent[]
   /** The workspace's own, where they are known. */
   statuses?: WorkspaceStatus[]
+  /** Needed along with `onReply`. */
+  issueId?: string
   /** Says at the reply field who can read it. */
   isPublic?: boolean
   /** Who can be mentioned. */
@@ -171,6 +177,7 @@ export function IssueActivity({
               </span>
               <Comment
                 event={event}
+                issueId={issueId}
                 isPublic={isPublic}
                 members={members}
                 onReply={onReply && !event.isUnsaved ? (body, files) => onReply(event.id, body, files) : undefined}

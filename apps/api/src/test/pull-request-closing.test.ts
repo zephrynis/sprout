@@ -148,7 +148,7 @@ for (const kind of ['github', 'gitlab', 'forgejo'] as const) {
             await lock(sorted[0].id)
             const reading = read()
             const waiting = sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`
-            while (!(await db.execute(waiting)).rowCount) await new Promise((resolve) => setTimeout(resolve, 5))
+            while (!(await db.execute<{}>(waiting)).rowCount) await new Promise((resolve) => setTimeout(resolve, 5))
             for (const { id } of sorted.slice(1)) await lock(id)
             return { reading }
           })

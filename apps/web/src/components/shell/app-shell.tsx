@@ -1,3 +1,4 @@
+import { preloadRichText } from '@/components/markdown/rich-text'
 import { AppCommands } from '@/components/commands/app-commands'
 import { issueAddressIn } from '@/components/issues/opened-issue'
 import { RefusedIssueDialog } from '@/components/issues/refused-issue'
@@ -8,6 +9,7 @@ import { useLocation, useMatches } from '@tanstack/react-router'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Drawer, DrawerContent } from '@/components/ui/drawer/drawer'
 import { Toasts } from '@/components/ui/toasts'
+import { hasUnsavedText, unsavedTexts, uploading } from '@/lib/has-draft'
 import { useShortcut } from '@/lib/shortcuts'
 import { NavigationProvider } from './navigation'
 import { Sidebar, type NavKey } from './sidebar'
@@ -36,6 +38,31 @@ export function AppShell({
   useEffect(() => {
     window.localStorage.setItem(COLLAPSED_KEY, collapsed ? '1' : '0')
   }, [collapsed])
+
+  // Once there is nothing better to do. Safari has no way to tell.
+  useEffect(() => {
+    const timer = window.setTimeout(preloadRichText, 1500)
+    return () => window.clearTimeout(timer)
+  }, [])
+
+  useEffect(() => {
+    const ask = (event: BeforeUnloadEvent) => (hasUnsavedText() || unsavedTexts.size + uploading.size > 0) && event.preventDefault()
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  }, [])
+
+  // Browsers open a file that is dropped beside where it was meant to go, in place of the app.
+  useEffect(() => {
+    const ignore = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes('Files') && !(event.target as Element).closest?.('input')) event.preventDefault()
+    }
+    window.addEventListener('dragover', ignore)
+    window.addEventListener('drop', ignore)
+    return () => {
+      window.removeEventListener('dragover', ignore)
+      window.removeEventListener('drop', ignore)
+    }
+  }, [])
 
   const path = useLocation({ select: location => location.pathname })
   // The page on the screen, which stays until the next one can be shown.

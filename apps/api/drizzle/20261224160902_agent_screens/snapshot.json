@@ -1,0 +1,181 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "068e9138-fb57-4623-ab4a-117c56423140",
+  "prevIds": [
+    "df917dc6-36bb-48b4-bf22-f9eb02f136ed"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "notification_type"
+      ],
+      "writes": [
+        "s|enum|public.notification_type"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_runs",
+        "needs"
+      ],
+      "writes": [
+        "s|col|public.agent_runs.needs",
+        "n|col|public.agent_runs.needs",
+        "e|col|public.agent_runs.needs"
+      ],
+      "reads": [
+        "n|tbl|public.agent_runs",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "notifications",
+        "agent_run_id"
+      ],
+      "writes": [
+        "s|col|public.notifications.agent_run_id",
+        "n|col|public.notifications.agent_run_id",
+        "e|col|public.notifications.agent_run_id"
+      ],
+      "reads": [
+        "n|tbl|public.notifications",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "notifications"
+      ],
+      "writes": [
+        "s|fk|public.notifications.notifications_agent_run_id_agent_runs_id_fk",
+        "n|fk|public.notifications.notifications_agent_run_id_agent_runs_id_fk",
+        "e|fk|public.notifications.notifications_agent_run_id_agent_runs_id_fk",
+        "n|con|public.notifications.notifications_agent_run_id_agent_runs_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.notifications",
+        "n|sch|public",
+        "n|tbl|public.agent_runs",
+        "n|sch|public",
+        "n|col|public.notifications.agent_run_id",
+        "n|col|public.agent_runs.id",
+        "e|uniqueness|public.agent_runs.id"
+      ]
+    },
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "notifications"
+      ],
+      "writes": [
+        "s|ck|public.notifications.notifications_subject_check"
+      ],
+      "reads": [
+        "n|tbl|public.notifications",
+        "n|sch|public",
+        "n|col|public.notifications.pull_request_event_id",
+        "n|col|public.notifications.agent_run_id",
+        "n|col|public.notifications.issue_id",
+        "n|col|public.notifications.event_id",
+        "e|col|public.notifications.pull_request_event_id",
+        "e|col|public.notifications.issue_id",
+        "e|col|public.notifications.event_id"
+      ],
+      "sqlHash": "6be7372a1d042b13"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_runs",
+        "name": "needs",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "notifications",
+        "name": "agent_run_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "notifications",
+        "name": "notifications_agent_run_id_agent_runs_id_fk",
+        "nameExplicit": false,
+        "columns": [
+          "agent_run_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "agent_runs",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "enums\u0000[\"public\",\"notification_type\"]",
+      "set": {
+        "values": [
+          "assignment",
+          "comment",
+          "status",
+          "pull_request",
+          "agent"
+        ]
+      }
+    },
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"notifications\",\"notifications_subject_check\"]",
+      "set": {
+        "value": "case when \"pull_request_event_id\" is null and \"agent_run_id\" is null\n        then \"issue_id\" is not null and \"event_id\" is not null\n        else \"issue_id\" is null and \"event_id\" is null and num_nonnulls(\"pull_request_event_id\", \"agent_run_id\") = 1\n      end"
+      }
+    }
+  ]
+}
