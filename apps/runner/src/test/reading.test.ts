@@ -18,6 +18,9 @@ writeFileSync(join(home, 'src/a.ts'), 'const Needle = 1\n')
 writeFileSync(join(home, 'src/inner/ü.ts'), 'needle again\n')
 writeFileSync(join(home, 'binary'), Buffer.from([1, 0, 2]))
 writeFileSync(join(home, 'long'), `${'x'.repeat(99)}\n`.repeat(50))
+// Characters that take two places, so that a cut could fall into one.
+const longLine = `lengthy ${'😀'.repeat(1200)} end`
+writeFileSync(join(home, 'wide'), `first\n${longLine}\nlast\n`)
 writeFileSync(join(home, '.gitattributes'), '* diff=evil textconv=evil\n')
 symlinkSync(join(folder, 'secret'), join(home, 'link'))
 symlinkSync(folder, join(home, 'outside'))
@@ -66,6 +69,24 @@ test('reads files with their line numbers, in parts', () => {
   assert.equal(read('read_file', { path: 'binary' }).exitCode, 1)
 })
 
+test('says that a line is cut, and can go on in it', () => {
+  let [read, character] = ['', 1]
+  for (let part = 0; part < 10; part++) {
+    const [line, ...notes] = output('read_file', { path: 'wide', from: 2, character }).split('\n')
+    assert.ok(line.length <= 1000 && !/\p{Surrogate}/u.test(line))
+    read += line.replace(/^2\t/, '')
+    const next = /^\[Line 2 is cut here\. Its rest begins with from 2 and character (\d+)\.\]$/.exec(notes[0])
+    if (!next) {
+      assert.deepEqual(notes, ['3\tlast'])
+      break
+    }
+    assert.deepEqual(notes.slice(1), ['[The file has 3 lines. Go on from 3.]'])
+    character = Number(next[1])
+  }
+  assert.equal(read, longLine)
+  assert.match(output('search', { pattern: 'lengthy' }), /\n\[This line is cut after \d+ characters\. Its file can be read in parts\.\]$/)
+})
+
 test('finds files and text', () => {
   assert.deepEqual(output('find_files', { pattern: 'src/**/*.ts' }).split('\n'), ['src/a.ts', 'src/inner/ü.ts'])
   assert.deepEqual(output('search', { pattern: 'needle' }).split('\n'), ['src/inner/ü.ts:1:needle again'])
@@ -104,6 +125,7 @@ test('takes nothing it is given for an option, and nothing of another kind', () 
   assert.equal(output('search', { pattern: 'needle', files: '--no-index' }), 'Nothing was found.')
   for (const args of [{}, { pattern: 3 }, { pattern: 'x', context: 'x' }, { pattern: 'x', folder: 3 }, { pattern: '(' }]) assert.equal(read('search', args).exitCode, 1, JSON.stringify(args))
   assert.equal(read('read_file', { path: ['README.md'] }).exitCode, 1)
+  assert.equal(read('read_file', { path: 'README.md', character: '2' }).exitCode, 1)
 })
 
 test('offers nothing that runs or changes something', () => {

@@ -30,6 +30,7 @@ export function reading(root: string, home: string, maxOutput: number, env: Node
           path: { type: 'string', description: `From ${home}, or beginning with ${root}.` },
           from: { type: 'number', description: 'The first line. 1 if left out.' },
           lines: { type: 'number', description: 'How many at most. 1000 if left out.' },
+          character: { type: 'number', description: 'Where to begin in the first of these lines, to go on in a very long one. 1 if left out.' },
         },
         required: ['path'],
       },
@@ -72,14 +73,18 @@ export function reading(root: string, home: string, maxOutput: number, env: Node
     }
   }
 
-  /** The beginning, up to the end of a line. */
+  /** The beginning, up to the end of a line. Only a first line that is too long by itself is cut, and `isCut` says so. */
   function beginning(lines: string[]) {
     let length = 0
     const end = lines.findIndex((line) => (length += line.length + 1) > maxOutput)
-    return end === -1 ? lines : lines.slice(0, Math.max(end, 1)).map((line) => line.slice(0, maxOutput))
+    if (end !== 0) return { shown: end === -1 ? lines : lines.slice(0, end), isCut: false }
+    const [line] = lines
+    // Not in the middle of a character that takes two places, because half of one is not valid text.
+    const shown = line.slice(0, /[\uD800-\uDBFF]/.test(line[maxOutput - 1]) ? maxOutput - 1 : maxOutput)
+    return { shown: [shown], isCut: shown.length < line.length }
   }
 
-  function readFile(path: string, from: number, count: number): Outcome {
+  function readFile(path: string, from: number, count: number, character: number): Outcome {
     const file = inWork(path)
     if (!file || !statSync(file).isFile()) return no('There is no such file.')
     if (statSync(file).size > maxFileBytes) return no('This file is too large to read.')
@@ -88,9 +93,14 @@ export function reading(root: string, home: string, maxOutput: number, env: Node
     const all = text.split('\n')
     if (all.at(-1) === '') all.pop()
     const first = Math.max(Math.trunc(from), 1)
-    const shown = beginning(all.slice(first - 1, first - 1 + Math.max(Math.trunc(count), 1)).map((line, i) => `${first + i}\t${line}`))
+    const start = Math.max(Math.trunc(character), 1)
+    const wanted = all.slice(first - 1, first - 1 + Math.max(Math.trunc(count), 1))
+    const { shown, isCut } = beginning(wanted.map((line, i) => `${first + i}\t${i === 0 ? line.slice(start - 1) : line}`))
     const last = first - 1 + shown.length
-    return { exitCode: 0, output: [...shown, ...(last < all.length ? [`[The file has ${all.length} lines. Go on from ${last + 1}.]`] : [])].join('\n') }
+    const notes: string[] = []
+    if (isCut) notes.push(`[Line ${first} is cut here. Its rest begins with from ${first} and character ${start + shown[0].length - `${first}\t`.length}.]`)
+    if (last < all.length) notes.push(`[The file has ${all.length} lines. Go on from ${last + 1}.]`)
+    return { exitCode: 0, output: [...shown, ...notes].join('\n') }
   }
 
   /**
@@ -107,17 +117,21 @@ export function reading(root: string, home: string, maxOutput: number, env: Node
     // `git grep` ends with 1 if it found nothing.
     if (status !== 0 && !(status === 1 && !stderr)) return no(stderr?.slice(0, 2000) || 'That was too much. Look for something narrower.')
     const all = stdout.split('\n').filter(Boolean)
-    const shown = beginning(all)
-    const notes = all.length === 0 ? ['Nothing was found.'] : shown.length < all.length ? [`[${all.length - shown.length} more lines. Look for something narrower.]`] : []
+    const { shown, isCut } = beginning(all)
+    const notes: string[] = []
+    if (all.length === 0) notes.push('Nothing was found.')
+    if (isCut) notes.push(`[This line is cut after ${shown[0].length} characters. Its file can be read in parts.]`)
+    if (shown.length < all.length) notes.push(`[${all.length - shown.length} more lines. Look for something narrower.]`)
     return { exitCode: 0, output: [...shown, ...notes].join('\n') }
   }
 
-  function read(name: string, { path, from = 1, lines = 1000, pattern, files, folder = home, ignore_case: ignoreCase, context = 0 }: Record<string, unknown>): Outcome {
+  function read(name: string, { path, from = 1, lines = 1000, character = 1, pattern, files, folder = home, ignore_case: ignoreCase, context = 0 }: Record<string, unknown>): Outcome {
     if (typeof folder !== 'string') return no('The folder must be text.')
     switch (name) {
       case 'read_file':
-        if (typeof path !== 'string' || typeof from !== 'number' || typeof lines !== 'number') return no('The path must be text, and from and lines numbers.')
-        return readFile(path, from, lines)
+        if (typeof path !== 'string') return no('The path must be text.')
+        if (typeof from !== 'number' || typeof lines !== 'number' || typeof character !== 'number') return no('From, lines and character must be numbers.')
+        return readFile(path, from, lines, character)
       case 'find_files':
         if (pattern !== undefined && typeof pattern !== 'string') return no('The pattern must be text.')
         return askGit(folder, 'ls-files', ...(pattern ? namesLike(pattern) : []))
